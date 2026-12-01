@@ -109,6 +109,38 @@
 //! The output does not contain a copy of an image that appears only in a
 //! synthesized value, and in no tree of the document. The output nevertheless
 //! refers to such an image by the address of its copy.
+//!
+//! # A publish stage of your own
+//!
+//! The program that embeds FLM can register a stage of its own that writes
+//! the published table of a backend, for instance to give each image
+//! alternative sources ([`PublishedImage::srcset`]). The stage declares that
+//! it writes [`published_table`] of the backend ([`StageDecl::writes`]). The
+//! standard publish stage of the backend writes the same table, so the plan
+//! of the build must prefer one of the two stages
+//! ([`Overrides::prefer`](crate::core::plan::Overrides::prefer),
+//! [`PlanRequest::prefer`](crate::core::plan::PlanRequest::prefer)). Without
+//! a preference, the plan cannot be built
+//! ([`PlanError::Contested`](crate::core::plan::PlanError::Contested)). The
+//! preferred stage runs, and the other one does not run on this backend.
+//!
+//! Declare the stage per tree ([`Scope::PerTree`]). For each image of its
+//! tree, the stage writes one entry, keyed by the address of the image's node
+//! ([`GraphicsPublished::insert`]). The stage can list the images with
+//! [`ElementIndex::values_of`](crate::stdlib::features::index::ElementIndex::values_of)
+//! for [`GraphicsImage`] in the table [`ELEMENT_INDEX`], and read the path of
+//! each image from its record in the table [`INFO`] ([`GraphicsRecord::path`]).
+//! The lowering of an image that has no entry in the table fails.
+//!
+//! When the standard publish stage of a backend does not run, the strategy
+//! and the conversion rules of the output have no effect on this backend.
+//! The content table of the backend and the copies of image files then exist
+//! only if your stage writes them ([`GraphicsContent::insert`],
+//! [`OutputImages::artifacts`]), and your stage declares that it writes them.
+//! A stage that writes copies writes them only from its runs over the trees
+//! of the document, whose identifier is not that of a synthesized value
+//! ([`TreeId::is_value`](crate::model::addr::TreeId::is_value)), as the
+//! standard publish stage does.
 
 use std::collections::BTreeMap;
 use std::hash::Hash;
@@ -150,12 +182,16 @@ use super::{FEATURE, GraphicsImage, ImagePath, read_path};
 /// [module documentation](self).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublishedImage {
-    /// The published address of the image, computed according to the strategy
-    /// of the output.
+    /// The published address of the image, as the stage that writes the
+    /// published table chose it. The standard publish stage chooses it by the
+    /// strategy of the output.
     pub src: String,
     /// Alternative sources of the image, each with its descriptor, as in the
-    /// `srcset` attribute of an HTML `<img>` element. No strategy produces
-    /// alternative sources, so this list is always empty.
+    /// `srcset` attribute of an HTML `<img>` element. The standard publish
+    /// stage writes no alternative source; a [publish stage of your
+    /// own](self#a-publish-stage-of-your-own) can. The lowering rule of images
+    /// copies them into the `flm.pres.image` node, and the HTML output writes
+    /// them as the `srcset` attribute.
     pub srcset: Vec<SrcsetCandidate>,
 }
 
@@ -163,7 +199,9 @@ pub struct PublishedImage {
 /// `flm.graphics.published.<backend>` ([`published_table`]).
 ///
 /// The table contains one [`PublishedImage`] for each image of the document,
-/// keyed by the address of the image's node.
+/// keyed by the address of the image's node. The standard publish stage of the
+/// backend writes the table, or a stage that the plan prefers in its place
+/// (see [a publish stage of your own](self#a-publish-stage-of-your-own)).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphicsPublished {
     images: BTreeMap<NodeAddr, PublishedImage>,
@@ -189,6 +227,13 @@ impl GraphicsPublished {
     /// Returns whether no image was published.
     pub fn is_empty(&self) -> bool {
         self.images.is_empty()
+    }
+
+    /// Records `image` as the published image of the node at the address
+    /// `addr`. An image already recorded for `addr` is replaced, as
+    /// [`Table::absorb`] replaces it between the pieces of the table.
+    pub fn insert(&mut self, addr: NodeAddr, image: PublishedImage) {
+        self.images.insert(addr, image);
     }
 }
 
@@ -234,20 +279,24 @@ impl Table for GraphicsPublished {
 }
 
 /// Returns the handle of the published table of `backend`,
-/// `flm.graphics.published.<backend>`. The publish stage of the backend writes
-/// this table, and the lowering rule of images on the backend reads it.
+/// `flm.graphics.published.<backend>`. The standard publish stage of the
+/// backend writes this table, or a stage that the plan prefers in its place
+/// ([a publish stage of your own](self#a-publish-stage-of-your-own)). The
+/// lowering rule of images on the backend reads it.
 pub fn published_table(backend: &str) -> TableHandle<GraphicsPublished> {
     TableHandle::new(format!("flm.graphics.published.{backend}"))
 }
 
-/// An `ImageContent` contains the content of one image file, as the publish
-/// stage writes it into the content table under the strategy `content`. An
+/// An `ImageContent` contains the content of one image file, as the standard
+/// publish stage writes it into the content table under the strategy
+/// `content`, or a stage that the plan prefers in its place (see [a publish
+/// stage of your own](self#a-publish-stage-of-your-own)). An
 /// output that renders images itself reads this content. See the [module
 /// documentation](self).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImageContent {
-    /// The published address of the image, which is the same as under the
-    /// strategy `reference`.
+    /// The published address of the image. As the standard publish stage
+    /// writes it, this is the same as under the strategy `reference`.
     pub src: String,
     /// The media type of the content, such as `image/png`. If a conversion
     /// rule converted the content, this is the media type of the format `to`
@@ -260,9 +309,12 @@ pub struct ImageContent {
 /// The value of the content table of a backend,
 /// `flm.graphics.content.<backend>` ([`content_table`]).
 ///
-/// Under the strategy `content`, the table contains one [`ImageContent`] for
-/// each image whose file the publish stage read, keyed by the address of the
-/// image's node. Under the other strategies, the table is empty.
+/// Under the strategy `content`, the standard publish stage writes one
+/// [`ImageContent`] into the table for each image whose file it read, keyed by
+/// the address of the image's node. Under the other strategies, the table is
+/// empty. A stage that the plan prefers in place of the standard one decides
+/// what the table contains (see [a publish stage of your
+/// own](self#a-publish-stage-of-your-own)).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphicsContent {
     images: BTreeMap<NodeAddr, ImageContent>,
@@ -289,6 +341,13 @@ impl GraphicsContent {
     /// Returns whether the table contains no entry.
     pub fn is_empty(&self) -> bool {
         self.images.is_empty()
+    }
+
+    /// Records `image` as the content of the image of the node at the address
+    /// `addr`. An entry already recorded for `addr` is replaced, as
+    /// [`Table::absorb`] replaces it between the pieces of the table.
+    pub fn insert(&mut self, addr: NodeAddr, image: ImageContent) {
+        self.images.insert(addr, image);
     }
 }
 
@@ -334,9 +393,11 @@ fn content_value(bytes: &[u8]) -> SerialValue {
 }
 
 /// Returns the handle of the content table of `backend`,
-/// `flm.graphics.content.<backend>`. Under the strategy `content`, the publish
-/// stage of the backend writes the content of each image file into this
-/// table. A stage of an output that renders images itself reads the table.
+/// `flm.graphics.content.<backend>`. Under the strategy `content`, the standard
+/// publish stage of the backend writes the content of each image file into
+/// this table; a stage that the plan prefers in its place writes the table
+/// only if it declares so ([a publish stage of your
+/// own](self#a-publish-stage-of-your-own)). A stage of an output that renders images itself reads the table.
 pub fn content_table(backend: &str) -> TableHandle<GraphicsContent> {
     TableHandle::new(format!("flm.graphics.content.{backend}"))
 }
@@ -901,6 +962,9 @@ fn copy_name(path: &str, original: &[u8], content: &Content) -> String {
 /// [`FeatureBuilder::table_named`]. The output of such a backend cannot
 /// contain copies or use `data:` addresses ([`output_images`]), so it can use
 /// only the strategies `reference` and `content`.
+///
+/// A stage of your own can write the published table in place of this stage
+/// (see [a publish stage of your own](self#a-publish-stage-of-your-own)).
 #[derive(Debug, Clone)]
 pub struct PublishStage {
     backend: String,
@@ -1010,7 +1074,7 @@ impl Stage for PublishStage {
             }
             if let Some(content) = content {
                 let image = ImageContent { src: src.clone(), media_type: content.media_type, content: content.bytes };
-                contents.images.insert(addr, image);
+                contents.insert(addr, image);
             }
             if let Some(copy) = copy {
                 // A set is refused only a second entry, and a copy is no
@@ -1021,7 +1085,7 @@ impl Stage for PublishStage {
                     .expect("a new artifact set accepts one artifact that is not an entry artifact");
                 copies.absorb(one);
             }
-            published.images.insert(addr, PublishedImage { src, srcset: Vec::new() });
+            published.insert(addr, PublishedImage { src, srcset: Vec::new() });
         }
         converting.finish();
         for diagnostic in diags {

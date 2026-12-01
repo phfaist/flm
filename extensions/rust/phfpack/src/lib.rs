@@ -146,16 +146,18 @@
 //! code (`code: 'r()'`) or as a structured syntax, a standard kind of
 //! argument with its parameters (`syntax: delimited-group` with `delimiters:
 //! ['(', ')']`), beside the argument's `name`, `mode`, `layout`,
-//! `opaque_wrapper`, `scoped`, `docs` and `role`. A declaration written as a
-//! map also gives the macro's `argument_number_offset`, the `defaults` of its
+//! `opaque_wrapper`, `scoped`, `events`, `docs` and `role`. A declaration
+//! written as a map also gives the macro's `argument_number_offset`, the `defaults` of its
 //! optional arguments and its `docs`; its `content` is one template, or a map
 //! with a template for running text (`text`) and one for formulas (`math`).
 //! The schema that `flm schema --of front-matter` prints for a document that
 //! uses the extension describes every key.
 //!
 //! A declared macro with the name of a built-in macro of `phfqit` replaces it. A
-//! declared macro with the name of a command another feature defines in the same
-//! parsing mode, such as `\emph`, makes the registry build fail. A declaration
+//! declared macro with the name of a command another feature defines ordinarily
+//! in the same parsing mode, such as `\emph`, makes the registry build fail;
+//! one that another feature declares weakly there, as a math processor
+//! declares its notation, takes the declared macro's definition. A declaration
 //! that cannot be read (both `delimited_args` and `args` given, a code that is
 //! not an argument code, an argument's map that gives both a code and a
 //! structured syntax) is reported when the settings are read, where the
@@ -189,11 +191,10 @@
 //! The package `_` uses no other package. The feature `phfqit` requires the
 //! feature `userdefs`, one of the standard features, whose stage replaces the
 //! macros by their templates: a registry that holds `phfqit` without
-//! `userdefs` fails to build. The package states the feature order
-//! `math-mathjax < phfqit`: where the feature `math-mathjax` (the extension that
-//! processes mathematics with MathJax) is loaded, the macros of `phfqit` that
-//! MathJax also defines, such as `\Im` and `\Re`, take `phfqit`'s definitions.
-//! Where `math-mathjax` is not loaded, the order says nothing.
+//! `userdefs` fails to build. The package states no feature order: the math
+//! processors `math-mathjax` and `math-techxt` declare the commands of their
+//! notation weakly, so the macros of `phfqit` that a processor also defines,
+//! such as `\ket`, `\Im` and `\Re`, take `phfqit`'s definitions under either.
 //!
 //! # The items of the guest client the extension uses
 //!
@@ -209,10 +210,9 @@
 //!
 //! - **The package and the feature.** The function given to the macro
 //!   `flm_ext::guest::extension!` declares the package `_` with
-//!   `Extension::package`: a `Package` whose `flm` block states the feature
-//!   order, and that holds the feature `phfqit`, a `Feature`
-//!   with its title, its documentation, its settings, its configuration reader
-//!   and its `register` function.
+//!   `Extension::package`: a `Package` that holds the feature `phfqit`, a
+//!   `Feature` with its title, its documentation, its settings, its
+//!   configuration reader and its `register` function.
 //! - **Settings as data.** `Feature::settings` declares the configuration with
 //!   a JSON schema: the schema of the extension's own settings types, generated
 //!   by `schemars`, with marks written on its nodes under `x-flm-marks`. The
@@ -290,19 +290,18 @@ mod sizing;
 mod tables;
 
 use flm_ext::guest::{Extension, Feature, Package};
-use serde_json::json;
 
 /// The extension's code, which its row of the table of code of `flm-extensions` holds: the
 /// function that declares its packages, and the extension's name and version.
 pub static FLM_EXTENSION: flm_ext::guest::CompiledExtension =
     flm_ext::guest::CompiledExtension::new(define, "phfpack", env!("CARGO_PKG_VERSION"));
 
-/// Declares the extension's one package, `_`: it states the feature order
-/// `math-mathjax < phfqit` and holds the feature `phfqit`.
+/// Declares the extension's one package, `_`: it holds the feature `phfqit`
+/// and states no feature order.
 fn define(ext: &mut Extension) {
     ext.package(
         "_",
-        Package::new().flm(json!({ "feature_order": ["math-mathjax < phfqit"] })).feature(
+        Package::new().feature(
             feature::FEATURE,
             Feature::new()
                 .title("Quantum-information notation")

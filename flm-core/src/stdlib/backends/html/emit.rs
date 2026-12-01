@@ -157,14 +157,24 @@
 //! # Limits on nesting
 //!
 //! The walk recurses as deeply as the tree nests, so it must run on a worker
-//! thread, a thread created with at least
-//! [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack
+//! thread, a thread that declares its stack size
 //! ([`on_worker_thread`](crate::lang::guard::on_worker_thread); see [the
 //! recursion guard and worker
 //! threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
 //! [`emit_tree`] runs it on one. The walk also refuses a tree that nests deeper
-//! than [`DEPTH_LIMIT`], writing nothing for it and reporting
+//! than its depth limit, writing nothing for it and reporting
 //! `flm.html.nesting-too-deep` ([`NestingTooDeep`]).
+//!
+//! The depth limit is read once, when the walk starts, from the stack that
+//! remains on the worker thread for guarded operations: that stack divided by
+//! an estimate of the stack one level of the walk uses (12 KiB). At the top of
+//! a thread of the library, which declares
+//! [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE), the limit is
+//! just under 4096 levels; a thread that declares a smaller stack gives a
+//! smaller limit. A tree that came from a parsed document never comes near the
+//! limit on a thread of the library, since the parse refuses far shallower
+//! nesting. A lowered tree can, when its lowering rules add levels of their
+//! own.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -325,11 +335,13 @@ pub struct RefusedInMath {
 /// not run, because the calling thread is not a worker thread and the
 /// operating system refused to create one.
 ///
-/// A worker thread is a thread created with at least
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack
-/// ([`on_worker_thread`](crate::lang::guard::on_worker_thread)); the emitter
-/// needs one because the walk recurses as deeply as the tree nests. Reported at
-/// no position in a document. Recovery: nothing is written for the tree.
+/// A worker thread is a thread marked with the size of its stack
+/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
+/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
+/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack,
+/// when the calling thread is not one. The emitter needs one because its walk
+/// recurses as deeply as the tree nests, and its depth limit is read from the
+/// stack that the thread declares. Reported at no position in a document. Recovery: nothing is written for the tree.
 // The emitter creates the worker thread itself rather than requiring the
 // caller to run it on one, so that a deeply nested document never crashes the
 // process. The refusal is the operating system's and cannot be provoked without
@@ -348,21 +360,15 @@ pub struct NoWorkerThread {
 /// The emitter's per-level stack estimate: an upper bound on the stack one
 /// level of nesting of the walk uses, taken from the text emitter's
 /// measurement of the same shape of recursion and tripled, so that the limit
-/// holds in every build profile.
+/// holds in every build profile. A walk's depth limit is the stack that
+/// remains for guarded operations when it starts, divided by this estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// The nesting depth past which the emitter refuses a tree and reports
-/// `flm.html.nesting-too-deep` ([`NestingTooDeep`]): the recursion guard's
-/// stack budget ([`STACK_BUDGET`](crate::lang::guard::STACK_BUDGET)) divided by
-/// the estimated stack use of one level, which is 4096 levels.
-///
-/// A tree that came from a parsed document never comes near it, since the
-/// parse refuses far shallower nesting. A lowered tree can, when its lowering
-/// rules add levels of their own.
-pub const DEPTH_LIMIT: usize = guard::STACK_BUDGET / LEVEL_STACK_ESTIMATE;
-
 /// Condition `flm.html.nesting-too-deep` (Error): a lowered tree nests deeper
-/// than the emitter's depth limit ([`DEPTH_LIMIT`]).
+/// than the emitter's depth limit, which the walk reads when it starts from
+/// the stack that remains on its thread (see the [module
+/// documentation](self#limits-on-nesting)). The detail gives the limit, in
+/// levels.
 ///
 /// Every recursive tree walk in this library is bounded in this way, and each
 /// reports its own condition, so a diagnostic says which step ran out of room.
@@ -418,7 +424,7 @@ pub struct EmittedTree {
 /// ([`on_worker_thread`](crate::lang::guard::on_worker_thread)).
 ///
 /// A tree that cannot be written (no worker thread available, nesting deeper
-/// than [`DEPTH_LIMIT`]) comes back with no segments and an Error diagnostic
+/// than the depth limit) comes back with no segments and an Error diagnostic
 /// ([`NoWorkerThread`], [`NestingTooDeep`]). The emit stages
 /// ([`HtmlEmitStage`](super::stages::HtmlEmitStage),
 /// [`HtmlEmitPiecesStage`](super::stages::HtmlEmitPiecesStage)) call it; a host
@@ -454,6 +460,7 @@ fn emit_on_worker_thread(
         placements: Vec::new(),
         requires: BTreeSet::new(),
         depth: 0,
+        depth_limit: guard::levels_within_budget(LEVEL_STACK_ESTIMATE),
         refused: false,
         math: None,
         in_tex_html: false,
@@ -470,12 +477,12 @@ fn emit_on_worker_thread(
     } else {
         emitter.run(None, &[root]);
     }
-    let Emitter { sink, placements, requires, refused, mut diags, .. } = emitter;
+    let Emitter { sink, placements, requires, depth_limit, refused, mut diags, .. } = emitter;
     let html = sink.finish();
     if refused {
         diags.push(Diagnostic::error(
             NestingTooDeep {
-                detail: format!("more than {DEPTH_LIMIT} levels"),
+                detail: format!("more than {depth_limit} levels"),
             },
             root.span().clone(),
         ));
@@ -748,6 +755,8 @@ struct Emitter<'o> {
     requires: BTreeSet<Name>,
     /// The open levels of the walk.
     depth: usize,
+    /// The number of levels the walk may open, read when it starts.
+    depth_limit: usize,
     /// Whether the depth limit was hit anywhere in this tree.
     refused: bool,
     /// The formula being written, while the walk is inside one.
@@ -1124,7 +1133,7 @@ impl<'o> Emitter<'o> {
     /// Opens one level of the walk; `false`, with the refusal recorded, past
     /// the depth limit.
     fn descend(&mut self) -> bool {
-        if self.depth >= DEPTH_LIMIT {
+        if self.depth >= self.depth_limit {
             self.refused = true;
             return false;
         }

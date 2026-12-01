@@ -14,11 +14,9 @@ use std::time::Instant;
 
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{
-    BuildError, BuildPhase, FlmRegistry, PackageEntry, PackageFactory, RegistryBuildError, RegistryBuilder, RegistryInputs,
+    FlmRegistry, PackageEntry, PackageFactory, RegistryBuildError, RegistryBuilder, RegistryInputs,
 };
-use flm_core::lang::mint::{ElementDef, MintError};
-use flm_core::lang::LangBuildError;
-use flm_core::techy::latexlike::Mode;
+use flm_core::lang::mint::ElementDef;
 use flm_core::core::settings::{FeatureSettings, PackageSettings};
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
@@ -326,7 +324,9 @@ fn an_empty_package_list_registers_no_command_but_the_extension_s_delimiters() {
 }
 
 #[test]
-fn a_user_definition_of_a_name_mathjax_defines_fails_the_registry_build() {
+fn a_user_definition_of_a_name_mathjax_defines_applies_with_no_feature_order() {
+    // The extension declares MathJax's commands weakly: `userdefs`'s ordinary
+    // `\ket` applies in math mode, with no clash and no feature order.
     let factory = PackageFactory::new("std", |settings: &PackageSettings| {
         Ok(stdlib::add_features_from_settings(PackageEntry::new("std"), settings))
     })
@@ -340,18 +340,10 @@ fn a_user_definition_of_a_name_mathjax_defines_fails_the_registry_build() {
     let mut builder = RegistryBuilder::new();
     builder.use_package(factory.build(&std_settings).expect("the standard features build"));
     builder.use_package(package(json!({ "packages": ["base", "ams", "physics"] })));
-    let error = match builder.build(&RegistryInputs::new()) {
-        Ok(_) => panic!("the registry builds with `\\ket` defined twice"),
-        Err(error) => error,
-    };
-    assert_eq!(error.phase, BuildPhase::Language);
-    assert_eq!(error.errors.len(), 1, "{error}");
-    let BuildError::Lang(LangBuildError::Mint(MintError::Clash { symbol, modes, owners, .. })) = &error.errors[0] else {
-        panic!("a clash: {error}")
-    };
-    assert_eq!(symbol.name, "ket");
-    assert_eq!(modes, &[Mode::Math]);
-    assert_eq!(owners.iter().map(|owner| owner.as_str()).collect::<Vec<_>>(), ["userdefs", "math-mathjax"]);
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    let diagnostics: Vec<String> = registry.build_diagnostics().iter().map(|d| d.message().to_string()).collect();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(elements_of(&registry, r"\(\ket\)"), [(r"\ket".to_string(), "flm.userdefs.macro.math.ket".to_string())]);
 }
 
 #[test]
@@ -611,9 +603,10 @@ fn the_text_sets_an_environment_inside_its_paragraph_on_lines_of_its_own() {
     for data in [mathml(), browser()] {
         let (text, diagnostics) = text_of(&registry(data), PARAGRAPH);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        // Each line's number is written as `math-passthrough` writes it.
         assert_eq!(
             text,
-            "A paragraph.\n\nText before\n  \\begin{align}\n    a &= b (1)\\\\\n    c &= d(2)\n  \\end{align}\ntext after.\n"
+            "A paragraph.\n\nText before\n  \\begin{align}\n    a &= b \\tag*{(1)}\\\\\n    c &= d\\tag*{(2)}\n  \\end{align}\ntext after.\n"
         );
     }
 }

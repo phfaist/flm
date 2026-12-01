@@ -1,10 +1,12 @@
+====================
 On codes and \(x^2\)
+====================
 
 Ann Author
-University of Examples
-Institute of Tests
-ann@example.com
-Corresponding author
+  University of Examples
+  Institute of Tests
+  ann@example.com
+  Corresponding author
 
 Bob Writer
 
@@ -19,7 +21,7 @@ link to a page <https://example.com>, see Introduction and (1), with \(x = y\)
 in dollars. A remark [PhF] marked[PhF: check this].
 
   \begin{equation}
-    a + b = c(1)
+    a + b = c\tag*{(1)}
   \end{equation}
 
 Definitions and results

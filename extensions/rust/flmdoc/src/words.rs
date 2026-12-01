@@ -203,7 +203,8 @@ fn ruled_out_by<'w, 'a>(facts: &Facts, words: &'w mut Words<'a>) -> Result<&'w m
 
 /// The notes of a parameter, each its words, in order: “laid out as X” (`layout`), “read in
 /// X mode” (`mode`), “with the scoped package X available inside” (`scoped`; “packages” for
-/// several), “content kept as written” (`kept`), “an argument of the field X” (`field`),
+/// several), “read under the state event X” (`events`; “events” for several), “content kept
+/// as written” (`kept`), “an argument of the field X” (`field`),
 /// “default: X” (`default`), “read as X” (`reader`).
 pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> Result<Vec<Note>, ExtError> {
     let mut notes = Vec::new();
@@ -217,6 +218,10 @@ pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> 
     if let Some(scoped) = facts.content("scoped") {
         let noun = noun(count(scoped)?, "package", "packages");
         notes.push(("scoped", words.text(&format!("with the scoped {noun} "))?.content(scoped)?.text(" available inside")?.done()));
+    }
+    if let Some(events) = facts.content("events") {
+        let noun = noun(count(events)?, "event", "events");
+        notes.push(("events", words.text(&format!("read under the state {noun} "))?.content(events)?.done()));
     }
     if facts.has("kept") {
         notes.push(("kept", words.text("content kept as written")?.done()));

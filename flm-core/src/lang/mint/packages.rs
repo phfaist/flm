@@ -13,15 +13,18 @@
 //!
 //! - **The features' techy packages**, holding every element declaration
 //!   under every name it is written under. A feature has one techy package
-//!   per distinct set of parsing modes its declarations list. The first is
+//!   per weakness ([`ElementDef::weak`]) and distinct set of parsing modes
+//!   its declarations list, in the order these first appear. The first is
 //!   named after the feature, and is the only one when all of the feature's
-//!   declarations list the same modes; each further one is named
-//!   `<feature>#<n>`, with `n` counting from 2. The language build puts the
-//!   packages on the scope stack in registration order (each feature at the
-//!   place of its first element declaration, so that the declarations a
-//!   feature makes from a finalizer join its others), and a feature's own
-//!   packages in the order their mode sets first appear, so a later
-//!   feature's package shadows an earlier one's.
+//!   declarations have the same weakness and list the same modes; each
+//!   further one is named `<feature>#<n>`, with `n` counting from 2. The
+//!   language build puts on the scope stack every package of weak
+//!   declarations under every package of ordinary declarations. Each of the
+//!   two parts is in registration order (each feature at the place of its
+//!   first element declaration, so that the declarations a feature makes
+//!   from a finalizer join its others), with a feature's own packages in the
+//!   order they first appear, so a later feature's package shadows an
+//!   earlier one's.
 //!
 //!   Because a techy package holds one entry per callable kind and name,
 //!   these several packages let one feature declare one name twice in
@@ -49,12 +52,24 @@
 //!
 //! Minting detects clashes on the built techy packages themselves, asking
 //! each for the names it registers, per callable kind and per parsing mode.
-//! Each parsing mode is decided on its own. Where two or more features define
-//! a name in one mode, registration order decides which definition applies in
-//! that mode: the later feature's techy package is innermost on the scope
-//! stack and shadows the others. The registration order is the final order of
-//! the features, which the chains of the feature order decide
-//! ([`crate::core::registry::order`]).
+//! Each parsing mode is decided on its own.
+//!
+//! A declaration is ordinary or weak ([`ElementDef::weak`]). Where one or
+//! more features declare a name ordinarily in a mode, the weak declarations
+//! of that name play no part in that mode, whatever the order of the
+//! features: their packages are under every package of ordinary
+//! declarations on the scope stack, and nothing is reported about them. The
+//! rules below then decide among the ordinary declarations; where only weak
+//! declarations of the name exist in the mode, they decide among the weak
+//! ones in the same way. The feature order, its chains and the overrides
+//! never make a weak declaration apply over an ordinary one.
+//!
+//! Where two or more features define a name in one mode (among the
+//! declarations that the previous paragraph leaves), registration order
+//! decides which definition applies in that mode: the later feature's techy
+//! package is innermost on the scope stack and shadows the others. The
+//! registration order is the final order of the features, which the chains
+//! of the feature order decide ([`crate::core::registry::order`]).
 //!
 //! Such a collision is allowed in a mode when the feature registered last
 //! among the features that define the name in that mode is explicitly after
@@ -62,9 +77,10 @@
 //! `a` defines), or when that feature declared an override ([`OverrideDef`]):
 //! the collision is then intended and is not reported. Otherwise it is one
 //! [`MintError::Clash`] for that mode, which lists every feature that defines
-//! the name in it. Only the override of the definition that applies is
-//! consulted: an override that another of those features declared has no
-//! effect.
+//! the name in it and the chains of the feature order that would settle it
+//! without contradicting the explicit order in force. Only the override of
+//! the definition that applies is consulted: an override that another of
+//! those features declared has no effect.
 //!
 //! Definitions in different modes never clash: a `\vec` for text and a `\vec`
 //! for mathematics are two different commands. A feature that defines a name
@@ -72,9 +88,20 @@
 //! therefore never in a collision, even where a third feature defines the name
 //! in both modes; that third feature then meets each of them in one mode.
 //!
+//! One feature that declares one name twice in parsing modes that overlap is
+//! reported ([`MintError::Redeclared`]), whatever the weakness of the two
+//! declarations. A declaration with no syntax ignores the mark, as it ignores
+//! its modes.
+//!
+//! A declaration in a scoped package may not be weak
+//! ([`MintError::WeakInScopedPackage`]): whoever adds a scoped package to a
+//! scope stack chooses its place, above the features' packages, so minting
+//! cannot place it under the ordinary declarations.
+//!
 //! Scoped packages are not checked for clashes, neither against one another
-//! nor against the features' own packages, because a scoped package is
-//! available only inside the bodies and arguments that refer to it. Two
+//! nor against the features' own packages, because a scoped package is on no
+//! scope stack until something adds it: a body or an argument that refers to
+//! it, or a program that adds it to a parsing state. Two
 //! scoped packages that declare one name (two features each giving `\\` a
 //! meaning inside its own environment, in text mode) are therefore available
 //! in separate places, unless one is used inside the other; the inner one then
@@ -125,11 +152,11 @@ use techy::core::specs::{
     ArgumentSpec, CallableQuery, CallableSpec, Package, ProviderError, SpecsProvider,
 };
 use techy::core::{ClosedVocabulary, ParsingState, ParsingStateDelta};
-use techy::latexlike::{Event, MacroSpec, Mode, SpecialsSpec};
+use techy::latexlike::{MacroSpec, Mode, SpecialsSpec};
 
 use crate::model::element::ElementSpec;
 use crate::model::names::{ElementName, FeatureName, Name};
-use crate::lang::flm::{Flm, FlmCallableType};
+use crate::lang::flm::{Flm, FlmCallableType, FlmEvent};
 use crate::lang::mint::decl::{
     ArgDef, ArgLayout, BodyDef, BodyLayout, CallableKind, ElementDef, FallbackDef,
     FallbackKind, OverrideDef, ScopedPackageDef, SyntaxDef, TackOnField,
@@ -196,10 +223,12 @@ pub enum ClashKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MintError {
     /// Two or more features declare the same thing where it matters. For a
-    /// command name: two or more features define it in one parsing mode, and
-    /// the feature registered last among them in that mode is neither placed
-    /// by the feature order explicitly after every other of them nor declares
-    /// an override. There is one error per name and parsing mode.
+    /// command name: two or more features define it in one parsing mode
+    /// (ordinarily, or weakly where no feature defines it ordinarily in that
+    /// mode), and the feature registered last among them in that mode is
+    /// neither placed by the feature order explicitly after every other of
+    /// them nor declares an override. There is one error per name and parsing
+    /// mode.
     Clash {
         /// What was declared twice.
         kind: ClashKind,
@@ -211,15 +240,23 @@ pub enum MintError {
         /// scoped package, which is not tied to parsing modes.
         modes: Vec<Mode>,
         /// Every feature whose declaration is available in one of `modes`, in
-        /// registration order.
+        /// registration order: for a command name, the features that declare
+        /// it ordinarily in that mode, or those that declare it weakly when
+        /// none declares it ordinarily.
         owners: Vec<FeatureName>,
-        /// The first of `owners`.
-        first: FeatureName,
         /// The feature whose declaration applies despite the clash: for a
         /// command name the last of `owners`, since a later feature's package
         /// shadows an earlier one's; for a fallback or a scoped package the
         /// first, since a later overlapping one is not installed.
         winner: FeatureName,
+        /// For a command name, the chains of the feature order that settle
+        /// the clash, each making the definition of its last feature apply.
+        /// Each lists the other features of `owners` in registration order,
+        /// then that feature. A chain is listed only when the explicit order
+        /// in force places none of its features before an earlier one of the
+        /// chain, so that adding it makes no cycle. Empty for a fallback or a
+        /// scoped package, which no chain settles.
+        chains: Box<[Vec<FeatureName>]>,
     },
     /// An environment body or an argument refers to a scoped package that no
     /// feature declares and that the feature declaring the element did not
@@ -282,8 +319,10 @@ pub enum MintError {
     },
     /// One feature declares one command name twice in parsing modes that
     /// overlap, so in the overlapping modes only one of the two declarations
-    /// could apply. Two declarations of one name whose modes do *not* overlap
-    /// are sound and are built into two of the feature's techy packages.
+    /// could apply, whatever the weakness of the two
+    /// ([`ElementDef::weak`]). Two declarations of one name whose modes do
+    /// *not* overlap are sound and are built into two of the feature's techy
+    /// packages.
     Redeclared {
         /// The name concerned.
         symbol: Symbol,
@@ -359,6 +398,19 @@ pub enum MintError {
         /// The name the two fields share.
         name: String,
     },
+    /// A declaration in a [scoped package](ScopedPackageDef) is marked weak
+    /// ([`ElementDef::weak`]). A scoped package is placed on a scope stack by
+    /// whoever adds it (a body, an argument or a program), above the features'
+    /// packages, so no place under the ordinary declarations exists for it.
+    /// The declaration is built as an ordinary one.
+    WeakInScopedPackage {
+        /// The feature declaring the scoped package.
+        owner: FeatureName,
+        /// The scoped package.
+        package: Name,
+        /// The element of the weak declaration.
+        element: ElementName,
+    },
     /// An environment's body declared with an opaque wrapper
     /// ([`BodyDef::opaque_wrapper`]) declares a [layout](BodyDef::layout)
     /// other than [`FromRole`](super::BodyLayout::FromRole). The
@@ -405,14 +457,14 @@ fn mode_list(modes: &[Mode]) -> String {
     }
 }
 
-/// Returns quoted names written as `` `a` ``, `` `a` and `b` `` or
-/// `` `a`, `b`, and `c` ``, for a message.
-fn series(names: &[String]) -> String {
-    match names {
+/// Returns items written as `a`, `a and b` or `a, b, and c` (with `or` for
+/// `and` when `conjunction` says so), for a message.
+fn series(items: &[String], conjunction: &str) -> String {
+    match items {
         [] => String::new(),
         [one] => one.clone(),
-        [first, second] => format!("{first} and {second}"),
-        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+        [first, second] => format!("{first} {conjunction} {second}"),
+        [head @ .., last] => format!("{}, {conjunction} {last}", head.join(", ")),
     }
 }
 
@@ -430,31 +482,35 @@ fn in_modes(modes: &[Mode]) -> String {
 impl fmt::Display for MintError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MintError::Clash { kind: ClashKind::Symbol, symbol, modes, owners, winner, .. } => {
-                // The others from the closest to the winner on the scope stack;
-                // the chain in the order of the stack, which respects every
-                // chain written, so it never makes a cycle.
+            MintError::Clash { kind: ClashKind::Symbol, symbol, modes, owners, chains, .. } => {
                 let construct = match symbol.kind {
-                    CallableKind::Macro => format!("`\\{}`", symbol.name),
-                    _ => format!("`{}`", symbol.name),
+                    CallableKind::Macro => format!("‘\\{}’", symbol.name),
+                    CallableKind::Environment => format!("environment ‘{}’", symbol.name),
+                    CallableKind::Specials => format!("‘{}’", symbol.name),
                 };
-                let others: Vec<String> = owners
+                let features: Vec<String> =
+                    owners.iter().map(|owner| format!("‘{owner}’")).collect();
+                let choices: Vec<String> = chains
                     .iter()
-                    .filter(|owner| *owner != winner)
-                    .rev()
-                    .map(|owner| format!("`{owner}`"))
+                    .filter_map(|chain| {
+                        let chosen = chain.last()?;
+                        let chain: Vec<&str> = chain.iter().map(|owner| owner.as_str()).collect();
+                        Some(format!(
+                            "‘flm: feature_order: ['{}']’ for the definition of ‘{chosen}’",
+                            chain.join(" < ")
+                        ))
+                    })
                     .collect();
-                let chain: Vec<&str> = owners.iter().map(|owner| owner.as_str()).collect();
                 write!(
                     f,
-                    "Construct {construct} from `{winner}` clashes with {construct} defined in {} \
-                     {}; either set `flm: feature_order: ['{}']` in your front matter to choose \
-                     `{winner}`'s definition, or have `{winner}` declare {construct} as an explicit \
-                     override.",
-                    series(&others),
+                    "Duplicate definition of {construct} {} (features {})",
                     in_modes(modes),
-                    chain.join(" < ")
-                )
+                    series(&features, "and")
+                )?;
+                if choices.is_empty() {
+                    return Ok(());
+                }
+                write!(f, "; in the front matter, set {}", series(&choices, "or"))
             }
             MintError::Clash { kind: ClashKind::Fallback, symbol, modes, owners, .. } => {
                 write!(
@@ -555,6 +611,11 @@ impl fmt::Display for MintError {
                  distinct names, and `{name}` is declared twice",
                 index + 1,
                 of_field(field)
+            ),
+            MintError::WeakInScopedPackage { owner, package, element } => write!(
+                f,
+                "Misconfigured feature ‘{owner}’: the declaration of ‘{element}’ in scoped \
+                 package ‘{package}’ may not be weak"
             ),
             MintError::LayoutOnOpaqueWrappedBody { owner, element } => write!(
                 f,
@@ -898,7 +959,8 @@ fn field_spec(
 
 /// Builds one declared argument, the `arg_index`-th of its declaration, as a
 /// techy argument specification: its parser, and the change of parsing state
-/// its declared mode and scoped packages ask for. `field`, `home`, `def` and
+/// its declared mode, scoped packages and state events ask for. `field`,
+/// `home`, `def` and
 /// `scopes` are as for [`argument_specs_of`].
 ///
 /// The parser is the declaration's own object ([`ArgDef::kind`]), except for
@@ -907,7 +969,8 @@ fn field_spec(
 /// those specifications ([`tack_on_reader`]). When the declaration asks for an
 /// opaque wrapper ([`ArgDef::opaque_wrapper`]), the chosen parser is wrapped
 /// so that what it reads is placed under one ([`OpaqueWrapperReader`]). The
-/// declared mode and scoped packages apply around the parser, whatever it is,
+/// declared mode, scoped packages and state events apply around the parser,
+/// whatever it is,
 /// as the state change of the argument's specification, so a parser of a
 /// feature's own receives them exactly as a standard kind does.
 fn argument_spec_of(
@@ -939,7 +1002,7 @@ fn argument_spec_of(
         field: field.map(str::to_string),
         package: package.clone(),
     };
-    let spec = match region_delta(arg.mode, &arg.scoped, &def.owner, scopes, unknown, errors) {
+    let spec = match region_delta(arg.mode, &arg.scoped, &arg.events, &def.owner, scopes, unknown, errors) {
         Some(delta) => spec.with_state_delta(delta),
         None => spec,
     };
@@ -992,11 +1055,14 @@ fn tack_on_reader(
 /// that the language build installs, the table of registered command names,
 /// and the problems found.
 pub struct MintedProviders {
-    /// The features' techy packages, in registration order, outermost first,
-    /// so a later feature's package shadows an earlier one's. A feature has one
-    /// package per distinct set of parsing modes its declarations list (see
-    /// the [module documentation](self)), in the order those sets first
-    /// appear.
+    /// The features' techy packages, in the order of the scope stack,
+    /// outermost first: every package of weak declarations
+    /// ([`ElementDef::weak`]), then every package of ordinary declarations,
+    /// each part in registration order, so a later feature's package shadows
+    /// an earlier one's and an ordinary declaration shadows every weak one. A
+    /// feature has one package per weakness and distinct set of parsing modes
+    /// its declarations list (see the [module documentation](self)), in the
+    /// order these first appear.
     pub packages: Vec<Arc<Package<Flm>>>,
     /// The scoped packages, keyed by the name by which an environment body or
     /// an argument refers to them.
@@ -1010,7 +1076,9 @@ pub struct MintedProviders {
     /// find those specifications when it reads a serialized tree.
     pub fields: Arc<Package<Flm>>,
     /// Every command name the features' techy packages register, with the
-    /// feature whose definition applies: the one registered last.
+    /// feature whose definition applies: the one registered last among those
+    /// that declare the name ordinarily, or, when every declaration of the
+    /// name is weak ([`ElementDef::weak`]), the one registered last.
     pub symbols: BTreeMap<Symbol, FeatureName>,
     /// The problems found; empty when every declaration was sound.
     pub errors: Vec<MintError>,
@@ -1028,11 +1096,26 @@ impl fmt::Debug for MintedProviders {
     }
 }
 
-/// One feature's definition of one name, and the parsing modes it is
-/// available in.
+/// One feature's definitions of one name: the parsing modes in which it
+/// declares the name ordinarily, and those in which it declares it weakly.
 struct Definer {
     owner: FeatureName,
-    modes: Vec<Mode>,
+    ordinary: Vec<Mode>,
+    weak: Vec<Mode>,
+}
+
+impl Definer {
+    /// Returns whether the feature declares the name in `mode`, ordinarily
+    /// when `weak` is false and weakly otherwise.
+    fn defines(&self, mode: Mode, weak: bool) -> bool {
+        if weak { self.weak.contains(&mode) } else { self.ordinary.contains(&mode) }
+    }
+}
+
+/// Returns whether `def` is weak: marked weak ([`ElementDef::weak`]) and
+/// written in documents. A declaration with no syntax ignores the mark.
+pub(crate) fn is_weak(def: &ElementDef) -> bool {
+    def.weak && def.syntax.kind().is_some()
 }
 
 /// The features that own the element declarations `elements`, in the order
@@ -1093,12 +1176,14 @@ pub fn mint_packages(
 
     // Scoped packages first — each after the scoped packages its bodies name —
     // so the environment bodies referring to them by name find them minted; then
-    // the features' own packages, in registration order, one per set of parsing
-    // modes a feature's declarations name. Both are minted inside the fields
-    // package's builder, which receives the specs of every tack-on field.
-    // A feature may need several packages because a package holds one entry per
-    // callable form and name: a name declared once for text and once for mathematics
-    // would otherwise keep only the later declaration.
+    // the features' own packages, in registration order, one per weakness and
+    // set of parsing modes a feature's declarations name. Both are minted inside
+    // the fields package's builder, which receives the specs of every tack-on
+    // field. A feature may need several packages because a package holds one
+    // entry per callable form and name: a name declared once for text and once
+    // for mathematics would otherwise keep only the later declaration, and a
+    // package's declarations stand at one place of the scope stack, where weak
+    // and ordinary declarations stand apart.
     let declared: BTreeSet<Name> = scoped_packages.iter().map(|p| p.name.clone()).collect();
     let peers: BTreeSet<(FeatureName, Name)> = peer_scoped_packages.iter().cloned().collect();
     let order = scoped_mint_order(scoped_packages, &mut errors);
@@ -1107,17 +1192,24 @@ pub fn mint_packages(
         report_redeclarations(owner, elements, &mut errors);
     }
     let mut scoped: BTreeMap<Name, Arc<Package<Flm>>> = BTreeMap::new();
-    let mut packages = Vec::with_capacity(owners.len());
-    // The owner of each minted package, in the same order: a feature has one
-    // package per distinct set of parsing modes its declarations name, so the
-    // two lists are no longer one-to-one.
-    let mut package_owners: Vec<FeatureName> = Vec::with_capacity(owners.len());
+    // Each minted package of the features, in registration order, with its
+    // owner and whether its declarations are weak: a feature has one package
+    // per weakness and distinct set of parsing modes its declarations name.
+    let mut minted_packages: Vec<(FeatureName, bool, Arc<Package<Flm>>)> =
+        Vec::with_capacity(owners.len());
     let fields = Package::new_shared(FIELDS_PACKAGE_NAME, |fields| {
         let mut home = FieldsHome { package: fields, element: &structural.field };
         for index in order {
             let package = &scoped_packages[index];
             let minted = Package::new_shared(package.name.as_str(), |pkg| {
                 for def in &package.elements {
+                    if is_weak(def) {
+                        errors.push(MintError::WeakInScopedPackage {
+                            owner: package.owner.clone(),
+                            package: package.name.clone(),
+                            element: def.element.name.clone(),
+                        });
+                    }
                     let scopes = Scopes { minted: &scoped, declared: &declared, peers: &peers };
                     insert_element(pkg, def, &scopes, &mut errors, &mut home);
                 }
@@ -1126,16 +1218,15 @@ pub fn mint_packages(
         }
         for owner in &owners {
             let groups = mode_groups(owner, elements);
-            for (position, group) in groups.iter().enumerate() {
+            for (position, (weak, group)) in groups.iter().enumerate() {
                 let name = package_name(owner, position);
                 let minted = Package::new_shared(name.as_str(), |pkg| {
                     for def in group {
                         let scopes = Scopes { minted: &scoped, declared: &declared, peers: &peers };
-                    insert_element(pkg, def, &scopes, &mut errors, &mut home);
+                        insert_element(pkg, def, &scopes, &mut errors, &mut home);
                     }
                 });
-                packages.push(minted);
-                package_owners.push(owner.clone());
+                minted_packages.push((owner.clone(), *weak, minted));
             }
         }
     });
@@ -1143,7 +1234,7 @@ pub fn mint_packages(
     // Clash detection over the packages' own symbol enumeration, per mode.
     let mut symbols: BTreeMap<Symbol, FeatureName> = BTreeMap::new();
     let mut definers: BTreeMap<Symbol, Vec<Definer>> = BTreeMap::new();
-    for (owner, package) in package_owners.iter().zip(&packages) {
+    for (owner, weak, package) in &minted_packages {
         for &callable_type in FlmCallableType::ALL {
             let kind = match callable_type {
                 FlmCallableType::Macro => CallableKind::Macro,
@@ -1158,34 +1249,50 @@ pub fn mint_packages(
                 for entry in entries {
                     let symbol = Symbol { kind, name: entry.name.to_string() };
                     let list = definers.entry(symbol).or_default();
-                    match list.iter_mut().find(|definer| &definer.owner == owner) {
-                        Some(definer) => {
-                            if !definer.modes.contains(&mode) {
-                                definer.modes.push(mode);
-                            }
+                    let definer = match list.iter().position(|definer| &definer.owner == owner) {
+                        Some(position) => &mut list[position],
+                        None => {
+                            list.push(Definer {
+                                owner: owner.clone(),
+                                ordinary: Vec::new(),
+                                weak: Vec::new(),
+                            });
+                            list.last_mut().expect("just pushed")
                         }
-                        None => list.push(Definer { owner: owner.clone(), modes: vec![mode] }),
+                    };
+                    let modes = if *weak { &mut definer.weak } else { &mut definer.ordinary };
+                    if !modes.contains(&mode) {
+                        modes.push(mode);
                     }
                 }
             }
         }
     }
     for (symbol, definers) in &definers {
-        let last = definers.last().expect("a symbol has at least one definer");
-        symbols.insert(symbol.clone(), last.owner.clone());
-        // Each parsing mode on its own: the features that define the name in
-        // that mode, and the last of them, whose definition applies there.
-        // Only that feature's override is consulted; the feature order allows
-        // the collision when it places that feature explicitly after every
-        // other, since placing a feature after another both makes its
-        // definition apply and states that the collision is intended.
+        // The definition that applies: the last ordinary one, or the last weak
+        // one when every declaration of the name is weak.
+        let applying = definers
+            .iter()
+            .rev()
+            .find(|definer| !definer.ordinary.is_empty())
+            .or_else(|| definers.last())
+            .expect("a symbol has at least one definer");
+        symbols.insert(symbol.clone(), applying.owner.clone());
+        // Each parsing mode on its own: the features that define the name
+        // ordinarily in that mode, or weakly when none does so ordinarily, and
+        // the last of them, whose definition applies there. Only that feature's
+        // override is consulted; the feature order allows the collision when
+        // it places that feature explicitly after every other, since placing a
+        // feature after another both makes its definition apply and states
+        // that the collision is intended.
         for &mode in Mode::ALL {
+            let weak = !definers.iter().any(|definer| definer.defines(mode, false));
             let owners_of: Vec<FeatureName> = definers
                 .iter()
-                .filter(|definer| definer.modes.contains(&mode))
+                .filter(|definer| definer.defines(mode, weak))
                 .map(|definer| definer.owner.clone())
                 .collect();
-            let [first, .., winner] = owners_of.as_slice() else {
+            let [_, .., winner] = owners_of.as_slice() else {
                 continue;
             };
             let overridden = overrides.iter().any(|o| {
@@ -1197,13 +1304,25 @@ pub fn mint_packages(
             if overridden || ordered {
                 continue;
             }
+            let chains = owners_of
+                .iter()
+                .map(|chosen| {
+                    owners_of
+                        .iter()
+                        .filter(|owner| *owner != chosen)
+                        .chain([chosen])
+                        .cloned()
+                        .collect::<Vec<FeatureName>>()
+                })
+                .filter(|chain| agrees_with_explicit_order(chain, explicitly_before))
+                .collect();
             errors.push(MintError::Clash {
                 kind: ClashKind::Symbol,
                 symbol: symbol.clone(),
                 modes: vec![mode],
-                first: first.clone(),
                 winner: winner.clone(),
                 owners: owners_of,
+                chains,
             });
         }
     }
@@ -1238,8 +1357,8 @@ pub fn mint_packages(
                 symbol: Symbol { kind: def.kind.callable_kind(), name: def.kind.to_string() },
                 modes: overlapping,
                 owners: owners_of,
-                first: first.clone(),
                 winner: first,
+                chains: Box::default(),
             });
             continue;
         }
@@ -1267,7 +1386,27 @@ pub fn mint_packages(
     });
     let fallback = Arc::new(FlmFallbackProvider::build(&pending));
 
+    // The scope stack's order: every package of weak declarations under every
+    // package of ordinary declarations, each part in registration order.
+    let (weak, ordinary): (Vec<_>, Vec<_>) =
+        minted_packages.into_iter().partition(|(_, weak, _)| *weak);
+    let packages = weak.into_iter().chain(ordinary).map(|(_, _, package)| package).collect();
+
     MintedProviders { packages, scoped, fallback, fields, symbols, errors }
+}
+
+/// Whether adding `chain` to the feature order makes no cycle: the explicit
+/// order in force (`explicitly_before`, transitively closed) places no feature
+/// of `chain` before a feature that comes earlier in `chain`.
+fn agrees_with_explicit_order(
+    chain: &[FeatureName],
+    explicitly_before: &BTreeSet<(FeatureName, FeatureName)>,
+) -> bool {
+    chain.iter().enumerate().all(|(i, earlier)| {
+        chain[i + 1..]
+            .iter()
+            .all(|later| !explicitly_before.contains(&(later.clone(), earlier.clone())))
+    })
 }
 
 // --- scoped package ordering ------------------------------------------------------------
@@ -1326,9 +1465,9 @@ fn scoped_mint_order(packages: &[ScopedPackageDef], errors: &mut Vec<MintError>)
                     kind: ClashKind::ScopedPackage,
                     symbol: Symbol { kind: CallableKind::Macro, name: package.name.to_string() },
                     modes: Vec::new(),
-                    first: owners[0].clone(),
                     winner: owners[0].clone(),
                     owners,
+                    chains: Box::default(),
                 });
             }
             None => {
@@ -1444,23 +1583,26 @@ fn report_redeclarations(
     }
 }
 
-/// Returns the declarations of `owner`, grouped by the set of parsing modes
-/// they list, in the order the sets first appear. Each group becomes one
-/// package, and the first group's package has the feature's own name
-/// ([`package_name`]).
+/// Returns the declarations of `owner`, grouped by weakness ([`is_weak`])
+/// and by the set of parsing modes they list, in the order the groups first
+/// appear, each with its weakness. Each group becomes one package, and the
+/// first group's package has the feature's own name ([`package_name`]).
 ///
 /// Two declarations that list the same modes in a different order, or one
 /// mode twice, are grouped together.
-fn mode_groups<'e>(owner: &FeatureName, elements: &'e [ElementDef]) -> Vec<Vec<&'e ElementDef>> {
-    let mut keys: Vec<Vec<usize>> = Vec::new();
-    let mut groups: Vec<Vec<&ElementDef>> = Vec::new();
+fn mode_groups<'e>(
+    owner: &FeatureName,
+    elements: &'e [ElementDef],
+) -> Vec<(bool, Vec<&'e ElementDef>)> {
+    let mut keys: Vec<(bool, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<(bool, Vec<&ElementDef>)> = Vec::new();
     for def in elements.iter().filter(|def| &def.owner == owner) {
-        let key = visible_modes(def);
+        let key = (is_weak(def), visible_modes(def));
         match keys.iter().position(|seen| seen == &key) {
-            Some(position) => groups[position].push(def),
+            Some(position) => groups[position].1.push(def),
             None => {
+                groups.push((key.0, vec![def]));
                 keys.push(key);
-                groups.push(vec![def]);
             }
         }
     }
@@ -1614,7 +1756,7 @@ fn insert_environment(
         field: None,
         package: package.clone(),
     };
-    if let Some(delta) = region_delta(body.mode, &body.scoped, &def.owner, scopes, unknown, errors) {
+    if let Some(delta) = region_delta(body.mode, &body.scoped, &body.events, &def.owner, scopes, unknown, errors) {
         environment = environment.with_body_delta(delta);
     }
     let spec = environment.into_spec();
@@ -1652,23 +1794,31 @@ fn insert_in_modes<M>(
 /// This is the only place where a declared mode becomes a change of parsing
 /// state, for an argument ([`ArgDef::mode`]) and for an environment's body
 /// ([`BodyDef::mode`]) alike, through [`region_delta`]. `Math` enters
-/// mathematics; `Text` restores the innermost enclosing non-mathematics
-/// context, with its mode and its token rules. That change makes `\text{…}`
+/// mathematics; `Text` carries the event [`FlmEvent::ExitMathContext`], which
+/// restores the innermost enclosing non-mathematics context, with its mode and
+/// its token rules. That change makes `\text{…}`
 /// inside mathematics hold ordinary document content, and changes nothing
-/// outside mathematics.
+/// outside mathematics. The events a declaration lists of its own
+/// ([`ArgDef::events`], [`BodyDef::events`]) are added after this one by
+/// [`region_delta`].
 fn mode_delta(mode: Option<Mode>) -> Option<ParsingStateDelta<Flm>> {
     match mode {
         Some(Mode::Math) => Some(ParsingStateDelta::new().mode(Mode::Math)),
-        Some(Mode::Text) => Some(ParsingStateDelta::new().event(Event::ExitMathContext)),
+        Some(Mode::Text) => Some(ParsingStateDelta::new().event(FlmEvent::ExitMathContext)),
         _ => None,
     }
 }
 
 /// Returns the change of parsing state that the declaration of an
 /// environment's body ([`BodyDef`]) or of an argument ([`ArgDef`]) asks for:
-/// the mode it enters and the scoped packages it adds to the scope stack, in
-/// the order they are listed. Returns `None` when the declaration asks for no
-/// change.
+/// the mode it enters, the scoped packages it adds to the scope stack, in
+/// the order they are listed, and its state events (`events`), in the order
+/// they are listed, after the event of the mode ([`mode_delta`]). Returns
+/// `None` when the declaration asks for no change.
+///
+/// techy applies what the events resolve to before the mode and the scoped
+/// packages, so one declaration can ask for the standard state, in
+/// mathematics, with a scoped package of its own.
 ///
 /// A scoped package that is declared but not yet built (one caught in a
 /// cycle, which is reported separately) is skipped without a second report.
@@ -1679,13 +1829,17 @@ fn mode_delta(mode: Option<Mode>) -> Option<ParsingStateDelta<Flm>> {
 fn region_delta(
     mode: Option<Mode>,
     packages: &[Name],
+    events: &[FlmEvent],
     owner: &FeatureName,
     scopes: &Scopes<'_>,
     unknown: impl Fn(&Name) -> MintError,
     errors: &mut Vec<MintError>,
 ) -> Option<ParsingStateDelta<Flm>> {
     let mut delta = mode_delta(mode).unwrap_or_default();
-    let mut any = mode.is_some();
+    let mut any = mode.is_some() || !events.is_empty();
+    for event in events {
+        delta = delta.event(event.clone());
+    }
     for name in packages {
         match scopes.minted.get(name) {
             Some(package) => {

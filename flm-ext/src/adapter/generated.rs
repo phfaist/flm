@@ -70,6 +70,7 @@ pub const MODULE_PATHS: &[&str] = &[
     "stdlib/backends/latex/preamble",
     "stdlib/backends/lowering",
     "stdlib/backends/pres",
+    "stdlib/backends/text",
     "stdlib/features/citations",
     "stdlib/features/compose",
     "stdlib/features/math",
@@ -164,6 +165,8 @@ pub fn constants() -> Vec<(&'static str, &'static str, Value)> {
         ("stdlib/backends/pres", "LABEL_SLOT", json!(crate::api::stdlib::backends::pres::LABEL_SLOT)),
         ("stdlib/backends/pres", "ITEM_SLOT", json!(crate::api::stdlib::backends::pres::ITEM_SLOT)),
         ("stdlib/backends/pres", "CELL_SLOT", json!(crate::api::stdlib::backends::pres::CELL_SLOT)),
+        ("stdlib/backends/text", "FLUSH_RIGHT", json!(crate::api::stdlib::backends::text::FLUSH_RIGHT)),
+        ("stdlib/backends/text", "RULED", json!(crate::api::stdlib::backends::text::RULED)),
         ("stdlib/features/citations", "PROVIDERS_SLOT", json!(crate::api::stdlib::features::citations::PROVIDERS_SLOT)),
         ("stdlib/features/compose", "TEMPLATES_SLOT", json!(crate::api::stdlib::features::compose::TEMPLATES_SLOT)),
         ("stdlib/features/compose", "ENGINES_SLOT", json!(crate::api::stdlib::features::compose::ENGINES_SLOT)),
@@ -1307,6 +1310,12 @@ fn element_def<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args
             let answer = this.modes(a0);
             answer.into_reply(table)
         }
+        "weak" => {
+            args.arity(0)?;
+            let this = entry!(table, handle, ElementDef, ElementDef).clone();
+            let answer = this.weak();
+            answer.into_reply(table)
+        }
         _ => Err(no_method(HandleKind::ElementDef, method)),
     }
 }
@@ -2028,6 +2037,10 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
         ("stdlib/backends/pres", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/backends/pres"))
+        }
+        ("stdlib/backends/text", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/backends/text"))
         }
         ("stdlib/features/citations", "names") => {
             args.arity(0)?;

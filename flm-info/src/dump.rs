@@ -162,13 +162,13 @@ pub enum Printed<'a> {
 /// each diagnostics text and the view to `print`, in order (see the [module
 /// documentation](self)).
 ///
-/// The work runs on a worker thread, a thread with the large stack that [`flm_core`]
+/// The work runs on a worker thread, a thread that declared its stack size, as [`flm_core`]
 /// requires for its guarded descents over trees ([`guard::on_worker_thread`]). Every view
 /// is a descent over a tree, performed once the parse and the run have finished. The wire
-/// view's serialization is a guarded descent under a stack budget, and that budget limits
-/// how much stack is used rather than measuring how much exists: on a thread with a smaller
-/// stack, it overflows instead of refusing. The compact view's projection has no limit of
-/// its own at all, so the stack it runs on is its only limit. Creating the worker thread
+/// view's serialization is a guarded descent whose budget is the stack that remains on the
+/// thread; on a thread that is not marked, the guard applies techy's small default budget.
+/// The compact view's projection has no limit of its own at all, so the stack it runs on
+/// is its only limit. Creating the worker thread
 /// once, here, covers both, and the parse needs no thread of its own: on a thread already
 /// marked as a worker, the parse runs in place. `print` is called on that thread.
 ///

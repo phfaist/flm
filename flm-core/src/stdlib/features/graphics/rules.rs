@@ -18,7 +18,9 @@
 //! - `src`: the *published address* of the image, that is, the address at
 //!   which the output refers to the image. The publish stage of the backend
 //!   computes this address according to the strategy set for the output
-//!   ([`publish`](mod@super::publish)).
+//!   ([`publish`](mod@super::publish)), unless a [publish stage of your
+//!   own](super::publish#a-publish-stage-of-your-own) writes the published
+//!   table in its place.
 //! - `display`: whether the image is a block or inline content. An image is a
 //!   block when it is a direct child of the body of a float, and inline
 //!   content everywhere else ([`GraphicsImage`](super::GraphicsImage)).
@@ -197,8 +199,9 @@ pub(crate) struct Image<'r> {
 /// - [`LowerError::Access`] or [`LowerError::Option`] when the calling rule
 ///   did not declare one of the reads above.
 /// - [`LowerError::Structure`] when the published table of `backend` has no
-///   entry for the image. This does not happen when the publish stage of
-///   `backend` ran before the lowering.
+///   entry for the image. This does not happen when the standard publish stage
+///   of `backend` ran before the lowering; it happens when a stage that writes
+///   the published table in its place writes no entry for the image.
 pub(crate) fn read_image<'r>(
     node: &NodeRef<'_, Flm>,
     backend: &str,
@@ -304,7 +307,8 @@ fn image_display(node: &NodeRef<'_, Flm>) -> ImageDisplay {
 /// and `latex-rendered`. You can register it for a backend of your own that
 /// writes `flm.pres.image` nodes. This backend then also needs a publish
 /// stage, which writes the published table of the backend
-/// ([`PublishStage`](super::PublishStage)).
+/// ([`PublishStage`](super::PublishStage)), or a [publish stage of your
+/// own](super::publish#a-publish-stage-of-your-own).
 pub fn image_rule(backend: &str) -> LoweringRule {
     LoweringRule::new(
         rule_name(backend),

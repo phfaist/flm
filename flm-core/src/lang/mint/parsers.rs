@@ -6,12 +6,13 @@
 //! A declaration is data ([`super::decl`]), and its parser is one of its
 //! fields. An argument declaration ([`ArgDef`]) holds the parser that reads
 //! the argument beside everything else it declares: its name, its parsing
-//! mode, its layout, the scoped packages available inside it, and its
-//! documentation. Minting applies all of those around the parser, so a parser
-//! of a feature's own receives them exactly as a standard kind does. A body
-//! declaration ([`BodyDef`](super::BodyDef)) may likewise hold the parser that
-//! reads the body, with its layout, mode and scoped packages declared beside
-//! it.
+//! mode, its layout, the scoped packages available inside it, the state
+//! events it is read under, and its documentation. Minting applies all of
+//! those around the parser, so a parser of a feature's own receives them
+//! exactly as a standard kind does. A body declaration
+//! ([`BodyDef`](super::BodyDef)) may likewise hold the parser that reads the
+//! body, with its layout, mode, scoped packages and state events declared
+//! beside it.
 //!
 //! techy, the parser toolkit FLM is built on, defines the traits that read the
 //! source ([`ArgumentParser`], [`EnvironmentBehavior`]). The two traits here
@@ -64,10 +65,14 @@ use crate::lang::verbatim::{
 ///
 /// An argument declaration ([`ArgDef`]) holds the parser as a shared object,
 /// `Arc<dyn FlmArgumentParser>`. Minting applies what the declaration holds
-/// beside it, the parsing mode ([`ArgDef::mode`]) and the scoped packages
-/// ([`ArgDef::scoped`]), as a change of parsing state over the whole argument,
-/// before [`parse_argument`](ArgumentParser::parse_argument) is called: the
-/// parser finds them already in `cx.state` and does nothing to obtain them.
+/// beside it, the parsing mode ([`ArgDef::mode`]), the scoped packages
+/// ([`ArgDef::scoped`]) and the state events ([`ArgDef::events`]), as a change
+/// of parsing state over the whole argument, before
+/// [`parse_argument`](ArgumentParser::parse_argument) is called: the parser
+/// finds them already in `cx.state` and does nothing to obtain them. A parser
+/// that reads part of its input under another state asks for an event itself,
+/// with [`cx.derive_state`](ParseContext::derive_state) and a change that
+/// carries it (`ParsingStateDelta::new().event(FlmEvent::StandardState)`).
 /// Whether the content is kept as written is the declaration's choice too
 /// ([`ArgDef::opaque_wrapper`]): where the declaration asks for it, minting
 /// places what the parser read under an opaque wrapper, whatever the parser.
@@ -884,7 +889,11 @@ fn put_count(out: &mut Vec<u8>, count: usize) {
 }
 
 /// Writes one argument declaration's name (`-` when it has none, `+` and the
-/// name otherwise) and its parser's identity, its length first.
+/// name otherwise), its parser's identity, its length first, and what minting
+/// applies around the parser: its parsing mode, its layout, whether it is
+/// declared with an opaque wrapper, its scoped packages and its state events,
+/// each list preceded by its number of entries. Its documentation and its role
+/// change nothing that a parse or the processing produces, and are left out.
 fn put_arg_identity(out: &mut Vec<u8>, arg: &ArgDef) {
     match &arg.name {
         None => put(out, "-"),
@@ -893,6 +902,17 @@ fn put_arg_identity(out: &mut Vec<u8>, arg: &ArgDef) {
     let identity = arg.kind.identity();
     put_count(out, identity.len());
     out.extend_from_slice(&identity);
+    put(out, &format!("{:?}", arg.mode));
+    put(out, &format!("{:?}", arg.layout));
+    put_count(out, usize::from(arg.opaque_wrapper));
+    put_count(out, arg.scoped.len());
+    for package in &arg.scoped {
+        put(out, package.as_str());
+    }
+    put_count(out, arg.events.len());
+    for event in &arg.events {
+        put(out, &format!("{event:?}"));
+    }
 }
 
 // --- the body parser -------------------------------------------------------------------------
@@ -912,9 +932,10 @@ fn put_arg_identity(out: &mut Vec<u8>, arg: &ArgDef) {
 /// Only `make_body_parser` is called. The environment's arguments are those
 /// of the declaration ([`SyntaxDef::Environment`](super::SyntaxDef::Environment)),
 /// and the body is read under the parsing state the body declaration asks
-/// for, its parsing mode ([`BodyDef::mode`](super::BodyDef::mode)) and its
-/// scoped packages ([`BodyDef::scoped`](super::BodyDef::scoped)), which
-/// minting applies around the body parse. The object's own
+/// for, its parsing mode ([`BodyDef::mode`](super::BodyDef::mode)), its
+/// scoped packages ([`BodyDef::scoped`](super::BodyDef::scoped)) and its state
+/// events ([`BodyDef::events`](super::BodyDef::events)), which minting applies
+/// around the body parse. The object's own
 /// [`arguments`](EnvironmentBehavior::arguments) and
 /// [`body_state_delta`](EnvironmentBehavior::body_state_delta) are not
 /// called.
@@ -977,6 +998,9 @@ impl FlmBodyParser for FlmVerbatimBehavior {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::flm::FlmEvent;
+    use crate::lang::mint::decl::ArgLayout;
+    use techy::latexlike::Mode;
 
     fn object(kind: ArgStdKind) -> Arc<dyn FlmArgumentParser> {
         kind.into_flm_argument_parser()
@@ -1006,6 +1030,37 @@ mod tests {
             ArgStdKind::TackOn { fields: Vec::new() },
             ArgStdKind::TackOn {
                 fields: vec![TackOnField::new("label", vec![ArgDef::new(ArgStdKind::CharsGroup)])],
+            },
+            // What minting applies around a field's argument is part of the identity.
+            ArgStdKind::TackOn {
+                fields: vec![TackOnField::new(
+                    "label",
+                    vec![ArgDef::new(ArgStdKind::CharsGroup).mode(Mode::Math)],
+                )],
+            },
+            ArgStdKind::TackOn {
+                fields: vec![TackOnField::new(
+                    "label",
+                    vec![ArgDef::new(ArgStdKind::CharsGroup).layout(ArgLayout::Blocks)],
+                )],
+            },
+            ArgStdKind::TackOn {
+                fields: vec![TackOnField::new(
+                    "label",
+                    vec![ArgDef::new(ArgStdKind::CharsGroup).with_opaque_wrapper()],
+                )],
+            },
+            ArgStdKind::TackOn {
+                fields: vec![TackOnField::new(
+                    "label",
+                    vec![ArgDef::new(ArgStdKind::CharsGroup).scoped("t.package")],
+                )],
+            },
+            ArgStdKind::TackOn {
+                fields: vec![TackOnField::new(
+                    "label",
+                    vec![ArgDef::new(ArgStdKind::CharsGroup).event(FlmEvent::StandardState)],
+                )],
             },
             ArgStdKind::Marker { marker: String::from("!") },
             ArgStdKind::Marker { marker: String::from("+") },

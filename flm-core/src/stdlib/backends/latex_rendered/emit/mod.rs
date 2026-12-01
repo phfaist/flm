@@ -2,8 +2,8 @@
 //! LaTeX through the contract ([`super::contract`]), one command or
 //! environment per presentation element.
 //!
-//! [`emit_tree`] walks the tree on a worker thread under a depth limit
-//! ([`DEPTH_LIMIT`]) and writes through the LaTeX family's typed sink
+//! [`emit_tree`] walks the tree on a worker thread under a depth limit (see
+//! [`NestingTooDeep`]) and writes through the LaTeX family's typed sink
 //! ([`LatexSink`]), document text escaped in the mode `Declare` with no
 //! overrides: the ten special characters escaped, every other character
 //! written as UTF-8, nothing declared (LuaLaTeX with `fontspec` takes the
@@ -82,12 +82,11 @@ mod elements;
 mod keys;
 mod walk;
 
+/// The emitter's per-level stack estimate: an upper bound on the stack one
+/// level of nesting of the walk uses, the estimate of the other emitters of
+/// the same shape of recursion. A walk's depth limit is the stack that remains
+/// for guarded operations when it starts, divided by this estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
-
-/// The nesting depth past which the emitter refuses a tree and reports
-/// `flm.latex-rendered.too-deep` ([`NestingTooDeep`]): the recursion guard's
-/// stack budget divided by the estimated stack use of one level.
-pub const DEPTH_LIMIT: usize = guard::STACK_BUDGET / LEVEL_STACK_ESTIMATE;
 
 /// The length in bytes past which a line of flowing text is broken at the
 /// next space of document text, 100.
@@ -98,8 +97,17 @@ pub const LINE_WIDTH: usize = 100;
 pub(crate) const NOWHERE_LABEL: &str = "latex-rendered backend";
 
 /// Condition `flm.latex-rendered.too-deep` (Error): a lowered tree nests
-/// deeper than the emitter's depth limit ([`DEPTH_LIMIT`]). Recovery: nothing
-/// is written for that tree, and one Error is reported at its root.
+/// deeper than the emitter's depth limit. Recovery: nothing is written for
+/// that tree, and one Error is reported at its root. The detail gives the
+/// limit, in levels.
+///
+/// The walk reads the limit once, when it starts, from the stack that remains
+/// on its worker thread for guarded operations: that stack divided by an
+/// estimate of the stack one level of the walk uses (12 KiB). At the top of a
+/// thread of the library, which declares
+/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE), the limit is
+/// just under 4096 levels; a thread that declares a smaller stack gives a
+/// smaller limit.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.too-deep",
@@ -177,7 +185,7 @@ pub fn emit_tree(tree: &Arc<NodeTree<Flm>>, options: &LatexRenderedRenderOptions
 }
 
 fn emit_on_worker_thread(tree: &Arc<NodeTree<Flm>>, options: &LatexRenderedRenderOptions) -> Emitted {
-    let mut emitter = Emitter::new(options);
+    let mut emitter = Emitter::new(options, guard::levels_within_budget(LEVEL_STACK_ESTIMATE));
     emitter.require(CORE_CHUNK);
     let root = tree.root();
     let children: Vec<NodeRef<'_, Flm>> = root.children().iter().collect();
@@ -188,11 +196,12 @@ fn emit_on_worker_thread(tree: &Arc<NodeTree<Flm>>, options: &LatexRenderedRende
     }
     emitter.end_flow();
     emitter.line_start();
-    let Emitter { sink, placements, requires, definitions, refused, mut diags, .. } = emitter;
+    let Emitter { sink, placements, requires, definitions, depth_limit, refused, mut diags, .. } =
+        emitter;
     let latex = sink.finish().text;
     if refused {
         diags.push(Diagnostic::error(
-            NestingTooDeep { detail: format!("more than {DEPTH_LIMIT} levels") },
+            NestingTooDeep { detail: format!("more than {depth_limit} levels") },
             root.span().clone(),
         ));
         return Emitted { diags, ..Emitted::default() };
@@ -324,6 +333,8 @@ pub(super) struct Emitter<'o> {
     pub(super) definitions: Vec<StagedDefinition>,
     placements: Vec<(usize, TreeId, FlmSpan)>,
     depth: usize,
+    /// The number of levels the walk may open, read when it starts.
+    depth_limit: usize,
     refused: bool,
     pub(super) diags: FlmDiagnostics,
     /// Bytes written since the last newline.
@@ -348,7 +359,8 @@ pub(super) struct Emitter<'o> {
 }
 
 impl<'o> Emitter<'o> {
-    pub(super) fn new(options: &'o LatexRenderedRenderOptions) -> Emitter<'o> {
+    /// An emitter that may open `depth_limit` levels.
+    pub(super) fn new(options: &'o LatexRenderedRenderOptions, depth_limit: usize) -> Emitter<'o> {
         Emitter {
             sink: LatexSink::new(EscapeConfig::new(UnicodeMode::Declare)),
             options,
@@ -356,6 +368,7 @@ impl<'o> Emitter<'o> {
             definitions: Vec::new(),
             placements: Vec::new(),
             depth: 0,
+            depth_limit,
             refused: false,
             diags: FlmDiagnostics::new(),
             col: 0,
@@ -371,7 +384,7 @@ impl<'o> Emitter<'o> {
     }
 
     fn descend(&mut self) -> bool {
-        if self.depth >= DEPTH_LIMIT {
+        if self.depth >= self.depth_limit {
             self.refused = true;
             return false;
         }

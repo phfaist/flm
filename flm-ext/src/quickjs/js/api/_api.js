@@ -32,6 +32,7 @@ import "flm:stdlib/backends/latex/packages";
 import "flm:stdlib/backends/latex/preamble";
 import "flm:stdlib/backends/lowering";
 import "flm:stdlib/backends/pres";
+import "flm:stdlib/backends/text";
 import "flm:stdlib/features/citations";
 import "flm:stdlib/features/compose";
 import "flm:stdlib/features/math";

@@ -13,7 +13,8 @@ use flm_core::core::registry::{
     BuildError, BuildPhase, FeatureChain, FlmFeature, FlmRegistry, PackageEntry,
     RegistryBuildError, RegistryBuilder, RegistryInputs,
 };
-use flm_core::lang::mint::{BodyDef, CallableKind, Symbol};
+use flm_core::lang::mint::{BodyDef, CallableKind, ClashKind, MintError, Symbol};
+use flm_core::lang::LangBuildError;
 
 use common::pipeline::feature;
 use common::{env_def, macro_def};
@@ -57,14 +58,41 @@ fn built(features: Vec<Arc<dyn FlmFeature>>, chains: &[&str]) -> Arc<FlmRegistry
     build(features, chains).unwrap_or_else(|error| panic!("the registry builds:\n{error}"))
 }
 
-fn language_error(features: Vec<Arc<dyn FlmFeature>>, chains: &[&str]) -> String {
-    match build(features, chains) {
+/// One clash of a command name: the name, its mode, and every feature that
+/// defines it there, in registration order.
+type Clash = (String, Mode, Vec<String>);
+
+/// The clashes of command names that make the build of `features` fail, in
+/// the order reported.
+fn language_clashes(features: Vec<Arc<dyn FlmFeature>>, chains: &[&str]) -> Vec<Clash> {
+    let error = match build(features, chains) {
         Ok(_) => panic!("the registry build was expected to fail"),
-        Err(error) => {
-            assert_eq!(error.phase, BuildPhase::Language, "{error}");
-            error.render()
-        }
-    }
+        Err(error) => error,
+    };
+    assert_eq!(error.phase, BuildPhase::Language, "{error}");
+    error
+        .errors
+        .iter()
+        .map(|error| match error {
+            BuildError::Lang(LangBuildError::Mint(MintError::Clash {
+                kind: ClashKind::Symbol,
+                symbol,
+                modes,
+                owners,
+                ..
+            })) => {
+                assert_eq!(modes.len(), 1, "a clash of a name concerns one mode");
+                let owners = owners.iter().map(|owner| owner.to_string()).collect();
+                (symbol.name.clone(), modes[0], owners)
+            }
+            other => panic!("not a clash of a name: {other}"),
+        })
+        .collect()
+}
+
+/// A clash of `name` in `mode` among `owners`.
+fn clash(name: &str, mode: Mode, owners: &[&str]) -> Clash {
+    (name.to_string(), mode, owners.iter().map(|owner| owner.to_string()).collect())
 }
 
 fn feature_names(registry: &FlmRegistry) -> Vec<String> {
@@ -210,18 +238,13 @@ fn with_the_chain_the_definition_of_the_feature_placed_last_applies_and_nothing_
 }
 
 #[test]
-fn without_a_chain_the_message_names_the_one_other_definer_and_the_fix() {
-    let error = language_error(vec![math_macros("math-mathjax", &["Im"]), math_macros("phfqit", &["Im"])], &[]);
-    assert_eq!(
-        error,
-        "Construct `\\Im` from `phfqit` clashes with `\\Im` defined in `math-mathjax` in math mode; \
-         either set `flm: feature_order: ['math-mathjax < phfqit']` in your front matter to choose \
-         `phfqit`'s definition, or have `phfqit` declare `\\Im` as an explicit override."
-    );
+fn without_a_chain_the_collision_is_reported_with_both_definers() {
+    let features = vec![math_macros("math-mathjax", &["Im"]), math_macros("phfqit", &["Im"])];
+    assert_eq!(language_clashes(features, &[]), [clash("Im", Mode::Math, &["math-mathjax", "phfqit"])]);
 }
 
 #[test]
-fn the_message_names_several_other_definers_and_one_chain_in_the_stack_order() {
+fn a_collision_lists_every_definer_in_registration_order() {
     let features = vec![
         math_macros("Z", &["Im"]),
         math_macros("X", &["Im"]),
@@ -229,11 +252,8 @@ fn the_message_names_several_other_definers_and_one_chain_in_the_stack_order() {
         math_macros("phfqit", &["Im"]),
     ];
     assert_eq!(
-        language_error(features, &[]),
-        "Construct `\\Im` from `phfqit` clashes with `\\Im` defined in `math-mathjax`, `X`, and `Z` \
-         in math mode; either set `flm: feature_order: ['Z < X < math-mathjax < phfqit']` in your \
-         front matter to choose `phfqit`'s definition, or have `phfqit` declare `\\Im` as an \
-         explicit override."
+        language_clashes(features, &[]),
+        [clash("Im", Mode::Math, &["Z", "X", "math-mathjax", "phfqit"])]
     );
 }
 
@@ -245,11 +265,8 @@ fn with_three_definers_one_chain_leaves_the_collision_an_error() {
         math_macros("phfqit", &["Im"]),
     ];
     assert_eq!(
-        language_error(features, &["math-mathjax < phfqit"]),
-        "Construct `\\Im` from `phfqit` clashes with `\\Im` defined in `math-mathjax` and `userdefs` \
-         in math mode; either set `flm: feature_order: ['userdefs < math-mathjax < phfqit']` in your \
-         front matter to choose `phfqit`'s definition, or have `phfqit` declare `\\Im` as an \
-         explicit override."
+        language_clashes(features, &["math-mathjax < phfqit"]),
+        [clash("Im", Mode::Math, &["userdefs", "math-mathjax", "phfqit"])]
     );
     // Chains that place `phfqit` after both allow it, through `math-mathjax`.
     let features = vec![
@@ -262,22 +279,18 @@ fn with_three_definers_one_chain_leaves_the_collision_an_error() {
 }
 
 #[test]
-fn the_message_writes_an_environment_by_its_name_and_each_mode_is_reported_on_its_own() {
+fn an_environment_collides_as_a_macro_does_and_each_mode_is_reported_on_its_own() {
     let both = |name: &'static str| {
         feature(name, move |b| b.element(env_def(name, "quote", BodyDef::new()).modes([Mode::Text, Mode::Math])))
     };
     let text = |name: &'static str| feature(name, move |b| b.element(macro_def(name, "foo", 0)));
     assert_eq!(
-        language_error(vec![both("a"), both("b"), text("c"), text("d")], &[]),
-        "Construct `\\foo` from `d` clashes with `\\foo` defined in `c` in text mode; either set \
-         `flm: feature_order: ['c < d']` in your front matter to choose `d`'s definition, or have \
-         `d` declare `\\foo` as an explicit override.\n\
-         Construct `quote` from `b` clashes with `quote` defined in `a` in text mode; either set \
-         `flm: feature_order: ['a < b']` in your front matter to choose `b`'s definition, or have \
-         `b` declare `quote` as an explicit override.\n\
-         Construct `quote` from `b` clashes with `quote` defined in `a` in math mode; either set \
-         `flm: feature_order: ['a < b']` in your front matter to choose `b`'s definition, or have \
-         `b` declare `quote` as an explicit override."
+        language_clashes(vec![both("a"), both("b"), text("c"), text("d")], &[]),
+        [
+            clash("foo", Mode::Text, &["c", "d"]),
+            clash("quote", Mode::Text, &["a", "b"]),
+            clash("quote", Mode::Math, &["a", "b"]),
+        ]
     );
 }
 
@@ -293,12 +306,7 @@ fn each_mode_is_decided_with_the_features_that_define_the_name_in_it() {
     let registry = built(features(), &["a < b", "a < c"]);
     assert!(registry.build_diagnostics().is_empty());
     // Without the chain for math mode, that mode alone is reported.
-    assert_eq!(
-        language_error(features(), &["a < b"]),
-        "Construct `\\Im` from `c` clashes with `\\Im` defined in `a` in math mode; either set \
-         `flm: feature_order: ['a < c']` in your front matter to choose `c`'s definition, or have \
-         `c` declare `\\Im` as an explicit override."
-    );
+    assert_eq!(language_clashes(features(), &["a < b"]), [clash("Im", Mode::Math, &["a", "c"])]);
 }
 
 #[test]
@@ -315,12 +323,9 @@ fn an_override_by_the_feature_placed_last_is_still_a_silent_override() {
 fn the_override_of_a_feature_not_placed_last_is_not_consulted() {
     // `phfqit` declares an override but is placed first: only the override of
     // the definition that applies counts, so this is a collision as any other.
-    let error = language_error(vec![overriding_im("phfqit"), math_macros("math-mathjax", &["Im"])], &[]);
     assert_eq!(
-        error,
-        "Construct `\\Im` from `math-mathjax` clashes with `\\Im` defined in `phfqit` in math mode; \
-         either set `flm: feature_order: ['phfqit < math-mathjax']` in your front matter to choose \
-         `math-mathjax`'s definition, or have `math-mathjax` declare `\\Im` as an explicit override."
+        language_clashes(vec![overriding_im("phfqit"), math_macros("math-mathjax", &["Im"])], &[]),
+        [clash("Im", Mode::Math, &["phfqit", "math-mathjax"])]
     );
     // A chain that places the overriding feature first allows the collision:
     // `math-mathjax`'s definition applies and nothing is reported.

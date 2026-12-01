@@ -47,6 +47,7 @@
                   "opaque_wrapper": false,
                   "mode": null,
                   "scoped": [],
+                  "events": [],
                   "role": "flm.refs.defined-label"
                 }
               ],

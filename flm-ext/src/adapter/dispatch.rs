@@ -41,7 +41,7 @@
 //! | `user_definition` | `definition`, `element_def`, `element_def_with`, `variant_for_use` |
 //! | `mode_variant` | `template`, `defaults` |
 //! | `compiled_template` | `placeholders` (on a durable token too) |
-//! | `element_def` | `docs`, `modes` (a declaration a helper made; each answers a new one) |
+//! | `element_def` | `docs`, `modes`, `weak` (a declaration a helper made; each answers a new one) |
 //! | `lowering_rule` | `docs` (answers a new rule) |
 //! | `lowerer` | `rule`, `lang`, `backend`, `comment_start`, `tree_id`, `addr`, `addr_of`, `placement`, `get`, `get_at`, `producer_of`, `option`, `lower_children`, `lower_body`, `lower_arg`, `lower_arg_named`, `lower_nodes`, `default`, `pres`, `pres_slots`, `text`, `splice`, `require`, `diagnose` (every method of [`Lowerer`](crate::api::core::lowering::Lowerer) but `lower_region`, whose address cannot be read back from data) |
 //! | `rewrite_cx` | `tree_id`, `layout`, `option` |
@@ -71,6 +71,7 @@
 //! | `stdlib/backends/html` | `names` |
 //! | `stdlib/backends/lowering` | `LoweringStage::new`, `lowered_table_name`, `is_blank`, `stage_trimmed` |
 //! | `stdlib/backends/pres` | `names` |
+//! | `stdlib/backends/text` | `names` |
 //! | `stdlib/features/math` | `names`, `equation_lines`, `formula_display`, `environment_numbered`, `line_frames`, `number_text`, `stage_tag_content`, `environment_opening`, `line_closing`, `stage_lines`, `normalize_line_newlines`, `environment_closing`, `group_opening`, `group_closing`, `group_tex`, `line_tex` |
 //! | `stdlib/features/refs` | `names`, `label_fields_arg`, `label_uses`, `point_labels`, `stage_label`, `stage_label_group` |
 //!

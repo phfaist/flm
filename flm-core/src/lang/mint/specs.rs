@@ -198,7 +198,8 @@ impl CallableSpec<Flm> for FlmCallable {
 /// `EnvironmentSpec` by [`FlmEnvironment::into_spec`].
 ///
 /// It holds the declared arguments; the change of parsing state the body is
-/// read under, when the declaration asks for a mode or scoped packages; the
+/// read under, when the declaration asks for a mode, scoped packages or state
+/// events ([`BodyDef::events`]); the
 /// element the nodes carry; the declared layout of each argument; and the body
 /// declaration, whose [parser](BodyDef::parser), when it declares one, reads
 /// the body (a verbatim body is read this way). The [block-structure
@@ -293,8 +294,8 @@ impl EnvironmentBehavior<Flm> for FlmEnvironment {
     }
 
     /// Returns the change of parsing state the body declaration asks for, if
-    /// any, and never the body parser's own: the declaration's mode and
-    /// scoped packages apply around any parser that reads the body.
+    /// any, and never the body parser's own: the declaration's mode, scoped
+    /// packages and state events apply around any parser that reads the body.
     fn body_state_delta(
         &self,
         _invocation: EnvironmentInvocation<'_, Flm>,

@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use flm_core::core::registry::PackageEntry;
 use flm_core::dump::json::to_json;
-use flm_core::stdlib::backends::{html, latex_recomposed, pres};
+use flm_core::stdlib::backends::{html, latex_recomposed, pres, text};
 use flm_ext::adapter::payloads::{elements, payload_from_value};
 use flm_ext::api::stdlib::backends::latex;
+use flm_ext::api::stdlib::backends::text::{FLUSH_RIGHT, RULED};
 use flm_ext::api::core::lowering::{
     pres_tree, DefaultMark, Lower, LowerCx, Lowerer, Lowering, LoweringDecl, LoweringRule, NodeRegion, PresTree,
 };
@@ -398,6 +399,8 @@ fn a_payload_from_data_reads_back_for_every_element_of_the_table() {
         (latex::ENVIRONMENT, json!({ "name": "exercise", "args": ["optional"], "verbatim": false })),
         (latex::RAW, json!({ "text": "\\par\n" })),
         (latex::DEFINITION, json!({ "kind": "macro", "name": "lwDef", "args": 1 })),
+        (FLUSH_RIGHT, json!({})),
+        (RULED, json!({ "above": true, "below": false })),
     ];
     assert_eq!(samples.iter().map(|(element, _)| *element).collect::<Vec<_>>(), elements().collect::<Vec<_>>());
     for (element, payload) in samples {
@@ -436,6 +439,33 @@ fn a_tag_with_children_is_staged_from_data_on_html() {
     let (page, diagnostics) = html_of(&registry, "\\lwbox{x}");
     assert_only_unchecked_output(&common::workflow_plan(&registry, html::WORKFLOW), &diagnostics);
     assert!(page.contains("<mrow class=\"lw\"><mtext>x</mtext></mrow>"), "{page}");
+}
+
+#[test]
+fn a_ruled_body_and_flush_right_content_are_staged_from_data_on_text() {
+    let ruling = body(|node, cx, lw| {
+        let content = lw.lower_arg(cx, node, 0)?;
+        let tree = PresTree::Node {
+            element: RULED.to_string(),
+            payload: json!({ "above": true, "below": true }),
+            children: vec![PresTree::Node {
+                element: pres::PAR.to_string(),
+                payload: json!({}),
+                children: vec![
+                    PresTree::Build(content),
+                    PresTree::Node { element: FLUSH_RIGHT.to_string(), payload: json!({}), children: vec![PresTree::Text("(1)".into())] },
+                ],
+            }],
+        };
+        Ok(Lowering::Emit(pres_tree(lw, cx, &tree)?))
+    });
+    let decl = LoweringDecl::new().produces(RULED).produces(FLUSH_RIGHT).produces(pres::PAR);
+    let registry = registry_with([boxes(decl, DefaultMark::OnBackends(vec![text::BACKEND.into()]), ruling)]);
+    let (out, diagnostics) = text_of(&registry, "\\lwbox{x}");
+    assert_only_unchecked_output(&common::workflow_plan(&registry, text::WORKFLOW), &diagnostics);
+    // The number ends at the last of the 80 columns; the rules are as wide as that line.
+    let rule = "=".repeat(80);
+    assert_eq!(out, format!("{rule}\nx{}(1)\n{rule}\n", " ".repeat(76)));
 }
 
 // --- through the dispatcher ------------------------------------------------------------------------

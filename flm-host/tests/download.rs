@@ -1,14 +1,15 @@
 //! The program's downloads: the host service `download` in a handler written in
 //! JavaScript, the cache of the downloaded files across builds and past a value's hard
-//! expiry, and the refusal of a download by a program that gave no downloader. No test
-//! opens a connection to the network: each gives the program a stand-in for it.
+//! expiry, the record of failed requests on the clock of the downloads, and the refusal of
+//! a download by a program that gave no downloader. No test opens a connection to the
+//! network: each gives the program a stand-in for it.
 
-use std::sync::Arc;
-#[cfg(feature = "js")]
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-#[cfg(feature = "js")]
-use flm_host::download::{Downloader, Response};
+use flm_host::cache::ServiceCaches;
+use flm_host::download::{DownloadErrorKind, Downloader, Downloads, RETRY_AFTER, Response};
 
 /// The address that the handler of [`DOWNLOADING`] downloads.
 const ADDRESS: &str = "https://example.org/notes.txt";
@@ -16,13 +17,11 @@ const ADDRESS: &str = "https://example.org/notes.txt";
 /// A stand-in for the network: it answers every address with the text `notes for print` as
 /// `text/plain`, or fails with "the network is unreachable", and records each address
 /// requested.
-#[cfg(feature = "js")]
 struct Network {
     reachable: bool,
     requested: Mutex<Vec<String>>,
 }
 
-#[cfg(feature = "js")]
 impl Network {
     fn new(reachable: bool) -> Arc<Network> {
         Arc::new(Network { reachable, requested: Mutex::new(Vec::new()) })
@@ -33,7 +32,6 @@ impl Network {
     }
 }
 
-#[cfg(feature = "js")]
 impl Downloader for Network {
     fn get(&self, url: &str) -> Result<Response, String> {
         self.requested.lock().unwrap().push(url.to_string());
@@ -97,7 +95,6 @@ fn in_memory(clock: &Clock) -> flm_host::cache::cachette::Manager {
 fn downloaded(manager: &flm_host::cache::cachette::Manager, network: &Arc<Network>) -> String {
     use flm_core::progress::Scope;
     use flm_host::cache::CacheHost;
-    use flm_host::download::Downloads;
     use flm_host::files::MemoryFiles;
     use flm_host::output::{MemorySink, Sink};
     use flm_host::packages::ExtensionFolder;
@@ -177,4 +174,55 @@ fn a_program_that_gave_no_download_refuses_with_the_words_of_the_citations() {
     let WrittenPath::Qualified(path) = WrittenPath::parse(ADDRESS).unwrap() else { panic!("a qualified path") };
     let error = roots.read(&path).unwrap_err().to_string();
     assert_eq!(error, format!("Failed to download ‘{ADDRESS}’: this program was given no access to the network"));
+}
+
+/// A clock of the downloads whose time a test sets: a shared count of milliseconds.
+#[derive(Clone, Default)]
+struct Millis(Arc<AtomicU64>);
+
+impl Millis {
+    /// Sets the time to `at` after the clock's origin.
+    fn set(&self, at: Duration) {
+        self.0.store(u64::try_from(at.as_millis()).unwrap(), Ordering::SeqCst);
+    }
+
+    /// The clock, as `Downloads::with_clock` takes it.
+    fn clock(&self) -> impl Fn() -> Duration + Send + Sync + 'static {
+        let millis = Arc::clone(&self.0);
+        move || Duration::from_millis(millis.load(Ordering::SeqCst))
+    }
+}
+
+/// Whether `downloads` answers [`ADDRESS`] with the failure of a request, over caches that
+/// keep nothing.
+fn fails(downloads: &Downloads) -> bool {
+    let error = downloads.get(&ServiceCaches::default(), ADDRESS).unwrap_err();
+    matches!(error.kind, DownloadErrorKind::Failed(_))
+}
+
+#[test]
+fn a_failed_address_is_requested_again_only_after_the_retry_time_on_the_clock_of_the_downloads() {
+    let millis = Millis::default();
+    millis.set(Duration::from_secs(1000));
+    let network = Network::new(false);
+    let downloads = Downloads::new(Arc::clone(&network) as Arc<dyn Downloader>).with_clock(millis.clock());
+    assert!(fails(&downloads));
+    assert_eq!(network.requested().len(), 1);
+    // A clone shares the record.
+    millis.set(Duration::from_secs(1000) + RETRY_AFTER - Duration::from_millis(1));
+    assert!(fails(&downloads.clone()));
+    assert_eq!(network.requested().len(), 1);
+    millis.set(Duration::from_secs(1000) + RETRY_AFTER);
+    assert!(fails(&downloads));
+    assert_eq!(network.requested().len(), 2);
+}
+
+#[test]
+fn downloads_without_a_clock_request_again_at_each_call() {
+    let network = Network::new(false);
+    let downloads = Downloads::new(Arc::clone(&network) as Arc<dyn Downloader>).without_clock();
+    for _ in 0..3 {
+        assert!(fails(&downloads));
+    }
+    assert_eq!(network.requested(), [ADDRESS, ADDRESS, ADDRESS]);
 }

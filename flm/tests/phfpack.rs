@@ -1,8 +1,10 @@
 //! The package `phfpack` in the program, and the compiled packages of a program of
 //! its own: a document that uses `phfpack`, its settings from a front matter and
-//! from an extension written in YAML, the schema, a program of its own over the
-//! library entry point that carries the package of the example `own_package`, and a
-//! program refusing a document that names a package nothing provides.
+//! from an extension written in YAML, the package under each math processor with
+//! no feature order, a document's own `\ket` under each math processor, the
+//! schema, a program of its own over the library entry point that carries the
+//! package of the example `own_package`, and a program refusing a document that
+//! names a package nothing provides.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -95,6 +97,83 @@ fn the_package_loads_beside_math_mathjax_in_both_of_its_modes() {
     assert!(page.contains("'math-mathjax']"), "{page}");
     assert!(page.contains("tex.TokenMap.DelimiterMap('math-mathjax-delimiters'"), "{page}");
     assert!(!page.contains("ensuremath"), "{page}");
+}
+
+/// A document that uses the package under the math processor `processor`, with no
+/// feature order: `\ket` and the macros whose templates write `\rrangle`,
+/// `\llangle`, `\mkern`, `\mathopen{}` and `\mathclose{}`.
+#[cfg(feature = "bundled-extensions")]
+fn kets(processor: &str) -> String {
+    format!("---\nflm:\n  math: {processor}\n  use: [phfpack]\n---\nLet \\(\\ket{{x}}\\) and \\(\\oket{{\\psi}} + \\obra{{\\phi}} + \\braket{{a}}{{b}} + \\ketbra{{x}}{{y}} + \\abs*{{z}} + \\intervalc{{0}}{{1}}\\).\n")
+}
+
+/// A document under the math processor `processor` that defines `\ket` in its
+/// front matter.
+#[cfg(feature = "bundled-extensions")]
+fn own_ket(processor: &str) -> String {
+    format!("---\nflm:\n  math: {processor}\n  features:\n    userdefs:\n      macros:\n        ket: {{content: '\\mathrm{{K}}(#1)', args: '{{'}}\n---\nLet \\(\\ket{{x}}\\).\n")
+}
+
+/// The standard output of `flm render -p text -o - paper.flm` in `dir`, which
+/// succeeds with nothing on standard error.
+#[cfg(feature = "bundled-extensions")]
+fn text_of(dir: &Path) -> String {
+    let output = flm(dir, &["render", "-p", "text", "-o", "-", "paper.flm"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Under `math-techxt`, the package builds with no feature order: `\ket{x}` is
+/// `phfqit`'s, as the recomposed LaTeX shows, and the formula of the macros
+/// whose templates write `\rrangle`, `\llangle`, `\mkern`, `\mathopen{}` and
+/// `\mathclose{}` renders.
+#[cfg(feature = "bundled-extensions")]
+#[test]
+fn the_package_builds_under_math_techxt_and_its_ket_applies() {
+    let dir = folder("techxt");
+    write(&dir, "paper.flm", &kets("techxt"));
+    let text = text_of(&dir);
+    assert!(text.contains("|ψ⟫ + ⟪ϕ| + ⟨𝑎|𝑏⟩ + |𝑥⟩⟨𝑦| + |𝑧| + [0, 1]"), "{text}");
+    let output = flm(&dir, &["render", "-p", "latex-recomposed", "-o", "out/", "paper.flm"]);
+    assert!(output.status.success(), "{output:?}");
+    let latex = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
+    assert!(latex.contains(r"\(\lvert{x}\rangle\)"), "{latex}");
+}
+
+/// Under `math-mathjax`, the package builds with no feature order, and
+/// `\ket{x}` is `phfqit`'s: the text output writes the formula's source.
+#[cfg(all(feature = "js", feature = "bundled-extensions"))]
+#[test]
+fn the_package_builds_under_math_mathjax_and_its_ket_applies() {
+    let dir = folder("mathjax");
+    write(&dir, "paper.flm", &kets("mathjax"));
+    let text = text_of(&dir);
+    assert!(text.contains(r"\(\lvert{x}\rangle\)"), "{text}");
+}
+
+/// Asserts that the text output of a document defining its own `\ket` under
+/// the math processor `processor` holds `written`, the definition's formula.
+#[cfg(feature = "bundled-extensions")]
+fn own_ket_applies(processor: &str, written: &str) {
+    let dir = folder(&format!("own-ket-{processor}"));
+    write(&dir, "paper.flm", &own_ket(processor));
+    let text = text_of(&dir);
+    assert!(text.contains(written), "{processor}: {text}");
+}
+
+/// A document's own `\ket`, defined in `userdefs`, applies under `math-techxt`.
+#[cfg(feature = "bundled-extensions")]
+#[test]
+fn a_document_s_own_ket_applies_under_math_techxt() {
+    own_ket_applies("techxt", "K(𝑥)");
+}
+
+/// A document's own `\ket`, defined in `userdefs`, applies under `math-mathjax`.
+#[cfg(all(feature = "js", feature = "bundled-extensions"))]
+#[test]
+fn a_document_s_own_ket_applies_under_math_mathjax() {
+    own_ket_applies("mathjax", r"\mathrm{K}(x)");
 }
 
 /// The schema of a document that uses the package, which covers the packages

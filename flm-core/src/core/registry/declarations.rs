@@ -25,7 +25,7 @@
 //! its element value with the language through `Arc`s, and only its strings
 //! are its own.
 
-use crate::lang::mint::packages::feature_stack_order;
+use crate::lang::mint::packages::{feature_stack_order, is_weak};
 use crate::lang::mint::{
     ArgDef, CallableKind, ElementDef, FallbackDef, OverrideDef, ScopedPackageDef, SyntaxDef,
     TackOnField,
@@ -34,10 +34,10 @@ use crate::lang::mint::{
 /// The element declarations, scoped packages, fallbacks and overrides that
 /// the features of a registry declared, as declared.
 ///
-/// The element declarations are grouped by feature, in the order in which
-/// the language stacks the features' definitions (see
-/// [`elements`](Declarations::elements)), so that the last declaration of a
-/// command is the one in force. Everything else is in registration order.
+/// The element declarations are in the order in which the language stacks
+/// the features' definitions (see [`elements`](Declarations::elements)), so
+/// that, in a parsing mode, the last declaration of a command is the one in
+/// force. Everything else is in registration order.
 ///
 /// Get it from
 /// [`FlmRegistry::declarations`](super::FlmRegistry::declarations). The list
@@ -188,8 +188,8 @@ fn arguments_in<'a>(
 
 impl Declarations {
     /// The declarations as the build leaves them, moved into the frozen
-    /// registry, with the element declarations grouped by feature in the
-    /// order of [`feature_stack_order`].
+    /// registry, with the weak element declarations before the ordinary ones,
+    /// each part grouped by feature in the order of [`feature_stack_order`].
     pub(crate) fn new(
         mut elements: Vec<ElementDef>,
         scoped_packages: Vec<ScopedPackageDef>,
@@ -199,10 +199,13 @@ impl Declarations {
         // The build lists a finalizer's declarations after every declaration
         // of the first registration round, while the language stacks each
         // feature's definitions together, at the place of its first
-        // declaration. The sort is stable, so each feature's declarations
-        // keep the order it made them in.
+        // declaration, every feature's weak declarations under every
+        // feature's ordinary ones. The sort is stable, so each feature's
+        // declarations of one weakness keep the order it made them in.
         let order = feature_stack_order(&elements);
-        elements.sort_by_key(|def| order.iter().position(|owner| *owner == def.owner));
+        elements.sort_by_key(|def| {
+            (!is_weak(def), order.iter().position(|owner| *owner == def.owner))
+        });
         Declarations { elements, scoped_packages, fallbacks, overrides }
     }
 
@@ -211,15 +214,18 @@ impl Declarations {
     /// grouped by feature. The declarations held by scoped packages are not
     /// among them: see [`scoped_packages`](Declarations::scoped_packages).
     ///
-    /// The features come in the order in which the language stacks their
-    /// definitions, a later feature's definition of a command replacing an
-    /// earlier one's: the order of each feature's first element declaration,
-    /// which is the final order of the features
-    /// ([`FlmRegistry::features`](super::FlmRegistry::features)) among those
-    /// that declare elements when they register. A feature whose only
-    /// element declarations come from a [`Finalizer`](super::Finalizer)
-    /// comes after them. Each feature's declarations are in the order it made
-    /// them, its finalizers' last.
+    /// The declarations come in the order in which the language stacks the
+    /// features' definitions, so that, in a parsing mode, the last
+    /// declaration of a command is the one in force. The weak declarations
+    /// ([`ElementDef::weak`]) of every feature come first, then the ordinary
+    /// ones. In each of these two parts, the features come in the order of
+    /// each feature's first element declaration, a later feature's definition
+    /// of a command replacing an earlier one's: the final order of the
+    /// features ([`FlmRegistry::features`](super::FlmRegistry::features))
+    /// among those that declare elements when they register. A feature whose
+    /// only element declarations come from a [`Finalizer`](super::Finalizer)
+    /// comes after them. Each feature's declarations of one part are in the
+    /// order it made them, its finalizers' last.
     pub fn elements(&self) -> &[ElementDef] {
         &self.elements
     }
@@ -241,7 +247,9 @@ impl Declarations {
     }
 
     /// The element declarations that the feature called `feature` made
-    /// directly, in the order it made them. The declarations of its scoped
+    /// directly, in the order of [`elements`](Declarations::elements): its
+    /// weak declarations first, then its ordinary ones, each in the order it
+    /// made them. The declarations of its scoped
     /// packages are not among them: see
     /// [`scoped_packages_of`](Declarations::scoped_packages_of).
     pub fn elements_of<'a>(&'a self, feature: &'a str) -> impl Iterator<Item = &'a ElementDef> + 'a {
@@ -269,8 +277,9 @@ impl Declarations {
     /// replaces another's. In a given parsing mode, the definition in force
     /// is the last one in this list that is available in that mode (a
     /// feature declares a command at most once per parsing mode, so this is
-    /// the definition of the feature whose definitions the language stacks
-    /// last). Only the declarations
+    /// the ordinary definition of the feature whose definitions the language
+    /// stacks last, or the weak one of that feature when no feature defines
+    /// the command ordinarily in that mode). Only the declarations
     /// that features made directly are searched; a scoped package's command
     /// is found through [`scoped_package`](Declarations::scoped_package).
     pub fn named(&self, kind: CallableKind, name: &str) -> Vec<&ElementDef> {
@@ -522,6 +531,39 @@ mod tests {
         let symbol = Symbol { kind: CallableKind::Macro, name: String::from("x") };
         let in_force = registry.lang().symbols().get(&symbol).expect("`\\x` is defined");
         assert_eq!(x.last().map(|def| &def.owner), Some(in_force));
+    }
+
+    #[test]
+    fn in_a_mode_the_last_declaration_named_is_in_force_whatever_the_weakness() {
+        // `b`, registered after `a`, declares `\x` weakly in both modes; `a`
+        // declares it ordinarily in math mode. In text mode `b`'s is in force,
+        // in math mode `a`'s.
+        let registry = built(vec![
+            feature("a", |b| b.element(macro_with("a", "x", Vec::new()).modes([Mode::Math]))),
+            feature("b", |b| {
+                b.element(macro_with("b", "x", Vec::new()).modes([Mode::Text, Mode::Math]).weak())
+            }),
+        ]);
+        let declarations = registry.declarations();
+        let x = declarations.named(CallableKind::Macro, "x");
+        let in_force = |mode: Mode| {
+            x.iter().rev().find(|def| def.modes.contains(&mode)).map(|def| def.owner.as_str())
+        };
+        assert_eq!(in_force(Mode::Text), Some("b"));
+        assert_eq!(in_force(Mode::Math), Some("a"));
+    }
+
+    #[test]
+    fn the_mark_enters_the_digest() {
+        let with = |weak: bool| {
+            built(vec![feature("a", move |b| {
+                let def = macro_with("a", "x", Vec::new());
+                b.element(if weak { def.weak() } else { def })
+            })])
+            .digest()
+        };
+        assert_eq!(with(true), with(true));
+        assert_ne!(with(true), with(false));
     }
 
     #[test]

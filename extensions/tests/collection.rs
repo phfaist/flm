@@ -1,7 +1,8 @@
 //! A collection built from the crate: the module that `flm-extensions` compiles for
 //! `wasm32-unknown-unknown` with the feature `collection` holds, in its custom section
 //! `flmextensions`, the files of each extension whose feature is on, as they are in the
-//! crate's folders.
+//! crate's folders, and its data section holds none of them: each file is in the custom
+//! section alone.
 //!
 //! Gated on `FLM_TESTS_WASM_GUEST=1` and the target `wasm32-unknown-unknown` being
 //! installed: the test builds the module with `cargo rustc -p flm-extensions
@@ -69,23 +70,37 @@ fn leb128(bytes: &[u8], mut at: usize) -> (usize, usize) {
     }
 }
 
-/// The contents of the custom section `name` of `module`, which holds one.
-fn custom_section<'a>(module: &'a [u8], name: &str) -> &'a [u8] {
+/// The sections of `module`, in their order: each its id and its contents.
+fn sections(module: &[u8]) -> Vec<(u8, &[u8])> {
     assert_eq!(&module[..4], b"\0asm", "a WebAssembly module");
+    let mut sections = Vec::new();
     let mut at = 8;
     while at < module.len() {
         let id = module[at];
         let (size, start) = leb128(module, at + 1);
         let end = start + size;
-        if id == 0 {
-            let (length, name_start) = leb128(module, start);
-            if &module[name_start..name_start + length] == name.as_bytes() {
-                return &module[name_start + length..end];
-            }
-        }
+        sections.push((id, &module[start..end]));
         at = end;
     }
+    sections
+}
+
+/// The contents of the custom section (id 0) `name` of `module`, which holds one.
+fn custom_section<'a>(module: &'a [u8], name: &str) -> &'a [u8] {
+    for (id, contents) in sections(module) {
+        if id == 0 {
+            let (length, name_start) = leb128(contents, 0);
+            if &contents[name_start..name_start + length] == name.as_bytes() {
+                return &contents[name_start + length..];
+            }
+        }
+    }
     panic!("the module has no custom section ‘{name}’");
+}
+
+/// The contents of the data sections (id 11) of `module`, one after another.
+fn data(module: &[u8]) -> Vec<u8> {
+    sections(module).into_iter().filter(|(id, _)| *id == 11).flat_map(|(_, contents)| contents.to_vec()).collect()
 }
 
 #[test]
@@ -117,6 +132,19 @@ fn the_reader_gives_the_files_of_each_extension_of_a_collection() {
     for (extension, row) in read.iter().zip(&expected) {
         for (file, bundled) in extension.files.iter().zip(files(row)) {
             assert!(file.bytes == bundled.bytes, "the bytes of ‘{}’ of ‘{}’", file.path, extension.stem);
+        }
+    }
+    // Each file is in the custom section alone: the data that an instance's memory starts
+    // from holds no copy of it.
+    let data = data(&module);
+    for extension in &read {
+        for file in extension.files.iter().filter(|file| !file.bytes.is_empty()) {
+            assert!(
+                !data.windows(file.bytes.len()).any(|window| window == file.bytes),
+                "the data section holds the bytes of ‘{}’ of ‘{}’",
+                file.path,
+                extension.stem
+            );
         }
     }
 }

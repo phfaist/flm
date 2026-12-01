@@ -26,13 +26,13 @@
 //!
 //! The macro [`record!`] writes one record as a static of the crate it is
 //! invoked in, which rustc places in the custom section when the crate is
-//! compiled for `wasm32`; the statics of several records stand one after
-//! another in the section of the module. [`read_section`] reads a section back
-//! into the extensions it holds. The crate `flm-extensions` builds a
-//! collection with its cargo feature `collection`, whose build script invokes
-//! [`record!`] once per file of every extension whose feature is on. A tool
-//! that removes custom sections from a module (`wasm-strip`) removes the
-//! files of a collection.
+//! compiled for `wasm32`, and which the module's data does not hold; the
+//! statics of several records stand one after another in the section of the
+//! module. [`read_section`] reads a section back into the extensions it holds.
+//! The crate `flm-extensions` builds a collection with its cargo feature
+//! `collection`, whose build script invokes [`record!`] once per file of every
+//! extension whose feature is on. A tool that removes custom sections from a
+//! module (`wasm-strip`) removes the files of a collection.
 //!
 //! # `unsafe`
 //!
@@ -307,6 +307,13 @@ macro_rules! __flm_collection_record {
 /// target, nothing. A `cfg` written in the body of a `macro_rules!` macro is
 /// read in the crate where the macro expands, so `flm-ext` chooses by its own
 /// feature which form of this macro it defines.
+///
+/// The static is private, nothing refers to it, and it is not marked
+/// `#[used]`: the linker drops it from the module's data, so the file is not
+/// part of an instance's initial memory. On `wasm32`, rustc writes the custom
+/// section from the value of every static that carries `link_section`,
+/// whether or not anything uses the static, so the section holds the record.
+/// The gated collection tests read the section back.
 #[cfg(not(feature = "native"))]
 #[doc(hidden)]
 #[macro_export]
@@ -319,8 +326,10 @@ macro_rules! __flm_collection_static {
             const PATH: &str = $path;
             const BYTES: &[u8] = include_bytes!($file);
             // The name is `flm_ext::collection::SECTION`; the attribute takes a literal.
+            // Nothing refers to the static and it is not marked `#[used]`, so the linker
+            // drops it from the module's data; rustc writes the custom section from the
+            // value of every `link_section` static on `wasm32`, used or not.
             #[unsafe(link_section = "flmextensions")]
-            #[used]
             static RECORD: $crate::collection::Record<
                 { $crate::collection::head_len(FOLDER, STEM, PATH) },
                 { BYTES.len() },

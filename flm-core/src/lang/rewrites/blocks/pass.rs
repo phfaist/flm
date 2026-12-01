@@ -10,8 +10,8 @@
 //! over any tree: a cut part is laid out by its block role, like any node.
 //!
 //! [`structure`] runs the pass under the default recursion-guard policy,
-//! [`GuardPolicy::StackBudget`] (a fixed budget of stack for the walk; the
-//! other policy, which counts nesting levels, serves tests);
+//! [`GuardPolicy::StackBudget`] (the stack that remains on the worker thread
+//! when the walk starts; the other policy, which counts nesting levels, serves tests);
 //! [`structure_with_guard`] runs it under a
 //! [guard policy](crate::lang::guard::GuardPolicy) the caller chooses. Both are
 //! plain functions over a tree, which need no pipeline around them. The rewrite
@@ -181,10 +181,10 @@
 //! Both walks run under the same [recursion guard](crate::lang::guard), so that
 //! content nested too deeply is refused with [`StructureError::NestingTooDeep`]
 //! (`flm.blocks.nesting-too-deep`, and no tree) instead of overflowing the
-//! stack. The guard limits how much stack the walk uses, which is safe only on
-//! a thread with a large enough stack, so both entry points run the pass on a
-//! [worker thread](crate::lang::guard::on_worker_thread), and create one when
-//! the caller is not on one.
+//! stack. The guard limits how much stack the walk uses to the stack that
+//! remains on a thread that declared its stack size, so both entry points run
+//! the pass on a [worker thread](crate::lang::guard::on_worker_thread), and
+//! create one when the caller is not on one.
 //!
 //! # Further rules of the layout step
 //!
@@ -276,8 +276,8 @@ use crate::lang::text::is_blank_text;
 // --- entry points ---------------------------------------------------------------------
 
 /// Runs the block-structure pass over `tree` and returns the structured tree,
-/// under the default recursion-guard policy, [`GuardPolicy::StackBudget`] (a
-/// fixed budget of stack for the walk).
+/// under the default recursion-guard policy, [`GuardPolicy::StackBudget`] (the
+/// stack that remains on the worker thread when the walk starts).
 ///
 /// `layout` is the layout of the tree's top level, normally the layout of the
 /// fragment the tree was parsed from

@@ -31,7 +31,7 @@ use crate::adapter::values::mismatch;
 #[cfg(feature = "native")]
 use crate::api;
 use crate::adapter::values::{arg_code_error, handle_to_value, read, JsonForm};
-use crate::api::lang::mint::{ArgLayout, BodyDef, FallbackKind, Mode};
+use crate::api::lang::mint::{ArgLayout, BodyDef, FallbackKind, FlmEvent, Mode};
 use crate::guest::abi;
 #[cfg(not(feature = "native"))]
 use crate::guest::abi::ToArg;
@@ -340,6 +340,8 @@ pub struct ArgDef {
     mode: Option<Mode>,
     /// The scoped packages whose commands are legal in it.
     scoped: Vec<String>,
+    /// The state events it is read under, in the order declared.
+    events: Vec<FlmEvent>,
     /// Its role: the registered name of what it holds.
     role: Option<String>,
 }
@@ -366,7 +368,7 @@ impl ArgDef {
 
     /// The argument declared by `syntax`, with no name, inline layout, no
     /// opaque wrapper, no documentation, the mode of its surroundings, no
-    /// scoped package and no role.
+    /// scoped package, no state event and no role.
     fn declared(syntax: Syntax) -> ArgDef {
         ArgDef {
             syntax,
@@ -376,6 +378,7 @@ impl ArgDef {
             docs: String::new(),
             mode: None,
             scoped: Vec::new(),
+            events: Vec::new(),
             role: None,
         }
     }
@@ -457,6 +460,14 @@ impl ArgDef {
         self
     }
 
+    /// Mirrors `ArgDef::event`: the argument is read under the state event
+    /// `event` (`FlmEvent::StandardState`), after the events declared
+    /// before it.
+    pub fn event(mut self, event: FlmEvent) -> ArgDef {
+        self.events.push(event);
+        self
+    }
+
     /// The argument's documentation (the field `docs` of `flm-core`'s).
     pub fn docs(mut self, text: impl Into<String>) -> ArgDef {
         self.docs = text.into();
@@ -484,8 +495,8 @@ impl ArgDef {
     /// The guest's argument of `flm-core`'s `arg`: read from its code where
     /// it was read from one, the code taken as `flm-core` keeps it read
     /// (`ArgDef::arg_code`), else declared by its parser's standard kind;
-    /// with its name, layout, wrapper, documentation, mode, scoped packages
-    /// and role. The JSON form, `serde` and the typed route each read
+    /// with its name, layout, wrapper, documentation, mode, scoped packages,
+    /// state events and role. The JSON form, `serde` and the typed route each read
     /// `flm-core`'s argument, then this.
     ///
     /// # Errors
@@ -507,13 +518,14 @@ impl ArgDef {
             docs: arg.docs.clone(),
             mode: arg.mode,
             scoped: arg.scoped.iter().map(ToString::to_string).collect(),
+            events: arg.events.clone(),
             role: arg.role.as_ref().map(ToString::to_string),
         })
     }
 }
 
 /// `{"code", "name", "layout", "opaque_wrapper", "docs", "mode", "scoped",
-/// "role"}`, with the keys of the structured syntax (`"syntax"` and its
+/// "events", "role"}`, with the keys of the structured syntax (`"syntax"` and its
 /// parameters, [`ArgStdKind`]) in place of `"code"` for an argument declared
 /// by one; the host's `arg_def_to_value` and `arg_defs_from_value`.
 impl JsonForm for ArgDef {
@@ -536,6 +548,7 @@ impl JsonForm for ArgDef {
             ("docs".to_string(), Value::String(self.docs.clone())),
             ("mode".to_string(), self.mode.as_ref().map_or(Value::Null, JsonForm::to_value)),
             ("scoped".to_string(), json!(self.scoped)),
+            ("events".to_string(), self.events.to_value()),
             ("role".to_string(), json!(self.role)),
         ]);
         Value::Object(map)
@@ -555,7 +568,7 @@ impl JsonForm for ArgDef {
 /// argument's map, which gives the argument's syntax as a code (`code: "{"`)
 /// or as a structured syntax (`syntax: delimited-group` with the kind's
 /// parameters) beside the argument's own keys (`name`, `mode`, `layout`,
-/// `opaque_wrapper`, `scoped`, `docs` and `role`). What differs: the argument
+/// `opaque_wrapper`, `scoped`, `events`, `docs` and `role`). What differs: the argument
 /// read is the guest's, read from that code as [`ArgDef::from_code`] reads it
 /// or declared by that standard kind as [`ArgDef::new`] declares it, with
 /// those keys as the setters set them.
@@ -577,7 +590,7 @@ impl<'de> serde::Deserialize<'de> for ArgDef {
 /// Writes the argument in the data form of `flm-core`'s `ArgData`, as an
 /// argument's map: its code, or the structured syntax of its standard kind,
 /// beside every one of its own keys (`name`, `layout`, `opaque_wrapper`,
-/// `docs`, `mode`, `scoped` and `role`; `null` for a name, a mode or a role it
+/// `docs`, `mode`, `scoped`, `events` and `role`; `null` for a name, a mode or a role it
 /// does not have). It is the map that `flm-core` writes for the same argument
 /// in a declaration written as data, and it reads back as the same argument.
 impl serde::Serialize for ArgDef {
@@ -614,8 +627,8 @@ impl schemars::JsonSchema for ArgDef {
 impl ArgDef {
     /// `flm-core`'s argument, made from this one's code as read already
     /// (`flm-core`'s `From<ArgCode>`) or declared by its kind, with its name,
-    /// layout, wrapper, documentation, mode, scoped packages and role, as the
-    /// host reads the argument's map (`arg_defs_from_value`).
+    /// layout, wrapper, documentation, mode, scoped packages, state events and
+    /// role, as the host reads the argument's map (`arg_defs_from_value`).
     fn to_core(&self) -> CoreArgDef {
         let arg = match &self.syntax {
             Syntax::Code(code) => CoreArgDef::from(code.clone()),
@@ -626,6 +639,7 @@ impl ArgDef {
         arg.opaque_wrapper = self.opaque_wrapper;
         arg.mode = self.mode;
         arg.scoped = self.scoped.iter().map(|package| Name::from(package.as_str())).collect();
+        arg.events = self.events.clone();
         arg.role = self.role.as_deref().map(Name::from);
         arg
     }
@@ -859,6 +873,8 @@ struct ElementDefData {
     docs: String,
     /// Its modes; `None` keeps the default, text mode.
     modes: Option<Vec<Mode>>,
+    /// Whether it is weak.
+    weak: bool,
 }
 
 /// How an element declaration crosses.
@@ -893,6 +909,7 @@ impl ElementDef {
                 element,
                 docs: String::new(),
                 modes: None,
+                weak: false,
             })),
         }
     }
@@ -961,6 +978,37 @@ impl ElementDef {
         }
     }
 
+    /// Mirrors [`ElementDef::weak`](crate::api::lang::mint::ElementDef::weak);
+    /// a helper's declaration asks the host.
+    ///
+    /// # Errors
+    ///
+    /// What the host answers for a helper's declaration.
+    pub fn weak(mut self) -> Result<ElementDef, ExtError> {
+        match &mut self.form {
+            ElementDefForm::Data(data) => {
+                data.weak = true;
+                Ok(self)
+            }
+            ElementDefForm::Lent(handle) => {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(*handle, "weak", vec![])?;
+                    ElementDef::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    let handle = *handle;
+                    abi::typed("weak", |table| {
+                        let this = entry!(table, handle, ElementDef, ElementDef).clone();
+                        let answer = this.weak();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+    }
+
     /// Mirrors [`ElementDef::owner`](crate::api::lang::mint::ElementDef::owner):
     /// `None` for a helper's declaration.
     pub fn owner(&self) -> Option<&str> {
@@ -1008,13 +1056,14 @@ impl fmt::Debug for ElementDef {
                 .field("element", &data.element)
                 .field("docs", &data.docs)
                 .field("modes", &data.modes)
+                .field("weak", &data.weak)
                 .finish(),
             ElementDefForm::Lent(handle) => f.debug_struct("ElementDef").field("handle", handle).finish(),
         }
     }
 }
 
-/// `{"owner", "names", "syntax", "element", "docs", "modes"}`, or a helper's
+/// `{"owner", "names", "syntax", "element", "docs", "modes", "weak"}`, or a helper's
 /// handle (of the kind `element_def`); read by the host's
 /// `element_def_from_table`.
 impl JsonForm for ElementDef {
@@ -1027,6 +1076,7 @@ impl JsonForm for ElementDef {
                 "element": data.element.to_value(),
                 "docs": data.docs,
                 "modes": data.modes.as_ref().map_or(Value::Null, JsonForm::to_value),
+                "weak": data.weak,
             }),
             ElementDefForm::Lent(handle) => handle_to_value(*handle),
         }
@@ -1046,6 +1096,7 @@ impl JsonForm for ElementDef {
                 element: get(WHAT, map, "element")?,
                 docs: get::<Option<String>>(WHAT, map, "docs")?.unwrap_or_default(),
                 modes: get(WHAT, map, "modes")?,
+                weak: get::<Option<bool>>(WHAT, map, "weak")?.unwrap_or(false),
             })),
         })
     }
@@ -1073,6 +1124,9 @@ impl<'c> IntoApi<'c> for &ElementDef {
         let mut def = api::lang::mint::ElementDef::new(data.owner.clone(), data.names.clone(), syntax, element).docs(data.docs.clone());
         if let Some(modes) = &data.modes {
             def = def.modes(modes.clone());
+        }
+        if data.weak {
+            def = def.weak();
         }
         Ok(def)
     }

@@ -34,8 +34,9 @@ use std::sync::Arc;
 use techy::core::{ParsingState, ParsingStateDelta};
 use techy::serialize::{DeserializableValue, SerializableValue};
 use techy::core::token::{
-    CommentOverrides, CommentRule, ForbiddenCharsOverrides, GroupOverrides, GroupRule,
-    TokenRules, TokenRulesOverrides,
+    CommandOverrides, CommentOverrides, CommentRule, ForbiddenCharsOverrides, GroupOverrides,
+    GroupRule, ParagraphOverrides, SpecialsOverrides, TokenRules, TokenRulesOverrides,
+    WhitespaceOverrides,
 };
 
 use crate::lang::flm::Flm;
@@ -210,6 +211,49 @@ impl FlmParsing {
         } else {
             None
         }
+    }
+}
+
+/// Returns the rule overrides that give any parsing state the tokenizer rules
+/// `rules`, the rules of another state.
+///
+/// Every block of rules is stated in full, so that nothing of the rules of the
+/// state the overrides are applied to remains, except the two values of the
+/// groups block that describe a group being read: the temporary group rules
+/// and the group close that is expected. These belong to the place where the
+/// overrides are applied, and are left as they are there, as techy's restore
+/// of an enclosing context leaves them
+/// ([`FlmEvent::ExitMathContext`](crate::lang::FlmEvent::ExitMathContext)).
+///
+/// The parse driver uses it to restore the standard state of a parse
+/// ([`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState)).
+pub(crate) fn restoring_overrides(rules: &TokenRules<Flm>) -> TokenRulesOverrides<Flm> {
+    // Every field of every block is written out, with no struct update: a
+    // field that techy adds to a block or a block that it adds breaks the
+    // build here, until it is decided whether the field is restored.
+    TokenRulesOverrides {
+        whitespace: WhitespaceOverrides {
+            enabled: Some(rules.whitespace_enabled()),
+            chars: Some(rules.whitespace_chars().into()),
+        },
+        paragraphs: ParagraphOverrides { enabled: Some(rules.paragraphs_enabled()) },
+        groups: GroupOverrides {
+            enabled: Some(rules.groups_enabled()),
+            rules: Some(rules.group_rules().to_vec()),
+            // The group being read at the place of the change: kept.
+            temporary: None,
+            expecting_close: None,
+        },
+        commands: CommandOverrides {
+            enabled: Some(rules.commands_enabled()),
+            rules: Some(rules.command_rules().to_vec()),
+        },
+        comments: CommentOverrides {
+            enabled: Some(rules.comments_enabled()),
+            rules: Some(rules.comment_rules().to_vec()),
+        },
+        specials: SpecialsOverrides { enabled: Some(rules.specials_enabled()) },
+        forbidden_chars: ForbiddenCharsOverrides { chars: Some(rules.forbidden_chars().into()) },
     }
 }
 

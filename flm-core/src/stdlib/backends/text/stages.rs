@@ -202,8 +202,10 @@ pub struct TextRenderOptions {
     /// The characters of the rule under a heading at the root heading level
     /// and one level deeper: `=` and `-` ([`HeadingRules::Ascii`], the
     /// default), or `═` and `─` ([`HeadingRules::Unicode`]). The `#`
-    /// characters in front of a deeper heading are the same either way. In
-    /// settings data, `ascii` or `unicode`.
+    /// characters in front of a deeper heading are the same either way. The
+    /// rule lines of a `flm.pres.text.ruled` node, such as those around the
+    /// title, use the character of the root level. In settings data, `ascii`
+    /// or `unicode`.
     pub heading_rules: HeadingRules,
 }
 
@@ -233,8 +235,9 @@ pub enum TableFrame {
 }
 
 /// The characters of the rule under a heading in the text output
-/// ([`TextRenderOptions::heading_rules`]). In settings data, `ascii` or
-/// `unicode`.
+/// ([`TextRenderOptions::heading_rules`]). The rule lines of a
+/// `flm.pres.text.ruled` node use the character of the root level. In
+/// settings data, `ascii` or `unicode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Deserialize)]
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]

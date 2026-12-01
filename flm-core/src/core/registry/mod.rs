@@ -109,7 +109,7 @@
 //!   declarations of one build; [`BuildError`], the error every check reports;
 //!   and [`Site`], the place in a declaration that an error refers to.
 //! - [`order`] — [`FeatureChain`], one chain of the feature order (such as
-//!   `math-mathjax < phfqit`), [`ChainError`], and how the build places the
+//!   `userdefs < mymacros`), [`ChainError`], and how the build places the
 //!   features in their final order.
 //! - [`build`] — [`RegistryBuilder`], the [`RegistryInputs`] a build takes
 //!   besides the features, the five phases of the build, and the Note
@@ -146,7 +146,9 @@
 //!   by the chains of the feature order that the packages and the embedding
 //!   program state ([`order`]). Where two features define one command name,
 //!   the definition of the feature placed last applies, and the chains decide
-//!   whether that needs an override (see [`crate::lang::mint::packages`]).
+//!   whether that needs an override. A weak declaration of the name applies
+//!   only where no feature declares the name ordinarily in that mode, whatever
+//!   the order (see [`crate::lang::mint::packages`]).
 //! - **Every check runs before anything is numbered.** Duplicate declarations,
 //!   references to entities no feature declares, cycles of refinements or of
 //!   workflows, and the other checks run over the whole set of collected
@@ -192,9 +194,11 @@
 //!   `document`, `render`, `either`),
 //!   [`CallableKind`](crate::lang::mint::CallableKind) (`macro`,
 //!   `environment`, `specials`), [`ArgLayout`](crate::lang::mint::ArgLayout)
-//!   (`inline`, `blocks`, `inline-or-blocks`) and
+//!   (`inline`, `blocks`, `inline-or-blocks`),
 //!   [`BodyLayout`](crate::lang::mint::BodyLayout) (`inline`, `blocks`,
-//!   `from-role`). A parsing mode is `text` or `math`.
+//!   `from-role`) and [`FlmEvent`](crate::lang::FlmEvent)
+//!   (`exit-math-context`, `standard-scope`, `standard-state`). A parsing
+//!   mode is `text` or `math`.
 //! - A standard argument kind ([`ArgStdKind`](crate::lang::mint::ArgStdKind))
 //!   is an object whose key `syntax` holds the kind's name, in lowercase with
 //!   hyphens, beside the kind's parameters, as the kind's documentation lists

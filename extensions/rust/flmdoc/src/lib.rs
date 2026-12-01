@@ -125,6 +125,7 @@
 //! | `layout` | one word | “laid out as `X`” |
 //! | `mode` | one word | “read in `X` mode” |
 //! | `scoped` | content: one package, or an inline list | “with the scoped package X available inside”, “packages” for several |
+//! | `events` | content: one event, or an inline list | “read under the state event X”, “events” for several |
 //! | `kept` | flag | “content kept as written” |
 //! | `field` | content | “an argument of the field X” |
 //! | `default` | content | “default: X” |
@@ -1266,6 +1267,7 @@ const PARAM_FACTS: Vocabulary = Vocabulary {
         key("layout", Accepts::Word(ANY_WORD)),
         key("mode", Accepts::Word(ANY_WORD)),
         key("scoped", Accepts::Content),
+        key("events", Accepts::Content),
         key("kept", Accepts::Nothing),
         key("field", Accepts::Content),
         key("default", Accepts::Content),

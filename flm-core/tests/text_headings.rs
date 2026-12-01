@@ -3,7 +3,8 @@
 //! heading is as wide as the title *measures* in display columns, which is not
 //! the number of characters it is written with, and is drawn with `=` and `-`,
 //! or with `═` and `─` under the render option `heading_rules: unicode`, which
-//! leaves the `#` prefix of a deeper heading as it is.
+//! leaves the `#` prefix of a deeper heading as it is; a heading that wraps
+//! gets a rule as wide as its widest printed line.
 
 mod common;
 
@@ -87,5 +88,29 @@ fn unicode_rules_leave_the_hash_prefix_of_a_deeper_heading_unchanged() {
         let ascii = printed_heading(level, "Deep", HeadingRules::Ascii);
         assert_eq!(ascii, format!("{prefix}Deep\n"));
         assert_eq!(printed_heading(level, "Deep", HeadingRules::Unicode), ascii);
+    }
+}
+
+#[test]
+fn a_heading_that_wraps_gets_a_rule_as_wide_as_its_widest_line() {
+    let title = "Bounds on the distance of approximate quantum error-correcting codes";
+    assert_eq!(display_width(title), 68);
+    for (level, mark) in [(1u8, '='), (2, '-')] {
+        let mut site = PresSite::new(&vocabulary());
+        let text = site.text(title);
+        let heading = site.pres(
+            pres::BLOCK_HEADING,
+            HeadingPayload { name: flm_core::model::names::Name::from("section"), level, in_toc: true, anchor: None, number: None },
+            vec![text],
+        );
+        let tree = site.finish(vec![heading]);
+        let options = TextRenderOptions { width: Some(40), ..TextRenderOptions::default() };
+        let printed = text_of(&emit_trees_under(vec![tree], &options));
+        let lines: Vec<&str> = printed.lines().collect();
+        let (rule, title_lines) = lines.split_last().expect("a rule under the title");
+        assert_eq!(title_lines.len(), 2, "{printed}");
+        let widest = title_lines.iter().map(|line| display_width(line)).max().expect("a line");
+        assert!(widest <= 40, "{printed}");
+        assert_eq!(*rule, mark.to_string().repeat(widest as usize), "{printed}");
     }
 }

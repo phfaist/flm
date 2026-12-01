@@ -24,8 +24,8 @@
 //! [`ExpandOptions`], normally the built language's. Content nested too deeply
 //! therefore becomes the condition `flm.blocks.nesting-too-deep` and no tree,
 //! never a stack overflow and never a panic. The guard compares the stack a run
-//! has used with a fixed budget, which protects only a thread with enough stack,
-//! so [`expand`] runs itself on a
+//! has used with the stack that remains on a thread that declared its stack
+//! size, so [`expand`] runs itself on a
 //! [worker thread](crate::lang::guard::on_worker_thread) when the calling thread
 //! is not one.
 //!

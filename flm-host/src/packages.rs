@@ -374,7 +374,7 @@ pub fn extension_schema(factories: &[&PackageFactory], suggestions: &[String]) -
                             "memory_mib": whole("The memory an engine instance may allocate, in MiB."),
                             "stack_mib": {
                                 "description": "The JavaScript stack an engine instance may use, in MiB; below \
-                                    the stack of the threads that run the extension's handlers.",
+                                    the stack of FLM's worker threads.",
                                 "type": "integer",
                                 "minimum": 1,
                                 "maximum": flm_ext::manifest::MAX_STACK_MIB - 1,

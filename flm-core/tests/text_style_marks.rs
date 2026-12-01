@@ -110,10 +110,13 @@ fn each_styled_node_gets_a_style_mark_over_its_printed_content() {
         "{styles:?}"
     );
     // The rule under the heading carries a mark of its own, not the
-    // heading's.
+    // heading's; the rule lines around the title carry the mark `rule`.
     assert!(found(&rule(0), "============"), "{styles:?}\n{text}");
+    assert!(found(&TextStyle::Rule, "========="), "{styles:?}\n{text}");
     assert!(
-        styles.iter().all(|(style, covered)| *style == rule(0) || !covered.contains("====")),
+        styles
+            .iter()
+            .all(|(style, covered)| *style == rule(0) || *style == TextStyle::Rule || !covered.contains("====")),
         "{styles:?}"
     );
     // The marks come in the order the printer reached their nodes.

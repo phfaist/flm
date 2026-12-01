@@ -879,10 +879,11 @@ The files written beside the entry artifact come from tables that the output lis
 [`RegionsOutput::artifacts`](crate::core::region::RegionsOutput::artifacts): a backend's
 own file (the style file of either LaTeX output, in `flm.output.latex-rendered.style` or
 `flm.output.latex-recomposed.style`), and
-the output's **artifact table** `flm.output.<backend>.artifacts`, which only the
-`graphics` feature's publish stage writes (its copies of images, under the strategy
-`copy`; see [Images and how an output reaches
-them](#images-and-how-an-output-reaches-them)).
+the output's **artifact table** `flm.output.<backend>.artifacts`, which the `graphics`
+feature's publish stage writes (its copies of images, under the strategy `copy`; see
+[Images and how an output reaches them](#images-and-how-an-output-reaches-them)), or a
+publish stage of the program that the plan prefers in its place ([a publish stage of your
+own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)).
 
 Each backend's final stage places the regions in a layout of the backend's own, takes no
 template, and adds the files beside the entry artifact through one function,
@@ -1235,6 +1236,26 @@ naming service places a copy), an Error is reported at the image and the image i
 published by `reference`. With no graphics resolver and no setting, every output writes
 each image's path as written.
 
+What an output writes for each image is the backend's published table
+`flm.graphics.published.<backend>`
+([`published_table`](crate::stdlib::features::graphics::published_table)): one
+[`PublishedImage`](crate::stdlib::features::graphics::PublishedImage) per image, keyed by
+node address, holding the address `src` and a list of **alternative sources**, each an
+address with a descriptor such as `2x` or `640w`. The standard publish stage writes the
+address by the strategy and gives no alternative source. A program that embeds FLM gives
+alternative sources, or chooses the addresses with logic of its own, by registering a
+publish stage of its own that writes the same table. Two stages then write it, so the plan
+must prefer one of them ([choosing a
+provider](crate::guide::pipeline#choosing-a-provider)); without a preference, the plan
+cannot be built. The preferred stage runs and the standard one does not run on that
+backend, so the output's strategy and conversion rules have no effect there, and the
+copies and the content table exist only if the program's stage writes them. The image
+rule carries the alternative sources into `flm.pres.image`, and the HTML output writes
+them as `srcset` ([images in HTML](#images-in-html)); the other outputs leave them out.
+[A publish stage of your
+own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own) states what
+such a stage declares and writes.
+
 The size an image is shown at is decided once, for every output alike, where the image is
 lowered ([`shown_size`](crate::stdlib::features::graphics::rules::shown_size)): the
 `width=` and `height=` the author gave; one of them with the other scaled from the size
@@ -1267,10 +1288,13 @@ wrapped to a chosen line width. Its native set is the whole presentation vocabul
 together with the six structural elements that it writes natively, without a lowering
 rule ([`FLOW_THROUGH`](crate::stdlib::backends::text::FLOW_THROUGH): `flm.text`,
 `flm.group`, `flm.opaque-wrapper`, `flm.comment`, `flm.container` and `flm.parbreak`),
-because they carry no meaning that plain text has to translate. The feature
+because they carry no meaning that plain text has to translate. The native set also holds
+the backend's two construct elements, `flm.pres.text.flush-right` and
+`flm.pres.text.ruled` ([Construct elements of the text
+backend](#construct-elements-of-the-text-backend)). The feature
 [`TextBackend`](crate::stdlib::backends::text::TextBackend) registers the backend, the
-`text` output and the `text` workflow. Beside the text, the backend records which ranges of
-it carry a property that plain text cannot show ([Style
+`text` output and the `text` workflow. Beside the text, the backend records which ranges
+of it carry a property that plain text cannot show ([Style
 marks](#style-marks-what-plain-text-could-not-show)); the extension `profile-tty`, which
 the `flm` program carries compiled in, paints those ranges for a terminal (see [Text for a
 terminal](crate::guide::command_line#text-for-a-terminal)).
@@ -1337,7 +1361,9 @@ A caller reads one of two tables:
 - `heading_rules` is the characters of the rule under a heading: `ascii`, the default,
   draws `=` under a first-level heading and `-` under a heading one level deeper;
   `unicode` draws `═` and `─`. The `#` characters in front of a deeper heading are the
-  same either way.
+  same either way. The rule lines of a ruled node (`flm.pres.text.ruled`), such as those
+  above and under the document's title, use the character of the rule under a heading at
+  the root heading level: `=`, or `═` under `unicode`.
 
 Under `table_frame = box`, a table of two columns, the second aligned right, with one
 header row, prints at a width of 24 columns as:
@@ -1421,17 +1447,18 @@ breaks the lines and produces the characters. The emitter works in two contexts.
 
 In **block context**, a run of blocks is printed one blank line between every two blocks.
 The blocks of a run are a `par`, a `block-heading`, a `block`, a `list`, a `cells` node, a
-`lines` node, a placed subtree, a block `verbatim` node, a block `image`, an `unknown`
-environment, and a container holding one of them; a blank line separates blocks only.
-Everything else in the run, a displayed formula, an `unsupported` node and a `dropped` mark
-included, is inline content: each stretch of it is filled as one paragraph (inline context,
-below). The blocks, and the marks that stand in their place, print as follows:
+`lines` node, a `text.ruled` node, a placed subtree, a block `verbatim` node, a block
+`image`, an `unknown` environment, and a container holding one of them; a blank line
+separates blocks only. Everything else in the run, a displayed formula, an `unsupported`
+node and a `dropped` mark included, is inline content: each stretch of it is filled as one
+paragraph (inline context, below). The blocks, and the marks that stand in their place,
+print as follows:
 
 - A `par` (paragraph) is filled word by word.
-- A `block-heading` prints its title, then a line under it as wide as what the title
-  printed, a number the heading carries included: `=` for a heading at the root heading
-  level (1 by default), `-` for one level deeper. A heading deeper still gets no line but
-  `#` marks before its title, three for a heading two levels below the root
+- A `block-heading` prints its title, then a line under it as wide as the widest line the
+  title printed, a number the heading carries included: `=` for a heading at the root
+  heading level (1 by default), `-` for one level deeper. A heading deeper still gets no
+  line but `#` marks before its title, three for a heading two levels below the root
   (`### Title` for a level-3 heading under the default root). A heading above the root
   level is reported as `flm.pres.heading-above-root` and printed with the line of `=`. A
   heading of a run-in heading kind is not a `block-heading`: it is a run-in decoration,
@@ -1455,6 +1482,9 @@ below). The blocks, and the marks that stand in their place, print as follows:
 - A `lines` node prints one line per `line`, indented by the line's left indentation
   converted to columns ([Render options](#render-options)); a quotation's `\lines` section
   is written so.
+- A `text.ruled` node (the construct element `flm.pres.text.ruled`) prints its body's
+  blocks between rule lines as wide as the body's widest printed line ([Construct
+  elements of the text backend](#construct-elements-of-the-text-backend)).
 - A block `verbatim` node prints its content byte for byte.
 - A block `image` prints `[image: <alternative text or address>]`.
 - An `unsupported` node prints `[unsupported: <element>]`, and a `dropped` mark prints
@@ -1479,6 +1509,9 @@ prints whole and never splits across two lines.
   [`superscript`](mod@crate::stdlib::backends::text::superscript).
 - A `link` prints its content, followed by ` <address>` when the target is outside the
   document and the render options ask for it.
+- A `text.flush-right` node (the construct element `flm.pres.text.flush-right`) prints
+  its content on one line, ending at the right edge of the line width where it fits there
+  ([Construct elements of the text backend](#construct-elements-of-the-text-backend)).
 - An inline `math-passthrough` prints as one atom, `\(source\)`, and an inline `verbatim` node
   prints as one atom too; verbatim content holding a line break or a tab is printed as a
   block instead.
@@ -1489,7 +1522,9 @@ prints whole and never splits across two lines.
   and no blank line separates the formula from either. Content inside the formula (a text
   command's argument, an equation line's tag) is printed as the text it became, inside its
   command (`\text{…}`), so that markup written inside it and the escapes an author typed
-  there do not show in this output.
+  there do not show in this output. Under the math processors `math-passthrough` and
+  `math-mathjax`, an equation line's number or tag is written at the end of the line's
+  source as `\tag*{…}`: `\begin{equation}E=mc^2\tag*{(1)}\end{equation}`.
 - A decoration mark prints the decoration attached at that mark. A run-in decoration
   prints as `content.` followed by a breakable space; the stop after it is the render
   option `run_in_stop`, added only where the content does not already end in `.`, `,`,
@@ -1552,6 +1587,84 @@ neither a number nor content to show (a float with no number and no caption, an 
 in a registry without the `numbering` feature) prints the label as the reference wrote it,
 and the reference is reported (`flm.refs.nothing-to-show`) on every backend that shows it;
 the recomposed LaTeX, which writes the reference for LaTeX to set, reports nothing.
+
+### Construct elements of the text backend
+
+A construct element is a presentation element that mirrors one construct of an output
+format, so that a lowering rule writes that construct as structured data in the lowered
+tree ([backends, lowering, and
+outputs](crate::guide::concepts_overview#backends-lowering-and-outputs)). The HTML backend
+has one, an HTML tag (`flm.pres.html.tag`; [Escaping, and the trust
+guarantee](#escaping-and-the-trust-guarantee)), and the LaTeX family four
+(`flm.pres.latex.macro`, `.environment`, `.raw` and `.definition`; [What the LaTeX family
+provides](#what-the-latex-family-provides)). The text backend has two
+([`crate::stdlib::backends::text::construct`]). Each mirrors a construct of plain text that
+depends on the width of the printed lines, which the shared presentation vocabulary cannot
+express:
+
+| element | payload | content | printed as |
+|---|---|---|---|
+| [`flm.pres.text.flush-right`](crate::stdlib::backends::text::construct::FLUSH_RIGHT) | [`FlushRightPayload`](crate::stdlib::backends::text::construct::FlushRightPayload), no data | inline content | on one line, ending at the last column of the line width where the columns already on its line, a gap of four columns ([`FLUSH_RIGHT_GAP`](crate::stdlib::backends::text::construct::FLUSH_RIGHT_GAP)) and the content fit in the width; otherwise, and where the output has no width (`width` set to `None`), four columns after what precedes it |
+| [`flm.pres.text.ruled`](crate::stdlib::backends::text::construct::RULED) | [`RuledPayload`](crate::stdlib::backends::text::construct::RuledPayload): `above` and `below`, two booleans | a run of blocks | the blocks on lines of their own, with a rule line above them where `above` is set and one under them where `below` is set |
+
+A rule line of a `ruled` node is the character of the rule under a heading at the root
+heading level (`=`, or `═` under the render option `heading_rules` set to `unicode`)
+repeated to the display width of the widest line the body prints, a line that wraps
+included, under the same indentation as the body. Each rule line carries the style mark
+`Rule` ([Style marks](#style-marks-what-plain-text-could-not-show)). A body that prints
+nothing prints no rule line either. The content of a `flush-right` node must print on one
+line: content that holds a line break is reported (`flm.text.flush-right-lines`) and
+printed where the node stands. Both are built on the layout engine's constructors
+[`flush_right`](crate::layout::DocBuf::flush_right) and
+[`ruled`](crate::layout::DocBuf::ruled) ([The constructors of a layout
+document](#the-constructors-of-a-layout-document)).
+
+Only the text backend writes these two elements, so a lowering rule that stages one is a
+rule for the `text` backend. A feature that stages one without registering the `text`
+feature itself declares it through a peer declaration
+([`FeatureBuilder::peer_element`](crate::core::registry::FeatureBuilder::peer_element)).
+An extension names them through the extension interface's module
+`stdlib/backends/text` (`flm:stdlib/backends/text` in JavaScript), whose two constants
+`FLUSH_RIGHT` and `RULED` hold the names, and gives the payload as data: `{}` and
+`{ above, below }`.
+
+Two rules stage them: a rule of the library's `metadata` feature, and a rule of the
+extension `math-techxt`.
+
+- The rule of the `metadata` feature for the document's title on the text backend
+  ([`metadata::text`](crate::stdlib::features::metadata::text)) stages a `ruled` node with
+  a rule line above and under the title, which is printed in bold (it carries the style
+  mark `Bold`). The same feature's rule for an author prints the name at the margin and
+  the author's other lines (each affiliation, the email address, each note) indented by
+  two columns.
+- The rule of the `math-techxt` extension for the text backend stages an equation line's
+  number or tag as the content of a `flush-right` node at the end of the line's last
+  printed line, so the number stands at the right edge of the output's width.
+
+A document with a title, two authors, a date and a numbered equation, rendered under
+`math-techxt` at a width of 40 columns:
+
+```text
+===========================
+Bounds on approximate codes
+===========================
+
+First Author
+  University of X
+  first@example.com
+
+Second Author
+
+2026-11-30
+
+Introduction
+============
+
+  𝐸 = 𝑚𝑐²                            (1)
+```
+
+Under `math-passthrough` and `math-mathjax`, which write a formula as its TeX source, the
+number is part of that source instead: `\begin{equation}E=mc^2\tag*{(1)}\end{equation}`.
 
 ### Xnotes
 
@@ -1973,6 +2086,7 @@ These printed ranges get a style mark:
 | `span` of style `Bold`, `Italic`, `Emphasis`, `Underline`, `Monospace` or `SmallCaps` | the style of the same name, over the span's content |
 | `link` | `Link`, holding the link's target exactly as the link's payload holds it (`#…` for a place inside the document), over the link's content; the ` <address>` printed after the content is outside it |
 | `verbatim`, inline or as a block | `Verbatim`, over the content |
+| `text.ruled` | `Rule`, over each rule line, one mark per line |
 | `cells` | `TableBorder`, over each run of characters drawn for the table on a line: a whole line of the frame or the `-` rule under the header rows, and each bar of a line of the rows on its own; the spaces that pad a cell are outside it |
 
 No other node gets a style mark. A superscript or subscript span gets none, since the
@@ -2006,31 +2120,38 @@ never covers a character its cell did not print.
 In the projection of `flm.output.text`, which an extension's stage reads, the style marks
 are the list `styles`, each entry holding `style` (the style's name, as
 [`TextStyle::name`](crate::stdlib::backends::text::TextStyle::name) gives it: `heading`,
-`heading-rule`, `bold`, `italic`, `emphasis`, `underline`, `monospace`, `small-caps`,
-`verbatim`, `link` or `table-border`), `depth` for a heading and a heading's rule (a whole
-number), `href` for a link, `bytes` (the byte range, as two numbers) and `start` and `end`
-(the line and column range, written `line:col`). The line and the column count as those of
-the position marks, which the projection holds in the list `marks` in the same form: both
-from 0, the column in display columns. A position mark's entry also holds `addr`, its
-lowered node's address in its display form (`tree#0/5`); an extension's stage that reads
-the lowered trees `flm.lowered.text` gets the node itself with their method `node_at`.
+`heading-rule`, `rule`, `bold`, `italic`, `emphasis`, `underline`, `monospace`,
+`small-caps`, `verbatim`, `link` or `table-border`), `depth` for a heading and a heading's
+rule (a whole number), `href` for a link, `bytes` (the byte range, as two numbers) and
+`start` and `end` (the line and column range, written `line:col`). The line and the column
+count as those of the position marks, which the projection holds in the list `marks` in
+the same form: both from 0, the column in display columns. A position mark's entry also
+holds `addr`, its lowered node's address in its display form (`tree#0/5`); an extension's
+stage that reads the lowered trees `flm.lowered.text` gets the node itself with their
+method `node_at`.
 
 ### The depth limit and the worker thread
 
 The emitter's walk recurses as deeply as the trees nest, counting the trees they place,
-and is bounded by [`DEPTH_LIMIT`](crate::stdlib::backends::text::DEPTH_LIMIT). A tree that
-nests more deeply prints nothing and is reported as `flm.text.nesting-too-deep`
-([`NestingTooDeep`](crate::stdlib::backends::text::NestingTooDeep)). A tree parsed from a
-document never comes near the limit, because the parse refuses far shallower nesting; a
-lowered tree can reach it when rules stage levels of their own, or when placed trees form
-a long chain.
+and is bounded by a depth limit (see the [emitter's
+module](mod@crate::stdlib::backends::text::emit)). The walk reads the limit once, when it
+starts, from the stack that remains on its worker thread for guarded operations: at the top
+of a thread of the library, which has
+[`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) of stack, the limit is just
+under 4096 levels, and a thread that declares a smaller stack gives a smaller limit. A tree
+that nests more deeply prints nothing and is reported as `flm.text.nesting-too-deep`
+([`NestingTooDeep`](crate::stdlib::backends::text::NestingTooDeep)), whose detail gives
+the limit in levels. A tree parsed from a document never comes near the limit on a thread
+of the library, because the parse refuses far shallower nesting; a lowered tree can reach
+it when rules stage levels of their own, or when placed trees form a long chain.
 
-Because the walk recurses, it must run on a worker thread: a thread created with at least
-[`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack
-([`on_worker_thread`](crate::lang::guard::on_worker_thread)). Every stage of a run already
-runs on one. [`emit`](crate::stdlib::backends::text::emit()) therefore runs in place when
-its caller is a worker thread, and creates one otherwise. When the operating system refuses
-to create a thread, it reports `flm.text.worker-thread-unavailable`
+Because the walk recurses, it must run on a worker thread, a thread that declares its
+stack size ([`on_worker_thread`](crate::lang::guard::on_worker_thread); [the
+worker-thread requirement](crate::guide::embedding#the-worker-thread-requirement)).
+Every stage of a run already runs on one. [`emit`](crate::stdlib::backends::text::emit())
+therefore runs in place when its caller is a worker thread, and creates one otherwise.
+When the operating system refuses to create a thread, it reports
+`flm.text.worker-thread-unavailable`
 ([`NoWorkerThread`](crate::stdlib::backends::text::NoWorkerThread)) and prints nothing. It
 never panics.
 
@@ -2086,6 +2207,8 @@ document can hold:
 | [`raw`](crate::layout::DocBuf::raw) | verbatim lines, never rewrapped; its [`RawPolicy`](crate::layout::RawPolicy) says whether they follow the surrounding indentation or start at column zero |
 | [`table`](crate::layout::DocBuf::table) | rows of cells in columns whose widths the engine computes |
 | [`mark`](crate::layout::DocBuf::mark) | a layout mark: asks the printer to report where the child was printed |
+| [`flush_right`](crate::layout::DocBuf::flush_right) | sets the child on one line, ending at the last column of the width where it fits there, otherwise a given gap after what precedes it |
+| [`ruled`](crate::layout::DocBuf::ruled) | sets the child on lines of its own, with a rule line above it, under it or both, as wide as the child's widest printed line |
 | [`fill_words`](crate::layout::DocBuf::fill_words) | prose: the words of a string joined by one group per space between words (a non-breaking space joins two words into one) |
 
 ### Width and wrapping
@@ -2101,9 +2224,9 @@ joiners. Summing cluster by cluster makes the measure additive (the width of two
 joined is the sum of their widths) and monotone (a longer string never measures narrower
 than its beginning), which the printer relies on. `Über Bäume — 日本語` is 19 columns,
 and a family emoji 2. East-Asian Ambiguous characters, such as `…`, `→`, `•` and the em
-dash, count as one column, as on a terminal configured for Western languages. [`display_width`](crate::layout::display_width) gives the same
-measure to an emitter that aligns text itself, for example to draw a line of `=` as wide
-as a heading or to pad a list label to a column. In the same way,
+dash, count as one column, as on a terminal configured for Western languages.
+[`display_width`](crate::layout::display_width) gives the same measure to an emitter that
+aligns text itself, for example to pad a list label to a column. In the same way,
 [`is_breakable_space`](crate::layout::is_breakable_space) gives the engine's own test of
 what separates two words, to an emitter that cuts text into words before handing them to
 the engine; an emitter that asks it rather than `char::is_whitespace` keeps a non-breaking
@@ -2134,6 +2257,40 @@ Four of the engine's guarantees matter to an emitter:
 - **Determinism.** The output depends only on the layout document, the root node and the
   profile. Nothing is carried from one print call to the next, no hash map is iterated,
   and no floating-point arithmetic is used. Printing twice gives identical bytes.
+
+### Content at the right edge, and rule lines
+
+Two constructors depend on the width of printed lines.
+[`flush_right`](crate::layout::DocBuf::flush_right) sets its child, which must print on
+one line, so that it ends at the last column of the profile's width, where the columns
+before it on its line, its gap and its own width fit in the width. Otherwise, and where
+the profile has no width, the child follows what precedes it after the gap. Inside a
+table cell, the right edge is the cell's. [`ruled`](crate::layout::DocBuf::ruled) sets its
+child on lines of its own, with a rule line above it, under it or both: one character
+repeated to the display width of the child's widest printed line, written under the
+child's indentation and prefixes. The rule lines are reported under the mark given to the
+node, one span per line, as a table reports its border. The plain-text backend prints a
+heading and its rule, and its two construct elements ([Construct elements of the text
+backend](#construct-elements-of-the-text-backend)), with these two constructors.
+
+```rust
+use flm_core::layout::{DocBuf, Profile, print};
+
+let mut b = DocBuf::new();
+let formula = b.text("E = mc^2");
+let number = b.text("(1)");
+let tag = b.flush_right(number, 4);
+let line = b.concat(&[formula, tag]);
+assert_eq!(print(&b, line, &Profile::new(Some(20))), "E = mc^2         (1)\n");
+assert_eq!(print(&b, line, &Profile::new(None)), "E = mc^2    (1)\n");
+
+let title = b.fill_words("Bounds on approximate codes");
+let ruled = b.ruled(title, '=', true, true, None);
+assert_eq!(
+    print(&b, ruled, &Profile::new(Some(20))),
+    "=================\nBounds on\napproximate codes\n=================\n"
+);
+```
 
 ### Tables of the layout engine
 
@@ -2278,20 +2435,22 @@ registry without the `refs` feature no anchor is computed, and a heading has no 
 
 ### When the page holds a paragraph
 
-The emitter writes one element for each `flm.pres.par` node and adds no paragraph of its
-own. The element is a `<p>` where everything inside the paragraph is *phrasing content*,
-the only content HTML allows inside a `<p>`: text, spans, links, images, formulas. Where
-the paragraph holds *flow content*, an element written with a tag at whose start a
-browser closes an open `<p>` (a `<div>`, a list, a table, a `<pre>`, a heading), the
-element is a `<div class="flm-pres-par" role="paragraph">`; the role tells assistive
-technology that the `<div>` is a paragraph. A paragraph holds flow content where a rule
-writes such an element inside it, typically for a [displayed
-item](crate::guide::language_syntax#displayed-items): the `mathml` mode of the
-`math-mathjax` extension, for example, writes a display-math environment as a `<div>`.
-The emitter decides the tag for each paragraph from what the paragraph holds, so no
-lowering rule has to know of HTML's restriction. The class and the attributes are the
-same for both tags, and the tag is not part of [the HTML contract](#the-html-contract),
-so a stylesheet selects a paragraph by the class `flm-pres-par`, never by the tag `p`.
+The emitter writes one element for each `flm.pres.par` node and adds no
+paragraph of its own. The element is a `<p>` where everything inside the
+paragraph is *phrasing content*, the only content HTML allows inside a `<p>`:
+text, spans, links, images, formulas. Where the paragraph holds *flow content*,
+an element written with a tag at whose start a browser closes an open `<p>` (a
+`<div>`, a list, a table, a `<pre>`, a heading), the paragraph element is
+rendered as `<div class="flm-pres-par" role="paragraph">` instead of `<p>`; the
+role tells assistive technology that the `<div>` is a paragraph. A paragraph
+holds flow content where a rule writes such an element inside it, typically for
+a [displayed item](crate::guide::language_syntax#displayed-items): the `mathml`
+mode of the `math-mathjax` extension, for example, writes a display-math
+environment as a `<div>`. The emitter decides the tag for each paragraph from
+what the paragraph holds, so no lowering rule has to know of HTML's restriction.
+The class and the attributes are the same for both tags, and the tag is not part
+of [the HTML contract](#the-html-contract), so a stylesheet selects a paragraph
+by the class `flm-pres-par`, never by the tag `p`.
 
 The paragraphs are built before lowering, by the block-structure pass
 ([`crate::lang::rewrites::blocks`]), and lowered to `flm.pres.par` nodes. A displayed
@@ -2916,9 +3075,14 @@ written as an `<img>`:
   image that is a block, the direct child of a float's body, also carries the block class
   `flm-pres-block`, before its own class;
 - its `src` is the address that the HTML backend's published table holds for the image,
-  as the output's strategy decides it ([images and how an output reaches
-  them](#images-and-how-an-output-reaches-them)), checked like every address the page
+  as the writer of that table decides it, by default by the output's strategy ([images
+  and how an output reaches them](#images-and-how-an-output-reaches-them)), checked like every address the page
   writes ([Escaping, and the trust guarantee](#escaping-and-the-trust-guarantee) below);
+- its `srcset` holds the alternative sources that the published table gives for the
+  image, each as its address and descriptor, written only where the table gives some
+  ([images and how an output reaches them](#images-and-how-an-output-reaches-them)); each
+  address is checked like `src`, and a refused one is left out of the attribute and
+  reported with the Error `flm.html.refused-address`;
 - its `alt` is the image's alternative text;
 - its size, decided as on every output and multiplied by the output's magnification
   ([images and how an output reaches them](#images-and-how-an-output-reaches-them)), is
@@ -3727,7 +3891,10 @@ The conditions this backend reports:
 - `flm.pres.heading-above-root` ([Headings in HTML](#headings-in-html) above);
 - `flm.html.refused-in-math` ([Mathematics in HTML](#mathematics-in-html) above);
 - `flm.html.nesting-too-deep`, for a lowered tree nested more deeply than the emitter's
-  limit ([`DEPTH_LIMIT`](crate::stdlib::backends::html::DEPTH_LIMIT)), and
+  limit ([`NestingTooDeep`](crate::stdlib::backends::html::NestingTooDeep)), which the
+  walk reads when it starts from the stack that remains on its worker thread, as the text
+  emitter does (see [The depth limit and the worker
+  thread](#the-depth-limit-and-the-worker-thread)), and
   `flm.html.worker-thread-unavailable`, when the emitter cannot run on a [worker
   thread](crate::lang::guard::on_worker_thread);
 - `flm.html.missing-subtree` and `flm.html.subtree-cycle`, from the regions stage, for a
@@ -6342,8 +6509,8 @@ An image ([`graphics`](crate::stdlib::features::graphics)) is written as the LaT
   and how an output reaches them](#images-and-how-an-output-reaches-them)). Each length is written as the family writes lengths, a point as
   LaTeX's big point `bp`. The bracket is left out where there is no key.
 - The path is the address held in the backend's table of published images, which the
-  output's strategy decides: the file where it is by default, a copy beside the document
-  under the strategy `copy` ([images and how an output reaches
+  writer of that table decides, by default by the output's strategy: the file where it is
+  by default, a copy beside the document under the strategy `copy` ([images and how an output reaches
   them](#images-and-how-an-output-reaches-them)). `#`, `%` and `\` in it are preceded by a
   backslash, as in every address.
 - The alternative text is not written, because `\includegraphics` has no place for it.

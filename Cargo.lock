@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "flm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "biblatex",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "flm-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "fixed",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "flm-ext"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "flm-core",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "flm-extensions"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "flm-core",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "flm-host"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "autocitefetch",
  "autocitefetch-std",
@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "flm-info"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flm-core",
  "flm-ext",

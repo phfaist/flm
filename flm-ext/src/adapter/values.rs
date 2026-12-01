@@ -60,6 +60,7 @@ use flm_core::lang::mint::{
     ElementDef as CoreElementDef, FallbackDef as CoreFallbackDef, FallbackKind, FlmBodyParser, SyntaxDef as CoreSyntaxDef,
 };
 use flm_core::lang::origin::{FlmDiagnostic, FlmSpan};
+use flm_core::lang::FlmEvent;
 use flm_core::lang::verbatim::FlmVerbatimBehavior;
 use flm_core::lang::rewrites::userdefs::{
     Definition, DefinitionKind, DefinitionModes, Expand as CoreExpand, ExpandPolicy,
@@ -389,6 +390,20 @@ impl JsonForm for Mode {
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
         serde_json::from_value(value.clone()).map_err(|_| not_one_of("a mode", &["text", "math"], value))
+    }
+}
+
+/// `"exit-math-context"`, `"standard-scope"` or `"standard-state"`: the
+/// state event's own serde form, its one written name.
+impl JsonForm for FlmEvent {
+    fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        serde_json::from_value(value.clone()).map_err(|_| {
+            not_one_of("a state event", &["exit-math-context", "standard-scope", "standard-state"], value)
+        })
     }
 }
 
@@ -771,8 +786,8 @@ fn names_field(what: &str, map: &BTreeMap<String, &Value>, key: &str) -> Result<
 /// `null` is the empty list. An argument's map ([`ArgDataFields`]) gives the
 /// argument's syntax as `{"code"}` or as `{"syntax", ...}` with the
 /// parameters of the syntax, exactly one of the two, beside `"name"`,
-/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"` and
-/// `"role"`.
+/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"`,
+/// `"events"` and `"role"`.
 ///
 /// # Errors
 ///
@@ -806,10 +821,12 @@ pub(crate) fn arg_code_error(error: impl std::fmt::Display) -> ExtError {
 }
 
 /// A body `{"layout": "from-role", "opaque_wrapper": false, "verbatim":
-/// false, "mode": null, "scoped": []}`, every field optional;
+/// false, "mode": null, "scoped": [], "events": []}`, every field optional;
 /// `opaque_wrapper` is whether minting places the body's content under an
 /// opaque wrapper ([`BodyDef::opaque_wrapper`]); `scoped` names the scoped
-/// packages whose commands are legal in the body.
+/// packages whose commands are legal in the body; `events` lists the state
+/// events the body is read under ([`BodyDef::events`]), each by its written
+/// name (`"standard-state"`).
 ///
 /// # Errors
 ///
@@ -819,7 +836,7 @@ pub fn body_def_from_value(value: &Value) -> Result<BodyDef, ExtError> {
     if value.is_null() {
         return Ok(BodyDef::new());
     }
-    let map = fields(WHAT, value, &["layout", "opaque_wrapper", "verbatim", "mode", "scoped"])?;
+    let map = fields(WHAT, value, &["layout", "opaque_wrapper", "verbatim", "mode", "scoped", "events"])?;
     let flag = |key: &str| match field(&map, key) {
         Value::Null => Ok(false),
         Value::Bool(flag) => Ok(*flag),
@@ -841,12 +858,16 @@ pub fn body_def_from_value(value: &Value) -> Result<BodyDef, ExtError> {
     for package in names_field(WHAT, &map, "scoped")? {
         body = body.scoped(package);
     }
+    for event in form_field::<Vec<FlmEvent>>(&map, "events")?.unwrap_or_default() {
+        body = body.event(event);
+    }
     Ok(body)
 }
 
-/// `{"layout", "opaque_wrapper", "verbatim", "mode", "scoped": [name, …]}`;
-/// read by [`body_def_from_value`]. The one parser the shape names is the
-/// verbatim one ([`BodyDef::verbatim`]), written `"verbatim": true`. A body
+/// `{"layout", "opaque_wrapper", "verbatim", "mode", "scoped": [name, …],
+/// "events": [event, …]}`; read by [`body_def_from_value`]. The one parser
+/// the shape names is the verbatim one ([`BodyDef::verbatim`]), written
+/// `"verbatim": true`. A body
 /// with a parser of its own is written with the parser's description under
 /// the field `parser`, which the reader refuses: the write drops nothing, so
 /// such a body never reads back as another one.
@@ -860,6 +881,7 @@ impl JsonForm for BodyDef {
             "verbatim": self.parser.as_ref().is_some_and(|parser| parser.identity() == verbatim),
             "mode": self.mode.to_value(),
             "scoped": scoped,
+            "events": self.events.to_value(),
         });
         if let Some(parser) = self.parser.as_ref().filter(|parser| parser.identity() != verbatim) {
             value["parser"] = Value::String(parser.description());
@@ -1129,9 +1151,10 @@ pub fn scoped_package_def_from_table(table: &mut CallTable<'_>, value: &Value) -
 }
 
 /// An element declaration in its data form: `{"owner", "names", "syntax",
-/// "element", "docs", "modes"}`; `syntax` and `element` are required. An
-/// absent or `null` `modes` leaves the declaration at its default, text mode
-/// ([`ElementDef::new`]). A
+/// "element", "docs", "modes", "weak"}`; `syntax` and `element` are required.
+/// An absent or `null` `modes` leaves the declaration at its default, text
+/// mode ([`ElementDef::new`]); `weak`, a boolean, marks the declaration weak
+/// ([`ElementDef::weak`]) when true, and is off when absent or `null`. A
 /// declaration a helper made crosses as a handle, which the dispatcher
 /// resolves itself before it reaches this reader.
 ///
@@ -1140,7 +1163,7 @@ pub fn scoped_package_def_from_table(table: &mut CallTable<'_>, value: &Value) -
 /// As [`syntax_def_from_value`] and [`element_spec_from_value`].
 pub fn element_def_from_value(value: &Value, resolve: &mut Resolver<'_>) -> Result<ElementDef, ExtError> {
     const WHAT: &str = "an element declaration";
-    let map = fields(WHAT, value, &["owner", "names", "syntax", "element", "docs", "modes"])?;
+    let map = fields(WHAT, value, &["owner", "names", "syntax", "element", "docs", "modes", "weak"])?;
     let names: Vec<String> = match field(&map, "names") {
         Value::Null => Vec::new(),
         Value::Array(items) => items
@@ -1167,6 +1190,11 @@ pub fn element_def_from_value(value: &Value, resolve: &mut Resolver<'_>) -> Resu
         .docs(text_field(WHAT, &map, "docs", "")?);
     if let Some(modes) = modes_field(WHAT, &map, "modes")? {
         def = def.modes(modes);
+    }
+    match field(&map, "weak") {
+        Value::Null | Value::Bool(false) => {}
+        Value::Bool(true) => def = def.weak(),
+        other => return Err(ExtError::Value { detail: format!("the field ‘weak’ of {WHAT} must be a boolean, not ‘{other}’") }),
     }
     Ok(def)
 }
@@ -1255,7 +1283,8 @@ pub(crate) fn element_name_of(def: &ElementDef) -> &str {
 /// when a helper made it: a data declaration converted field by
 /// field; a helper-made one built now by the definition's own `element_def`,
 /// or its `element_def_with` with the hook wrapped as an [`ExtExpand`] for
-/// `declarer`, then given the docs and modes the value carries.
+/// `declarer`, then given the docs and modes the value carries, and the mark
+/// of a weak declaration when it is set.
 ///
 /// # Errors
 ///
@@ -1265,13 +1294,16 @@ pub(crate) fn element_def_to_core(
     declarer: &Owner,
 ) -> Result<(CoreElementDef, Option<Arc<CoreUserDefinition>>), ExtError> {
     match def.form {
-        ElementDefForm::Data { owner, names, syntax, element, docs, modes } => {
+        ElementDefForm::Data { owner, names, syntax, element, docs, modes, weak } => {
             let spec = element_spec_to_core(&element, declarer)?;
-            let core =
+            let mut core =
                 CoreElementDef::new(owner, names, syntax_def_to_core(&syntax), Arc::new(spec)).docs(docs).modes(modes);
+            if weak {
+                core = core.weak();
+            }
             Ok((core, None))
         }
-        ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes } => {
+        ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes, weak } => {
             let mut core = match hook {
                 None => definition.element_def(owner, element_name),
                 Some(hook) => {
@@ -1288,6 +1320,9 @@ pub(crate) fn element_def_to_core(
             }
             if let Some(modes) = modes {
                 core = core.modes(modes);
+            }
+            if weak {
+                core = core.weak();
             }
             Ok((core, Some(definition)))
         }
@@ -2105,11 +2140,12 @@ pub fn not_characters(error: NotCharacters) -> ExtError {
 /// `{"syntax": "tack-on", "fields": [...]}` for a tack-on argument);
 /// otherwise neither, for a parser of a feature's own, which then does not
 /// read back. Beside the syntax stand `"name"`,
-/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"` and
-/// `"role"`: `opaque_wrapper` is whether the declaration places the
+/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"`,
+/// `"events"` and `"role"`: `opaque_wrapper` is whether the declaration places the
 /// argument's content under an opaque wrapper; `mode` is `null` when the
-/// argument keeps the mode of its surroundings; `role` is `null` for an
-/// argument that states no role.
+/// argument keeps the mode of its surroundings; `events` lists the state
+/// events the argument is read under, by their written names; `role` is
+/// `null` for an argument that states no role.
 pub fn arg_def_to_value(arg: &ArgDef) -> Value {
     serde_json::to_value(ArgDataFields::from(arg)).unwrap_or(Value::Null)
 }
@@ -4563,7 +4599,7 @@ mod tests {
             arg_def_to_value(&arg),
             json!({
                 "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null,
-                "scoped": [], "role": null,
+                "scoped": [], "events": [], "role": null,
             })
         );
     }
@@ -4572,7 +4608,7 @@ mod tests {
     fn an_argument_s_role_is_read_and_written_back() {
         let written = json!({
             "code": "{", "name": "key", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [],
-            "role": "wc.key",
+            "events": [], "role": "wc.key",
         });
         let data: ArgData = serde_json::from_value(written.clone()).expect("the argument map");
         let arg = ArgDef::try_from(data).expect("a code");

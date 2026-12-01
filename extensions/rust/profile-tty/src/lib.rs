@@ -11,8 +11,11 @@
 //! output `tty` in place of `text`, so that it runs every check and every lowering choice of
 //! `text`, and with the settings `text.table_frame=box` and `text.heading_rules=unicode`,
 //! which frame the tables and draw the rules under the headings with box-drawing
-//! characters, and the graphics feature's strategy `content` for the text output, with a
-//! conversion of `svg` and `pdf` images to `png`), and holds the feature `tty`. The workflow, the feature and the output are named
+//! characters, the setting `text.link_addresses=false`, which leaves out the address the
+//! text output prints after a link's content, since the painter writes the link as a
+//! hyperlink that carries it (`-O text.link_addresses=true` prints it), and the graphics
+//! feature's strategy `content` for the text output, with a conversion of `svg` and `pdf`
+//! images to `png`), and holds the feature `tty`. The workflow, the feature and the output are named
 //! after the profile, and the names of the table and the stage begin with `tty.`: the
 //! extension layer lets an extension whose stem is `profile-X` declare its names under `X`
 //! as well as under its stem. The feature declares:
@@ -28,10 +31,11 @@
 //! - the table `tty.document`, of the type `ArtifactSet`, which holds the painted text;
 //! - the output `tty` (media type `text/plain`, extension `ansi`);
 //! - the stage `tty.paint` (effect `Compute`, once per document), which reads the table
-//!   `flm.output.text` (the printed text and its style marks), paints it (the module `paint`) and
-//!   writes the result to `tty.document`; under colors other than `none`, it also colors the
-//!   images the rule below drew, from the tables `flm.lowered.text` and
-//!   `flm.graphics.content.text` (the module `drawn`);
+//!   `flm.output.text` (the printed text and its style marks), paints it (the module `paint`:
+//!   the rule lines above and under a block, the style mark `rule`, as the rule of a
+//!   heading at depth 0) and writes the result to `tty.document`; under colors other than
+//!   `none`, it also colors the images the rule below drew, from the tables
+//!   `flm.lowered.text` and `flm.graphics.content.text` (the module `drawn`);
 //! - the lowering rule `tty.graphics.image` of the text backend, which the workflow `tty`
 //!   prefers (the module `image_rule`): an image shown as a block becomes a block of the role
 //!   `tty.graphics` holding its label and its drawing in half-block characters, read from the
@@ -118,7 +122,9 @@ pub static FLM_EXTENSION: flm_ext::guest::CompiledExtension =
 fn extension(ext: &mut Extension) {
     // A terminal shows box-drawing characters, so the workflow frames the tables and draws
     // the rules under the headings with them; `-O text.table_frame=none` and `-O
-    // text.heading_rules=ascii` give the plain look back. The text backend's publish stage
+    // text.heading_rules=ascii` give the plain look back. A link is a hyperlink that carries
+    // its address, so the text output does not print the address after the link's content;
+    // `-O text.link_addresses=true` prints it. The text backend's publish stage
     // keeps every image's content (the strategy `content`), a vector image converted to PNG,
     // for the rule `tty.graphics.image`, which draws it; `-O graphics.strategy.text=reference`
     // leaves the images' labels alone.
@@ -126,7 +132,7 @@ fn extension(ext: &mut Extension) {
         "extends": "text",
         "outputs": [OUTPUT],
         "settings": {
-            "text": { "table_frame": "box", "heading_rules": "unicode" },
+            "text": { "table_frame": "box", "heading_rules": "unicode", "link_addresses": false },
             "graphics": {
                 "strategy": { "text": "content" },
                 "convert": { "text": [{ "from": ["svg", "pdf"], "to": "png" }] },
@@ -167,7 +173,7 @@ fn settings() -> Value {
                         COLORS: {
                             "type": "string",
                             "enum": COLORS_VALUES,
-                            "default": "standard",
+                            "default": "rich",
                             "description": "The colors written: `none` writes none (bold, italics, underlining and \
                                             hyperlinks remain), `standard` the sixteen standard colors of the \
                                             terminal, whose values its theme chooses, and `rich` also writes a \

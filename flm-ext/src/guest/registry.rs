@@ -795,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_helpers_declaration_reads_back_as_itself_and_forwards_docs_and_modes() {
+    fn a_helpers_declaration_reads_back_as_itself_and_forwards_docs_modes_and_weak() {
         let calls: Rc<RefCell<Vec<Value>>> = Rc::default();
         let table: Table = Rc::new(RefCell::new(CallTable::new(1)));
         host_lending(&table, &calls);
@@ -805,8 +805,9 @@ mod tests {
         assert!(def.owner().is_none() && def.element().is_none());
         let error = def.clone().docs("forwarded").expect_err("the hook answers `null`, which is no declaration");
         assert!(matches!(error, ExtError::Value { .. }), "{error:?}");
-        let _ = def.modes([api::lang::mint::Mode::Text]);
-        assert_eq!(*calls.borrow(), [json!(["forwarded"]), json!([["text"]])], "both changes are sent to the host");
+        let _ = def.clone().modes([api::lang::mint::Mode::Text]);
+        let _ = def.weak();
+        assert_eq!(*calls.borrow(), [json!(["forwarded"]), json!([["text"]]), json!([])], "every change is sent to the host");
         hook::remove();
     }
 

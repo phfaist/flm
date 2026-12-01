@@ -33,7 +33,7 @@ See sec:nowhere
 See See sec:nowhere, and again See sec:nowhere.
 
 Plot [image: bare.png]
-====
+======================
 
 See Plot [image: bare.png], and again Plot [image: bare.png].
 

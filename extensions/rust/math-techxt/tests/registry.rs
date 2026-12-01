@@ -47,9 +47,10 @@ fn the_package_entry_holds_the_one_feature() {
 fn the_feature_registers_beside_the_math_feature_without_a_clash_or_a_diagnostic() {
     // The standard package holds the `math` feature, which declares its text
     // commands and `\ensuremath` in math mode, and `\\`, `\tag`, `\nonumber`
-    // and `\label` in a display-math environment's body: a name declared by
-    // both features in math mode would fail the build. The feature's `\\`, in
-    // math mode, stands beside the `math` feature's in the body.
+    // and `\label` in a display-math environment's body: the feature leaves
+    // those names out of its vocabulary in those modes, so each is the `math`
+    // feature's there. The feature's `\\`, in math mode, stands beside the
+    // `math` feature's in the body.
     let registry = registry();
     assert!(registry.has_feature("math"));
     assert!(registry.has_feature(FEATURE));
@@ -73,13 +74,16 @@ impl FlmFeature for FracStandIn {
 }
 
 #[test]
-fn a_command_declared_by_another_feature_in_math_mode_fails_the_build() {
+fn a_command_declared_ordinarily_by_another_feature_in_math_mode_builds_with_no_feature_order() {
+    // The feature declares its vocabulary weakly: the stand-in's ordinary
+    // `\frac` is no clash with it, and the registry builds with no feature
+    // order and no diagnostic.
     let mut builder = RegistryBuilder::new();
     builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
     builder.feature(Arc::new(FracStandIn));
     builder.use_package(package());
-    let error = builder.build(&RegistryInputs::new()).expect_err("the two declarations of `\\frac` clash");
-    assert!(error.to_string().contains("`\\frac`"), "{error}");
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    assert!(registry.build_diagnostics().is_empty());
 }
 
 #[test]

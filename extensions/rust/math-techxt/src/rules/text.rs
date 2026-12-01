@@ -11,8 +11,12 @@
 //!   slot's content, shown as the backend shows that content anywhere (a
 //!   reference as its number).
 //! - A display-math environment is one such `flm.pres.lines` node over its
-//!   equation lines in order, each line's tag after the line's last printed
-//!   line, separated from it by one space.
+//!   equation lines in order. Each line's tag is the content of a
+//!   `flm.pres.text.flush-right` node ([`FLUSH_RIGHT`]) at the end of the
+//!   line's last printed line, with no space before it: the backend sets it at
+//!   the right edge of the line, or four columns after the formula where the
+//!   line has no room or the output no width. The tag of a line that prints
+//!   nothing stands alone on a line of its own, set the same way.
 
 use std::sync::Arc;
 
@@ -21,6 +25,7 @@ use flm_ext::guest::core::lowering::{DefaultMark, Lower, LowerCx, Lowerer, Lower
 use flm_ext::guest::core::registry::FeatureBuilder;
 use flm_ext::guest::lang::rewrites::userdefs::StagedNodes;
 use flm_ext::guest::stdlib::backends::pres::{BODY_SLOT, LINE, LINES, VERBATIM};
+use flm_ext::guest::stdlib::backends::text::FLUSH_RIGHT;
 use flm_ext::guest::techy::node::Node;
 use serde_json::json;
 
@@ -35,16 +40,18 @@ pub const BACKEND: &str = "text";
 const DISPLAY_INDENT: &str = "1em";
 
 /// Registers the rule of the element [`RENDERED_AS_TEXT`] on `text`,
-/// `math-techxt.rendered-as-text.lower.text`.
+/// `math-techxt.rendered-as-text.lower.text`, and declares the text backend's
+/// construct [`FLUSH_RIGHT`], which the rule stages, as a peer element.
 ///
 /// # Errors
 ///
 /// The host's refusal.
 pub fn register_element_rule(b: &mut FeatureBuilder) -> Result<(), ExtError> {
+    b.peer_element(FLUSH_RIGHT, "the text backend's construct, which the text rule stages for the number of an equation line")?;
     let rule = LoweringRule::new(
         "math-techxt.rendered-as-text.lower.text",
         RENDERED_AS_TEXT,
-        LoweringDecl::new().produces(LINES).produces(LINE).produces(VERBATIM),
+        LoweringDecl::new().produces(LINES).produces(LINE).produces(VERBATIM).produces(FLUSH_RIGHT),
         Arc::new(RenderedAsText),
         DefaultMark::OnBackends(vec![BACKEND.into()]),
     )?;
@@ -68,12 +75,10 @@ impl Lower for RenderedAsText {
                     let mut printed = displayed_lines(cx, lw, &line, &rendered_lines)?;
                     let tag = lw.lower_nodes(cx, &tag_content(&line)?)?;
                     if !tag.is_empty() {
+                        let tag = lw.pres(cx, FLUSH_RIGHT, &json!({}), tag)?;
                         match printed.last_mut() {
-                            Some(last) => {
-                                last.push(lw.text(cx, " ")?);
-                                last.push_all(&tag);
-                            }
-                            None => printed.push(tag),
+                            Some(last) => last.push(tag),
+                            None => printed.push(vec![tag].into()),
                         }
                     }
                     lines.extend(printed);

@@ -993,10 +993,11 @@ writes, with its images drawn and with escape sequences that the terminal interp
 heading's title and bold text are shown in bold, emphasized and italic text in italics,
 underlined text underlined, and a link to an address outside the document is underlined and
 is a hyperlink that the terminal can open. A link to a place inside the document, monospaced text, small capitals and
-verbatim content are written plain. The headings, the rules under them, the frames of the
-tables and the links are also colored, with the terminal's standard colors (a first-level
-heading's title bright cyan, the deeper headings and the rules under the headings cyan, the
-frames bright black, the links bright blue); the setting `tty.colors`
+verbatim content are written plain. The headings, the rules under them, the rules above
+and under the document's title, the frames of the tables and the links are also colored,
+with the terminal's standard colors (a first-level heading's title bright cyan, the deeper
+headings and all these rules cyan, the frames bright black, the links bright blue); the
+setting `tty.colors`
 chooses `none`, `standard` (the default) or `rich` (`-O tty.colors=none` writes no color).
 The profile is the extension `profile-tty` (see [Profiles and
 workflows](#profiles-and-workflows)), written in Rust, in the folder
@@ -1015,19 +1016,28 @@ link's text without the hyperlink. In a file or a terminal that does not interpr
 escape sequences, they appear as stray characters; `-p text` writes the same text without
 them, and without the drawings of the images.
 
-The text is laid out as `-p text` lays it out: wrapped at 80 columns, and a link to an
-address outside the document followed by its address between angle brackets. The program
-does not measure the terminal; the settings of the text output change both:
+The text is laid out as `-p text` lays it out, wrapped at 80 columns. The program does not
+measure the terminal; the setting `text.width` of the text output changes the width
+(`text.width=null` never wraps the lines):
 
 ```sh
-flm render -p tty -O text.width=120 -O text.link_addresses=false paper.flm | less -R
+flm render -p tty -O text.width=120 paper.flm | less -R
 ```
 
-`text.width=null` never wraps the lines. The workflow `tty` also sets two settings of the
-text output: the tables are framed with box-drawing characters (`text.table_frame=box`) and
-the rules under the headings are drawn with `═` and `─` (`text.heading_rules=unicode`);
-`-O text.table_frame=none -O text.heading_rules=ascii` gives the plain look back. These two
-are settings of the text output, not of `tty`, because a frame changes where each character
+The workflow `tty` sets three settings of the text output that suit a terminal:
+
+- `text.table_frame=box`: the tables are framed with box-drawing characters;
+- `text.heading_rules=unicode`: the rules under the headings are drawn with `═` and `─`,
+  and the rules above and under the document's title with `═`, the character of the
+  rule under a heading at the root heading level;
+- `text.link_addresses=false`: a link to an address outside the document is written as
+  its text alone. The address is in the hyperlink's escape sequence only, so a terminal
+  that opens the hyperlink reaches it, and the printed text does not show it.
+
+`-O text.table_frame=none -O text.heading_rules=ascii` gives the plain look back, and `-O
+text.link_addresses=true` prints each address after its link's text, between angle
+brackets, as `-p text` does. The frame and the rules are settings of the text output, not
+of `tty`, because a frame changes where each character
 of a table lands, which only the text output's layout decides, and the rules under the
 headings are characters of the printed text in the same way; `-p text` takes them too.
 
@@ -1515,7 +1525,7 @@ paper.flm` are the same). Standard output and the exit status do not change.
 
 ```text
 $ flm check --json-messages paper.flm
-{"kind":"messages","flm":"0.6.0","format":1}
+{"kind":"messages","flm":"0.7.0","format":1}
 {"kind":"diagnostic","severity":"error","id":"core.specs.unresolvable-command","data":{"name":"nosuchmacro","escape_char":"\\","detail":null},"message":"cannot resolve command ‘\\nosuchmacro’","place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"frames":[{"place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"title":"unknown macro ‘\\nosuchmacro’"}]}
 {"kind":"diagnostic","severity":"warning","id":"flm.refs.unresolved","data":{"label":"sec:missing"},"message":"Label ‘sec:missing’ is undefined","place":{"file":"paper.flm","offset":25,"line":4,"column":5,"end":{"offset":42,"line":4,"column":22}},"frames":[]}
 {"kind":"summary","errors":1,"warnings":1}
@@ -1739,7 +1749,7 @@ joined by `<`, and places each feature it names after the one before it:
 flm:
   use: [phfpack]
   feature_order:
-    - math-mathjax < phfqit
+    - phfqit < userdefs
     - headings < mycustomsectioncommands
 ```
 
@@ -1760,8 +1770,19 @@ Where two features define one command in the same parsing mode (text or mathemat
 the definition of the feature placed last applies, provided the chains place that feature
 after every other feature that defines the command in that mode, or that feature
 declares its definition as an override. Otherwise the command stops with status 2, and
-the message names the features and the chain that would choose the last one's
-definition.
+the message lists the features and, for each one, the chain to write in the front matter
+for its definition to apply. For instance, a document that uses `phfpack` and defines its
+own `\ket` under `userdefs` writes the chain `phfqit < userdefs` above, so that its
+`\ket` replaces the one of `phfpack`'s feature `phfqit`.
+
+A feature may also declare a command *weakly*, as a default that any other definition
+replaces. A weak definition applies only where no feature defines the command ordinarily
+in that parsing mode, whatever the order of the features, and nothing is reported about
+it otherwise; the chains never make it apply over an ordinary definition. The math
+processors `math-mathjax` and `math-techxt` declare the commands of their notation weakly:
+a document that defines `\ket` under `userdefs`, or a package that defines it (such as
+`phfpack`), gives the `\ket` that applies, with no chain to write. The page of a command
+in `flm info` says whether its declaration is weak.
 
 **Mathematics between dollar signs.** With `dollar_math` off, its default, `\(…\)` and
 `\[…\]` delimit mathematics, and a `$` in the content is an error, reported as
@@ -1905,7 +1926,7 @@ flm:
 | `flm.use` | the packages the extension's package uses: one `use` entry, or a list of them |
 | `flm.features` | settings of features, as under `flm.features` in a front matter |
 | `flm.parsing` | parsing settings, as under `flm.parsing` in a front matter |
-| `flm.feature_order` | chains of the order of features, as under `flm.feature_order` in a front matter: one chain, or a list of chains (`[math-mathjax < phfqit]`) |
+| `flm.feature_order` | chains of the order of features, as under `flm.feature_order` in a front matter: one chain, or a list of chains (`[phfqit < userdefs]`) |
 | `flm.workflows` | a map from a workflow's name to its fields: `extends` (the workflow it starts from), `outputs`, `demands`, `prefer` (each a list of names), `settings` (settings that are set per render, by feature) and `docs` |
 
 The engine `data` alone reads the key `flm`; a manifest that names another engine and
@@ -3027,7 +3048,7 @@ features and the workflows), which leads to every other section.
 | `packages/`, `packages/NAME` | the packages; one package, with where it comes from (compiled into the program, or an extension and its manifest's description, author and engine) | `flm info packages/std` |
 | `features/`, `features/NAME` | the features; one feature, with its documentation, its element types, the commands it declares, its scoped packages and its settings keys | `flm info features/headings` |
 | `features/NAME/macros`, `…/environments`, `…/specials` | the commands of one kind that the feature declares | `flm info features/headings/macros` |
-| `features/NAME/macros/MACRO`, `…/environments/ENV`, `…/specials/TRIGGER` | one command: how it is written, its arguments (each with its role) and an environment's body, the fields written after it, the feature that declares it, the modes it is available in, its element type | `flm info features/headings/macros/section` |
+| `features/NAME/macros/MACRO`, `…/environments/ENV`, `…/specials/TRIGGER` | one command: how it is written, its arguments (each with its role) and an environment's body, the fields written after it, the feature that declares it, the modes it is available in, its element type, and whether its declaration is weak (a default that any ordinary declaration of the name replaces; see "The order of features" in [The front matter](#the-front-matter)) | `flm info features/headings/macros/section` |
 | `features/NAME/scopedpackages/PACKAGE`, and below it `macros/MACRO` and the others | a scoped package (the commands available only inside some argument or body) and its commands, as for a feature | `flm info features/refs/scopedpackages/flm.refs.label` |
 | `settings/`, `settings/FEATURE` | the settings keys of a feature, each with its type, its default, the value in effect and where that value was written | `flm info settings/text` |
 | `settings/parsing`, `settings/front-matter` | the parsing settings; every key a front matter may hold | `flm info settings/front-matter` |
@@ -3091,8 +3112,11 @@ the extension `flmdoc` (see [Writing documentation pages: the extension
 program carries that extension compiled in, among its bundled extensions. A program built
 without its bundled extensions does not carry `flmdoc` and can print the pages only with
 `--json`, which renders nothing; asked for text, it reports that the page cannot be
-rendered and exits with status 3. A link to another page is printed as its text followed
-by the command that shows that page: `headings <flm info features/headings>`.
+rendered and exits with status 3. Each page is a text document whose title comes from its
+metadata, so the page's title is printed between two rule lines, as the title of any
+document is on the text output (see [Text for a terminal](#text-for-a-terminal)). A link
+to another page is printed as its text followed by the command that shows that page:
+`headings <flm info features/headings>`.
 
 The width of the lines depends on where standard output goes:
 
@@ -3125,7 +3149,7 @@ pages: a header, `meta`, then the list `pages`.
 
 ```json
 {
-  "meta": { "kind": "info", "flm": "0.6.0", "format": 1 },
+  "meta": { "kind": "info", "flm": "0.7.0", "format": 1 },
   "pages": [
     {
       "path": "features/headings",
@@ -3765,9 +3789,15 @@ labels and references outside an equation line (`\label`, `\tag`, `\eqref`, …)
 display-math environments (`equation`, `align`, …) inside a formula; the file
 `README.md` of the extension lists them. No command can be defined
 inside a formula (`\newcommand` there is an unknown command); a user definition of the
-`userdefs` feature applies inside formulas as usual. A user definition of a command that
-a loaded MathJax package also defines makes the program stop with an error naming both
-features.
+`userdefs` feature applies inside formulas as usual. The extension declares MathJax's
+commands and its two delimiters weakly (see "The order of features" in [The front
+matter](#the-front-matter)): a user definition of a command that a loaded MathJax package
+also defines, such as `\ket` under the `physics` package, applies in place of MathJax's,
+and so does a definition of such a command in another package the document uses. The
+commands of the setting `preamble` that `export_commands` lists are declared ordinarily,
+so a user definition of one of them makes the program stop with an error naming both
+features, unless the feature order places `userdefs` after `math-mathjax` (the chain
+`math-mathjax < userdefs`), under which the user definition applies.
 
 **The two modes.** The setting `mode` chooses how the HTML page carries the formulas:
 
@@ -3783,7 +3813,9 @@ features.
   changed.
 
 On both LaTeX outputs and on the text output, the formulas are written as the author
-wrote them, with their numbers, in both modes.
+wrote them, with their numbers, in both modes. On the text output, an equation line's
+number or tag is written at the end of the line's source as `\tag*{…}`
+(`E = m c^2 .\tag*{(1)}`), as under `math-passthrough`.
 
 **Text inside formulas.** In both modes the argument of `\text{…}` and of the other text
 commands is document content placed inside the formula: a reference in it is a link, and
@@ -3839,8 +3871,10 @@ flm:
 ```
 
 **What each output gets.** On the text output, an inline formula is text within its line,
-and a displayed formula or a display-math environment stands on lines of its own, indented,
-each equation line followed by its number or tag. On the HTML output, each formula is a
+and a displayed formula or a display-math environment stands on lines of its own, indented;
+an equation line's number or tag ends the line's last printed line at the right edge of the
+output's width, or follows the formula after four columns where the line has no room or
+the output has no width. On the HTML output, each formula is a
 `<span>` of the rendered text, set in the font JuliaMono with its spaces kept, so that a
 drawing over several lines stays aligned; a displayed formula is a block. On both outputs
 the argument of `\text{…}` and of the other text commands is document content placed

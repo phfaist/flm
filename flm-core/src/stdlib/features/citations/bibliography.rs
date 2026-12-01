@@ -162,7 +162,7 @@ impl ListedEntry {
 /// rule of its element lowers it and writes each number through the citation
 /// counter style ([`BibliographyRule`]).
 ///
-/// Call it on a worker thread (a thread with a large enough stack; see
+/// Call it on a worker thread (a thread that declared its stack size; see
 /// [`on_worker_thread`](crate::lang::guard::on_worker_thread)), as
 /// [`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value)
 /// requires.

@@ -26,8 +26,10 @@
 //! - a fallback ([`FallbackDef`]): what a macro or an environment that no
 //!   declaration defines means, in the parsing modes the fallback lists;
 //! - a scoped package ([`ScopedPackageDef`]): a set of element declarations
-//!   that can be written only inside the environment bodies and arguments
-//!   whose declarations refer to the package by name;
+//!   that is on no scope stack until something adds it: the declaration of an
+//!   environment body or an argument that refers to the package by name, or a
+//!   program
+//!   ([`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package));
 //! - an override ([`OverrideDef`]): a feature's statement that its definition
 //!   of a name replaces another feature's.
 //!
@@ -36,9 +38,11 @@
 //! declaration holds a parser object of the feature's own
 //! ([`FlmArgumentParser`], in [`ArgDef::kind`]), or the body declaration does
 //! ([`FlmBodyParser`], in [`BodyDef::parser`]). The name, layout, parsing mode,
-//! scoped packages and documentation are declared beside the parser, and this
-//! module builds the specification around it: the mode and the scoped packages
-//! become the parsing state the parser reads under, the specification
+//! scoped packages, state events and documentation are declared beside the
+//! parser, and this module builds the specification around it: the mode, the
+//! scoped packages and the state events ([`ArgDef::events`],
+//! [`BodyDef::events`]) become the parsing state the parser reads under, the
+//! specification
 //! carries the layout for the [block-structure
 //! pass](crate::lang::rewrites::blocks), and an argument or a body declared
 //! with an opaque wrapper ([`ArgDef::opaque_wrapper`],

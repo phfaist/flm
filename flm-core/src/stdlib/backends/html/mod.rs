@@ -140,7 +140,7 @@ pub use conventions::{
     UNKNOWN_MARKER_CLASS, markdown_table,
 };
 pub use emit::{
-    AddressRefused, DEPTH_LIMIT, EmittedTree, InvalidName, NestingTooDeep,
+    AddressRefused, EmittedTree, InvalidName, NestingTooDeep,
     NoWorkerThread, RefusedInMath, emit_tree,
 };
 pub use escape::{escape_attr_into, escape_attr_single_quoted_into, escape_text_into};

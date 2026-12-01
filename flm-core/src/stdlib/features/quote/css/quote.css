@@ -17,7 +17,7 @@
    flm.html.style.core that removes that space from a first and a last block
    still wins, because it is as specific and the page writes it after this
    stylesheet (a page writes the stylesheets in the order in which the
-   features registered them, and the standard package registers the HTML
+   features registered them, and the standard packages register the HTML
    backend after the content features). */
 @layer flm {
   :root {

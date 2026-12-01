@@ -8,14 +8,16 @@
 //! reference inside the document and a footnote. Rendered with `-p tty -o -`, it equals the
 //! golden `tests/goldens/tty/document.ansi` byte for byte (`UPDATE_GOLDEN=1` rewrites it).
 //! With its escape sequences removed, it equals the output of `-p text -O
-//! text.table_frame=box -O text.heading_rules=unicode -o -` (the settings of the workflow
-//! `tty`) with each control character written as U+FFFD, at the default width and at `-O
-//! text.width=40`, and under each value of `tty.colors`. The default output colors the
-//! heading lines and the table's frame, and paints the bold cell bold; `-O tty.colors=none`
-//! writes no color; `-O tty.colors=rich` gives the bytes of `standard`, since no style has
-//! a color given by its values; `-O text.table_frame=none` gives the plain table; a value of
-//! `tty.colors` that is none of the three is an error, and the document is still painted,
-//! without colors. Every line closes what it opens; `-o out/` writes `out/index.ansi`; and
+//! text.table_frame=box -O text.heading_rules=unicode -O text.link_addresses=false -o -`
+//! (the settings of the workflow `tty`) with each control character written as U+FFFD, at
+//! the default width and at `-O text.width=40`, and under each value of `tty.colors`. The
+//! default output colors the heading lines and the table's frame, and paints the bold cell
+//! bold; `-O tty.colors=none` writes no color; `-O tty.colors=rich` gives the bytes of
+//! `standard`, since no style has a color given by its values; `-O text.table_frame=none`
+//! gives the plain table; a value of `tty.colors` that is none of the three is an error,
+//! and the document is still painted, without colors. The link's address is in its
+//! hyperlink sequence only, and `-O text.link_addresses=true` also prints it after the
+//! link's content. Every line closes what it opens; `-o out/` writes `out/index.ansi`; and
 //! a document that switches the feature `text` off cannot use the workflow `tty`, which
 //! extends the workflow `text`.
 //!
@@ -88,7 +90,8 @@ a bell \u{7} rings
 ";
 
 /// The settings of the text backend that the workflow `tty` gives, as options of `-p text`.
-const TTY_SETTINGS: &[&str] = &["-O", "text.table_frame=box", "-O", "text.heading_rules=unicode"];
+const TTY_SETTINGS: &[&str] =
+    &["-O", "text.table_frame=box", "-O", "text.heading_rules=unicode", "-O", "text.link_addresses=false"];
 
 /// A fresh folder of the test's own, `NAME` under the cargo target's folder for tests,
 /// holding the document `document` as `paper.flm`.
@@ -315,6 +318,23 @@ fn the_default_output_colors_the_headings_and_the_frame_and_paints_a_bold_cell()
     assert_every_line_closes_what_it_opens(&painted);
 }
 
+/// A link's address is written in its hyperlink sequence only, not printed after the
+/// link's content; `-O text.link_addresses=true` prints it there as `-p text` does.
+#[test]
+fn a_link_s_address_is_in_its_hyperlink_sequence_only() {
+    let dir = folder("link-address", PAPER);
+    let painted = rendered(&dir, &["-p", "tty", "-o", "-"]);
+    let (text, sequences) = scan(&painted);
+    assert!(sequences.contains(&Sequence::Link(String::from("https://example.com/a%20b"))), "{sequences:?}");
+    assert!(!text.contains("example.com"), "{text}");
+    assert!(text.contains("across a\n  line inside it."), "{text}");
+
+    let addressed = rendered(&dir, &["-p", "tty", "-O", "text.link_addresses=true", "-o", "-"]);
+    let (text, sequences) = scan(&addressed);
+    assert!(sequences.contains(&Sequence::Link(String::from("https://example.com/a%20b"))), "{sequences:?}");
+    assert!(text.contains("line <https://example.com/a b> inside it."), "{text}");
+}
+
 /// Under `tty.colors=none`, no sequence sets a color, and every attribute and hyperlink
 /// stays; under `rich`, the bytes are those of `standard`.
 #[test]
@@ -335,12 +355,12 @@ fn colors_none_writes_no_color_and_rich_gives_the_bytes_of_standard() {
 }
 
 /// `-O text.table_frame=none` under `-p tty` gives the table of `-p text`, its columns two
-/// spaces apart, and keeps the workflow's other setting.
+/// spaces apart, and keeps the workflow's other settings.
 #[test]
 fn table_frame_none_gives_the_plain_table_under_tty() {
     let dir = folder("frame-none", PAPER);
     let painted = rendered(&dir, &["-p", "tty", "-O", "text.table_frame=none", "-o", "-"]);
-    let text = rendered(&dir, &["-p", "text", "-O", "text.heading_rules=unicode", "-o", "-"]);
+    let text = rendered(&dir, &["-p", "text", "-O", "text.heading_rules=unicode", "-O", "text.link_addresses=false", "-o", "-"]);
     assert_eq!(shown(&painted), replaced(&text));
     assert!(!text.contains('│') && text.contains('═'), "{text}");
     // The rule under the header row is the table's border.

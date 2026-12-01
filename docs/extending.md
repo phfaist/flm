@@ -338,6 +338,11 @@ is declared with `[Mode::Math]`, and a command that applies in text and in mathe
 alike with `[Mode::Text, Mode::Math]`. So a command a feature declares without thinking
 about mathematics cannot be written inside a formula: there it is an unknown command.
 Two features that define one name in parsing modes that do not overlap do not clash.
+A declaration is ordinary unless it is marked weak with
+[`ElementDef::weak`](crate::lang::mint::ElementDef::weak): a weak declaration gives a
+name a default meaning, which any ordinary declaration of the name replaces (see
+[Fallbacks, and replacing another feature's
+definition](#fallbacks-and-replacing-another-features-definition)).
 
 ### Arguments
 
@@ -346,8 +351,9 @@ reads it (one of the standard kinds of [`ArgStdKind`](crate::lang::mint::ArgStdK
 a parser of the feature's own,
 [`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser)), an optional name, the
 parsing mode it is read in, its layout, whether its content is kept as typed under an
-opaque wrapper, its scoped packages (the last three described below), and
-documentation. Give an argument a name whenever anything reads it: a reader that
+opaque wrapper, its scoped packages (the last three described below), the state events
+it is read under (see [Reading an argument or a body in the standard
+state](#reading-an-argument-or-a-body-in-the-standard-state)), and documentation. Give an argument a name whenever anything reads it: a reader that
 finds an argument by name keeps working when the argument list changes later, and one
 that finds it by position does not.
 
@@ -426,10 +432,23 @@ of entries, each a code or an argument's map. An argument's map
 the two forms, the key `syntax` with the kind's parameters or the key `code`, beside the
 argument's own keys: its name, layout, opaque wrapper (`opaque_wrapper`: `true` or
 `false`), documentation, parsing mode (`mode`: `text` or `math`), scoped packages
-(`scoped`: a list of names) and role. So
+(`scoped`: a list of names), state events (`events`: a list of event names) and role. So
 `{syntax: delimited-group, delimiters: ["(", ")"], name: size}` and
-`{code: "r()", name: size}` declare the same argument. Two functions read these into
-declarations:
+`{code: "r()", name: size}` declare the same argument.
+
+The key `events` lists the [state events](#reading-an-argument-or-a-body-in-the-standard-state)
+the argument is read under, in the order they apply, each by its written name:
+`standard-state` for [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState),
+`standard-scope` for [`FlmEvent::StandardScope`](crate::lang::FlmEvent::StandardScope) and
+`exit-math-context` for
+[`FlmEvent::ExitMathContext`](crate::lang::FlmEvent::ExitMathContext), the event that an
+argument declared with `mode: text` already carries. So `{code: "{", name: entry, events:
+[standard-state]}` declares a mandatory argument read under the standard state of the
+parse, whatever scoped packages the enclosing constructs added. Without the key, the
+argument declares no event; an argument written back as data always has the key, with an
+empty list when it declares none.
+
+Two functions read argument codes and argument lists into declarations:
 [`arg_def_from_code`](crate::lang::mint::arg_def_from_code) reads one code, and
 [`ArgListData::arg_defs`](crate::lang::mint::ArgListData::arg_defs) reads an argument
 list. A declaration read from a code keeps that code
@@ -457,10 +476,13 @@ library's reader, `define` included; a text that is not a code is an error of ki
 argument is declared the same way, its fields as data: `{ syntax: "tack-on", fields: [{
 name: "label", args: [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }` in
 JavaScript, and `ArgStdKind::TackOn { fields }` in Rust, each field a
-`TackOnField::new("label", args)` with its own `ArgDef`s. When FLM gives an argument to an
-extension, in a declaration or as the answer of a function such as `label_fields_arg()`,
+`TackOnField::new("label", args)` with its own `ArgDef`s. Both declare the state events of
+an argument with its method `event`, one call per event (see [What a feature in JavaScript
+adds to the output](#what-a-feature-in-javascript-adds-to-the-output)). When FLM gives an
+argument to an extension, in a declaration or as the answer of a function such as `label_fields_arg()`,
 it writes the argument in the form it was read from: with its code, with its structured
-syntax, or, for a parser of a feature's own, with neither.
+syntax, or, for a parser of a feature's own, with neither; its events are written beside
+it under the key `events`.
 
 ### What an argument holds: its role
 
@@ -506,8 +528,8 @@ settings written as data, an argument entry gives its role under the key `role`
 (`{syntax: chars-group, name: target, role: flm.refs.target}`); an extension in
 JavaScript or in Rust declares a role with `b.argument_role(name, docs)` and sets it with
 `.role(name)` on its `ArgDef`. The same map gives the argument's name, layout,
-documentation, mode, scoped packages and opaque wrapper (`opaque_wrapper: true` keeps the
-argument's text as typed).
+documentation, mode, scoped packages, state events (`events`) and opaque wrapper
+(`opaque_wrapper: true` keeps the argument's text as typed).
 
 A feature may set a role that another feature declares. When that other feature may be
 absent from the registry, the feature setting the role declares it as a peer with
@@ -668,14 +690,19 @@ says:
   ([`BodyDef::with_opaque_wrapper`](crate::lang::mint::BodyDef::with_opaque_wrapper);
   [opaque regions](crate::guide::concepts_overview#opaque-regions)), in which case a
   layout other than the default, `FromRole`, is refused when the language is built;
-- which scoped packages are available inside it.
+- which scoped packages are available inside it;
+- which state events it is read under
+  ([`BodyDef::event`](crate::lang::mint::BodyDef::event); see [Reading an argument or
+  a body in the standard state](#reading-an-argument-or-a-body-in-the-standard-state)).
 
 ### Scoped packages
 
 A scoped package ([`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef)) is a set of
-element declarations that can be written only inside the environment bodies and
-arguments whose declarations refer to the package by name, for instance `\item` inside a
-list's body or `\caption` inside a float's body. A body or an argument refers to a
+element declarations that can be written only where the package is on the scope stack:
+inside the environment bodies and arguments whose declarations refer to the package by
+name, for instance `\item` inside a list's body or `\caption` inside a float's body, or
+in a parsing state that a program builds with
+[`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package). A body or an argument refers to a
 scoped package with [`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped) or
 [`ArgDef::scoped`](crate::lang::mint::ArgDef::scoped), and a feature declares one with
 [`FeatureBuilder::scoped_package`](crate::core::registry::FeatureBuilder::scoped_package)
@@ -697,7 +724,7 @@ package that holds `&` alone
 ([`cells::DATA_PACKAGE`](crate::stdlib::features::cells::DATA_PACKAGE)), so that `&`
 ends an entry there and is an ordinary character everywhere else. Two scoped packages
 that declare one name (two features each giving `\\` a meaning inside its own
-environment) never clash: each is available only where it is referred to, and where one
+environment) never clash: each is available only where it is added to the scope stack, and where one
 is added inside the other, the inner one takes precedence.
 
 Any feature may declare a scoped package, whether it registers before or after the
@@ -710,14 +737,153 @@ When no feature of the registry declares the package, the build succeeds with on
 the bodies and arguments that refer to the package get nothing from it, and every
 command the package would define is an unknown command there.
 
-The registry build fails, with a [`MintError`](crate::lang::mint::MintError), in two
+The registry build fails, with a [`MintError`](crate::lang::mint::MintError), in three
 cases:
 
 - a body or an argument refers to a package that no feature declares and that the
   referring feature did not peer-declare; this catches a misspelled name
   ([`MintError::UnknownScopedPackage`](crate::lang::mint::MintError::UnknownScopedPackage));
 - packages refer to each other in a circle, through bodies or arguments
-  ([`MintError::ScopedPackageCycle`](crate::lang::mint::MintError::ScopedPackageCycle)).
+  ([`MintError::ScopedPackageCycle`](crate::lang::mint::MintError::ScopedPackageCycle));
+- a declaration of a scoped package is weak
+  ([`MintError::WeakInScopedPackage`](crate::lang::mint::MintError::WeakInScopedPackage)):
+  a scoped package is added above the features' packages, so a declaration in it always
+  applies over the others there (see [Fallbacks, and replacing another feature's
+  definition](#fallbacks-and-replacing-another-features-definition)).
+
+### Reading an argument or a body in the standard state
+
+An argument or an environment's body is read under the parsing state that applies at
+its command, changed by its declaration: its parsing mode and its scoped packages. A
+*parsing state* is what the parser knows at one point of a source: the tokenizer rules
+(which characters open a group or start a comment), the parsing mode, the scope stack
+(the packages in which a command name is looked up) and FLM's own data. A declaration
+can also carry **state events** ([`FlmEvent`](crate::lang::FlmEvent)): requests that the
+parse driver turns into a change of parsing state during the parse. Declare them with
+[`ArgDef::event`](crate::lang::mint::ArgDef::event) and
+[`BodyDef::event`](crate::lang::mint::BodyDef::event). Two events restore the
+*standard state of the parse*, which is the language's initial state unless the program
+that runs the parse sets another one ([the standard state of a
+parse](crate::guide::embedding#the-standard-state-of-a-parse)):
+
+- [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState) reads the argument or
+  the body under the standard state: its scope stack, its tokenizer rules, its mode and
+  its data. The parsing settings of the file being read are kept, so the content of an
+  included file with a comment prefix of its own keeps that prefix.
+- [`FlmEvent::StandardScope`](crate::lang::FlmEvent::StandardScope) reads it with the
+  scope stack of the standard state, and keeps the tokenizer rules, the mode and the data
+  of the state at the command.
+
+Inside such an argument or body, the scope stack is the stack of the standard state: the
+scoped packages added by the enclosing constructs are not on it.
+What the events resolve to is applied first, in the order listed, then the declaration's
+mode and its scoped packages. So one declaration can read a body under the standard
+state, in mathematics, with a scoped package of its own:
+`BodyDef::new().event(FlmEvent::StandardState).mode(Mode::Math).scoped("acme.lines")`.
+A feature's own argument parser or body parser
+([`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser),
+[`FlmBodyParser`](crate::lang::mint::FlmBodyParser)) includes an event in the change of
+state it derives:
+`cx.derive_state(&ParsingStateDelta::new().event(FlmEvent::StandardState))`.
+
+The events are meant for a program that parses a document from a parsing state of its
+own ([parsing from a state of your
+own](crate::guide::embedding#parsing-from-a-state-of-your-own)). For instance, a program
+makes only the environment `\begin{field}…\end{field}` available at the top level of a
+document, with comments disabled there. Inside each field, the content is standard FLM,
+with comments, in which `field` itself is not available. In the feature below,
+`field` is declared in a scoped package, `fields.top`, with a body that declares
+`StandardState`. The program
+parses the document from a state whose scope stack holds the entries that every stack
+keeps ([`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope)) and that package
+([`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package)):
+
+```rust
+use std::sync::Arc;
+use flm_core::core::registry::{
+    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, RegistryBuilder,
+    RegistryInputs,
+};
+use flm_core::lang::mint::{BodyDef, ElementDef, ScopedPackageDef, SyntaxDef};
+use flm_core::lang::{parse_fragment_with_state, FlmEvent, FlmOrigin, FlmSource, ParseOptions};
+use flm_core::model::doc::FragmentLayout;
+use flm_core::model::element::ElementSpec;
+use flm_core::model::names::Name;
+use flm_core::techy::core::specs::ScopeOp;
+use flm_core::techy::core::token::{CommentOverrides, TokenRulesOverrides};
+use flm_core::techy::core::ParsingStateDelta;
+
+/// Declares `\begin{field}…\end{field}` in the scoped package `fields.top`.
+struct Fields;
+
+impl FlmFeature for Fields {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("fields", "Fields")
+    }
+
+    fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        let owner = b.feature().clone();
+        // The body of a field is read under the standard state of the parse.
+        let field = ElementDef::new(
+            owner.clone(),
+            ["field"],
+            SyntaxDef::Environment {
+                args: Vec::new(),
+                body: BodyDef::new().event(FlmEvent::StandardState),
+            },
+            Arc::new(ElementSpec::new("fields.field")),
+        );
+        b.scoped_package(ScopedPackageDef {
+            owner,
+            name: Name::from("fields.top"),
+            elements: vec![field],
+            docs: String::from("The commands of a document's top level."),
+        })
+    }
+}
+
+let mut builder = RegistryBuilder::new();
+builder.use_package(flm_core::stdlib::add_features(PackageEntry::new("std"), flm_core::stdlib::StdlibConfig::new()));
+builder.feature(Arc::new(Fields));
+let registry = builder.build(&RegistryInputs::new())?;
+let lang = registry.lang();
+
+// The root state: the base scope and the package `fields.top`, comments disabled.
+let mut stack = lang.base_scope().to_vec();
+stack.push(lang.scoped_package("fields.top").expect("the feature declares it"));
+let root = lang.derive_state(
+    &ParsingStateDelta::new()
+        .rules(TokenRulesOverrides { comments: CommentOverrides::disable(), ..TokenRulesOverrides::default() })
+        .scope_op(ScopeOp::ReplaceStack(stack)),
+)?;
+
+let text = "\\emph{a}\n\
+            \\begin{field}\\emph{b} %%a comment\n\
+            \\begin{field}c\\end{field}\\end{field}\n\
+            \\emph{d}";
+let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
+let fragment =
+    parse_fragment_with_state(lang, source, FragmentLayout::default(), &ParseOptions::default(), root)?;
+
+// At the top level, `\emph` is an unknown command. In the body of the field, `\emph`
+// resolves, `%%a comment` is a comment, and a nested `field` is an unknown environment.
+// After the body, the root state applies again: `\emph` is unknown.
+let reported: Vec<&str> =
+    fragment.diags().iter().map(|diagnostic| diagnostic.span().content().trim_end()).collect();
+assert_eq!(reported, ["\\emph", "field", "\\emph"]);
+let comments: Vec<&str> = fragment
+    .tree()
+    .root()
+    .descendants()
+    .filter(|node| node.is_comment())
+    .map(|node| node.span_content())
+    .collect();
+assert_eq!(comments, ["%%a comment\n"]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+After the body of a field, the parse continues under the state that applies around the
+environment, the root state of the example: the last line's `\emph` is unknown again.
 
 ### Element values
 
@@ -763,9 +929,28 @@ when that feature declares its definition as an override with
 [`override_callable`](crate::core::registry::FeatureBuilder::override_callable), giving
 the command's callable kind (macro, environment or special character sequence;
 [`CallableKind`](crate::lang::mint::CallableKind)) and its name. Otherwise the registry
-build fails, with a message naming the features and the chain that would choose the
-last one's definition. Only the override of the feature placed last is consulted; the
-others' are never read.
+build fails. The error message lists the features that define the name, and for each
+of them the chain of the feature order that would choose its definition (a chain that
+contradicts the chains already in force is left out). Only the override of the feature
+placed last is consulted; the others' are never read.
+
+A declaration may also be **weak**
+([`ElementDef::weak`](crate::lang::mint::ElementDef::weak)). A weak declaration of a
+name applies in a parsing mode only where no feature declares that name ordinarily in
+that mode, whatever the order of the features. Where a feature declares the name
+ordinarily, the weak declarations play no part in that mode and nothing is reported
+about them; the rule of the previous paragraph then decides among the ordinary
+declarations. Where only weak declarations of the name exist in a mode, the same rule
+decides among them. A chain or an override never makes a weak declaration apply over an
+ordinary one. Declare a name weakly when your feature offers a default meaning that any
+other feature may replace without naming yours: the math processors `math-mathjax` and
+`math-techxt` declare the commands of their notation weakly, so that a package or a
+document that defines `\ket` gives the `\ket` that applies, with no chain. A
+declaration inside a scoped package may not be weak
+([`MintError::WeakInScopedPackage`](crate::lang::mint::MintError::WeakInScopedPackage)):
+the body, the argument or the program that adds a scoped package to a scope stack places
+it above the features' packages, so its declarations cannot be placed under the ordinary
+ones.
 
 ## Aspects
 
@@ -1574,9 +1759,10 @@ everywhere, lowering the element into the shared vocabulary for every other back
 ### Format-native output: the construct elements
 
 A construct element is a presentation element that mirrors one fundamental construct of
-an output format (an HTML tag; a LaTeX macro call, environment, raw text or definition),
-so that format-specific output is structured data in the lowered tree rather than a
-string ([backends, lowering and
+an output format (an HTML tag; a LaTeX macro call, environment, raw text or definition;
+in plain text, content at the right edge of its line or rule lines around a run of
+blocks), so that format-specific output is structured data in the lowered tree rather
+than a string ([backends, lowering and
 outputs](crate::guide::concepts_overview#backends-lowering-and-outputs)). A rule stages
 one where it must produce something that an output format has and the shared vocabulary
 does not. Only the backends of the construct's own format write it natively, and it is
@@ -1592,7 +1778,12 @@ feature) has one, `flm.pres.html.tag`, whose payload
 name; its attributes in the order they are written; its content, which is either the
 node's own content slot or a string of already-formed HTML
 ([`TagBody`](crate::stdlib::backends::html::TagBody)); and whether the tag is
-block-level, which decides the line breaks the emitter writes around it.
+block-level, which decides the line breaks the emitter writes around it. The text backend
+([`text::construct`](crate::stdlib::backends::text::construct), registered by the `text`
+feature) has two: `flm.pres.text.flush-right`, inline content set at the right edge of
+its line, and `flm.pres.text.ruled`, a run of blocks set between rule lines ([construct
+elements of the text
+backend](crate::guide::rendering#construct-elements-of-the-text-backend)).
 
 A tag construct is outside the HTML contract (the classes and attributes the emitter
 derives from the presentation vocabulary; [the HTML
@@ -1701,8 +1892,10 @@ its tables, and the capability its final stage provides. A host's own assembler 
 that service slot and serves the output without code of its own for it. The files written
 beside the entry artifact are in the tables that the `RegionsOutput` lists: a table of
 the backend's own for its own files (the recomposed LaTeX's style file), and the output's
-artifact table `flm.output.<backend>.artifacts`, which only the `graphics` feature's
-publish stage writes. The final stage adds them to the artifact set with
+artifact table `flm.output.<backend>.artifacts`, which the `graphics` feature's publish
+stage writes, or a publish stage of the program that the plan prefers in its place ([a
+publish stage of your
+own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)). The final stage adds them to the artifact set with
 [`ArtifactSet::insert_entry_with`](crate::core::artifact::ArtifactSet::insert_entry_with),
 which reports a malformed set.
 
@@ -2779,7 +2972,8 @@ order therefore produce the same numbering and the same plans. Contributions fil
 service slot in the order they were made (a read for precedence takes the feature placed
 last first), and the fields that several features register for one workflow apply in
 registration order. Where several features define one command, the feature placed last
-supplies the definition (see [Fallbacks, and replacing another feature's
+supplies the definition, an ordinary declaration always applying over a weak one (see
+[Fallbacks, and replacing another feature's
 definition](#fallbacks-and-replacing-another-features-definition)). The registration
 order is the order the packages give, changed by the chains of the feature order: a
 package's ([`PackageEntry::feature_order`](crate::core::registry::PackageEntry::feature_order);
@@ -3016,8 +3210,9 @@ and where (`declared-by`, `declarer`, `within`, `switched-off`, `page`), where a
 available (`modes`, `places`), a package's origin (`origin`, `extension`), a stage's place
 in a plan (`plan`, `workflow`, `batch`, `by`, `over`), the notes of an entry (`owner`,
 `outputs`, `written`, `unwritten`, `aspects`, `rule`, …), of a parameter (`layout`,
-`mode`, `scoped`, `kept`, `field`, `default`, `reader`, `repeatable`) and of an item of an
-inline list (`package`, `body`, `argument`, `field`, `writer`, `optional`, `missing`).
+`mode`, `scoped`, `events`, `kept`, `field`, `default`, `reader`, `repeatable`) and of an
+item of an inline list (`package`, `body`, `argument`, `field`, `writer`, `optional`,
+`missing`).
 The extension's README (`extensions/rust/flmdoc/README.md` in the FLM repository) lists
 every key with the values it accepts and the words it writes. A key that a construct does
 not read, and a value that a key does not accept, are errors at the construct; the rest of
@@ -3049,7 +3244,10 @@ table's text. A text that a program assigns directly to a public `docs` field is
 
 A library that shows the texts, such as `flm-info`, depends on `flm-core` without its
 default features, so that the program that embeds it decides: that program keeps `docs`
-on through its own dependency on `flm-core`.
+on through its own dependency on `flm-core`, or, when it is built on the host library,
+through the feature `docs` of `flm-host`, which is on by default and turns on that of
+`flm-core`. A program for WebAssembly builds `flm-host` without its default features and
+adds `docs` when it shows the texts.
 
 ## Extensions
 
@@ -3146,20 +3344,28 @@ written as data never adds behavior.
 
 **The order of features.** A package states the order it needs between features with
 `feature_order`: one chain, or a list of chains, each two or more features' names (not
-packages' names) joined by `<`:
+packages' names) joined by `<`. For instance, a package that uses `phfpack` and defines
+its own `\ket` as a user definition places the `userdefs` feature after `phfpack`'s
+feature `phfqit`, whose `\ket` its definition replaces:
 
 ```yaml
 # mypreamble/flmextension.yaml
 flm:
-  use: [phfpack, math-mathjax]
-  feature_order: [math-mathjax < phfqit]
+  use: [phfpack]
+  feature_order: [phfqit < userdefs]
+  features:
+    userdefs:
+      macros:
+        ket: {content: '\lvert #1 \rangle', args: '{'}
 ```
 
 The package's chains reach the registry build together with the chains of every other
 package in use and of the document's front matter; a feature that is not in use is
 left out of a chain, and the rest of the chain still applies. The order decides which
-definition applies where two features define one command, and which feature's
-contribution wins where two compete
+definition applies where two features define one command ordinarily (a weak declaration
+yields to an ordinary one whatever the order; see [Fallbacks, and replacing another
+feature's definition](#fallbacks-and-replacing-another-features-definition)), and which
+feature's contribution wins where two compete
 ([Features and packages](crate::guide::concepts_overview#features-and-packages)).
 Declare a chain only when the extension needs that order: the chain then states that
 the extension does not work with the reverse order, and a document or another package
@@ -3201,7 +3407,7 @@ without `#` names, and any other name (letters, digits, `-` and `_`) is reached 
 | key | what it holds |
 |---|---|
 | `uses` | the packages the package uses, as `use` entries: a package of another extension (`phfpack`, `letter#html`), a package compiled into the host (`math-passthrough`), or `.#core` for the package `core` of this extension |
-| `flm` | a block of settings, as the `flm` block of an extension of the engine `data` writes it (`features`, `parsing`, `workflows`, `feature_order`: `{ feature_order: ["math-mathjax < phfqit"] }`) |
+| `flm` | a block of settings, as the `flm` block of an extension of the engine `data` writes it (`features`, `parsing`, `workflows`, `feature_order`: `{ feature_order: ["phfqit < userdefs"] }`) |
 | `templates` | the compose templates the package ships: a list of the paths of their descriptions among the extension's files, relative to the extension's folder (`templates/html/fancy/flmtemplate.yaml`); each description gives its compose template's `name` and `output` |
 | `host` | the host services the package's handlers call: a list of names ([Host services](#host-services)) |
 | `features` | the package's features: a map from a feature's name to its feature object, in the order written |
@@ -3526,8 +3732,12 @@ author).
   formula as LaTeX.
 - **Engine limits.** The manifest's `extension.js.limits` sets the limits every engine
   instance of the extension is created with, each in place of the host's: `memory_mib`,
-  `stack_mib` (below the stack of the threads that run handlers) and `time_s`, per
-  handler call. MathJax needs a deeper stack and more memory than the defaults, and one
+  `stack_mib` (below 64 MiB, the stack of the worker threads that `flm-core` creates)
+  and `time_s`, per handler call. The stack an instance gets is also limited by the
+  thread it is created on: on a worker thread, at most the reserved share of the
+  stack that the thread declares (16 MiB on the threads that `flm-core` creates, a
+  quarter of their stack; a host that marks its own threads states its share); on
+  another thread, at most the host's setting. MathJax needs a deeper stack and more memory than the defaults, and one
   call converts every formula of a document, so the extension's manifest writes
   `limits: { stack_mib: 16, memory_mib: 64, time_s: 120 }`: a 120 s time budget per call.
   The memory limit bounds what a handler keeps, not the length of the document it reads:
@@ -3658,6 +3868,31 @@ JavaScript.
   arguments that name the package (`new BodyDef().scoped(name)`,
   `scoped(name)` on an `ArgDef`); see [Scoped packages](#scoped-packages). The command `\hint` of
   `exercises` is declared this way.
+- **State events.** `event(event)` on an `ArgDef` or on a `BodyDef` reads the argument or
+  the body under a state event, as
+  [`ArgDef::event`](crate::lang::mint::ArgDef::event) and
+  [`BodyDef::event`](crate::lang::mint::BodyDef::event) do (see [Reading an argument or a
+  body in the standard state](#reading-an-argument-or-a-body-in-the-standard-state)). The
+  events are the constants of `FlmEvent` (from `flm:lang/mint`): `FlmEvent.StandardState`,
+  `FlmEvent.StandardScope` and `FlmEvent.ExitMathContext`, whose values are the written
+  names `standard-state`, `standard-scope` and `exit-math-context`. Each call adds one
+  event after those declared before it, and the declaration crosses to FLM with the list
+  under the key `events`, as in an [argument's map](#an-arguments-syntax-in-settings). In a
+  feature's `register(b)`, an environment whose title is read in the standard scope and
+  whose body is read in the standard state:
+
+  ```js
+  import { ArgDef, BodyDef, ElementDef, FlmEvent, SyntaxDef } from "flm:lang/mint";
+  import { ElementSpec } from "flm:model/element";
+
+  const args = [ArgDef.mandatory("title").event(FlmEvent.StandardScope)];
+  const body = new BodyDef().event(FlmEvent.StandardState);
+  b.element(new ElementDef(b.feature(), ["field"], SyntaxDef.Environment(args, body), new ElementSpec("acme.field")));
+  ```
+
+  A Rust guest writes the same with `FlmEvent::StandardState` (from
+  `flm_ext::guest::lang::mint`), on its `ArgDef` and on the `BodyDef` of the extension
+  API, which is flm-core's own.
 - **Collections.** `b.collection_member(collection, capability)` adds a capability the
   feature declares to a collection another feature declares, such as the collection
   `flm.validated` that the standard workflows demand (see [Capabilities, collections,
@@ -3840,7 +4075,9 @@ The program keeps each downloaded file in its cache for seven days, shared by al
 documents (the cache `flm.host.download.files`), and answers a kept file without a
 request. After that time, it downloads the file again; when that download fails, it
 answers the kept copy with a warning once the copy is past its seven days. While the
-program runs, an address whose download failed is not requested again for five minutes.
+program runs, an address whose download failed is not requested again for five minutes,
+when the program has a clock to measure that time; a program without one, such as a
+program for WebAssembly that gives no clock, requests the address again at each call.
 A download waits at most 60 seconds, takes at most 32 MiB and follows at most five
 redirects, each to an `https` address. An address that does not begin with `https://`,
 and a download that gives no file, are refused, as errors of the kind `host`.
@@ -4804,7 +5041,11 @@ feature* does that, and needs nothing else of `math`. It does four things:
 
 1. **It says what a command of mathematics is**: a fallback for macros and environments in
    mathematics mode ([`FallbackDef`](crate::lang::mint::FallbackDef)), or elements declared
-   with `[Mode::Math]`, or both.
+   with `[Mode::Math]`, or both. A processor that declares the commands of its notation
+   declares them weakly ([`ElementDef::weak`](crate::lang::mint::ElementDef::weak)), as
+   `math-mathjax` and `math-techxt` do: a package or a document that defines one of these
+   commands, such as `\ket`, then gives the definition that applies, with no feature
+   order to state.
 2. **It provides the capability**
    [`flm.math.content`](crate::stdlib::features::math::CONTENT) with a check stage of its
    own, and adds its check to the collection `flm.validated`, which every standard
@@ -4907,7 +5148,7 @@ export default function (ext) {
     features: {
       "math-mathjax": {
         register(b, settings) {
-          // 1. One element per MathJax command, declared with modes([Mode.Math]).
+          // 1. One element per MathJax command, declared weakly with modes([Mode.Math]).
           declare_commands(b, read_commands(/* … */));
           // 2. The check, which provides flm.math.content and a capability of the
           //    extension's own, which joins flm.validated.
@@ -6093,9 +6334,10 @@ every macro an author can write, and the items of the guest client that each ste
 extension's row of code ([A crate that holds several Rust
 extensions](#a-crate-that-holds-several-rust-extensions)), with the function `define`,
 which declares the package `_`. The package uses no other
-package. Its `flm` block states the feature order `math-mathjax < phfqit`: where
-the extension `math-mathjax` is in use, the macros that MathJax also defines (`\Re`,
-`\Im`) take the definitions of `phfqit`. The package holds the feature `phfqit`, with its
+package and states no feature order: the math processors `math-mathjax` and
+`math-techxt` declare the commands of their notation weakly, so the macros that a
+processor also defines (`\ket`, `\Re`, `\Im`) take the definitions of `phfqit` under
+either processor. The package holds the feature `phfqit`, with its
 title, its documentation (abridged here), its settings, its configuration reader and its
 `register` function:
 
@@ -6106,7 +6348,7 @@ pub static FLM_EXTENSION: flm_ext::guest::CompiledExtension =
 fn define(ext: &mut Extension) {
     ext.package(
         "_",
-        Package::new().flm(json!({ "feature_order": ["math-mathjax < phfqit"] })).feature(
+        Package::new().feature(
             feature::FEATURE,
             Feature::new()
                 .title("Quantum-information notation")

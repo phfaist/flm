@@ -111,7 +111,7 @@ pub mod rules;
 pub mod stages;
 
 pub use emit::{
-    DEPTH_LIMIT, Emitted, LatexFragment, NestingTooDeep, NoWorkerThread,
+    Emitted, LatexFragment, NestingTooDeep, NoWorkerThread,
     UnknownCharacter, emit_tree,
 };
 pub use feature::{

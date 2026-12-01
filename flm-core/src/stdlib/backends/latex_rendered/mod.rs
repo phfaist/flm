@@ -51,7 +51,7 @@ pub mod stages;
 pub mod style;
 pub mod verbatim;
 
-pub use emit::{DEPTH_LIMIT, Emitted, LINE_WIDTH, NestingTooDeep, NoWorkerThread, StagedDefinition, emit_tree};
+pub use emit::{Emitted, LINE_WIDTH, NestingTooDeep, NoWorkerThread, StagedDefinition, emit_tree};
 pub use feature::{
     BACKEND, DEFAULT_STYLE_STEM, FEATURE_NAME, FLOW_THROUGH, FONTSPEC, LatexRendered,
     LatexRenderedRenderOptions, OUTPUT, WORKFLOW, chunks, feature, native_elements,

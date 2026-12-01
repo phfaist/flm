@@ -375,6 +375,32 @@ fn a_helper_made_declaration_takes_docs_and_modes_from_javascript() {
 }
 
 #[test]
+fn a_declaration_made_weak_in_javascript_crosses_in_both_forms() {
+    // `weak` on a declaration given as data writes the key `weak`; on one a
+    // helper made, it asks Rust and answers the same instance.
+    let main = wc_main(
+        r##"
+  const definition = Definition.macro_("hi", []).content("Hello");
+  const def = new UserDefinition(definition).element_def(b.feature(), element_name_under("wc", definition));
+  if (def.weak() !== def) throw new Error("not the same instance");
+  b.element(def);
+  b.lowering_rule(expand_in_tree_rule_for(element_name_under("wc", definition), definition));
+  const data = new ElementDef(b.feature(), ["x"], SyntaxDef.Macro([]), new ElementSpec("wc.x"));
+  if (data.toJSON().weak !== false) throw new Error("ordinary unless marked");
+  b.element(data.weak());
+  b.element(new ElementDef(b.feature(), ["y"], SyntaxDef.Macro([]), new ElementSpec("wc.y")));
+"##,
+    );
+    let registry = registry_with([package(&main)]);
+    let weak = |name: &str| {
+        let declared = registry.declarations().named(flm_core::lang::mint::CallableKind::Macro, name);
+        let [declaration] = declared.as_slice() else { panic!("one declaration of `{name}`: {declared:?}") };
+        declaration.weak
+    };
+    assert_eq!([weak("hi"), weak("x"), weak("y")], [true, true, false]);
+}
+
+#[test]
 fn a_definition_declared_from_javascript_with_a_block_role_shapes_the_html() {
     // The scenario of `tests/expand.rs`'s
     // `a_block_definition_renders_its_body_s_paragraphs`, declared from a

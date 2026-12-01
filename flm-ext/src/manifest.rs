@@ -86,8 +86,11 @@ pub struct JsLimits {
     /// `memory_mib`: the memory an engine instance may allocate, in MiB.
     pub memory_mib: Option<u64>,
     /// `stack_mib`: the JavaScript stack an engine instance may use, in MiB;
-    /// below [`MAX_STACK_MIB`], the real stack of the threads that run
-    /// handlers.
+    /// below [`MAX_STACK_MIB`]. The stack an instance gets is also limited by
+    /// the thread it is created on: on a worker thread, at most the reserved
+    /// share of the stack that the thread declares (16 MiB on the threads that
+    /// `flm-core` creates); on any other thread, at most the host's setting
+    /// (`JsSettings::stack_size` of the `quickjs` binding).
     pub stack_mib: Option<u64>,
     /// `time_s`: the time one handler call may run, in seconds.
     pub time_s: Option<u64>,
@@ -126,8 +129,15 @@ pub struct WasmLimits {
 }
 
 /// The bound of `extension.js.limits.stack_mib`, which must be below it: the
-/// real stack, in MiB, of the worker threads that run handlers
+/// stack, in MiB, of the worker threads that `flm-core` creates
 /// ([`WORKER_STACK_SIZE`](flm_core::lang::guard::WORKER_STACK_SIZE)).
+///
+/// The bound is what a manifest may state. The stack an engine instance gets
+/// is also limited by the thread it is created on: on a worker thread, at most
+/// the reserved share of the stack that the thread declares
+/// ([`WorkerStack::reserved`](flm_core::lang::guard::WorkerStack::reserved)),
+/// 16 MiB on the threads that `flm-core` creates; on any other thread, at most the host's
+/// setting (see [`JsLimits::stack_mib`]).
 pub const MAX_STACK_MIB: u64 = (flm_core::lang::guard::WORKER_STACK_SIZE >> 20) as u64;
 
 /// A problem in a manifest: the key's path (`extension.engine`) and the
@@ -385,8 +395,8 @@ fn read_limits(
             Some(n) if *known == "stack_mib" && n >= MAX_STACK_MIB => errors.push(error(
                 &at,
                 format!(
-                    "`{at}` of the extension `{stem}` must be below {MAX_STACK_MIB}, the stack in MiB of the \
-                     threads that run the extension's handlers"
+                    "`{at}` of the extension `{stem}` must be below {MAX_STACK_MIB} (the stack in MiB of FLM's \
+                     worker threads)"
                 ),
             )),
             Some(n) => {

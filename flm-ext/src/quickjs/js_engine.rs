@@ -114,13 +114,18 @@ impl Engine for JsEngine {
             Unnamed::Above => leaves(),
             Unnamed::Absolute => absolute(),
         })?;
+        let settings = match &manifest.js {
+            Some(js) => self.host.settings().with_limits(&js.limits),
+            None => self.host.settings().clone(),
+        };
+        // Resolved before any module is evaluated: past the load, a budget
+        // always has a clock.
+        let timer = self.host.timer(&settings, stem).map_err(|detail| vec![LoadError::Load { detail }])?;
         let mut loading = JsExtension {
             id: binding::next_extension_id(),
             host: self.host.clone(),
-            settings: match &manifest.js {
-                Some(js) => self.host.settings().with_limits(&js.limits),
-                None => self.host.settings().clone(),
-            },
+            settings,
+            timer,
             extension: extension.clone(),
             main: main.clone(),
             modules: BTreeMap::from([(main, Arc::from(text))]),

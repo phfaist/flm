@@ -21,10 +21,11 @@
 //!   description (for the HTML output), one file it ships, the page it renders.
 //! - `rows#hooks`: a late-initialization hook pushing a warning, and a
 //!   finalizer declaring the table `rows.late` and the stage `rows.fill`.
-//! - `rows#forms`: a helper's declaration whose `docs` and `modes` the host
-//!   answers (`\rowsgreet`, math mode only); a fallback and a scoped package
-//!   whose elements carry lent aspects; a value contributed first to a slot of
-//!   the feature's own, which a stage reads back.
+//! - `rows#forms`: a helper's declaration whose `docs`, `modes` and `weak`
+//!   the host answers (`\rowsgreet`, math mode only); a fallback and a scoped package
+//!   whose elements carry lent aspects; an environment `rowsfield` whose
+//!   body is read in the standard state; a value contributed first to a slot
+//!   of the feature's own, which a stage reads back.
 //! - `rows#backend`: the backend `rows`, its lowering the library's and its
 //!   emit and final stages its own, with the output `rows`, and the rule that
 //!   lowers an image on it (as the JavaScript fixture `tests/js/typst/` does).
@@ -49,7 +50,9 @@ use flm_ext::guest::core::run::{RewriteCx, StageCx};
 use flm_ext::guest::core::services::Arity;
 use flm_ext::guest::core::settings::ReadError;
 use flm_ext::guest::core::stage::{Effect, Needs, RewriteDecl, RewriteStage, Scope, Stage, StageDecl};
-use flm_ext::guest::lang::mint::{ArgDef, ElementDef, FallbackDef, FallbackKind, Mode, ScopedPackageDef, SyntaxDef};
+use flm_ext::guest::lang::mint::{
+    ArgDef, BodyDef, ElementDef, FallbackDef, FallbackKind, FlmEvent, Mode, ScopedPackageDef, SyntaxDef,
+};
 use flm_ext::guest::lang::rewrites::userdefs::{Definition, StagedNodes, UserDefinition};
 use flm_ext::guest::lang::structural::{COMMENT, CONTAINER, GROUP, OPAQUE_WRAPPER, PARBREAK, TEXT};
 use flm_ext::guest::lang::{BuiltLang, FlmDiagnostics};
@@ -404,10 +407,11 @@ impl Stage for ReadSlot {
 
 fn register_forms(b: &mut FeatureBuilder, _: &Value) -> Result<(), ExtError> {
     let owner = b.feature()?;
-    // A helper's declaration, its documentation and its modes sent to the host.
+    // A helper's declaration, its documentation, its modes and its mark of a
+    // weak declaration sent to the host.
     let greet = Definition::macro_("rowsgreet", vec![]).content("Hello");
     let element = element_name_under("rows", &greet)?;
-    let declared = UserDefinition::new(greet.clone())?.element_def(&owner, &element)?.docs("Greets.")?.modes([Mode::Math])?;
+    let declared = UserDefinition::new(greet.clone())?.element_def(&owner, &element)?.docs("Greets.")?.modes([Mode::Math])?.weak()?;
     b.element(declared)?;
     b.lowering_rule(expand_in_tree_rule_for(&element, &greet)?)?;
     // A fallback and a scoped package, whose elements carry lent aspects.
@@ -416,6 +420,10 @@ fn register_forms(b: &mut FeatureBuilder, _: &Value) -> Result<(), ExtError> {
     let item = ElementSpec::new("rows.item").with(Aspect::Sectioning(Arc::new(Section { level: 4, titled: false })))?;
     let item = ElementDef::new(&owner, ["rowsitem"], SyntaxDef::Macro { args: vec![] }, item);
     b.scoped_package(ScopedPackageDef::new("rows.scoped", vec![item], "The items of nothing in particular."))?;
+    // An environment whose body is read in the standard state of the parse.
+    let body = BodyDef::new().event(FlmEvent::StandardState);
+    let field = SyntaxDef::Environment { args: vec![], body };
+    b.element(ElementDef::new(&owner, ["rowsfield"], field, ElementSpec::new("rows.field")))?;
     // A value contributed first to a slot of the feature's own, read back by a stage.
     b.service_slot("rows.data", Arity::OrderedMany, "values for the stage `rows.read`")?;
     b.contribute_first_to("rows.data", Contributed::Data(json!({ "k": [1, 2] })))?;

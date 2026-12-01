@@ -11,8 +11,8 @@ A second paragraph of the body: the section's number appears in `\ref`.
 \docparam{*}{star}{}{The section is not numbered.}
 \docparam{[short]}{short}{}{The title shown in the table of contents.}
 \docparam{{title}}{title}{flm.headings.title}{The title.}
-\docparam{<label>}{}{}{}
-\docparam{{body}}{}{}{The first paragraph of a longer text.
+\docparam[events=\verbcode{standard-scope}]{<label>}{}{}{}
+\docparam[events={\begin{docinlinelist} \item \verbcode{standard-state} \item \verbcode{exit-math-context} \end{docinlinelist}}]{{body}}{}{}{The first paragraph of a longer text.
 
 Its second paragraph, with `code`.}
 \end{docparams}

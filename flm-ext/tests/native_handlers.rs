@@ -16,8 +16,9 @@
 //! or find no host for (`tests/guest_forms.rs`, a helper's declaration): a
 //! helper's declaration whose documentation and modes the host answers (the
 //! modes checked; the registry does not expose the documentation), a fallback
-//! and a scoped package whose elements carry lent aspects, and a value
-//! contributed to a slot of the feature's own. The package `rows#backend` runs
+//! and a scoped package whose elements carry lent aspects, an environment
+//! whose body declares a state event, and a value contributed to a slot of
+//! the feature's own. The package `rows#backend` runs
 //! a backend whose emit and final stages are the extension's own; the
 //! contributions of a citation provider and of a template module to their
 //! slots are those of `rows#cite` and `rows#template`.
@@ -218,16 +219,31 @@ fn the_aspects_of_an_element_s_declaration_a_fallback_and_a_scoped_package_reach
 }
 
 #[test]
-fn a_helper_s_declaration_sends_its_documentation_and_its_modes_to_the_host() {
-    // `docs` and `modes` are requests the host answers with its declaration (in the guest
-    // client's own tests, with no host, they answer `Unsupported`): the feature's
-    // `register` runs to its end and the registry builds cleanly. Of their effects only the
-    // modes can be observed, since the registry does not expose a declaration's
-    // documentation: the declaration is in math mode only.
+fn an_environment_s_body_declared_in_the_standard_state_reaches_the_host_with_its_event() {
+    use flm_core::lang::mint::{CallableKind, SyntaxDef};
+    use flm_core::lang::FlmEvent;
+    let registry = registry("forms");
+    assert!(build_diagnostics(&registry).is_empty(), "{:?}", build_diagnostics(&registry));
+    let declared = registry.declarations().named(CallableKind::Environment, "rowsfield");
+    let [declaration] = declared.as_slice() else { panic!("one declaration of `rowsfield`: {declared:?}") };
+    let SyntaxDef::Environment { body, .. } = &declaration.syntax else { panic!("an environment's syntax") };
+    assert_eq!(body.events, [FlmEvent::StandardState]);
+}
+
+#[test]
+fn a_helper_s_declaration_sends_its_documentation_its_modes_and_its_weakness_to_the_host() {
+    use flm_core::lang::mint::CallableKind;
+    // `docs`, `modes` and `weak` are requests the host answers with its declaration (in the
+    // guest client's own tests, with no host, they answer `Unsupported`): the feature's
+    // `register` runs to its end and the registry builds cleanly. Of their effects the
+    // modes and the weakness can be observed, since the registry does not expose a
+    // declaration's documentation: the declaration is weak and in math mode only.
     let registry = registry("forms");
     assert!(build_diagnostics(&registry).is_empty(), "{:?}", build_diagnostics(&registry));
     assert!(element_names(&registry, "\\(\\rowsgreet\\)").iter().any(|name| name == "rows.macro.rowsgreet"));
     assert!(!element_names(&registry, "\\rowsgreet").iter().any(|name| name == "rows.macro.rowsgreet"));
+    let declared = registry.declarations().named(CallableKind::Macro, "rowsgreet");
+    assert!(matches!(declared.as_slice(), [declaration] if declaration.weak), "{declared:?}");
 }
 
 #[test]

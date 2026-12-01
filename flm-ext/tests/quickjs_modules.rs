@@ -12,7 +12,9 @@
 //! finalizer, and lowers the box on the default backends (reading the
 //! counters and the anchors) and on the recomposed LaTeX (the label helpers
 //! and the four payloads). A second extension `rl` declares an argument role
-//! and a peer argument role, and sets each on an argument.
+//! and a peer argument role, and sets each on an argument. A third extension
+//! `ev` declares an environment whose argument and body declare state
+//! events.
 
 #![cfg(feature = "quickjs")]
 
@@ -210,4 +212,36 @@ fn a_script_declares_an_argument_role_and_a_peer_role_and_sets_them() {
     assert_eq!(peers, [("flm.refs.target", true)]);
     let targets = registry.declarations().role_uses("flm.refs.target");
     assert!(targets.iter().any(|argument| argument.declaration.names[0] == "rlsee"), "{targets:?}");
+}
+
+/// The main module of the extension `ev`: its feature declares the
+/// environment `evfield`, whose argument is read in the standard scope and
+/// whose body is read in the standard state.
+const EVENTS: &str = r##"
+import { ArgDef, BodyDef, ElementDef, FlmEvent, SyntaxDef } from "flm:lang/mint";
+import { ElementSpec } from "flm:model/element";
+
+export default function (ext) {
+  ext.package("_", { features: { f: { register(b) {
+    const owner = b.feature();
+    const args = [ArgDef.mandatory("title").event(FlmEvent.StandardScope)];
+    const body = new BodyDef().event(FlmEvent.StandardState);
+    b.element(new ElementDef(owner, ["evfield"], SyntaxDef.Environment(args, body), new ElementSpec("ev.field")));
+  } } } });
+}
+"##;
+
+#[test]
+fn a_script_declares_an_environment_whose_argument_and_body_carry_state_events() {
+    use flm_core::lang::mint::{CallableKind, SyntaxDef};
+    use flm_core::lang::FlmEvent;
+    let host = JsHost::new(JsSettings::default());
+    let loader = common::js_loader(&host, common::js_extension("ev", &[("main.js", EVENTS)], common::js_manifest("main.js")));
+    let factory = loader.resolve("ev").expect("the extension loads").expect("found");
+    let registry = common::registry_with([factory.build(&PackageSettings::new()).expect("the package builds")]);
+    let declared = registry.declarations().named(CallableKind::Environment, "evfield");
+    let [declaration] = declared.as_slice() else { panic!("one declaration of `evfield`: {declared:?}") };
+    let SyntaxDef::Environment { args, body } = &declaration.syntax else { panic!("an environment's syntax") };
+    assert_eq!(args[0].events, [FlmEvent::StandardScope]);
+    assert_eq!(body.events, [FlmEvent::StandardState]);
 }

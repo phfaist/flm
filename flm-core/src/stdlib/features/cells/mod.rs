@@ -38,7 +38,7 @@
 //! instructions are ignored.
 //!
 //! - `\cell<styles>[placement]{content}` adds one cell. Its content is laid
-//!   out as blocks: paragraphs, a list, a displayed formula, a nested table.
+//!   out as blocks (e.g., multiple paragraphs).
 //!   By default the cell goes in the next column of the current row.
 //! - `\celldata<styles>[mapping]{data}` adds a cell per entry of its data:
 //!   rows ended by `\\`, entries separated by `&`, each entry inline content.

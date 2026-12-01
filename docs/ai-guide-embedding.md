@@ -336,9 +336,10 @@ compiled example of this route.
   `WorkerThread` (the operating system refused a worker thread).
   [`FragmentError::diagnostic`](crate::lang::FragmentError::diagnostic) returns the one
   diagnostic to record in place of the missing tree.
-- [`ParseOptions`](crate::lang::ParseOptions) has two fields, both overriding the
-  language's setting for one parse: `max_diagnostics` (diagnostics past the cap are
-  counted and the count is reported) and `input_resolver`.
+- [`ParseOptions`](crate::lang::ParseOptions) has three fields, each overriding the
+  language's default for one parse: `max_diagnostics` (diagnostics past the cap are
+  counted and the count is reported), `input_resolver`, and `standard_state` (see
+  [Parsing from a state of your own](#parsing-from-a-state-of-your-own)).
 - [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state) is the same parse
   started from a parsing state derived from the language's initial state with
   [`BuiltLang::derive_state`](crate::lang::BuiltLang::derive_state).
@@ -348,32 +349,108 @@ A fragment exposes [`tree`](crate::model::doc::Fragment::tree),
 [`diags`](crate::model::doc::Fragment::diags) and
 [`layout`](crate::model::doc::Fragment::layout); share it as `Arc<Fragment>`.
 
+### Parsing from a state of your own
+
+A parsing state is the tokenizer rules, the parsing mode, the scope stack (the packages
+in which a command name is looked up, innermost first) and FLM's data
+([`FlmStateExt`](crate::lang::ext::FlmStateExt)). Every parse through `parse_fragment`
+or `assemble` starts from [`BuiltLang::initial_state`](crate::lang::BuiltLang::initial_state),
+whose stack (the standard stack) holds every feature's package. To parse from another
+state:
+
+- Derive it with `lang.derive_state(&ParsingStateDelta)`; outside a parse a change that
+  carries a state event is refused (`DeriveError`).
+- [`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package)`(name)` →
+  `Option<Arc<dyn SpecsProvider<Flm>>>`: the package of a scoped package; `None` for an
+  undeclared name and for a feature's name. Add it on top of the standard stack with
+  `ParsingStateDelta::new().push_provider(package)`.
+- [`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope) → the entries every stack
+  keeps, outermost first: the fallback provider, then the package of `\begin`/`\end`.
+  A reduced stack is `base_scope().to_vec()` plus the packages you choose, installed with
+  `ScopeOp::ReplaceStack(stack)`.
+- Pass the state to `parse_fragment_with_state` or to
+  [`assemble_with_state`](crate::model::assemble::assemble_with_state) (see [Documents
+  of several files](#documents-of-several-files)).
+
+Under a reduced stack:
+
+- text, groups, comments, mathematics delimiters and paragraph breaks are tokenizer rules,
+  not packages, and stay available (change them with `TokenRulesOverrides` in the same
+  change);
+- a command that no package of the stack defines is reported as unknown;
+- `\input` is declared in the `input` feature, so a reduced stack hides it unless a
+  scoped package of the stack declares an inclusion macro;
+- an argument and an environment's body are read in the scope at their command, unless
+  their declaration carries a state event;
+- `\begin{name}` needs groups enabled in the state's rules.
+
+**State events** ([`FlmEvent`](crate::lang::FlmEvent), declared with
+[`ArgDef::event`](crate::lang::mint::ArgDef::event) and
+[`BodyDef::event`](crate::lang::mint::BodyDef::event)) are resolved by the parse driver
+during the parse. `StandardScope` replaces the scope stack by the standard state's and
+keeps the rules, mode and data at the command. `StandardState` restores the standard
+state whole (stack, rules, mode, data), keeping the parsing settings of the file being
+read. The **standard state of a parse** is `lang.initial_state()` unless
+[`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state) sets another
+state, also derived from the initial state. Set it when the parse starts from a state
+with a package added for the whole parse, so that the package stays available inside a
+region that declares `StandardState`. The library sets it when it compiles a user
+definition's template, so that the placeholders stay available there. The worked
+example (only `\begin{field}…\end{field}` at the top level, standard content inside):
+[Reading an argument or a body in the standard
+state](crate::guide::extending#reading-an-argument-or-a-body-in-the-standard-state).
+
 ### The worker-thread requirement
 
 Parsing, rewriting, lowering and emitting are recursive. The recursion guard
-([`crate::lang::guard`]) refuses to descend further once an operation has used
-[`STACK_BUDGET`](crate::lang::guard::STACK_BUDGET) (48 MiB) of stack, and reports a
-nesting-too-deep condition instead of overflowing the stack (`flm.blocks.nesting-too-deep`
-for a parse or a rewrite; the lowering and each backend's emit stage report their own).
-The budget limits use; it does not measure the thread's stack. So every guarded operation
-must run on a **worker thread**: a thread created with at least
-[`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) (64 MiB) of stack ([the
-recursion guard and worker
-threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+([`crate::lang::guard`]) refuses to descend further once an operation has used its
+budget of stack, and reports a nesting-too-deep condition instead of overflowing the
+stack (`flm.blocks.nesting-too-deep` for a parse or a rewrite; the lowering and each
+backend's emit stage report their own). The guard cannot ask how large a stack is, so
+every guarded operation must run on a **worker thread**: a thread that declared its stack
+where it started, with [`mark_worker_thread`](crate::lang::guard::mark_worker_thread)
+([the recursion guard and worker
+threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)). The
+declaration, a [`WorkerStack`](crate::lang::guard::WorkerStack), has three parts, each
+stated by the party that knows it: the size; the **reserved share**, stated by the host in
+bytes for what it runs on the thread outside the guarded operations, such as a JavaScript
+engine's stack ([`WorkerStack::with_reserved`](crate::lang::guard::WorkerStack::with_reserved);
+[`WorkerStack::new`](crate::lang::guard::WorkerStack::new) gives one quarter of the size);
+and the **library's margin**, a private amount for the library's own work that the guard
+does not measure, taken off in every case. Each guarded operation's budget is the stack
+that remains on the thread when it starts, less the reserved share and the margin. On a
+thread that is not marked, techy's default budget (250 KiB) applies.
 
-- **A host need arrange nothing**: the library's entry points check a thread-local marker
-  and create a worker thread when the calling thread is not marked.
+- **A host need arrange nothing**: the library's entry points read the thread's
+  declaration and create a worker thread, with
+  [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) (64 MiB) of stack, marked
+  with that size and the default reserved share, when the calling thread is not marked.
 - [`on_worker_thread`](crate::lang::guard::on_worker_thread)`(f)` → `std::io::Result<T>`
   runs `f` in place on a marked thread, otherwise on a new worker thread. Wrap a batch of
   work in it to spare each inner entry point a thread of its own (`flm dump` wraps its
   whole command), and wrap **your own** recursive walks of a tree in it: they carry no
   guard, and only their thread's stack limits them.
 - [`run_with_worker_stack`](crate::lang::guard::run_with_worker_stack) always creates a
-  new worker thread. [`is_worker_thread`](crate::lang::guard::is_worker_thread) reads the
-  marker.
-- [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) marks the current thread.
-  **Call it only on a thread that really has `WORKER_STACK_SIZE` bytes of stack**: marking
-  a smaller one allows the stack overflow the requirement prevents.
+  new worker thread. [`worker_stack`](crate::lang::guard::worker_stack) reads the
+  current thread's declaration (`None`: not marked).
+- [`mark_worker_thread`](crate::lang::guard::mark_worker_thread)`(stack: WorkerStack)`
+  marks the current thread and records the stack position as its top. Call it where the
+  thread starts or at the entry of a call into the library, never inside a guarded
+  operation. **The declared size must be at most the stack really available below that
+  place**: a larger value allows the stack overflow the requirement prevents; a smaller
+  one is safe and refuses less deeply nested content. No value is refused: a reserved
+  share as large as the size leaves a budget of zero, and all nesting is refused. Marking
+  again replaces the declaration.
+- A host with one thread (WebAssembly) marks its thread once, before its first call into
+  the library (marking again at a later call's entry replaces the declaration), with the
+  stack size its module is linked with (`-z stack-size`, from the build script's one
+  number) and the reserved share its extensions need on that stack, which it measures
+  (zero without a JavaScript extension); every guarded operation then runs in place. On
+  `wasm32` the guard protects the stack in linear memory, not the engine's call stack: the host picks a
+  stack small enough that the guard refuses first, and checks this in its engine. A
+  JavaScript extension gets at most the reserved share that the thread declares, so the
+  stack you link covers the guarded work, the reserved share you declare, and the
+  library's margin.
 - When the operating system refuses the thread, the parse is not attempted and reports
   [`WorkerThreadUnavailable`](crate::lang::parse::WorkerThreadUnavailable)
   (`flm.lang.worker-thread-unavailable`, through `FragmentError::WorkerThread`); a run
@@ -450,6 +527,12 @@ for one assembly, in [`ParseOptions::input_resolver`](crate::lang::ParseOptions:
 registry, in [`RegistryInputs::input_resolver`](crate::core::registry::RegistryInputs#structfield.input_resolver).
 [Documents of several files](crate::guide::embedding#documents-of-several-files) holds a
 compiled example with a resolver over files held in memory.
+
+[`assemble_with_state`](crate::model::assemble::assemble_with_state)`(&BuiltLang, Arc<FlmSource>, FragmentLayout, &ParseOptions, Arc<ParsingState<Flm>>)`
+parses the primary file from the given state (derived from the initial state). Each
+included file is parsed under the state at its `\input`: one written at the top level
+under the given state (content input and heading input alike), one written inside a body
+that declares `StandardState` under the standard state of the parse.
 
 ## 4. The plan
 
@@ -1205,8 +1288,15 @@ condition with the same identifier and data).
   and `parallel`. With `parallel`, the per-tree
   work of a run (the rewrite stages over each tree, and each stage of scope
   [`Scope::PerTree`](crate::core::stage::Scope::PerTree)) runs on a thread pool whose
-  threads are created with `WORKER_STACK_SIZE` bytes of stack and marked as worker
-  threads, so that work never creates a thread of its own.
+  threads are created with `WORKER_STACK_SIZE` bytes of stack and marked with that size
+  and the default reserved share,
+  so that work never creates a thread of its own. Without `parallel`, each step goes
+  through `on_worker_thread`: in place on a marked thread.
+- **Who chooses the two features**: the program. `flm-ext` and `flm-info` take `flm-core`
+  without default features. `flm-host` takes it without them too, and has features
+  `parallel` and `docs` of its own that turn on `flm-core`'s, both in its default set with
+  `fs`: a program on `flm-host` chooses both through `flm-host`. The `flm` program turns
+  both on.
 - **The parallel and sequential paths produce identical results**: results computed in
   parallel are always collected in the same order. The tests run under both, and again
   with the pool restricted to one thread. Choose per run with
@@ -1215,13 +1305,20 @@ condition with the same identifier and data).
 - The sequential path is always compiled and is the only one under
   `--no-default-features`, the configuration of the **WebAssembly** build: continuous
   integration checks that `flm-core` without default features compiles for
-  `wasm32-unknown-unknown`, and so does `flm-host` without its default feature `fs`.
-  Nothing else changes there, since the processing performs no input or output.
+  `wasm32-unknown-unknown`, and so does `flm-host` without its default features (no `fs`,
+  no `parallel`, no `docs`). A program with one thread builds `flm-host` with
+  `default-features = false` and the features it needs (`docs` to show the texts; `js`,
+  `wasm`, `native`), and marks its thread (see "The worker-thread requirement").
+  Nothing else changes there for `flm-core`, since the processing performs no input or
+  output and reads no clock. A program on `flm-host` for that target gives its clock to
+  `JsHost::with_clock` (`Request::js_host`) and `Downloads::with_clock`
+  (`Request::downloads`), a `cachette::Clock` to its cache manager, and (feature `js`)
+  the import `env.__rquickjs_host_now_us` of QuickJS's C code.
 - Where creating threads may fail, the parse entry points still try to create a worker
   thread when the caller is not on one, and report `flm.lang.worker-thread-unavailable`
-  when refused. A host whose own thread has `WORKER_STACK_SIZE` bytes of stack can call
-  [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) once, and no thread is
-  then created.
+  when refused. A host can instead call
+  [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) on its own thread with
+  that thread's stack size, and no thread is then created.
 
 ## The host library `flm-host`
 
@@ -1250,10 +1347,11 @@ build(prepared: &Prepared, progress: &Scope) -> Result<Built, PrepareError>
   besides `std` and `math-passthrough`, such as the factory of the
   package `shout` that the example `own_package` of `flm` writes), combines the settings,
   builds the registry, chooses the workflow and the output, and builds the plan.
-- **`build`** reads the input again, parses its content with `assemble` (positions
-  counted from the top of the file, front matter included) and the host's input resolver
-  `flm_host::inclusion::Inclusion`, makes the document (with the document option values
-  and the metadata) and executes one run. When the request gives a sink, the run's last
+- **`build`** reads the input again, parses its content with `assemble_with_state`
+  from the request's root state (positions counted from the top of the file, front
+  matter included) and the host's input resolver `flm_host::inclusion::Inclusion`,
+  makes the document (with the document option values and the metadata) and executes
+  one run. When the request gives a sink, the run's last
   stage, `flm.write.files` (an `Io` stage, after the error gate), gives the output's files
   their paths and hands them to the sink.
 
@@ -1281,7 +1379,7 @@ request.sink = Some(Arc::clone(&sink) as Arc<dyn Sink>);
 let prepared = prepare(request, Arc::new(files), &[], &Scope::none()).map_err(|error| format!("{error:?}"))?;
 let built = build(&prepared, &Scope::none()).map_err(|error| format!("{error:?}"))?;
 assert!(!built.has_errors());
-assert_eq!(sink.files()["paper.txt"].bytes, b"Notes\n\nHello world.\n");
+assert_eq!(sink.files()["paper.txt"].bytes, b"=====\nNotes\n=====\n\nHello world.\n");
 # Ok::<(), String>(())
 ```
 
@@ -1299,6 +1397,7 @@ assert_eq!(sink.files()["paper.txt"].bytes, b"Notes\n\nHello world.\n");
 | `uses` | `Option<GivenList>`, the packages given on the command line (the `flm` program's `--use`), each named as a `use` entry: used after the front matter's `use`, as if written last there, and before the profile's package (`None`) |
 | `options` | command-line settings, `Vec<CommandLineSetting>`, each `FEATURE.KEY=VALUE` with the words typed (`CommandLineSetting::new(assignment, label)`); the highest rank |
 | `layout` | the top-level layout (`Option<FragmentLayout>`); when given, it replaces the front matter's `layout` (`None`: the front matter's, else the library's default) |
+| `root_state` | `Option<RootState>`, the state the primary file is parsed from: a Rust function `Fn(&BuiltLang) -> Result<Arc<ParsingState<Flm>>, Box<dyn Error + Send + Sync>>` behind an `Arc`, which `build` calls with the prepared registry's language at each build (a state belongs to one built language, and `prepare` builds the language); the state is derived from `lang.initial_state()` (see [Parsing from a state of your own](#parsing-from-a-state-of-your-own)); a failure stops `build` with `PrepareErrorKind::Input` and one problem. An included file is parsed under the state at its `\input`; the standard state of the parse stays `lang.initial_state()`, so `StandardState` restores every feature; the texts that features parse themselves (the front matter's title, citations, numbering styles) are parsed from the initial state. Not a setting: no front-matter key, package setting or option of the `flm` program sets it (`None`: the language's initial state) |
 | `naming` | the naming scheme of the outputs' files (`Naming::Folder`; `Naming::File { name }`: see "Files, sinks and output names") |
 | `output_folder` | `OutputFolder`: the folder the output is written to and the program's current folder; from them the host computes the address of a file the output refers to instead of holding it (`OutputFolder::default()`: the output is written to the current folder, and the program's current folder is not given) |
 | `sink` | `Option<Arc<dyn Sink>>`, the receiver of the outputs' files, in one delivery (`None`: nothing is written; read the output from `Built::run`'s tables) |
@@ -1307,11 +1406,11 @@ assert_eq!(sink.files()["paper.txt"].bytes, b"Notes\n\nHello world.\n");
 | `bundled` | `flm_host::bundled::Bundled`, the extensions compiled into the program: `Bundled::new(files)` (the table of files, `&'static [flm_ext::source::BundledExtension]`: folder `data`/`js`/`rust`, stem, files) and, cargo feature `native`, `.with_code(code)` (the table of code, `&'static [flm_ext::guest::NamedExtension]`: stem, `&CompiledExtension`); searched last; identity `bundled:FOLDER/STEM`; a row with code is given to the engine `native` with its manifest's `engine` set to `native` and `wasm` removed (empty tables: no extension) |
 | `collections` | cargo feature `wasm`: `Vec<flm_ext::wasm::Collection>`, each read by the program with `Collection::read(label, bytes)` from a `.flmextensions.wasm` file; searched after the folders and before `bundled`, in order; identity `LABEL:FOLDER/STEM`; the engine `wasm` runs every row with code on one instance of the collection's module per thread, memory limit the sum over those rows (empty; the `flm` program loads none) |
 | `log_sink` | `Option<Arc<dyn LogSink>>`, the log sink that `packages::loader` gives every engine for the extensions' `console` output, each line with the extension's name as its source (`None`: the engines keep the sinks their hosts were given; the default hosts have none) |
-| `js_host` | cargo feature `js`: `flm_ext::quickjs::JsHost`, the settings of the engine instances of JavaScript extensions and the modules the program offers them (the default settings, no module) |
+| `js_host` | cargo feature `js`: `flm_ext::quickjs::JsHost`, the settings of the engine instances of JavaScript extensions, the modules the program offers them, and the clock of the time budgets, set with `JsHost::with_clock(Fn() -> Duration + Send + Sync)`, a function that answers the elapsed time from any origin, never decreasing, cheap (the default settings, no module, the standard monotonic clock; on `wasm32-unknown-unknown` no clock, so an extension with a time budget, 10 s by default, fails to load until the program gives one) |
 | `magick_program` | cargo feature `graphics`: the program the converter `magick` runs (`MagickConverter::DEFAULT_PROGRAM`); the `flm` program takes it from the environment variable `MAGICK` |
 | `citations` | cargo feature `citations`: `flm_host::citations::CitationsHost` (`fetcher`: network access or `None`; `cache_folder`: the folder of the cache file `.flm-citations.jsonl` or `None`), neither by default; a fetch reports a row `flm.citations.fetch` (`flm_host::citations::FETCH_KIND`) per pass, counted in the keys to fetch, and an `Info` log line per request and per wait |
 | `cache` | `flm_host::cache::CacheHost` (`manager`: the `cachette::Manager` that keeps the results of costly work; `document`: the text that identifies the document among those of the manager's root), `Manager::none()` and no document by default; see "Caches and the host services" below |
-| `downloads` | `flm_host::download::Downloads`, what downloads the file at an `https` address: `Downloads::new(Arc<dyn Downloader>)` (trait `Downloader`, one method `get(url) -> Result<Response, String>`, `Response { bytes, media_type }`), none by default (`Downloads::default()`: every download refused with the words of `download::NO_NETWORK`, and the loader does not offer the service `download`); cargo feature `download`: `download::network_downloader()` (ureq; 60 s, 32 MiB, five redirects each `https`, the proxy variables `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`; a status outside 200..300 fails), which the `flm` program gives; clones share the five-minute record of failed addresses (`RETRY_AFTER`); the citations never use it |
+| `downloads` | `flm_host::download::Downloads`, what downloads the file at an `https` address: `Downloads::new(Arc<dyn Downloader>)` (trait `Downloader`, one method `get(url) -> Result<Response, String>`, `Response { bytes, media_type }`), none by default (`Downloads::default()`: every download refused with the words of `download::NO_NETWORK`, and the loader does not offer the service `download`); cargo feature `download`: `download::network_downloader()` (ureq; 60 s, 32 MiB, five redirects each `https`, the proxy variables `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`; a status outside 200..300 fails), which the `flm` program gives; clones share the five-minute record of failed addresses (`RETRY_AFTER`), timed on the value's clock: the standard monotonic clock, or `Downloads::with_clock(f)` (the same kind of function as `JsHost::with_clock`; called when the value is made, before cloning; the value has an empty record of its own); on `wasm32-unknown-unknown` no clock by default, so no record is kept and every call requests again; the citations never use it |
 
 `magick_program`, `citations` and `downloads` depend on the machine the program runs on, so the program
 embedding the host gives them; they are never settings, so that no document can choose a
@@ -1459,12 +1558,14 @@ With the citations cargo feature, the host adds the workflows `bibtex` and `csl-
   instead of holding it (an image under the graphics strategy `reference`).
 
 Without the cargo feature `fs`, `flm-host` reads and writes no file and compiles for
-WebAssembly: read from `MemoryFiles` (or your own `Files`) and write to `MemorySink`. Two
-exceptions. Under the cargo feature `citations`, the citations provider reads and writes
-its cache file in `CitationsHost::cache_folder` directly. The caches are read and written
-by the manager of `Request::cache`, in the form the program chooses: a manager over a
-folder on disk (`Manager::open_path`) reads and writes that folder itself, and a manager
-in memory or over a file system of the program's own reads and writes no file.
+WebAssembly (where it is built without its default features, so without the thread pool
+`parallel` too; see "Threads, the `parallel` feature and WebAssembly"): read from
+`MemoryFiles` (or your own `Files`) and write to `MemorySink`. Two exceptions. Under the
+cargo feature `citations`, the citations provider reads and writes its cache file in
+`CitationsHost::cache_folder` directly. The caches are read and written by the manager
+of `Request::cache`, in the form the program chooses: a manager over a folder on disk
+(`Manager::open_path`) reads and writes that folder itself, and a manager in memory or
+over a file system of the program's own reads and writes no file.
 
 ### Front matter, settings sources and extensions
 
@@ -1792,7 +1893,8 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
 registry, an optional plan and the package factories. Dependencies: `flm-core` without
 default features, `serde`, `serde_json`, `schemars`; minimum Rust 1.86, builds for
 WebAssembly. Cargo feature `flm-host` adds the host layer (needs 1.88, like `flm-host`).
-Keep `flm-core`'s feature `docs` on in your own dependency to see documentation texts.
+Keep `flm-core`'s feature `docs` on to see documentation texts: in your own dependency
+on `flm-core`, or through the feature `docs` of `flm-host` (on by default).
 
 - **Queries** (`flm_info::env`): `Environment::new(registry: Arc<FlmRegistry>, plan:
   Option<Arc<Plan>>, factories: Vec<PackageFactory>)`; then `features()`, `commands(feature)`,
@@ -1893,8 +1995,8 @@ flm dump FILE [--at parsed|frozen|lowered:<backend>] [--view compact|wire]
 - A document full of errors still renders with the standard features alone (no `Io` stage, so no
   error gate): check `has_errors` where errors must stop something.
 - Wrap your own tree traversals in [`on_worker_thread`](crate::lang::guard::on_worker_thread):
-  they carry no recursion guard. Call `mark_worker_thread` only on a thread with
-  `WORKER_STACK_SIZE` bytes of stack.
+  they carry no recursion guard. Give `mark_worker_thread` a size of at most the stack
+  really available below the place where it is called.
 - `max_diagnostics` is read from the first step's options only.
 - Set a render-bound option in `render_options` and a document-bound one on the document:
   the wrong place is refused, not ignored.

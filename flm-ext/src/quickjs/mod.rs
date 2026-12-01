@@ -7,8 +7,9 @@
 //! loader of extensions with
 //! [`ExtensionLoader::with_js`](crate::ExtensionLoader::with_js), over a
 //! [`JsHost`]: the settings every engine instance is created with
-//! ([`JsSettings`]), the modules the program offers to every extension, and
-//! the log sink `console` output goes to. Each thread that runs a handler of
+//! ([`JsSettings`]), the modules the program offers to every extension, the
+//! log sink `console` output goes to, and the clock that measures the time
+//! budgets ([`JsHost::with_clock`]). Each thread that runs a handler of
 //! a loaded extension gets an *engine instance* of its own for that extension (a
 //! QuickJS runtime with one context), shared by every package of the
 //! extension, created on first use with the host's limits. A script reaches
@@ -472,10 +473,12 @@
 //! points. `lw.lang()` answers the built language, from which
 //! `new TemplateLanguage(lw.lang())` is made (rule 4).
 //!
-//! The documentation
-//! of [`crate::api::core::lowering`] describes every method of the lowerer,
-//! and the documentation of [`crate::api::stdlib::backends::pres`] and
-//! [`crate::api::stdlib::backends::html`] gives the payload shape of each
+//! The documentation of [`crate::api::core::lowering`] describes every
+//! method of the lowerer, and the documentation of
+//! [`crate::api::stdlib::backends::pres`],
+//! [`crate::api::stdlib::backends::html`],
+//! [`crate::api::stdlib::backends::latex`] and
+//! [`crate::api::stdlib::backends::text`] gives the payload shape of each
 //! presentation element.
 //!
 //! # A rewrite stage
@@ -896,12 +899,14 @@
 //! structured syntax where Rust's `ArgDef::new` and `ArgDef::named` take a
 //! standard kind or a parser; `ArgDef.mandatory(name)` and
 //! `ArgDef.optional(name)` are as in Rust.
-//! `ArgDef.mode(mode)`, `ArgDef.scoped(name)`, `BodyDef.scoped(name)` and
+//! `ArgDef.mode(mode)`, `ArgDef.scoped(name)`, `ArgDef.event(event)`,
+//! `BodyDef.scoped(name)`, `BodyDef.event(event)` and
 //! `Definition.extra_placeholder(name, substitution)` are builder methods as
-//! in Rust. Not offered, since the data shape of a declaration cannot carry
-//! a parser object: `BodyDef::parser`. `FixedBlockRole` is not
-//! a class: the aspect `{ BlockRoleAspect: role }` holds the block role
-//! itself.
+//! in Rust; an event is one of the strings of `FlmEvent`
+//! (`FlmEvent.StandardState` is `"standard-state"`). Not offered, since the
+//! data shape of a declaration cannot carry a parser object:
+//! `BodyDef::parser`. `FixedBlockRole` is not a class: the aspect
+//! `{ BlockRoleAspect: role }` holds the block role itself.
 //!
 //! # Editor support
 //!
@@ -969,6 +974,17 @@
 //! and `time_s: 120`, a 120 s time budget per call, because one call converts
 //! every formula of a document.
 //!
+//! The stack an engine instance gets, the host's or the extension's, is
+//! also limited by the thread the instance is created on: on a worker
+//! thread, at most the reserved share of the stack that the thread declares
+//! (`flm_core::lang::guard::WorkerStack::reserved`), which the recursion
+//! guard leaves unused, so 16 MiB on the threads that `flm-core` creates; on
+//! any other thread, at most the host's `stack_size`
+//! ([`JsSettings::stack_size`]). A program with one thread, such as a
+//! WebAssembly module, marks its thread with the stack it is linked with and
+//! declares as its reserved share the JavaScript stack that its extensions
+//! need.
+//!
 //! The memory limit bounds what a handler keeps, not the size of the
 //! document it reads: a traversal and a sequence (rule 9) hand their items
 //! over one group at a time, and every item that the handler keeps, in an
@@ -978,9 +994,23 @@
 //! objects, and a rule passes the content it lowers on as a sequence.
 //!
 //! A nested handler call (a hook run while another hook's `instantiate`
-//! runs) has a budget of its own, and the outer call's resumes after it.
-//! Creating an engine instance (evaluating the extension's modules and
-//! calling its default export) has the time budget too.
+//! runs) has a budget of its own, and the outer call's resumes after it with
+//! the time that remained of it. Creating an engine instance (evaluating the
+//! extension's modules and calling its default export) has the time budget
+//! too.
+//!
+//! The time budget is measured on the host's clock. [`JsHost::new`] gives
+//! the standard library's monotonic clock, except on
+//! `wasm32-unknown-unknown`, whose standard library has no clock: there the
+//! program gives one with [`JsHost::with_clock`]. Without a clock, loading an
+//! extension that has a time budget (the host's, or its manifest's `time_s`)
+//! fails, before any of its modules is evaluated, with a message that names
+//! the extension and the budget; an extension without a time budget loads
+//! and runs, and its engine never reads a clock. On that target, QuickJS's C
+//! code also imports the function `env.__rquickjs_host_now_us`, a wall clock
+//! in microseconds since the Unix epoch, which the program supplies as the
+//! documentation of [`rquickjs`](https://docs.rs/rquickjs) describes; this
+//! binding defines nothing for it.
 //!
 //! # A cancelled build
 //!

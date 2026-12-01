@@ -26,8 +26,10 @@
 //! The projection descends a tree by plain recursion on the calling thread,
 //! without the [recursion guard](crate::lang::guard). A tree nested deeply
 //! enough can therefore overflow the calling thread's stack, which aborts the
-//! process. Projecting on a [worker thread](crate::lang::guard::on_worker_thread)
-//! gives a large stack but no refusal.
+//! process. Projecting on a worker thread that the library creates
+//! ([`on_worker_thread`](crate::lang::guard::on_worker_thread)) gives it
+//! [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) of stack, but no
+//! refusal.
 //!
 //! # The shape of a node's projection
 //!

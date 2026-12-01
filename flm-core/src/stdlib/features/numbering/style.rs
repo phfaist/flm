@@ -1167,7 +1167,7 @@ pub fn format(
 ) -> Result<Vec<Segment>, FormatError> {
     // Building the pieces walks the chain of ancestors and assembling a
     // segment copies content: both descend recursively, so the whole call runs
-    // under the fixed stack budget, on the worker thread the recursion guard's
+    // under the stack budget, on the worker thread the recursion guard's
     // contract asks for, and input nested too deeply is refused rather than
     // overflowing the stack.
     on_worker(|| {
@@ -1503,8 +1503,8 @@ pub(super) fn segments(
 ///
 /// Every entry point that writes a number goes through this function: the
 /// writing walks the chain of ancestors and copies content, both recursively,
-/// and the recursion guard's fixed stack budget can be met only on a worker
-/// thread ([`on_worker_thread`](guard::on_worker_thread)).
+/// and the recursion guard takes its stack budget from a declared stack, which
+/// only a worker thread has ([`on_worker_thread`](guard::on_worker_thread)).
 /// A call made from a thread that is already a worker thread, as every stage
 /// of the pipeline is, runs `work` in place.
 pub(super) fn on_worker<T: Send>(
@@ -1696,7 +1696,7 @@ fn failed<E: fmt::Display>(error: &RestageError<E>) -> FormatError {
 /// Returns the synthesized value that the pieces make: a list node over a copy
 /// of each piece's nodes, with one text node per piece of characters.
 ///
-/// It descends recursively under the fixed stack budget, so it must be called
+/// It descends recursively under the stack budget, so it must be called
 /// on a worker thread, which [`on_worker`] provides.
 pub(super) fn assemble_pieces(
     style: &CounterStyle,

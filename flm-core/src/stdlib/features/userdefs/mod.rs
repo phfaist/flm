@@ -84,8 +84,12 @@
 //!   define one command in overlapping modes make the registry build fail with
 //!   an error that gives both, unless the feature order places the feature
 //!   registered last explicitly after the other (the chain
-//!   `math-mathjax < userdefs` lets a user definition replace a command of
-//!   `math-mathjax`; see [`crate::core::registry::order`]).
+//!   `mymacros < userdefs` lets a user definition replace a command of a
+//!   feature `mymacros`; see [`crate::core::registry::order`]). A command that
+//!   another feature declares weakly
+//!   ([`ElementDef::weak`](crate::lang::mint::ElementDef::weak)), as a math
+//!   processor declares its notation, needs neither: a user definition of
+//!   `\ket` applies in place of the processor's `\ket`.
 //!
 //! # Capabilities and stages
 //!

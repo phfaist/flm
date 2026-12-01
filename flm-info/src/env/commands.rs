@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use flm_core::lang::FlmEvent;
 use flm_core::lang::mint::{
     ArgDef, ArgLayout, ArgStdKind, BodyDef, BodyLayout, CallableKind, ElementDef, ScopedPackageDef,
     SyntaxDef, TackOnField,
@@ -98,6 +99,7 @@ impl Environment {
                 _ => None,
             },
             modes: if synthesized { Vec::new() } else { def.modes.iter().map(|mode| mode_name(*mode)).collect() },
+            weak: !synthesized && def.weak,
             docs: def.docs.clone(),
             summary: summary_of(&def.docs).to_string(),
             arguments: def.syntax.args().iter().map(argument_view).collect(),
@@ -163,6 +165,7 @@ fn argument_view(arg: &ArgDef) -> ArgumentView {
         layout: arg.layout,
         mode: arg.mode.map(mode_name),
         scoped: arg.scoped.iter().map(ToString::to_string).collect(),
+        events: arg.events.clone(),
         docs: arg.docs.clone(),
         summary: summary_of(&arg.docs).to_string(),
         role: arg.role.as_ref().map(ToString::to_string),
@@ -277,6 +280,7 @@ fn body_view(body: &BodyDef) -> BodyView {
         layout: body.layout,
         mode: body.mode.map(mode_name),
         scoped: body.scoped.iter().map(ToString::to_string).collect(),
+        events: body.events.clone(),
         opaque_wrapper: body.opaque_wrapper,
         reader: body.parser.as_ref().map(|parser| parser.description()),
     }
@@ -330,6 +334,11 @@ pub struct CommandView {
     /// The parsing modes it is available in (`text`, `math`); empty for a declaration
     /// without syntax.
     pub modes: Vec<String>,
+    /// Whether the declaration is weak: in each of its modes, it applies only where no
+    /// feature declares the name ordinarily in that mode. Never set for a declaration
+    /// without syntax.
+    #[serde(skip_serializing_if = "is_false")]
+    pub weak: bool,
     /// Its documentation text.
     #[serde(skip_serializing_if = "is_empty")]
     pub docs: String,
@@ -393,6 +402,10 @@ pub struct ArgumentView {
     /// The scoped packages available inside it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scoped: Vec<String>,
+    /// The state events its content is read under, in the order declared, each by its
+    /// name: `exit-math-context`, `standard-scope` or `standard-state`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<FlmEvent>,
     /// Its documentation text.
     #[serde(skip_serializing_if = "is_empty")]
     pub docs: String,
@@ -444,6 +457,10 @@ pub struct BodyView {
     /// The scoped packages available inside it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scoped: Vec<String>,
+    /// The state events the body is read under, in the order declared, each by its name:
+    /// `exit-math-context`, `standard-scope` or `standard-state`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<FlmEvent>,
     /// Whether the declaration places the body's content under an opaque wrapper, which
     /// keeps the content as written: no whitespace is collapsed and no typographic
     /// substitution is made in it.

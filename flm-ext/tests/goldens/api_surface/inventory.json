@@ -1553,6 +1553,12 @@
         "path": "flm_core::techy::latexlike::Mode"
       },
       {
+        "name": "FlmEvent",
+        "class": "core_reexport",
+        "doc": "",
+        "path": "flm_core::lang::FlmEvent"
+      },
+      {
         "name": "ElementDef",
         "class": "opaque_type",
         "doc": "Mirrors [`ElementDef`](flm_core::lang::mint::ElementDef): an element and the syntax that produces it, as a feature declares it.",
@@ -1579,6 +1585,14 @@
             "doc": "Mirrors [`ElementDef::modes`](flm_core::lang::mint::ElementDef::modes): sets the parsing modes the declaration is available in, replacing the default, text mode (on a declaration a helper made, the modes of its user definition).",
             "receiver": "mut self",
             "params": ["list: impl IntoIterator<Item = Mode>"],
+            "output": "ElementDef",
+            "first": "other"
+          },
+          {
+            "name": "weak",
+            "doc": "Mirrors [`ElementDef::weak`](flm_core::lang::mint::ElementDef::weak): marks the declaration weak.",
+            "receiver": "mut self",
+            "params": [],
             "output": "ElementDef",
             "first": "other"
           },
@@ -3168,6 +3182,25 @@
         "name": "CELL_SLOT",
         "class": "constant",
         "doc": "Mirrors [`CELL_SLOT`](names::CELL_SLOT): `cell`, the name of the slot that holds a table cell's content.",
+        "type": "&str"
+      }
+    ]
+  },
+  {
+    "module": "stdlib/backends/text",
+    "file": "src/api/stdlib/backends/text.rs",
+    "doc": "Mirrors [`flm_core::stdlib::backends::text::construct`]: the text backend's two construct elements, which a rule's body on the `text` backend stages as any presentation element, and declares with [`LoweringDecl::produces`](crate::api::core::lowering::LoweringDecl::produces).",
+    "items": [
+      {
+        "name": "FLUSH_RIGHT",
+        "class": "constant",
+        "doc": "Mirrors [`FLUSH_RIGHT`](flm_core::stdlib::backends::text::construct::FLUSH_RIGHT): `flm.pres.text.flush-right`, inline content set at the right edge of its line.",
+        "type": "&str"
+      },
+      {
+        "name": "RULED",
+        "class": "constant",
+        "doc": "Mirrors [`RULED`](flm_core::stdlib::backends::text::construct::RULED): `flm.pres.text.ruled`, a run of blocks set between rule lines.",
         "type": "&str"
       }
     ]

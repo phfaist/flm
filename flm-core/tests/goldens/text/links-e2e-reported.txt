@@ -1,6 +1,6 @@
 A title defines
 title term: Defined in a title.
-===============================================
+===============================
 
 A term nobody defines: nothing, and one holding markup: no such term.
 

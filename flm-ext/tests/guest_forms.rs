@@ -424,6 +424,33 @@ fn an_argument_s_role_crosses_both_ways() {
 }
 
 #[test]
+fn an_argument_s_and_a_body_s_events_cross_both_ways() {
+    use api::lang::mint::{BodyDef, FlmEvent};
+    use guest::lang::mint::{ArgDef, SyntaxDef};
+    // The host's argument, written for the guest and read back, is the same
+    // argument.
+    let host_declared = host_arg("{", "caption").event(FlmEvent::StandardScope).event(FlmEvent::StandardState);
+    let written = host::arg_def_to_value(&host_declared);
+    assert_eq!(written["events"], json!(["standard-scope", "standard-state"]));
+    let read: ArgDef = read_back(&written);
+    assert_eq!(host::arg_defs_from_value(&json!([read.to_value()])).expect("the host reads the argument back"), [host_declared]);
+    // The guest's argument declares its events as the host's does.
+    let guest_arg = ArgDef::named_from_code("caption", "{").expect("a code").event(FlmEvent::StandardState);
+    round_trip(&guest_arg);
+    let args = host::arg_defs_from_value(&json!([guest_arg.to_value()])).expect("the host reads the guest's argument");
+    assert_eq!(args[0].events, [FlmEvent::StandardState]);
+    // A body likewise, in the syntax of an environment the guest writes.
+    let body = BodyDef::new().scoped("x.fields").event(FlmEvent::StandardState);
+    let written = SyntaxDef::Environment { args: vec![], body: body.clone() }.to_value();
+    assert_eq!(SyntaxDef::from_value(&written).expect("the guest reads its own form").to_value(), written);
+    let read = host::syntax_def_from_value(&written).expect("the host reads the syntax");
+    let api::lang::mint::SyntaxDef::Environment { body: read, .. } = read else { panic!("an environment's syntax") };
+    assert_eq!(read.events, [FlmEvent::StandardState]);
+    assert_eq!(read.to_value(), body.to_value());
+    assert_eq!(host::body_def_from_value(&body.to_value()).expect("the host reads the body").events, body.events);
+}
+
+#[test]
 fn an_argument_crosses_both_ways_as_data_a_helper_s_included() {
     use api::lang::mint::{ArgDef as HostArg, ArgStdKind as HostKind, TackOnField as HostField};
     use api::stdlib::features::refs;
@@ -609,6 +636,20 @@ fn an_element_spec_with_a_data_aspect_crosses_inside_a_declaration_a_fallback_an
     let read = host::scoped_package_def_from_table(&mut table, &scoped.to_value()).expect("the host reads the scoped package");
     assert_eq!((read.name.as_str(), read.elements.len()), ("x.scoped", 1));
     assert!(format!("{fallback:?}").starts_with("FallbackDef"), "{fallback:?}");
+}
+
+#[test]
+fn a_declaration_made_weak_by_the_guest_is_read_weak_by_the_host() {
+    use guest::lang::mint::{ElementDef, SyntaxDef};
+    use guest::model::element::ElementSpec;
+    let mut table = CallTable::new(1);
+    let plain = ElementDef::new("x", ["box"], SyntaxDef::Macro { args: vec![] }, ElementSpec::new("x.box"));
+    let weak = plain.clone().weak().expect("a data declaration needs no host");
+    assert_eq!(weak.to_value()["weak"], json!(true));
+    let read = host::element_def_from_table(&mut table, &weak.to_value()).expect("the host reads the declaration");
+    assert!(format!("{read:?}").contains("weak: true"), "{read:?}");
+    let read = host::element_def_from_table(&mut table, &plain.to_value()).expect("the host reads the declaration");
+    assert!(format!("{read:?}").contains("weak: false"), "{read:?}");
 }
 
 #[test]

@@ -31,9 +31,9 @@ pub struct ListItem<'t> {
     /// written together with its parsed form when the text is spelled
     /// `type:label`.
     pub labels: Vec<LabelUse>,
-    /// The item's content, in order: every node of the body after the
-    /// `\item`, up to the next `\item` or the end of the body. Block content:
-    /// paragraphs, nested lists, displayed formulas. Empty for an empty item.
+    /// The item's content, in order: every node of the body after the `\item`,
+    /// up to the next `\item` or the end of the body. This is block content
+    /// (e.g., paragraphs, nested lists). Empty for an empty item.
     pub content: Vec<NodeRef<'t, Flm>>,
 }
 

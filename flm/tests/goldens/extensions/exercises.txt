@@ -1,4 +1,6 @@
+=========
 Exercises
+=========
 
 Exercise 1 (A title)
 

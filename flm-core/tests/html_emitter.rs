@@ -24,7 +24,7 @@ use flm_core::stdlib::backends::html::conventions::{
     CONVENTIONS, SCRIPT_MATHJAX, STYLE_ATTRIBUTE, Written, row,
 };
 use flm_core::stdlib::backends::html::{
-    AddressRefused, DEPTH_LIMIT, EmittedTree, HtmlRenderOptions, HtmlSegment, HtmlTagPayload, Markup,
+    AddressRefused, EmittedTree, HtmlRenderOptions, HtmlSegment, HtmlTagPayload, Markup,
     TAG, markdown_table,
 };
 use flm_core::stdlib::backends::pres::{
@@ -38,6 +38,7 @@ use flm_core::stdlib::backends::pres::{
 
 use common::html::{assert_golden, emit, emit_with, html};
 use common::lowering::PresSite;
+use common::on_a_marked_small_thread;
 use common::pipeline;
 use common::stdlib as std_package;
 
@@ -152,9 +153,7 @@ fn an_empty_paragraph_carrying_an_anchor_is_still_written() {
 fn a_paragraph_holding_flow_content_is_a_div_carrying_the_role_of_a_paragraph() {
     // HTML allows only phrasing content inside a `<p>`, so a paragraph holding
     // a paragraph (inside a span), a list, or a decoration holding a paragraph
-    // is a `<div>`, with the class, the anchor and the role of a paragraph; a
-    // paragraph holding a displayed formula, a `<span>`, stays a `<p>`, and so
-    // does the paragraph inside the span.
+    // is a `<div>`, with the class, the anchor and the role of a paragraph.
     let mut site = site();
     let nested = {
         let before = site.text("Before ");
@@ -991,10 +990,10 @@ fn math_text_at_tag(site: &mut PresSite, body: Vec<BuildId>) -> BuildId {
 
 #[test]
 fn a_formula_is_written_whole_as_latex_with_the_delimiters_the_emitter_chose() {
-    // Inline mathematics is a `<span>`, displayed mathematics a `<div>`, and a
-    // formula written in a mathematics environment keeps the environment: the
-    // renderer in the reader's browser reads the LaTeX between the
-    // delimiters, which is the document's source untouched.
+    // Inline and display mathematics are written with `<span>`, and a formula
+    // written in a mathematics environment keeps the environment: the renderer
+    // in the reader's browser reads the LaTeX between the delimiters, which is
+    // the document's source untouched.
     let mut site = site();
     let inline = formula(&mut site, MathDisplay::Inline, None, "x^2 + y");
     let lead = site.text("Let ");
@@ -1409,16 +1408,35 @@ fn nested_spans(depth: usize) -> Arc<NodeTree<Flm>> {
     site.finish(vec![paragraph])
 }
 
+// On a thread of the library the limit is just under 4096 levels.
+
 #[test]
-fn a_tree_nesting_past_the_depth_limit_is_refused_with_its_condition() {
-    let emitted = emit(nested_spans(DEPTH_LIMIT + 8));
+fn a_tree_far_deeper_than_the_limit_is_refused_with_its_condition() {
+    let emitted = emit(nested_spans(16_384));
     expect(emitted.diags.iter(), "flm.html.nesting-too-deep").severity(Severity::Error).once();
     assert!(emitted.segments.is_empty(), "the tree writes nothing");
 }
 
 #[test]
-fn a_tree_nesting_under_the_depth_limit_is_written() {
-    let emitted = emit(nested_spans(DEPTH_LIMIT / 2));
+fn a_tree_of_a_thousand_levels_is_written() {
+    let emitted = emit(nested_spans(1024));
+    assert!(emitted.diags.iter().next().is_none(), "{}", emitted.diags.render_all());
+    assert!(html(&emitted).contains(">x<"));
+}
+
+// On a thread that declares 4 MiB the limit is a few hundred levels, and the
+// walk runs on that thread.
+
+#[test]
+fn a_tree_of_a_thousand_levels_is_refused_on_a_small_marked_thread() {
+    let emitted = on_a_marked_small_thread(|| emit(nested_spans(1024)));
+    expect(emitted.diags.iter(), "flm.html.nesting-too-deep").severity(Severity::Error).once();
+    assert!(emitted.segments.is_empty(), "the tree writes nothing");
+}
+
+#[test]
+fn a_shallow_tree_is_written_on_a_small_marked_thread() {
+    let emitted = on_a_marked_small_thread(|| emit(nested_spans(16)));
     assert!(emitted.diags.iter().next().is_none(), "{}", emitted.diags.render_all());
     assert!(html(&emitted).contains(">x<"));
 }

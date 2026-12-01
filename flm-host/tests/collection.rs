@@ -27,16 +27,14 @@ use flm_host::session::{Input, Prepared, Request, build, prepare};
 #[allow(dead_code)]
 mod guest;
 
-/// The document: a section with a quantity macro of `phfpack` (its feature `phfqit`, whose
-/// macros that `math-techxt` also defines are those of `math-techxt`) in formulas that
-/// `math-techxt` renders, on the page of `lecturenotes`.
+/// The document: a section with the quantity macros of `phfpack` (its feature `phfqit`) in
+/// formulas that `math-techxt` renders, on the page of `lecturenotes`.
 const DOCUMENT: &str = "\
 ---
 title: Notes
 flm:
   use: [lecturenotes, phfpack]
   math: techxt
-  feature_order: ['phfqit < math-techxt']
 ---
 \\section{States}
 A state \\(\\ket{\\psi}\\) of the system \\(X\\) has the entropy \\(\\Hmin{X}\\).
@@ -45,9 +43,8 @@ A state \\(\\ket{\\psi}\\) of the system \\(X\\) has the entropy \\(\\Hmin{X}\\)
 /// What the request for `DOCUMENT` to `html` that offers `bundled` and `collections` gives:
 /// the files of the output, each its bytes; the diagnostics of the build, each its
 /// identifier and its message; and what the preparation reports. The output is written
-/// although the document has errors: the definitions of `phfpack` name commands that
-/// `math-techxt` does not know, which the build reports whichever place offers the
-/// extensions.
+/// whatever the build reports, so that the two places that offer the extensions are
+/// compared on their diagnostics as well as on their files.
 fn rendered(bundled: Bundled, collections: Vec<Collection>) -> (BTreeMap<String, Vec<u8>>, Vec<String>, Prepared) {
     let mut request = Request::new(Input::File(String::from("doc/paper.flm")));
     request.format = Some(String::from("html"));

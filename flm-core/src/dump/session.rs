@@ -36,8 +36,8 @@
 //! ([`BuiltLang::guard`]), so that writing or
 //! reading a deeply nested tree is refused instead of overflowing the stack.
 //! Like every guarded run, writing and reading must therefore execute on a
-//! [worker thread](crate::lang::guard::on_worker_thread), a thread created with
-//! enough stack; the functions of this module do not create one.
+//! [worker thread](crate::lang::guard::on_worker_thread), a thread that declared
+//! its stack size; the functions of this module do not create one.
 //!
 //! Once a session is created, [`write_fragment`] and [`write_tree`] write objects
 //! into a writing session, and [`read_fragment`] and [`read_tree`] read them from a reading

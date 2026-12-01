@@ -41,7 +41,10 @@
 //! # The stages
 //!
 //! The text backend writes natively every element of the [presentation
-//! vocabulary](crate::stdlib::backends::pres) and the six [structural
+//! vocabulary](crate::stdlib::backends::pres), its two [construct
+//! elements](construct) (`flm.pres.text.flush-right`, content set at the right
+//! edge of its line, and `flm.pres.text.ruled`, blocks set between rule
+//! lines), and the six [structural
 //! elements](crate::lang::structural::StructuralElements) of [`FLOW_THROUGH`]
 //! (see [`native_elements`]). A plan of the `text`
 //! workflow runs, in order:
@@ -65,10 +68,17 @@
 //!
 //! # Items of this module
 //!
+//! - [`mod@construct`]: the construct elements [`FLUSH_RIGHT`]
+//!   (`flm.pres.text.flush-right`) and [`RULED`] (`flm.pres.text.ruled`), their
+//!   payloads [`FlushRightPayload`] and [`RuledPayload`], the gap
+//!   [`FLUSH_RIGHT_GAP`], and their payload readers
+//!   ([`construct::payload_readers`]), for a lowering rule that sets content
+//!   at the right edge of a line or between rule lines.
 //! - [`mod@emit`]: the emitter [`emit()`], the output table [`TextOutput`]
 //!   with its position marks ([`TextMark`]) and its style marks
-//!   ([`TextStyleMark`], [`TextStyle`]), the depth limit [`DEPTH_LIMIT`], and the
-//!   conditions `flm.text.missing-subtree` ([`MissingSubtree`]),
+//!   ([`TextStyleMark`], [`TextStyle`]), and the conditions
+//!   `flm.text.flush-right-lines` ([`FlushRightLines`]),
+//!   `flm.text.missing-subtree` ([`MissingSubtree`]),
 //!   `flm.text.subtree-cycle` ([`SubtreeCycle`]), `flm.text.piece-placement`
 //!   ([`PiecePlacement`]), `flm.text.nesting-too-deep` ([`NestingTooDeep`])
 //!   and `flm.text.worker-thread-unavailable` ([`NoWorkerThread`]).
@@ -76,18 +86,20 @@
 //!   [`TextEmitStage`], [`TextRegionsStage`], [`TextFinalStage`],
 //!   [`TextRenderOptions`], and the condition `flm.text.stage-failed`
 //!   ([`StageFailed`]).
-//! - [`mod@feature`]: [`TextBackend`], the feature that registers the backend,
-//!   and its native element set.
+//! - [`mod@feature`]: [`TextBackend`], the feature that registers the backend
+//!   and its construct elements, and its native element set.
 //! - [`mod@superscript`]: the Unicode superscript and subscript forms with
 //!   which a superscript or subscript span is printed.
 
+pub mod construct;
 pub mod emit;
 pub mod feature;
 pub mod stages;
 pub mod superscript;
 
+pub use construct::{FLUSH_RIGHT, FLUSH_RIGHT_GAP, FlushRightPayload, RULED, RuledPayload};
 pub use emit::{
-    DEPTH_LIMIT, Emitted, MissingSubtree, NestingTooDeep, NoWorkerThread, PiecePlacement,
+    Emitted, FlushRightLines, MissingSubtree, NestingTooDeep, NoWorkerThread, PiecePlacement,
     SubtreeCycle, TEXT_OUTPUT, TextMark, TextOutput, TextStyle, TextStyleMark, emit,
 };
 pub use feature::{FEATURE_NAME, FLOW_THROUGH, TextBackend, feature, native_elements};

@@ -4,7 +4,7 @@
   <img alt="Flexible Latex-like Markup" src="./docs/LogoBanner.svg">
 </picture>
 
-# FLM
+# Flexible Latex-like Markup (FLM)
 
 Flexible Latex-like Markup is a markup language strongly inspired by LaTeX' syntax.
 
@@ -40,14 +40,15 @@ FLM syntax and FLM documents' front matter keys might have to be tweaked (we'll
 do our best to avoid that, though).
 
 **Security note: Process only documents that you trust.** A document can make
-`flm` read any file that you can read: the files it includes with `\input`, its
-images, and the files given in its settings, such as a bibliography. A document
-can also use extensions, including the extensions in the folder `_flmextensions`
-beside it. An extension written in JavaScript or compiled to WebAssembly runs
-code, and `flm` lets such an extension start any program on your machine. (We'll
-probably build some safeguards in, but we want to make sure they won't get in
-the user's way in their everyday use. For now, be careful. Remember, no
-warranties.)
+`flm` read any file that you can read via `\input`, via its images, and through
+files you specify in its settings (such as a bibliography database file). A
+document can also execute extensions, including those found in a folder named
+`_flmextensions` beside the document. An extension written in JavaScript or
+compiled to WebAssembly can runs arbitrary code, and `flm` lets such an
+extension start any program on your machine. **Audit any extensions before using
+them!** (We'll probably build some safeguards in, but we want to make sure they
+won't get in the user's way in their everyday use. For now, be careful.
+Remember, no warranties.)
 
 ## Install FLM
 

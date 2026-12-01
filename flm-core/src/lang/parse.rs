@@ -11,6 +11,20 @@
 //! the parse. To parse a document made of several files, use
 //! [`crate::model::assemble`].
 //!
+//! A parse starts from a *parsing state*: the scope stack of packages that
+//! resolves the commands, the rules of the tokenizer, and the parsing mode.
+//! [`parse_fragment`] starts from the initial state of the built language
+//! ([`BuiltLang::initial_state`]); [`parse_fragment_with_state`] starts from a
+//! state that the caller derives from it with [`BuiltLang::derive_state`], for
+//! instance with a [scoped package](BuiltLang::scoped_package) added or with a
+//! scope stack of its own built from [`BuiltLang::base_scope`]. Every parse
+//! runs techy's standard root parser, whatever its state. A parse also has a
+//! *standard state*, which an argument or a body restores when its declaration
+//! carries the event [`StandardScope`](crate::lang::FlmEvent::StandardScope)
+//! or [`StandardState`](crate::lang::FlmEvent::StandardState): the initial
+//! state of the built language, unless
+//! [`ParseOptions::standard_state`] sets another one.
+//!
 //! A parse is *tolerant*: the parser reports each problem in the source as a
 //! diagnostic, stores the diagnostic in the fragment, and continues. The tree
 //! covers the whole input. A parse returns no tree only in the cases listed in
@@ -23,8 +37,8 @@
 //! uses the canonical path to detect a file that includes itself, and an
 //! embedding program can use it as the key of its own tables of sources.
 //!
-//! A parse runs on a *worker thread*: a thread whose stack is large enough for
-//! the recursion guard. If the calling thread is not a worker thread, the parse
+//! A parse runs on a *worker thread*: a thread that declared its stack size,
+//! from which the recursion guard takes its budget. If the calling thread is not a worker thread, the parse
 //! functions run the parse on a new worker thread, so the caller does not need
 //! to create one. See [`on_worker_thread`](crate::lang::guard::on_worker_thread).
 
@@ -62,6 +76,21 @@ pub struct ParseOptions {
     /// that records the files read during a build can set here an input
     /// resolver that records these files, for the parses of this build.
     pub input_resolver: Option<Arc<dyn InputResolver>>,
+    /// The standard state of this parse: the state that the state events
+    /// [`FlmEvent::StandardScope`](crate::lang::FlmEvent::StandardScope) and
+    /// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState)
+    /// restore. `None` keeps the initial state of the built language
+    /// ([`BuiltLang::initial_state`]).
+    ///
+    /// The state must be derived from the initial state of the built language
+    /// with [`BuiltLang::derive_state`]. A program that parses from a state
+    /// with a [scoped package](BuiltLang::scoped_package) added for the whole
+    /// parse sets that state here, so that a region that declares
+    /// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState) keeps
+    /// the package. The library sets it for the parse of a [user
+    /// definition](crate::lang::rewrites::userdefs::Definition)'s template, so
+    /// that the placeholders stay available in such a region.
+    pub standard_state: Option<Arc<ParsingState<Flm>>>,
 }
 
 impl fmt::Debug for ParseOptions {
@@ -69,17 +98,24 @@ impl fmt::Debug for ParseOptions {
         f.debug_struct("ParseOptions")
             .field("max_diagnostics", &self.max_diagnostics)
             .field("input_resolver", &self.input_resolver.as_ref().map(|_| "…"))
+            .field("standard_state", &self.standard_state.as_ref().map(|_| "…"))
             .finish()
     }
 }
 
 /// Two `ParseOptions` values are equal if they have the same cap on
-/// diagnostics and the same input resolver. Two input resolvers are the same
-/// if both are `None`, or if both point to the same allocation.
+/// diagnostics, the same input resolver and the same standard state. Two input
+/// resolvers, or two standard states, are the same if both are `None`, or if
+/// both point to the same allocation.
 impl PartialEq for ParseOptions {
     fn eq(&self, other: &ParseOptions) -> bool {
         self.max_diagnostics == other.max_diagnostics
             && match (&self.input_resolver, &other.input_resolver) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+            && match (&self.standard_state, &other.standard_state) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 _ => false,
@@ -178,7 +214,7 @@ pub struct AbortCondition {
 /// The error that is reported when the operating system fails to create a
 /// worker thread for a parse (id `flm.lang.worker-thread-unavailable`).
 ///
-/// A parse runs on a worker thread, a thread with a large stack; see
+/// A parse runs on a worker thread, a thread that declared its stack size; see
 /// [`crate::lang::guard`]. When the calling thread is not a worker thread, the
 /// parse functions create one. If the operating system fails to create this
 /// thread, the parse does not run, and the parse functions return
@@ -219,11 +255,13 @@ fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<
         Some(limit) if Some(limit) != lang.driver().diagnostics_limit_setting() => Some(limit),
         _ => None,
     };
-    match (limit, &options.input_resolver) {
-        (None, None) => LanguageFor::Shared(lang.language()),
-        (limit, resolver) => LanguageFor::Owned(lang.language_for_parse(
+    match (limit, &options.input_resolver, &options.standard_state) {
+        (None, None, None) => LanguageFor::Shared(lang.language()),
+        (limit, resolver, standard) => LanguageFor::Owned(lang.language_recording(
             limit.or(lang.driver().diagnostics_limit_setting()),
             resolver.clone(),
+            standard.clone(),
+            None,
         )),
     }
 }
@@ -236,8 +274,8 @@ fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<
 /// the fragment and is not used by the parse. It specifies how the
 /// block-structure rewrite pass lays out the top level of the fragment: as
 /// blocks, as inline content, or as inline content until a block appears.
-/// `options` can change the cap on diagnostics and the input resolver for this
-/// parse; see [`ParseOptions`].
+/// `options` can change the cap on diagnostics, the standard state and the
+/// input resolver for this parse; see [`ParseOptions`].
 ///
 /// The parse is tolerant: each problem in the source is reported as a
 /// diagnostic of the returned fragment ([`Fragment::diags`]). The parse runs on
@@ -245,7 +283,8 @@ fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<
 ///
 /// To parse from another parsing state than the initial state, use
 /// [`parse_fragment_with_state`]. To parse a document made of several files,
-/// use [`crate::model::assemble`].
+/// use [`crate::model::assemble`] ([`assemble_with_state`](crate::model::assemble::assemble_with_state)
+/// from another parsing state).
 ///
 /// # Errors
 ///
@@ -305,6 +344,10 @@ pub fn parse_fragment(
 /// definition](crate::lang::rewrites::userdefs::Definition) from a derived
 /// state with the [`Template`](crate::lang::RestrictedInterior::Template)
 /// policy for restricted interiors and with the package of the placeholders.
+/// A program can add a [scoped package](BuiltLang::scoped_package) to the
+/// state, or give it a scope stack of its own that starts with
+/// [`BuiltLang::base_scope`]. To parse a whole document from a chosen state, use
+/// [`assemble_with_state`](crate::model::assemble::assemble_with_state).
 ///
 /// The parameters `layout` and `options` and the behavior of the parse are the
 /// same as for [`parse_fragment`]. [`parse_fragment`] calls this function with
@@ -352,7 +395,12 @@ pub(crate) fn language_for_assembly(
     placements: Arc<Placements>,
 ) -> Language<Flm> {
     let limit = options.max_diagnostics.or(lang.driver().diagnostics_limit_setting());
-    lang.language_recording(limit, options.input_resolver.clone(), Some(placements))
+    lang.language_recording(
+        limit,
+        options.input_resolver.clone(),
+        options.standard_state.clone(),
+        Some(placements),
+    )
 }
 
 /// Parses `source` with `language`, starting from the parsing state `state`,

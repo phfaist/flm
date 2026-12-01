@@ -1,6 +1,6 @@
 A heading holds blocks[¹The heading’s first paragraph. The heading’s second
 paragraph.]
-=======================================================================================
+===========================================================================
 
 A formula holds blocks:
   \begin{equation}

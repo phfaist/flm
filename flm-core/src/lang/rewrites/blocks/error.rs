@@ -133,9 +133,9 @@ pub struct StructureFailed {
 /// thread](crate::lang::guard::on_worker_thread) and the operating system
 /// refused to create one.
 ///
-/// The pass runs only on a thread with a large enough stack, so that the
-/// [recursion guard](crate::lang::guard) can refuse deeply nested content with
-/// a diagnostic before the stack overflows.
+/// The pass runs only on a worker thread, whose declared stack size gives the
+/// [recursion guard](crate::lang::guard) its budget, so that the guard can
+/// refuse deeply nested content with a diagnostic before the stack overflows.
 ///
 /// Recovery: none; there is no tree.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]

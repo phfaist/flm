@@ -199,6 +199,12 @@ fn a_value_shaped_table_absorbs_by_summing() {
     assert_eq!(run.table(COUNT).unwrap().unwrap().0, 3);
 }
 
+/// Whether the current thread is marked with the stack size of the threads
+/// that the library creates.
+fn on_a_library_thread() -> bool {
+    guard::worker_stack() == Some(guard::WorkerStack::new(guard::WORKER_STACK_SIZE))
+}
+
 #[test]
 fn stages_run_on_worker_threads_under_both_paths() {
     // Every batch runs on a marked worker thread — the pool's threads, or the
@@ -212,7 +218,7 @@ fn stages_run_on_worker_threads_under_both_paths() {
                 RewriteDecl::new("t.rw", "t.one"),
                 Needs::new(),
                 move |_, tree, _, _| {
-                    record(&rewrite_seen, format!("rewrite {}", guard::is_worker_thread()));
+                    record(&rewrite_seen, format!("rewrite {}", on_a_library_thread()));
                     Ok(Arc::clone(tree))
                 },
             ))?;
@@ -221,7 +227,7 @@ fn stages_run_on_worker_threads_under_both_paths() {
             b.stage(stage(
                 StageDecl::new("t.p", Effect::Compute, Scope::Document).provides("t.a"),
                 Needs::new().requires("t.one"),
-                move |_, _| record(&stage_seen, format!("stage {}", guard::is_worker_thread())),
+                move |_, _| record(&stage_seen, format!("stage {}", on_a_library_thread())),
             ))
         })])
     };
@@ -229,7 +235,7 @@ fn stages_run_on_worker_threads_under_both_paths() {
         run(&doc(&registry, &["x"]), &plan(&registry, &["t.a"]), &options);
     }
     assert_eq!(recorded(&seen), ["rewrite true", "stage true", "rewrite true", "stage true"]);
-    assert!(!guard::is_worker_thread(), "the test thread stays unmarked");
+    assert_eq!(guard::worker_stack(), None, "the test thread stays unmarked");
 }
 
 // --- checks and the error gate -------------------------------------------------------------------

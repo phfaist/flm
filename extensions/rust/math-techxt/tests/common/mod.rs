@@ -17,6 +17,7 @@ use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
 use flm_core::model::addr::TreeId;
 use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
 use flm_core::model::names::BackendName;
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::lowering::lowered_table;
 use flm_core::stdlib::backends::{html, text};
 use flm_core::stdlib::{self, StdlibConfig};
@@ -59,6 +60,9 @@ pub mod documents {
     /// An environment whose first line shows nothing at its tag.
     pub const UNTAGGED_LINE: &str = "\\begin{align}\n  a \\nonumber \\\\\n  b\n\\end{align}\n";
 
+    /// A numbered equation line inside an item of a list.
+    pub const IN_ITEM: &str = "\\begin{itemize}\n\\item Then\n\\begin{equation}\n  E = m c^2\n\\end{equation}\n\\end{itemize}\n";
+
     /// [`ENVIRONMENT`], then a reference to its first line.
     pub fn reference() -> String {
         format!("{ENVIRONMENT}See \\eqref{{eq:a}}.\n")
@@ -84,7 +88,7 @@ pub mod documents {
 
     /// Every document above, in their order.
     pub fn all() -> Vec<String> {
-        [INLINE, DISPLAYED, DISPLAYED_MATRIX, INLINE_MATRIX, ENVIRONMENT, UNTAGGED_LINE]
+        [INLINE, DISPLAYED, DISPLAYED_MATRIX, INLINE_MATRIX, ENVIRONMENT, UNTAGGED_LINE, IN_ITEM]
             .into_iter()
             .map(String::from)
             .chain([reference(), reference_in_text()])
@@ -167,12 +171,18 @@ pub fn selected_rule(registry: &Arc<FlmRegistry>, workflow: &str, backend: &str,
 
 /// The run of `workflow` over the document `text`.
 pub fn run(registry: &Arc<FlmRegistry>, workflow: &str, text: &str) -> Run {
+    run_with(registry, workflow, text, &Overrides::none())
+}
+
+/// The run of `workflow` over the document `text`, its request changed by
+/// `overrides`.
+pub fn run_with(registry: &Arc<FlmRegistry>, workflow: &str, text: &str, overrides: &Overrides) -> Run {
     let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
     let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
         .expect("the document parses");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let plan = Arc::new(workflow_plan(registry, workflow));
+    let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
     let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
@@ -191,6 +201,15 @@ pub fn text_output(run: &Run) -> String {
 /// The plain text of `source`, and the diagnostics of its run.
 pub fn text_of(registry: &Arc<FlmRegistry>, source: &str) -> (String, Vec<String>) {
     let run = run(registry, text::WORKFLOW, source);
+    (text_output(&run), diagnostics(&run))
+}
+
+/// The plain text of `source` at the line width `width` (`None` never
+/// wraps), and the diagnostics of its run.
+pub fn text_at_width(registry: &Arc<FlmRegistry>, source: &str, width: Option<u32>) -> (String, Vec<String>) {
+    let options = text::TextRenderOptions { width, ..text::TextRenderOptions::default() };
+    let overrides = Overrides { render_options: OptionValues::new().with(options), ..Overrides::none() };
+    let run = run_with(registry, text::WORKFLOW, source, &overrides);
     (text_output(&run), diagnostics(&run))
 }
 

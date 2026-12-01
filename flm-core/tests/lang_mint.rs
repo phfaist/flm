@@ -33,27 +33,18 @@ fn feature_names(names: &[&str]) -> Vec<FeatureName> {
     names.iter().map(|name| FeatureName::from(*name)).collect()
 }
 
-/// One clash of the given kind, as `(symbol, modes, owners, first, winner)`.
-type Clash = (Symbol, Vec<Mode>, Vec<FeatureName>, FeatureName, FeatureName);
+/// One clash of the given kind, as `(symbol, modes, owners, winner)`.
+type Clash = (Symbol, Vec<Mode>, Vec<FeatureName>, FeatureName);
 
 fn clashes(lang: &BuiltLang, wanted: ClashKind) -> Vec<Clash> {
     lang.errors()
         .iter()
         .filter_map(|error| match error {
-            LangBuildError::Mint(MintError::Clash {
-                kind,
-                symbol,
-                modes,
-                owners,
-                first,
-                winner,
-            }) if *kind == wanted => Some((
-                symbol.clone(),
-                modes.clone(),
-                owners.clone(),
-                first.clone(),
-                winner.clone(),
-            )),
+            LangBuildError::Mint(MintError::Clash { kind, symbol, modes, owners, winner, .. })
+                if *kind == wanted =>
+            {
+                Some((symbol.clone(), modes.clone(), owners.clone(), winner.clone()))
+            }
             _ => None,
         })
         .collect()
@@ -66,16 +57,15 @@ fn built(elements: Vec<ElementDef>) -> BuiltLang {
 }
 
 #[test]
-fn a_clash_names_every_owner_with_the_first_and_the_winner() {
+fn a_clash_names_every_owner_and_the_winner() {
     let lang = built(vec![macro_def("alpha", "foo", 0), macro_def("beta", "foo", 0)]);
     let found = clashes(&lang, ClashKind::Symbol);
     assert_eq!(found.len(), 1);
-    let (clashed, modes, owners, first, winner) = &found[0];
+    let (clashed, modes, owners, winner) = &found[0];
     assert_eq!(*clashed, symbol(CallableKind::Macro, "foo"));
     // A declaration that lists no mode is available in text mode only.
     assert_eq!(*modes, [Mode::Text]);
     assert_eq!(*owners, feature_names(&["alpha", "beta"]));
-    assert_eq!(*first, FeatureName::from("alpha"));
     assert_eq!(*winner, FeatureName::from("beta"));
 }
 
@@ -88,9 +78,8 @@ fn a_three_feature_clash_names_all_three() {
     ]);
     let found = clashes(&lang, ClashKind::Symbol);
     assert_eq!(found.len(), 1);
-    let (_, _, owners, first, winner) = &found[0];
+    let (_, _, owners, winner) = &found[0];
     assert_eq!(*owners, feature_names(&["a", "b", "c"]));
-    assert_eq!(*first, FeatureName::from("a"));
     assert_eq!(*winner, FeatureName::from("c"));
 }
 
@@ -165,7 +154,7 @@ fn one_clash_is_reported_per_mode_in_which_two_features_define_a_name() {
     let found = clashes(&lang, ClashKind::Symbol);
     let modes: Vec<Vec<Mode>> = found.iter().map(|clash| clash.1.clone()).collect();
     assert_eq!(modes, [vec![Mode::Text], vec![Mode::Math]]);
-    for (_, _, owners, _, winner) in &found {
+    for (_, _, owners, winner) in &found {
         assert_eq!(*owners, feature_names(&["a", "b"]));
         assert_eq!(*winner, FeatureName::from("b"));
     }
@@ -184,10 +173,10 @@ fn each_mode_is_checked_with_the_features_that_define_the_name_in_it() {
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].1, [Mode::Text]);
     assert_eq!(found[0].2, feature_names(&["a", "b"]));
-    assert_eq!(found[0].4, FeatureName::from("b"));
+    assert_eq!(found[0].3, FeatureName::from("b"));
     assert_eq!(found[1].1, [Mode::Math]);
     assert_eq!(found[1].2, feature_names(&["a", "c"]));
-    assert_eq!(found[1].4, FeatureName::from("c"));
+    assert_eq!(found[1].3, FeatureName::from("c"));
 }
 
 #[test]
@@ -265,7 +254,7 @@ fn an_override_by_a_feature_that_is_not_last_is_not_consulted() {
     let found = clashes(&lang, ClashKind::Symbol);
     assert_eq!(found.len(), 1, "{:?}", lang.errors());
     assert_eq!(found[0].2, feature_names(&["alpha", "beta"]));
-    assert_eq!(found[0].4, FeatureName::from("beta"));
+    assert_eq!(found[0].3, FeatureName::from("beta"));
     assert_eq!(lang.errors().len(), 1, "{:?}", lang.errors());
 }
 
@@ -528,10 +517,9 @@ fn two_fallbacks_for_one_mode_and_kind_clash_naming_the_modes() {
     let lang = build_language(inputs);
     let found = clashes(&lang, ClashKind::Fallback);
     assert_eq!(found.len(), 1);
-    let (_, modes, owners, first, winner) = &found[0];
+    let (_, modes, owners, winner) = &found[0];
     assert_eq!(modes, &[Mode::Math]);
     assert_eq!(*owners, feature_names(&["alpha", "beta"]));
-    assert_eq!(*first, FeatureName::from("alpha"));
     assert_eq!(*winner, FeatureName::from("alpha"));
 }
 
@@ -588,4 +576,115 @@ fn the_providers_list_the_fallback_gate_and_package_then_every_minted_package() 
         names,
         [FALLBACK_PROVIDER_NAME, FALLBACK_PACKAGE_NAME, FIELDS_PACKAGE_NAME, "alpha", "beta"]
     );
+}
+
+// --- weak declarations ------------------------------------------------------------------
+
+#[test]
+fn an_ordinary_declaration_applies_over_a_weak_one_in_either_order() {
+    for elements in [
+        vec![macro_def("weak", "foo", 0).weak(), macro_def("plain", "foo", 0)],
+        vec![macro_def("plain", "foo", 0), macro_def("weak", "foo", 0).weak()],
+    ] {
+        let lang = built(elements);
+        assert!(lang.is_sound(), "{:?}", lang.errors());
+        let (elements, reported) = parsed_elements(&lang, r"\foo");
+        assert_eq!(elements, ["plain.foo"]);
+        assert!(!reported);
+        assert_eq!(lang.symbols()[&symbol(CallableKind::Macro, "foo")], FeatureName::from("plain"));
+    }
+}
+
+#[test]
+fn a_clash_of_ordinary_declarations_leaves_out_the_weak_one() {
+    let lang = built(vec![
+        macro_def("a", "foo", 0),
+        macro_def("w", "foo", 0).weak(),
+        macro_def("c", "foo", 0),
+    ]);
+    let found = clashes(&lang, ClashKind::Symbol);
+    assert_eq!(found.len(), 1, "{:?}", lang.errors());
+    assert_eq!(found[0].2, feature_names(&["a", "c"]));
+    assert_eq!(found[0].3, FeatureName::from("c"));
+    assert_eq!(lang.errors().len(), 1, "{:?}", lang.errors());
+}
+
+#[test]
+fn two_weak_declarations_clash_unless_the_order_or_an_override_allows_it() {
+    let weak_pair = || vec![macro_def("a", "foo", 0).weak(), macro_def("b", "foo", 0).weak()];
+    let lang = built(weak_pair());
+    let found = clashes(&lang, ClashKind::Symbol);
+    assert_eq!(found.len(), 1, "{:?}", lang.errors());
+    assert_eq!(found[0].2, feature_names(&["a", "b"]));
+    assert_eq!(found[0].3, FeatureName::from("b"));
+
+    // A chain placing `b` after `a` allows it.
+    let mut inputs = LangInputs::new();
+    inputs.elements = weak_pair();
+    inputs.explicitly_before.insert(("a".into(), "b".into()));
+    let lang = build_language(inputs);
+    assert!(lang.is_sound(), "{:?}", lang.errors());
+    assert_eq!(parsed_elements(&lang, r"\foo").0, ["b.foo"]);
+
+    // So does an override by `b`.
+    let mut inputs = LangInputs::new();
+    inputs.elements = weak_pair();
+    inputs.overrides =
+        vec![OverrideDef { owner: "b".into(), kind: CallableKind::Macro, name: "foo".into() }];
+    let lang = build_language(inputs);
+    assert!(lang.is_sound(), "{:?}", lang.errors());
+    assert_eq!(parsed_elements(&lang, r"\foo").0, ["b.foo"]);
+}
+
+#[test]
+fn a_chain_never_makes_a_weak_declaration_apply_over_an_ordinary_one() {
+    let mut inputs = LangInputs::new();
+    inputs.elements = vec![macro_def("plain", "foo", 0), macro_def("weak", "foo", 0).weak()];
+    inputs.explicitly_before.insert(("plain".into(), "weak".into()));
+    let lang = build_language(inputs);
+    assert!(lang.is_sound(), "{:?}", lang.errors());
+    assert_eq!(parsed_elements(&lang, r"\foo").0, ["plain.foo"]);
+}
+
+#[test]
+fn each_mode_resolves_a_weak_and_an_ordinary_declaration_on_its_own() {
+    for elements in [
+        vec![
+            macro_def("weak", "foo", 0).modes([Mode::Text, Mode::Math]).weak(),
+            macro_def("plain", "foo", 0).modes([Mode::Math]),
+        ],
+        vec![
+            macro_def("plain", "foo", 0).modes([Mode::Math]),
+            macro_def("weak", "foo", 0).modes([Mode::Text, Mode::Math]).weak(),
+        ],
+    ] {
+        let lang = built(elements);
+        assert!(lang.is_sound(), "{:?}", lang.errors());
+        let (elements, _) = parsed_elements(&lang, r"\foo \(\foo\)");
+        assert_eq!(elements, ["weak.foo", "plain.foo"]);
+    }
+}
+
+#[test]
+fn one_feature_declaring_a_name_weakly_and_ordinarily_in_one_mode_is_refused() {
+    let lang = built(vec![macro_def("a", "foo", 0), macro_def("a", "foo", 0).weak()]);
+    assert!(lang.errors().iter().any(|error| matches!(
+        error,
+        LangBuildError::Mint(MintError::Redeclared { owner, modes, .. })
+            if owner == "a" && *modes == [Mode::Text]
+    )), "{:?}", lang.errors());
+}
+
+#[test]
+fn a_weak_declaration_in_a_scoped_package_is_refused() {
+    let mut inputs = LangInputs::new();
+    inputs.elements = vec![env_def("t", "list", BodyDef::new().scoped("t.items"))];
+    inputs.scoped_packages = vec![scoped("t", "t.items", vec![macro_def("t", "item", 0).weak()])];
+    let lang = build_language(inputs);
+    assert_eq!(lang.errors().len(), 1, "{:?}", lang.errors());
+    assert!(matches!(
+        &lang.errors()[0],
+        LangBuildError::Mint(MintError::WeakInScopedPackage { owner, package, element })
+            if owner == "t" && package == "t.items" && element == "t.item"
+    ), "{:?}", lang.errors());
 }

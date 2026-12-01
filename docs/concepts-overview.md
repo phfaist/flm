@@ -874,16 +874,20 @@ artifact before that artifact's bytes exist.
 How a backend's final stage assembles the entry artifact is described under
 [output regions and the final stage](#output-regions-and-the-final-stage).
 
-A construct element is a presentation element that mirrors one fundamental construct
-of an output format (an HTML tag; a LaTeX macro call, environment, raw text or
-definition), so that format-specific output is structured data in the lowered tree
-rather than a string. A rule stages a construct element to write output that no
+A construct element is a presentation element that mirrors one fundamental construct of
+an output format (an HTML tag; a LaTeX macro call, environment, raw text or definition;
+in plain text, content set at the right edge of its line, or rule lines as wide as the
+content they enclose), so that format-specific output is structured data in the lowered
+tree rather than a string. A rule stages a construct element to write output that no
 shared presentation element carries.
 
 The library ships four backends:
 
 - [`text`](crate::stdlib::backends::text) builds a document for the [layout
-  engine](crate::layout) and prints it at a chosen width.
+  engine](crate::layout) and prints it at a chosen width. Its two construct elements
+  ([`crate::stdlib::backends::text::construct`]) set content at the right edge of its
+  line, such as an equation's number, and set a run of blocks between rule lines, such
+  as the document's title.
 - [`html`](crate::stdlib::backends::html) writes the document as an HTML page for
   a browser. Every byte goes through one typed sink, which escapes document text
   where it writes it. The CSS classes and the attributes a stylesheet may rely on
@@ -1080,17 +1084,18 @@ to know which other features are present or which registered first:
    ([`LateInit`](crate::core::registry::LateInit)) runs once the language is finished;
    a feature compiles its author-written templates there.
 
-Registration order still decides two things. Where two features define one command
-name in one parsing mode, the definition of the feature registered last applies in
-that mode. And elements, capabilities, tables, stages and rules are numbered in the
-order they were declared, and that order breaks the tie when nothing else decides
-between two stages a plan could run in either order.
+Registration order still decides two things. Where two features define one command name
+in one parsing mode, the definition of the feature registered last applies in that mode
+(among the ordinary definitions, as described below). And elements, capabilities,
+tables, stages and rules are numbered in the order they were declared, and that order
+breaks the tie when nothing else decides between two stages a plan could run in either
+order.
 
 The registration order is stated, not left to chance. The features are first added
 in an *implicit order*: each package after the packages it uses, each package's
 features in the package's order. *Chains* of the feature order then change it: the
-chain `math-mathjax < phfqit` places the feature `math-mathjax` before `phfqit`
-([`FeatureChain`](crate::core::registry::FeatureChain)). A package states the
+chain `phfqit < userdefs` places the feature `phfqit` (of the extension `phfpack`)
+before `userdefs` ([`FeatureChain`](crate::core::registry::FeatureChain)). A package states the
 chains it needs ([`PackageEntry::feature_order`](crate::core::registry::PackageEntry::feature_order)),
 and the embedding program states those of a document
 ([`RegistryBuilder::feature_order`](crate::core::registry::RegistryBuilder::feature_order));
@@ -1113,6 +1118,17 @@ Only the override of the feature placed last is consulted. A definition for text
 only and one for math mode only never collide. One chain settles every collision
 between two features; a feature that wants finer control is split into smaller
 features, ordered separately.
+
+A feature may instead declare a name *weakly*
+([`ElementDef::weak`](crate::lang::mint::ElementDef::weak)), to give the name a default
+meaning. In a parsing mode where any feature declares the name ordinarily, the weak
+declarations play no part, whatever the order of the features, and nothing is reported
+about them; the rule of the previous paragraph decides among the ordinary declarations.
+Where only weak declarations of the name exist in a mode, the same rule decides among
+them. No chain and no override makes a weak declaration apply over an ordinary one. The
+math processors `math-mathjax` and `math-techxt` declare the commands of their notation
+weakly: a document that defines `\ket` in its user definitions, or a package such as
+`phfpack` that defines it, gives the `\ket` that applies, with no chain to state.
 
 Wherever else the registration order picks one of several competing items that
 different features contribute, the feature placed last wins too, and within one
@@ -1503,18 +1519,42 @@ so the declaring feature still registers where no numbering feature is present.
 
 ## Scoped packages
 
-A scoped package is a set of element declarations that can be written only inside
-the environment bodies and arguments whose declarations refer to the package by name,
-for instance `\item` inside a list's body or `\caption` inside a float's body; a
-feature declares one.
+A scoped package is a set of element declarations that can be written only where the
+package is on the scope stack: inside the environment bodies and arguments whose
+declarations refer to the package by name, for instance `\item` inside a list's body or
+`\caption` inside a float's body, or in a parsing state that a program builds with
+[`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package); a feature
+declares one.
 
 A body or an argument may refer to a scoped package that another feature declares.
 The referring feature then makes a peer declaration of the package's name, so that
 a registry without the owning feature still builds: the referring bodies and
 arguments then make no command available through that package.
 
+A scoped package is added to the scope stack of the **parsing state**: what the
+parser knows at one point of a source, namely the tokenizer rules (which characters open a group,
+start a comment or delimit mathematics), the parsing mode, the scope stack (the
+ordered list of packages in which a command name is looked up, the innermost
+first) and FLM's own data. A parse of a document starts by default from the
+language's initial state, whose scope stack holds the packages of every feature. A program
+can instead parse a document from a state of its own, for instance one whose
+scope stack holds the entries that every stack keeps (the base scope) and one scoped
+package, so that only the commands of that package are available at the document's
+top level. The declaration of an
+argument or of an environment's body can then carry a state event, which reads
+the argument or the body under the standard state of the parse again, with the
+standard commands and without the package.
+
 - [`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef) — the declaration of a
   scoped package.
+- [`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package) and
+  [`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope) — the parts from
+  which a program builds the scope stack of a state of its own ([parsing from a
+  state of your own](crate::guide::embedding#parsing-from-a-state-of-your-own)).
+- [`FlmEvent`](crate::lang::FlmEvent) — the state events, among them the two that
+  restore the standard state of a parse ([reading an argument or a body in the
+  standard
+  state](crate::guide::extending#reading-an-argument-or-a-body-in-the-standard-state)).
 - [`FeatureBuilder::peer_scoped_package`](crate::core::registry::FeatureBuilder::peer_scoped_package)
   — the peer declaration of a scoped package another feature owns.
 
@@ -1544,28 +1584,41 @@ example [`text::FLOW_THROUGH`](crate::stdlib::backends::text::FLOW_THROUGH)).
 ## The recursion guard and worker threads
 
 The recursion guard refuses deeply nested content with the condition
-`flm.blocks.nesting-too-deep` instead of overflowing the stack; because the guard
-compares the stack a run has used with a fixed budget and does not check how large the
-thread's stack is, every guarded run (a parse, a rewrite, an emit) must execute on a
-worker thread, a thread created with at least `WORKER_STACK_SIZE` bytes of stack, which
-the library's entry points create when the calling thread is not one.
+`flm.blocks.nesting-too-deep` instead of overflowing the stack; because the guard cannot
+ask how large a thread's stack is, every guarded run (a parse, a rewrite, an emit) must
+execute on a worker thread, a thread that declared its stack size where it started, and
+the library's entry points create one, with `WORKER_STACK_SIZE` bytes of stack, when the
+calling thread is not one.
 
 Parsing, walking and rewriting a tree are recursive, so deeply nested input uses
 stack. The guard measures how much stack a recursive run has used and refuses to
 descend one level further once its budget is spent; the alternative would be a stack
-overflow, which crashes the process. On a thread with a smaller stack than the
-budget, a guarded run would overflow before the guard refused, which is why the
-worker-thread requirement exists. A refusal is never a panic: a parse returns no tree
-and reports the condition, and a rewrite pass publishes nothing for the tree it was
-working on.
+overflow, which crashes the process. The budget is a fact of the thread: a worker thread
+declares its stack once, with
+[`mark_worker_thread`](crate::lang::guard::mark_worker_thread) and a
+[`WorkerStack`](crate::lang::guard::WorkerStack): its size, and a reserved share for what
+the host runs on the thread outside the guarded runs, such as a JavaScript engine's stack.
+The host states the reserved share, in bytes; where it states none, the share is one
+quarter of the size. Each guarded run gets the stack that remains on the thread when it
+starts, less the reserved share and less a margin that the library keeps for its own work
+that the guard does not measure. A run started inside another one therefore gets less
+than one started at the top of the thread. On a thread that declared
+nothing, the guard falls back on a small budget that refuses moderately nested content,
+which is why the worker-thread requirement exists. A refusal is never a panic: a parse
+returns no tree and reports the condition, and a rewrite pass publishes nothing for the
+tree it was working on.
 
-- [`crate::lang::guard`] — the guard and the worker-thread requirement in full.
+- [`crate::lang::guard`] — the guard and the worker-thread requirement in full, with a
+  section for a host with one thread.
 - [`on_worker_thread`](crate::lang::guard::on_worker_thread) — runs work on the
   current thread when it is a worker thread, otherwise on a worker thread it creates.
 - [`run_with_worker_stack`](crate::lang::guard::run_with_worker_stack) — runs work on
   a new worker thread.
-- [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) — the stack size of a
-  worker thread.
+- [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) — declares the stack of
+  the current thread, its size and its reserved share
+  ([`WorkerStack`](crate::lang::guard::WorkerStack)), which makes it a worker thread.
+- [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) — the stack size of the
+  worker threads that the library creates.
 
 ## The template language shared by features
 

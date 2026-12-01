@@ -14,13 +14,15 @@ Arguments
 
 {title} title (flm.headings.title): The title.
 
-<label>
+<label>: (read under the state event standard-scope)
 
 {body}
 
 The first paragraph of a longer text.
 
 Its second paragraph, with code.
+
+(read under the state events standard-state, exit-math-context)
 
 Fields
 

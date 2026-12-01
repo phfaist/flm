@@ -20,8 +20,9 @@
 //!   argument read by position, the structured syntax of an argument whose parser is a
 //!   feature's own, the trigger of a macro), and the lists and maps that only
 //!   some instances have (an argument's tack-on fields, the scoped packages available in an
-//!   argument, the places that make a scoped package's command available, the places where
-//!   the entries of a setting merged entry by entry were written).
+//!   argument and the state events it is read under, the places that make a scoped
+//!   package's command available, the places where the entries of a setting merged entry
+//!   by entry were written).
 //! - **Flags are written when `true`.** A flag, a key whose value is `true` or `false`
 //!   (`opaque_wrapper`, `repeatable`, `synthesized`, …), is absent when it is `false`: a reader
 //!   takes an absent flag as `false`.
@@ -32,8 +33,9 @@
 //!   without the backslash.
 //! - **Enumerated values are lowercase words**, as the projection of `flm dump` spells them:
 //!   a command's kind (`macro`, `environment`, `specials`), a layout (`inline`, `blocks`,
-//!   `inline-or-blocks`, `from-role`), a parsing mode (`text`, `math`), a binding
-//!   (`registry`, `document`, `render`, `either`).
+//!   `inline-or-blocks`, `from-role`), a parsing mode (`text`, `math`), a state event
+//!   (`exit-math-context`, `standard-scope`, `standard-state`), a binding (`registry`,
+//!   `document`, `render`, `either`).
 //! - **Order.** A list keeps the order of the registry or of the declarations it comes
 //!   from. The maps of the settings in effect (by feature, by key and by entry; cargo
 //!   feature `flm-host`) are written in the order of their keys' names. What a view takes

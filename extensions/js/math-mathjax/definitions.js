@@ -5,6 +5,15 @@
 // `export_commands` lists, becomes an element declaration of the language, in
 // math mode, by name alone (no arguments: MathJax reads them).
 //
+// The declarations of the commands of MathJax's packages and of the
+// extension's own delimiters are weak: each applies only where no feature
+// declares the name ordinarily in math mode, whatever the feature order, so
+// that a package or a document that defines a command of MathJax's, such as
+// `\ket`, gives the definition that applies. The declarations of the commands
+// of the preamble are ordinary: the document's author wrote them, and a second
+// definition of one of them in math mode is the registry's error for two
+// definitions of one name.
+//
 // Written against MathJax 4.1.3 (`vendor/bundle.js` names the version the
 // bundle holds). The reading is `MathJax.names(tex)` of the bundle: the TeX
 // input's handlers (`tex.parseOptions.handlers`), kind by kind, each a list of
@@ -148,29 +157,31 @@ export function read_commands(mathjax, tex, exported) {
 // environment syntax, no arguments and a body in math mode, both in math mode
 // only, each recording its package in its element value (`{ package }`; the
 // package of a delimiter of `DELIMITERS` is `OWN`'s name, that of a command
-// the preamble defines `PREAMBLE`).
+// the preamble defines `PREAMBLE`). Every declaration is weak but those of
+// the commands the preamble defines, which are ordinary.
 export function declare_commands(b, commands) {
   const owner = b.feature();
+  const strength = (def, pkg) => (pkg === PREAMBLE ? def : def.weak());
   for (const [name, pkg] of commands.macros) {
     const docs = pkg === OWN.name
       ? "A delimiter that the math-mathjax extension defines, beyond MathJax's packages."
       : pkg === PREAMBLE
         ? "A command that the `preamble` of the feature `math-mathjax` defines."
         : `A command of MathJax's \`${pkg}\` package.`;
-    b.element(new ElementDef(
+    b.element(strength(new ElementDef(
       owner, [name], SyntaxDef.Macro([]),
       new ElementSpec(MACRO).with_value({ package: pkg }).docs(docs),
-    ).modes([Mode.Math]).docs(docs));
+    ).modes([Mode.Math]).docs(docs), pkg));
   }
   const body = new BodyDef().layout(BodyLayout.Inline).mode(Mode.Math);
   for (const [name, pkg] of commands.environments) {
     const docs = pkg === PREAMBLE
       ? "An environment that the `preamble` of the feature `math-mathjax` defines."
       : `An environment of MathJax's \`${pkg}\` package.`;
-    b.element(new ElementDef(
+    b.element(strength(new ElementDef(
       owner, [name], SyntaxDef.Environment([], body),
       new ElementSpec(ENVIRONMENT).with_value({ package: pkg }).docs(docs),
-    ).modes([Mode.Math]).docs(docs));
+    ).modes([Mode.Math]).docs(docs), pkg));
   }
 }
 

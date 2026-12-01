@@ -144,8 +144,14 @@
 //!   is; under `Replace` it is replaced by a spelling that shows its code
 //!   point. Reported once per character per tree.
 //! - [`NestingTooDeep`] (`flm.latex-recomposed.nesting-too-deep`), an Error:
-//!   the tree nests deeper than [`DEPTH_LIMIT`]; nothing is written for the
-//!   tree.
+//!   the tree nests deeper than the emitter's depth limit; nothing is written
+//!   for the tree. The walk reads the limit once, when it starts, from the
+//!   stack that remains on its worker thread for guarded operations: that
+//!   stack divided by an estimate of the stack one level of the walk uses
+//!   (12 KiB). At the top of a thread of the library, which declares
+//!   [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE), the limit is
+//!   just under 4096 levels; a thread that declares a smaller stack gives a
+//!   smaller limit.
 //! - [`NoWorkerThread`] (`flm.latex-recomposed.worker-thread-unavailable`), an
 //!   Error: the walk recurses, so it runs on a worker thread, and none could
 //!   be created.
@@ -224,8 +230,8 @@ pub struct LatexFragment {
 #[derive(Debug)]
 pub struct Emitted {
     /// The tree's recomposed LaTeX and record; `None` when the emission could
-    /// not run on a worker thread or the tree nests deeper than
-    /// [`DEPTH_LIMIT`].
+    /// not run on a worker thread or the tree nests deeper than the emitter's
+    /// depth limit ([`NestingTooDeep`]).
     pub fragment: Option<LatexFragment>,
     /// The diagnostics, in the order they were raised.
     pub diags: FlmDiagnostics,
@@ -265,13 +271,13 @@ pub struct UnknownCharacter {
 /// emitter could not run on a worker thread, because the calling thread is not
 /// one and the operating system refused to create one.
 ///
-/// A worker thread is a thread created with at least
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack
-/// ([`on_worker_thread`](crate::lang::guard::on_worker_thread)); the emitter
-/// needs one because its walk recurses as deeply as the tree nests, and the
-/// depth limit ([`DEPTH_LIMIT`]) is computed from the recursion guard's stack
-/// budget ([`STACK_BUDGET`](crate::lang::guard::STACK_BUDGET)), which fits
-/// within that stack. See [the
+/// A worker thread is a thread marked with the size of its stack
+/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
+/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
+/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack,
+/// when the calling thread is not one. The emitter needs one because its walk
+/// recurses as deeply as the tree nests, and its depth limit is read from the
+/// stack that the thread declares. See [the
 /// recursion guard and worker
 /// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads).
 /// Recovery: the tree has no recomposed LaTeX ([`Emitted::fragment`] is
@@ -294,25 +300,20 @@ pub struct NoWorkerThread {
 /// The emitter's per-level stack estimate: an upper bound on the stack that
 /// one level of nesting of the walk uses. One level is two frames of the
 /// recursion, well under 4 KiB in a debug build; the estimate is three times
-/// that, so that the limit holds in every build profile.
+/// that, so that the limit holds in every build profile. A walk's depth limit
+/// is the stack that remains for guarded operations when it starts, divided by
+/// this estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// The nesting depth beyond which the emitter refuses a tree and reports
-/// [`NestingTooDeep`]: the recursion guard's stack budget
-/// ([`STACK_BUDGET`](crate::lang::guard::STACK_BUDGET)) divided by the
-/// estimated stack use of one level, which gives 4096 levels.
-///
-/// A tree that came from a parsed document never comes near it, since the
-/// parse refuses much shallower nesting; a lowered tree can, when its
-/// lowering rules stage (build into the lowered tree) levels of their own.
-pub const DEPTH_LIMIT: usize = guard::STACK_BUDGET / LEVEL_STACK_ESTIMATE;
-
-// The limit is a few thousand levels: deep enough for any parsed document,
-// shallow enough that a worker thread's stack holds it in every build profile.
-const _: () = assert!(DEPTH_LIMIT >= 1024 && DEPTH_LIMIT <= 65536);
-
 /// Condition `flm.latex-recomposed.nesting-too-deep`, an Error: a lowered tree
-/// nests deeper than the emitter's depth limit ([`DEPTH_LIMIT`]).
+/// nests deeper than the emitter's depth limit, which the walk reads when it
+/// starts from the stack that remains on its thread (see the [module
+/// documentation](self)). The detail gives the limit, in levels.
+///
+/// A tree that came from a parsed document never comes near the limit on a
+/// thread of the library, since the parse refuses much shallower nesting; a
+/// lowered tree can, when its lowering rules stage (build into the lowered
+/// tree) levels of their own.
 ///
 /// Reported once, at the tree's root. Recovery: nothing is written for that
 /// tree ([`Emitted::fragment`] is `None`).
@@ -394,6 +395,7 @@ fn emit_on_worker_thread(
         options,
         comment_prefix: comment_prefix.unwrap_or("%"),
         depth: 0,
+        depth_limit: guard::levels_within_budget(LEVEL_STACK_ESTIMATE),
         in_token_group: false,
         refused: false,
         requires: BTreeSet::new(),
@@ -410,14 +412,22 @@ fn emit_on_worker_thread(
     } else {
         emitter.run(&[root]);
     }
-    let Emitter { sink, refused, requires, definitions, placed, extra_declared, extra_unknown, mut diags, .. } =
-        emitter;
+    let Emitter {
+        sink,
+        depth_limit,
+        refused,
+        requires,
+        definitions,
+        placed,
+        extra_declared,
+        extra_unknown,
+        mut diags,
+        ..
+    } = emitter;
     if refused {
         diags.push(Diagnostic::error(
             NestingTooDeep {
-                detail: format!(
-                    "more than {DEPTH_LIMIT} levels"
-                ),
+                detail: format!("more than {depth_limit} levels"),
             },
             root.span().clone(),
         ));
@@ -456,6 +466,8 @@ struct Emitter<'a> {
     comment_prefix: &'a str,
     /// The number of open levels of the walk.
     depth: usize,
+    /// The number of levels the walk may open, read when it starts.
+    depth_limit: usize,
     /// Whether what is being written now reaches LaTeX **inside a group LaTeX
     /// reads as tokens** rather than as lines of the file: an argument of a
     /// call, the body that an environment declared with `+b` passes on as an
@@ -468,7 +480,7 @@ struct Emitter<'a> {
     /// verbatim, the block is written as the escaped call
     /// `\flmVerbatimBlock` instead ([`Emitter::verbatim_block_call`]).
     in_token_group: bool,
-    /// Whether the depth limit ([`DEPTH_LIMIT`]) was reached.
+    /// Whether the depth limit was reached.
     refused: bool,
     /// The requirements the emitter added on its own.
     requires: BTreeSet<Name>,
@@ -698,7 +710,7 @@ impl Emitter<'_> {
     /// Opens one level of the walk; `false`, with the refusal recorded,
     /// past the depth limit.
     fn descend(&mut self) -> bool {
-        if self.depth >= DEPTH_LIMIT {
+        if self.depth >= self.depth_limit {
             self.refused = true;
             return false;
         }
@@ -1191,6 +1203,7 @@ impl Emitter<'_> {
             options: self.options,
             comment_prefix: self.comment_prefix,
             depth: self.depth,
+            depth_limit: self.depth_limit,
             // A definition's body, begin code and end code are token lists of
             // the style file: `\providecommand\name{<body>}` and
             // `\ProvideDocumentEnvironment{name}{…}{<begin>}{<end>}` are read

@@ -29,7 +29,10 @@ and for the everyday embedding flow. For deeper work, load at most one more page
   front matter and the extensions it uses, combines settings, prepares the registry and
   the plan, runs the library and writes the outputs. Its default cargo feature `fs` reads
   files and writes outputs on disk; without it the crate performs no input or output and
-  compiles for WebAssembly. Under further cargo features it reads image files
+  compiles for WebAssembly. Its default features `parallel` and `docs` turn on those of
+  `flm-core` (the thread pool, the documentation texts), so a program on `flm-host`
+  chooses both through it; a program with one thread, such as a WebAssembly module,
+  builds it without default features and marks its thread as a worker thread. Under further cargo features it reads image files
   (`graphics`), fetches and formats citation entries (`citations`) and serves the live
   preview (`watch`).
 - **`flm`** is the `flm` program over the host library: `flm render`, `flm check`,
@@ -115,7 +118,9 @@ canonical one; the link leads to where the term is documented in full.
 | block, paragraph, block role, displayed item | a block is content laid out vertically among other blocks (a paragraph, a list, a heading, a float); a paragraph is the block that holds running text, and it holds no block; an element's block role ([`BlockRole`](crate::model::aspects::BlockRole): `Block`, `Inline`, `Displayed`, `BlockDecorator`) says whether a node is a block, inline content, a displayed item or a decorator attached to its block; a displayed item stands inside its paragraph, set on lines of its own, with the whitespace on both sides removed (`\[…\]`, `$$…$$`, the six display-math environments); text after a block is a new paragraph, text after a displayed item with no blank line continues its paragraph | [paragraphs, blocks and displayed items](crate::guide::concepts_overview#paragraphs-blocks-and-displayed-items) |
 | opaque region, verbatim region, opaque wrapper | an opaque region is a part of a tree that the rewrite passes carry over untouched (mathematics and verbatim content, any run parsed in math mode, the content of an opaque wrapper); the lowering copies mathematics and verbatim content unchanged and writes an opaque wrapper through its children; a verbatim region is a run of raw text in which no markup character means anything, always inside a group of the verbatim class; an opaque wrapper is a group with no delimiters (`flm.opaque-wrapper`) that the parser places around the content of an argument or a body declared `with_opaque_wrapper()`, of every characters-only group, and of a proof title that begins with a star, so that the element reads the text as typed (`\cite`'s keys, `\label`, `\ref`, `\hyperref`'s target, a proof's back-reference) | [opaque regions](crate::guide::concepts_overview#opaque-regions) |
 | field, tack-on argument | a field is a macro that a construct absorbs as data rather than as content (`\label` after a heading; `\\`, `\label`, `\tag` and `\nonumber` in a display-math body); a tack-on argument is the argument through which a construct absorbs the field macros written at its position in a call, after the arguments declared before it | [fields](crate::guide::concepts_overview#fields-data-a-construct-reads) |
-| scoped package | a set of element declarations that can be written only inside the environment bodies and arguments whose declarations refer to the package by name, for instance `\item` inside a list's body or `\caption` inside a float's body | [`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef) |
+| scoped package | a set of element declarations that can be written only where the package is on the scope stack: inside the environment bodies and arguments whose declarations refer to the package by name, for instance `\item` inside a list's body or `\caption` inside a float's body, or in a parsing state that a program builds with `BuiltLang::scoped_package` | [`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef) |
+| parsing state, scope stack | a parsing state is what the parser knows at one point of a source: the tokenizer rules, the parsing mode, the scope stack and FLM's data; the scope stack is the ordered list of packages in which a command name is looked up, innermost first; every parse starts from the language's initial state, whose stack (the standard stack) holds every feature's package, unless the program passes a state of its own (through `flm-host`, the request's `root_state`: a Rust function from the built language to a state, called at each build; no key of the front matter and no option of the `flm` program sets it) | [parsing from a state of your own](crate::guide::embedding#parsing-from-a-state-of-your-own) |
+| state event, standard state | a state event is a request carried by a change of parsing state that the parse driver resolves during the parse; an argument or a body declares it (`ArgDef::event`, `BodyDef::event`; the method `event` in an extension; as data, the key `events`, a list of the names `standard-state`, `standard-scope`, `exit-math-context`); `StandardScope` and `StandardState` restore the scope stack or the whole of the standard state of the parse, which is the language's initial state unless `ParseOptions::standard_state` sets another | [`FlmEvent`](crate::lang::FlmEvent) |
 | synthesized value | a small tree that a stage builds while a run is under way, held outside the document's trees and numbered per stage invocation; a consumer brings it up to date through value catch-up before reading it as document content | [synthesized values](crate::guide::concepts_overview#synthesized-values) |
 | diagnostic, condition | a diagnostic reports a problem with a document: a severity (Error, Warning or Note), a position, and a typed condition with its data; its message is written for a person and is not a stable interface. A condition is the typed body of a diagnostic, identified as `flm.<feature>.<condition>` | [diagnostics](crate::guide::concepts_overview#diagnostics) |
 
@@ -362,7 +367,8 @@ map; `chars-group`, `key-vals`, `tack-on` and a `terminated` argument with an `o
 a `head` have no code. A `tack-on` argument absorbs the fields written at its position in
 a call, as `\section{…}` absorbs `\label{…}`: `{syntax: tack-on, fields: [{name: label, args:
 [{syntax: chars-group}], repeatable: true}]}`; a template cannot refer to it. A map holds exactly one of `syntax` and `code`, beside the argument's
-`name`, `layout`, `opaque_wrapper`, `docs`, `mode`, `scoped` and `role`. A placeholder is
+`name`, `layout`, `opaque_wrapper`, `docs`, `mode`, `scoped`, `events` (state events by
+name: `standard-state`, `standard-scope`, `exit-math-context`) and `role`. A placeholder is
 replaced by the argument's content nodes and nothing else, whatever the argument's kind and
 its `opaque_wrapper`: the text is kept as typed only where the template places the
 placeholder in an argument that its command reads as typed (`\cite{#1}`, `\ref{#1}`).
@@ -565,25 +571,50 @@ reported as [`PercentForbidden`](crate::lang::PercentForbidden) and
   into the one diagnostic to record.
 - [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state) starts from a
   parsing state derived with [`BuiltLang::derive_state`](crate::lang::BuiltLang::derive_state),
-  for content with parsing settings of its own.
+  for content with parsing settings of its own or a scope stack of its own.
 - [`assemble`](crate::model::assemble::assemble) parses a primary file together with the
-  files it includes through `\input`.
+  files it includes through `\input`;
+  [`assemble_with_state`](crate::model::assemble::assemble_with_state) parses the primary
+  file from a derived state, and each included file under the state at its `\input`.
+- A state of your own: add a scoped package with
+  [`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package) and
+  `push_provider`, or replace the stack by
+  [`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope) plus the packages you
+  choose (`ScopeOp::ReplaceStack`). Under such a reduced stack, tokenizer rules (groups,
+  comments, mathematics delimiters, paragraph breaks) stay available, every other command
+  is unknown, `\input` is hidden unless a package of the stack declares an inclusion
+  macro, an argument or body is read in the scope at its command unless it declares a
+  state event ([`FlmEvent`](crate::lang::FlmEvent)), and `\begin{name}` needs groups
+  enabled. [`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state)
+  sets the state that `StandardState` restores
+  ([parsing from a state of your own](crate::guide::ai_guide_embedding#parsing-from-a-state-of-your-own)).
 
-**The worker-thread requirement.** A worker thread is a thread created with at least
-[`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack; every guarded
-run (a parse, a rewrite, an emit) must execute on one, and the library's entry points
-create one when the calling thread is not marked as a worker thread
+**The worker-thread requirement.** A worker thread is a thread that declared its stack
+size where it started, with [`mark_worker_thread`](crate::lang::guard::mark_worker_thread);
+every guarded run (a parse, a rewrite, an emit) must execute on one, and the library's
+entry points create one, with
+[`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) (64 MiB) of stack, when the
+calling thread is not marked
 ([`on_worker_thread`](crate::lang::guard::on_worker_thread); [the recursion guard and
 worker threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
-The recursion guard limits stack use by a budget rather than measuring the stack, so the
-stack must really be that large. A host need arrange nothing. Wrap a batch of work in
-`on_worker_thread` so that the inner entry points do not each create a thread of their
-own. A recursive walk of a tree of your own is limited by the recursion guard only if you
-build it with [`guard::walker`](crate::lang::guard::walker) (or
+The recursion guard cannot ask how large a stack is: the thread declares a
+[`WorkerStack`](crate::lang::guard::WorkerStack), its size and a reserved share for what
+the host runs on it outside the guarded runs, such as a JavaScript engine's stack (stated
+by the host in bytes; one quarter of the size where it states none). Each guarded run gets,
+as its budget, the stack that remains on the thread when it starts, less the reserved
+share and a margin that the library keeps for its own unmeasured work. A host need
+arrange nothing. Wrap a batch of work in `on_worker_thread` so that the inner entry
+points do not each create a thread of their own. A recursive walk of a tree of your own
+is limited by the recursion guard only if you build it with
+[`guard::walker`](crate::lang::guard::walker) (or
 [`restager`](crate::lang::guard::restager), [`recomposer`](crate::lang::guard::recomposer)).
-Run such a walk inside `on_worker_thread`, so that the stack is as large as the guard's
-budget assumes. Call [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) only
-on a thread that has that much stack.
+Run such a walk inside `on_worker_thread`, so that its budget comes from a declared
+stack. Call `mark_worker_thread` where a thread starts, or at the entry of a call into
+the library, and declare a size of at most the stack really available below that place; a host with one
+thread, such as a WebAssembly module, marks its thread in this way with the stack size it
+is linked with and the reserved share its extensions need on it, which it measures
+(zero without a JavaScript extension) ([A host with one thread, such as
+WebAssembly](crate::guide::embedding#a-host-with-one-thread-such-as-webassembly)).
 
 ### Document
 
@@ -630,8 +661,9 @@ on a thread that has that much stack.
   [`marks_at`](crate::stdlib::backends::text::TextOutput::marks_at)) and its style marks
   ([`styles`](crate::stdlib::backends::text::TextOutput::styles),
   [`TextStyleMark`](crate::stdlib::backends::text::TextStyleMark): which ranges are a
-  heading's title or the rule under it, a styled span, a link's content, verbatim content
-  or a table's frame, recorded inside
+  heading's title or the rule under it, a styled span, a link's content, verbatim content,
+  a table's frame or the rule lines of a `flm.pres.text.ruled` node (style `rule`, such as
+  around the document's title), recorded inside
   pieces too; [`style_slice`](crate::stdlib::backends::text::TextOutput::style_slice);
   [Style marks](crate::guide::rendering#style-marks-what-plain-text-could-not-show)). Read
   it for text with positions, or to show the styles in a medium that can.
@@ -725,7 +757,7 @@ what the feature declares, what it becomes on each backend, and its conditions.
 | 25 | `metadata` | the document option [`DocMeta`](crate::stdlib::features::metadata::DocMeta) and the pieces `flm.metadata.title`, `flm.metadata.author`, `flm.metadata.date`, the HTML stylesheet `flm.metadata.style` ([`metadata`](crate::stdlib::features::metadata)) | — |
 | 26 | `toc` | the table of contents: the table `flm.toc.entries` and the piece `flm.toc` (off by default; placed before the content), written by the stage `flm.toc.build`; the three synthesized elements `flm.toc`, `flm.toc.list`, `flm.toc.entry` with their rules on every backend (on `latex-recomposed` they write nothing), the HTML stylesheet `flm.toc.style`, the option [`TocOptions`](crate::stdlib::features::toc::TocOptions) ([`toc`](crate::stdlib::features::toc)) | — |
 | 27 | `pieces` | the service slot `flm.pieces` and the render option [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions); each backend's pieces stage ([`pieces`](crate::stdlib::backends::pieces)) | — |
-| 28 | `text` | the text backend, the `text` output and workflow ([`text`](crate::stdlib::backends::text)) | — |
+| 28 | `text` | the text backend, its two construct elements `flm.pres.text.flush-right` and `flm.pres.text.ruled` ([`construct`](crate::stdlib::backends::text::construct)), the `text` output and workflow ([`text`](crate::stdlib::backends::text)) | — |
 | 29 | `latex` | the LaTeX family: construct elements (`flm.pres.latex.macro`, `.environment`, `.raw`, `.definition`), escaping, the sink through which an emitter writes LaTeX ([`LatexSink`](crate::stdlib::backends::latex::LatexSink)), the service slots of package requests `flm.latex.packages` and definition pieces `flm.latex.preamble`, the style file; no backend ([`latex`](crate::stdlib::backends::latex)) | — |
 | 30 | `latex-recomposed` | the backend that writes the document back as LaTeX source, over the raw tree, with its output and workflow ([`latex_recomposed`](crate::stdlib::backends::latex_recomposed)) | — |
 | 31 | `latex-rendered` | the backend that writes resolved LaTeX for LuaLaTeX, over the structured tree, through the contract of `\flmx…` commands ([`contract`](crate::stdlib::backends::latex_rendered::contract)); its nine definition pieces `flm.latex.def.flmx.*`, its output and workflow ([`latex_rendered`](crate::stdlib::backends::latex_rendered)) | — |
@@ -842,7 +874,7 @@ at the requested width.
 | [`flm.xnotes`](crate::stdlib::features::xnotes::XNOTES), `flm.xnotes.list.<kind>` | per xnote kind, each xnote's reference point, mark point and content; each listed kind's piece |
 | [`flm.toc.entries`](crate::stdlib::features::toc::ENTRIES), `flm.toc` | the listed headings in document order, each with its level, its first reference point and the content its entry shows (no number, no anchor); the table-of-contents piece |
 | [`flm.citations.keys`](crate::stdlib::features::citations::KEYS), [`flm.citations`](crate::stdlib::features::citations::CITATIONS), [`flm.citations.entries`](crate::stdlib::features::citations::ENTRIES), `flm.citations.bibliography` | the cited keys in order of first citation, the numbered works, the citation entries, the bibliography piece |
-| [`flm.graphics.info`](crate::stdlib::features::graphics::INFO), `flm.graphics.published.<backend>` | what is known about each image; how each backend refers to it |
+| [`flm.graphics.info`](crate::stdlib::features::graphics::INFO), `flm.graphics.published.<backend>` | what is known about each image; how each backend refers to it, written by the backend's standard publish stage or by a host stage that the plan prefers in its place ([a publish stage of your own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)) |
 | `flm.lowered.<backend>` ([`lowered_table`](crate::stdlib::backends::lowering::lowered_table)), `flm.lowered.<backend>.pieces` ([`lowered_pieces_table`](crate::stdlib::backends::pieces::lowered_pieces_table)) | the presentation trees, and the placed pieces lowered |
 | `flm.output.text`, `flm.output.text.regions`, `flm.output.text.document` | the printed text with its position marks and style marks, the text's output regions, the artifact set |
 | [`flm.output.html`](crate::stdlib::backends::html::OUTPUT_TABLE), [`flm.output.html.pieces`](crate::stdlib::backends::html::PIECES_TABLE), [`flm.html.definitions`](crate::stdlib::backends::html::DEFINITIONS_TABLE), `flm.output.html.regions`, `flm.output.html.document`, `flm.output.html.artifacts` | each tree's HTML and the definitions it requires; each placed piece's HTML; every style and script definition the page requires, once each, with its delivery; the regions; the artifact set; the copies of images |
@@ -877,7 +909,7 @@ value, otherwise the type's default.
 | [`DocMeta`](crate::stdlib::features::metadata::DocMeta) | document | `title`, `date` (FLM text), `authors` (each a [`MetaAuthor`](crate::stdlib::features::metadata::MetaAuthor): `name`, `affiliations`, `notes` (FLM text), `email` (plain text), `other`), `other` (kept, not shown) |
 | [`NumberingOptions`](crate::stdlib::features::numbering::NumberingOptions) | either: set on the document, and a render request may set it again, its value then replacing the document's for that render | `counters`: per counter, named in full (`flm.math.equation`), what it is numbered within and its value before it is first advanced ([the numbering guide](crate::guide::numbering)) |
 | [`TocOptions`](crate::stdlib::features::toc::TocOptions) | either | `depth` (3): the deepest heading level listed in the table of contents |
-| [`TextRenderOptions`](crate::stdlib::backends::text::TextRenderOptions) | render | `width` (80; `None` never wraps), `tab_width` (4), `run_in_stop` (`.`), `link_addresses` (on), `link_addresses_when_shown` (off), `root_heading_level` (1), `table_frame` (`none`; or `box`), `heading_rules` (`ascii`; or `unicode`) |
+| [`TextRenderOptions`](crate::stdlib::backends::text::TextRenderOptions) | render | `width` (80; `None` never wraps), `tab_width` (4), `run_in_stop` (`.`), `link_addresses` (on), `link_addresses_when_shown` (off), `root_heading_level` (1), `table_frame` (`none`; or `box`), `heading_rules` (`ascii`; or `unicode`; also the character of the rule lines around the document's title) |
 | [`HtmlRenderOptions`](crate::stdlib::backends::html::HtmlRenderOptions) | render | `title` (`FLM document` where the document states none), `lang`, `source_spans` (off), `run_in_stop`, `definitions` (deliveries a host gives in place of declared content), `required_definitions`, `heading_tags` (a tag per heading kind), `root_heading_level` |
 | [`HtmlAllowedUrlSchemes`](crate::stdlib::backends::html::HtmlAllowedUrlSchemes) | render, by Rust code only (not a settings key) | the URL schemes a page's links and images may have: `Listed` (default `http`, `https`, `mailto`, `ftp`, `tel`) or `All` |
 | [`LatexRecomposedRenderOptions`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions) | render | `unicode` (`Declare` or `Replace`), `unicode_overrides`, `drop_comments`, `skip_packages`, `extra_packages`, `extra_preamble`, `bare_names`, `robust_names`, `style_stem` (`flmrecomposed`; the naming service may prefix it), `style_file` (`WhenNeeded` or `Always`), `heading_hook` (on), `label_hooks` (on), `drop_math_labels_without_refs` (off), `resolved_proof_refs` (off) |
@@ -1281,7 +1313,7 @@ output and the exit status are unchanged:
 $ flm check --json-messages paper.flm 2> problems.jsonl; echo $?
 1
 $ head -2 problems.jsonl
-{"kind":"messages","flm":"0.6.0","format":1}
+{"kind":"messages","flm":"0.7.0","format":1}
 {"kind":"diagnostic","severity":"error","id":"core.specs.unresolvable-command","data":{"name":"nosuchmacro","escape_char":"\\","detail":null},"message":"cannot resolve command ‘\\nosuchmacro’","place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"frames":[…]}
 ```
 
@@ -1293,18 +1325,19 @@ header.
 
 ## Pitfalls for code that uses the library
 
-1. **The recursion guard is a budget, not a measurement.** Guarded work must run on a
-   worker thread (at least [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE)
-   bytes of stack). The entry points arrange that themselves. A recursive walk of a tree
+1. **The recursion guard trusts the declared stack.** Guarded work must run on a
+   worker thread, one that declared its stack size; the library's own have
+   [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack. The
+   entry points arrange that themselves. A recursive walk of a tree
    of your own is guarded only if you build it with
    [`guard::walker`](crate::lang::guard::walker) (or `restager`, `recomposer`); run it
    inside [`on_worker_thread`](crate::lang::guard::on_worker_thread) so that it has the
-   stack the budget assumes. Calling
-   [`mark_worker_thread`](crate::lang::guard::mark_worker_thread) on a thread with a
-   small stack brings back the stack overflow the requirement prevents. Where the
+   budget of a declared stack. Declaring, with
+   [`mark_worker_thread`](crate::lang::guard::mark_worker_thread), a size above the
+   thread's real stack brings back the stack overflow the requirement prevents. Where the
    operating system refuses a thread, a parse reports
    [`WorkerThreadUnavailable`](crate::lang::parse::WorkerThreadUnavailable) rather than
-   running unguarded.
+   running under the small budget of a thread that is not marked.
 2. **An option value set at the wrong site is refused, not ignored.** Each option type
    carries a [`Bind`](crate::model::options::Bind):
    [`Document`](crate::model::options::Bind::Document) (set with

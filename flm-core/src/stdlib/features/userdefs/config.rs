@@ -118,8 +118,8 @@ impl UserdefsConfig {
     /// same definitions in the same order under the same expansion depth
     /// limit. A definition is written as its name, its kind, its arguments
     /// (each one's name, the identity of its parser, its parsing mode, its
-    /// layout, whether it is declared with an opaque wrapper and its scoped
-    /// packages), its template text, the parsing modes it applies in, its
+    /// layout, whether it is declared with an opaque wrapper, its scoped
+    /// packages and its state events), its template text, the parsing modes it applies in, its
     /// default values, its argument number offset, its block role, its
     /// expansion policy, whether it overrides another feature's command, and
     /// its extra placeholders (each one's name and whether it accepts a
@@ -239,15 +239,17 @@ fn put_role(out: &mut Vec<u8>, role: BlockRole) {
 /// Writes one argument: its name; the identity of its parser
 /// ([`FlmArgumentParser::identity`](crate::lang::mint::FlmArgumentParser::identity)),
 /// its length first; its parsing mode; its layout; whether it is declared with
-/// an opaque wrapper; and its scoped packages, their count first.
+/// an opaque wrapper; its scoped packages, their count first; and its state
+/// events, their count first.
 ///
 /// The identity of a standard parser gives its kind with every parameter it
 /// holds, whether the argument was read from a code or from a structured
 /// syntax, so two arguments that differ in one parameter are written apart;
 /// for a tack-on argument, it gives each field's name, arguments and whether
 /// it repeats. The parsing mode is written as
-/// the `Debug` output of techy's parse mode (`Some(Math)`), which holds no
-/// memory address; the registry digest writes it the same way.
+/// the `Debug` output of techy's parse mode (`Some(Math)`), and each state
+/// event as the `Debug` output of [`FlmEvent`](crate::lang::FlmEvent); neither
+/// holds a memory address, and the registry digest writes both the same way.
 fn put_arg(out: &mut Vec<u8>, arg: &ArgDef) {
     put_opt(out, arg.name.as_deref());
     let identity = arg.kind.identity();
@@ -266,6 +268,10 @@ fn put_arg(out: &mut Vec<u8>, arg: &ArgDef) {
     put_count(out, arg.scoped.len());
     for package in &arg.scoped {
         put(out, package.as_str());
+    }
+    put_count(out, arg.events.len());
+    for event in &arg.events {
+        put(out, &format!("{event:?}"));
     }
 }
 
@@ -388,7 +394,8 @@ pub struct DefinitionData {
     /// argument gives its syntax as a structured syntax: a map whose key
     /// `syntax` holds the name of a standard kind of argument and whose other
     /// keys hold the kind's parameters, beside the argument's own keys
-    /// (`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `docs`, `role`),
+    /// (`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `events`, `docs`,
+    /// `role`),
     /// as in `{syntax: delimited-group, delimiters: ["(", ")"], name: size}`
     /// for a group in parentheses named `size`. An argument code is a
     /// shorthand for a structured syntax: in a map, the key `code` holds it in
@@ -626,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rendering_sees_an_arguments_mode_layout_and_scoped_packages() {
+    fn the_rendering_sees_an_arguments_mode_layout_scoped_packages_and_events() {
         let with = |arg: ArgDef| {
             UserdefsConfig::new().definition(Definition::macro_("foo", vec![arg]).text("#1"))
         };
@@ -637,6 +644,8 @@ mod tests {
         assert_ne!(plain, in_math.digest_bytes());
         assert_ne!(plain, as_blocks.digest_bytes());
         assert_ne!(plain, scoped.digest_bytes());
+        let with_event = with(ArgDef::mandatory("x").event(crate::lang::FlmEvent::StandardState));
+        assert_ne!(plain, with_event.digest_bytes());
         assert_eq!(plain, with(ArgDef::mandatory("x")).digest_bytes());
     }
 

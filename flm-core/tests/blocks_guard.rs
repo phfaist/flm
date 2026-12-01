@@ -8,7 +8,7 @@ mod common;
 use std::thread;
 
 use flm_core::model::doc::FragmentLayout;
-use flm_core::lang::guard::{is_worker_thread, run_with_worker_stack};
+use flm_core::lang::guard::{run_with_worker_stack, worker_stack};
 use flm_core::lang::rewrites::blocks::{
     BlocksConfig, StructureError, structure, structure_with_guard,
 };
@@ -153,7 +153,7 @@ fn the_pass_leaves_the_calling_thread_unmarked() {
         &mut diags,
     )
     .unwrap();
-    assert!(!is_worker_thread());
+    assert_eq!(worker_stack(), None);
 }
 
 #[test]

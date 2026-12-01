@@ -26,7 +26,7 @@ use flm_core::stdlib::backends::pres::{
     VerbatimDisplay, VerbatimKind, VerbatimPayload,
 };
 use flm_core::stdlib::backends::lowering::LoweredAddr;
-use flm_core::stdlib::backends::text::{DEPTH_LIMIT, Emitted, TextOutput};
+use flm_core::stdlib::backends::text::{Emitted, TextOutput};
 
 use common::layout::assert_well_formed;
 use common::lowering::{PresSite, emit_tree, emit_trees, golden_path, registry};
@@ -726,17 +726,18 @@ fn nested_spans(registry: &Arc<FlmRegistry>, depth: usize) -> Arc<NodeTree<Flm>>
     site.finish(vec![paragraph])
 }
 
+// On a thread of the library the limit is just under 4096 levels.
+
 #[test]
-fn a_tree_nesting_past_the_depth_limit_is_refused_with_its_condition() {
-    let emitted = emit_tree(nested_spans(&vocabulary(), DEPTH_LIMIT + 8), Some(40));
+fn a_tree_far_deeper_than_the_limit_is_refused_with_its_condition() {
+    let emitted = emit_tree(nested_spans(&vocabulary(), 16_384), Some(40));
     expect(emitted.diags.iter(), "flm.text.nesting-too-deep").severity(Severity::Error).once();
     assert_eq!(out(&emitted).text, "", "the tree prints nothing");
 }
 
 #[test]
-fn a_tree_nesting_under_the_depth_limit_prints() {
-    // Deep enough to prove the per-level estimate holds on the worker stack.
-    let emitted = emit_tree(nested_spans(&vocabulary(), DEPTH_LIMIT - 8), Some(40));
+fn a_tree_of_a_thousand_levels_prints() {
+    let emitted = emit_tree(nested_spans(&vocabulary(), 1024), Some(40));
     assert_eq!(text_of(&emitted), "x\n");
 }
 

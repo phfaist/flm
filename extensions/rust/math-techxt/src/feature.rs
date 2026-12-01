@@ -14,7 +14,9 @@ use crate::math_techxt::vocabulary::{Vocabulary, definitions};
 use crate::math_techxt::RENDERED_AS_TEXT;
 
 /// Registers the feature `math-techxt` with the configuration `settings`: the
-/// commands a formula may use, declared from the converter's definitions; the
+/// commands a formula may use, declared weakly from the converter's definitions
+/// ([`Vocabulary::declare`]), so that a command another feature declares
+/// ordinarily in math mode takes that feature's definition there; the
 /// converter, built once ([`render::converter`]); the check of the formulas,
 /// which runs on every workflow that validates a document, and its capability
 /// ([`register_check`]); the stage that renders the formulas with the
@@ -31,9 +33,7 @@ use crate::math_techxt::RENDERED_AS_TEXT;
 /// The settings cannot be read ([`TechxtSettings::from_settings`]), worded as
 /// the host reports the refusal of the feature's configuration reader
 /// ([`settings::read`]); techxt refuses the converter's definitions; any
-/// refusal of the host. A command that another feature declares in math mode
-/// makes the registry build fail with the registry's own error for two
-/// declarations of one command.
+/// refusal of the host.
 pub fn register(b: &mut FeatureBuilder, settings: &Value) -> Result<(), ExtError> {
     let settings = TechxtSettings::from_settings(settings).map_err(settings::refused)?;
     let owner = b.feature()?;

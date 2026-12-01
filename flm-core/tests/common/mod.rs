@@ -159,6 +159,23 @@ pub fn callable_names(fragment: &Fragment) -> Vec<String> {
     callables(fragment).iter().filter_map(|node| node.name()).map(String::from).collect()
 }
 
+/// Runs `f` on a thread created with 4 MiB of stack and marked with that
+/// size and the default reserved share, and returns its result.
+pub fn on_a_marked_small_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    const SIZE: usize = 4 * 1024 * 1024;
+    std::thread::Builder::new()
+        .stack_size(SIZE)
+        .spawn(move || {
+            flm_core::lang::guard::mark_worker_thread(
+                flm_core::lang::guard::WorkerStack::new(SIZE),
+            );
+            f()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
 // ============================================================================
 // dump: helpers for `tests/dump_*.rs` — golden paths, element
 // resolvers, round trips through the serialization sessions, hand-staged

@@ -122,12 +122,13 @@
 //! kind's parameters) or a code (the key `code`). A map that gives both, and
 //! one that gives neither, is refused. Beside the syntax, the map may give
 //! the argument's own keys, each optional: `name`, `mode` (`text` or
-//! `math`), `layout`, `opaque_wrapper`, `scoped` (scoped packages), `docs`
+//! `math`), `layout`, `opaque_wrapper`, `scoped` (scoped packages), `events`
+//! (state events, by their written names, such as `standard-state`), `docs`
 //! and `role`. For example, `{syntax: delimited-group, delimiters: ["(",
 //! ")"], name: size}` and `{code: "r()", name: size}` declare the same
 //! argument; `{code: "{", mode: "math"}`, `{syntax: chars-group, name:
-//! "key"}` and `{code: "{", name: "target", role: "flm.refs.target"}` are
-//! maps too.
+//! "key"}`, `{code: "{", events: ["standard-state"]}` and `{code: "{",
+//! name: "target", role: "flm.refs.target"}` are maps too.
 //
 // An argument's syntax in data is the standard kind itself, so that settings
 // and the Rust interface share one vocabulary and every kind can be declared
@@ -141,6 +142,7 @@ use serde_json::Value;
 
 use techy::latexlike::Mode;
 
+use crate::lang::flm::FlmEvent;
 use crate::lang::mint::decl::{ArgDef, ArgLayout, TackOnField};
 use crate::lang::mint::parsers::ArgStdKind;
 use crate::model::names::Name;
@@ -150,8 +152,8 @@ use crate::model::names::Name;
 /// One argument of a macro or environment declared in settings given as data:
 /// either its argument code alone (`"{"`), or an argument's map, which gives
 /// its syntax (a structured syntax or a code) with the argument's name,
-/// parsing mode, layout, opaque wrapper, scoped packages, documentation and
-/// role.
+/// parsing mode, layout, opaque wrapper, scoped packages, state events,
+/// documentation and role.
 ///
 /// It converts into an argument declaration ([`ArgDef`]) through `TryFrom`,
 /// which reads a code with [`arg_def_from_code`]; the [module
@@ -167,7 +169,7 @@ pub enum ArgData {
     /// laid out inline.
     Code(#[schemars(schema_with = "arg_code_schema")] String),
     /// The argument's syntax with the argument's name, parsing mode, layout,
-    /// opaque wrapper, scoped packages, documentation and role.
+    /// opaque wrapper, scoped packages, state events, documentation and role.
     Declared(ArgDataFields),
 }
 
@@ -200,8 +202,8 @@ impl<'de> Deserialize<'de> for ArgData {
 
 /// An argument written as a map in settings given as data: its syntax, given
 /// as a code or as a structured syntax, exactly one of the two, and its name,
-/// parsing mode, layout, opaque wrapper, scoped packages, documentation and
-/// role (see [`ArgData`]).
+/// parsing mode, layout, opaque wrapper, scoped packages, state events,
+/// documentation and role (see [`ArgData`]).
 //
 // It is also written to data (`Serialize`), with every field present except
 // the form of the syntax it does not give, and reads back as the same value:
@@ -256,6 +258,12 @@ pub struct ArgDataFields {
     /// [`ArgDef::scoped`](ArgDef::scoped()).
     #[serde(default)]
     pub scoped: Vec<Name>,
+    /// The [state events](FlmEvent) the argument is read under, in the order
+    /// listed, each by its written name: `exit-math-context`,
+    /// `standard-scope` or `standard-state`. None by default; see
+    /// [`ArgDef::event`](ArgDef::event()).
+    #[serde(default)]
+    pub events: Vec<FlmEvent>,
     /// The argument's role: the registered name of what the argument holds,
     /// such as `flm.refs.target` for a label that a reference points to. No
     /// role by default; see [`ArgDef::role`](ArgDef::role()).
@@ -286,6 +294,7 @@ impl From<&ArgDef> for ArgDataFields {
             docs: arg.docs.clone(),
             mode: arg.mode,
             scoped: arg.scoped.clone(),
+            events: arg.events.clone(),
             role: arg.role.clone(),
         }
     }
@@ -309,6 +318,7 @@ impl TryFrom<ArgData> for ArgDef {
                 arg.opaque_wrapper = fields.opaque_wrapper;
                 arg.mode = fields.mode;
                 arg.scoped = fields.scoped;
+                arg.events = fields.events;
                 arg.role = fields.role;
                 Ok(arg)
             }
@@ -1618,11 +1628,37 @@ mod tests {
             written,
             serde_json::json!({
                 "code": "{", "name": "path", "layout": "inline", "opaque_wrapper": false, "docs": "",
-                "mode": "text", "scoped": ["my.package"], "role": "my.path",
+                "mode": "text", "scoped": ["my.package"], "events": [], "role": "my.path",
             })
         );
         let read: ArgDataFields = serde_json::from_value(written).unwrap();
         assert_eq!(read, fields);
+    }
+
+    #[test]
+    fn the_events_of_an_argument_s_map_read_into_its_declaration_and_write_back_the_same() {
+        let map = serde_json::json!({
+            "code": "{", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "",
+            "mode": null, "scoped": [], "events": ["standard-scope", "standard-state"], "role": null,
+        });
+        let arg = ArgDef::try_from(serde_json::from_value::<ArgData>(map.clone()).unwrap()).unwrap();
+        assert_eq!(arg.events, [FlmEvent::StandardScope, FlmEvent::StandardState]);
+        assert_eq!(serde_json::to_value(ArgDataFields::from(&arg)).unwrap(), map);
+        // Each event is written by its one name.
+        let all = ArgDef::try_from(
+            serde_json::from_value::<ArgData>(serde_json::json!({
+                "code": "{", "events": ["exit-math-context", "standard-scope", "standard-state"],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(all.events, [FlmEvent::ExitMathContext, FlmEvent::StandardScope, FlmEvent::StandardState]);
+        // Without the key, the argument declares no event, and the key is
+        // written with an empty list.
+        let none = ArgDef::try_from(serde_json::from_value::<ArgData>(serde_json::json!({ "code": "{" })).unwrap())
+            .unwrap();
+        assert!(none.events.is_empty());
+        assert_eq!(serde_json::to_value(ArgDataFields::from(&none)).unwrap()["events"], serde_json::json!([]));
     }
 
     #[test]

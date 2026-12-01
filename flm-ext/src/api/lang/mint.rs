@@ -12,6 +12,7 @@ use crate::runtime::ExtError;
 
 pub use flm_core::lang::mint::{ArgDef, ArgLayout, ArgStdKind, BodyDef, BodyLayout, CallableKind, FallbackKind, TackOnField};
 pub use flm_core::techy::latexlike::Mode;
+pub use flm_core::lang::FlmEvent;
 
 /// Mirrors [`ElementDef`](flm_core::lang::mint::ElementDef): an element and the
 /// syntax that produces it, as a feature declares it.
@@ -28,7 +29,8 @@ pub use flm_core::techy::latexlike::Mode;
 /// its parsing modes with [`ElementDef::modes`]: a feature that defines a
 /// command of mathematics lists `[Mode::Math]`, and one that defines a command
 /// for both modes lists both. A declaration a helper made takes the modes of
-/// its user definition unless [`ElementDef::modes`] replaces them.
+/// its user definition unless [`ElementDef::modes`] replaces them. A
+/// declaration is ordinary unless [`ElementDef::weak`] marks it weak.
 #[derive(Clone)]
 pub struct ElementDef {
     pub(crate) form: ElementDefForm,
@@ -41,16 +43,20 @@ pub(crate) enum ElementDefForm {
     Data {
         owner: String,
         names: Vec<String>,
-        syntax: SyntaxDef,
+        /// Boxed, so that this variant stays near the size of the other.
+        syntax: Box<SyntaxDef>,
         element: ElementSpec,
         docs: String,
         /// `[Mode::Text]` unless [`ElementDef::modes`] sets others.
         modes: Vec<Mode>,
+        /// Off unless [`ElementDef::weak`] sets it.
+        weak: bool,
     },
     /// Made by a user definition's helper: what the helper was given, from
     /// which the registration makes the `flm-core` declaration
     /// (`UserDefinition::element_def`, or `element_def_with` when a hook is
-    /// given), then sets the docs and modes given here, if any.
+    /// given), then sets the docs and modes given here, if any, and the
+    /// mark of a weak declaration when it is set.
     Helper {
         definition: Arc<CoreUserDefinition>,
         owner: String,
@@ -58,6 +64,7 @@ pub(crate) enum ElementDefForm {
         hook: Option<Arc<dyn Expand>>,
         docs: Option<String>,
         modes: Option<Vec<Mode>>,
+        weak: bool,
     },
 }
 
@@ -76,10 +83,11 @@ impl ElementDef {
             form: ElementDefForm::Data {
                 owner: owner.into(),
                 names: names.into_iter().map(Into::into).collect(),
-                syntax,
+                syntax: Box::new(syntax),
                 element,
                 docs: String::new(),
                 modes: vec![Mode::Text],
+                weak: false,
             },
         }
     }
@@ -100,6 +108,7 @@ impl ElementDef {
                 hook,
                 docs: None,
                 modes: None,
+                weak: false,
             },
         }
     }
@@ -126,6 +135,19 @@ impl ElementDef {
         self
     }
 
+    /// Mirrors [`ElementDef::weak`](flm_core::lang::mint::ElementDef::weak):
+    /// marks the declaration weak. In each of its parsing modes, it then
+    /// applies only where no feature declares the same name ordinarily in that
+    /// mode, whatever the order of the features; where several features
+    /// declare the name weakly and none ordinarily, the feature order decides
+    /// among the weak declarations as among ordinary ones.
+    pub fn weak(mut self) -> ElementDef {
+        match &mut self.form {
+            ElementDefForm::Data { weak, .. } | ElementDefForm::Helper { weak, .. } => *weak = true,
+        }
+        self
+    }
+
     /// No flm-core counterpart: reads the field `owner`, which is public in
     /// `flm-core`; `None` on a declaration a helper made.
     pub fn owner(&self) -> Option<&str> {
@@ -148,7 +170,7 @@ impl ElementDef {
     /// `flm-core`; `None` on a declaration a helper made.
     pub fn syntax(&self) -> Option<&SyntaxDef> {
         match &self.form {
-            ElementDefForm::Data { syntax, .. } => Some(syntax),
+            ElementDefForm::Data { syntax, .. } => Some(syntax.as_ref()),
             ElementDefForm::Helper { .. } => None,
         }
     }
@@ -166,7 +188,7 @@ impl ElementDef {
 impl fmt::Debug for ElementDef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.form {
-            ElementDefForm::Data { owner, names, syntax, element, docs, modes } => f
+            ElementDefForm::Data { owner, names, syntax, element, docs, modes, weak } => f
                 .debug_struct("ElementDef")
                 .field("owner", owner)
                 .field("names", names)
@@ -174,8 +196,9 @@ impl fmt::Debug for ElementDef {
                 .field("element", element)
                 .field("docs", docs)
                 .field("modes", modes)
+                .field("weak", weak)
                 .finish(),
-            ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes } => f
+            ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes, weak } => f
                 .debug_struct("ElementDef")
                 .field("definition", &definition.definition().display_name())
                 .field("owner", owner)
@@ -183,6 +206,7 @@ impl fmt::Debug for ElementDef {
                 .field("hook", &hook.as_ref().map(|_| "…"))
                 .field("docs", docs)
                 .field("modes", modes)
+                .field("weak", weak)
                 .finish(),
         }
     }

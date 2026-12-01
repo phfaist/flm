@@ -1,8 +1,10 @@
 //! The engine limits an extension declares in its manifest
 //! (`extension.js.limits`) reach every engine instance of the extension: a
 //! recursion in a stage that exceeds the host's default JavaScript stack runs
-//! under `stack_mib: 16`; a stage that visits every node of a document runs
-//! under a memory limit that every node at once would exceed.
+//! under `stack_mib: 16`, and on a thread that declares a small stack meets
+//! the limit of the reserved share of that stack, which a larger reserved share
+//! raises; a stage that visits every node of a document runs under a memory
+//! limit that every node at once would exceed.
 
 #![cfg(feature = "quickjs")]
 
@@ -15,6 +17,7 @@ use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
+use flm_core::lang::guard::WorkerStack;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
 use flm_ext::adapter::table::ExtTable;
@@ -141,6 +144,106 @@ fn the_extension_s_stack_limit_holds_when_one_worker_thread_loads_and_runs() {
     let (diagnostics, items) = on_new_worker(|| run_plan(&registry_with([package(Value::Null)])));
     assert!(items.is_empty(), "{items:?}");
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
+/// The size of the small worker thread: the stack it is created with and the
+/// stack it declares.
+const SMALL_STACK: usize = 8 << 20;
+
+/// `f` on a new thread created with `SMALL_STACK` and marked with it and the
+/// default reserved share, as a host with one thread marks its own.
+fn on_small_worker<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    on_marked_worker(WorkerStack::new(SMALL_STACK), f)
+}
+
+/// `f` on a new thread created with `SMALL_STACK` and marked with `stack`.
+fn on_marked_worker<T: Send>(stack: WorkerStack, f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn_scoped(scope, || {
+                flm_core::lang::guard::mark_worker_thread(stack);
+                f()
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the thread runs")
+    })
+}
+
+/// The main module of the endless recursion: a document stage whose
+/// recursion has no end.
+const ENDLESS_MODULE: &str = r#"import { StageDecl, Effect, Scope } from "flm:core/stage";
+function down(n) { return 1 + down(n + 1); }
+export default function (ext) {
+  ext.package("_", { features: { deep: { register(b, settings) {
+    b.table("deep.depth", "how deep the stage recursed");
+    b.stage({
+      decl: () => new StageDecl("deep.recurse", Effect.Compute, Scope.Document).writes("deep.depth"),
+      run(cx, out) { out.table("deep.depth").push(down(0)); },
+    });
+  } } } });
+}
+"#;
+
+/// On a thread that declares 8 MiB, an extension that states `stack_mib: 16`
+/// gets the reserved share of the declared stack: an endless recursion meets the
+/// JavaScript stack's limit, the handler fails, and the thread and the
+/// process go on (with the 16 MiB stated, the recursion would overflow the
+/// thread's real stack).
+#[test]
+fn the_extension_s_stack_is_limited_by_the_stack_the_thread_declares() {
+    let registry = registry_with([package_of(ENDLESS_MODULE, json!({ "stack_mib": 16 }))]);
+    let (diagnostics, items) = on_small_worker(|| run_plan(&registry));
+    assert!(items.is_empty(), "{items:?}");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].starts_with("flm.ext.handler-failed: "), "{diagnostics:?}");
+
+    // The process goes on: the same extension runs again on another thread.
+    let (diagnostics, _) = on_small_worker(|| run_plan(&registry));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
+/// The main module of the measured recursion: a document stage that recurses
+/// until the JavaScript stack's limit, catches the `RangeError`, and pushes the
+/// depth it reached into `deep.depth`.
+const MEASURED_MODULE: &str = r#"import { StageDecl, Effect, Scope } from "flm:core/stage";
+let depth = 0;
+function down() { depth += 1; down(); }
+export default function (ext) {
+  ext.package("_", { features: { deep: { register(b, settings) {
+    b.table("deep.depth", "how deep the stage recursed");
+    b.stage({
+      decl: () => new StageDecl("deep.recurse", Effect.Compute, Scope.Document).writes("deep.depth"),
+      run(cx, out) {
+        depth = 0;
+        try { down(); } catch (e) { if (!(e instanceof RangeError)) throw e; }
+        out.table("deep.depth").push(depth);
+      },
+    });
+  } } } });
+}
+"#;
+
+/// The depth that the measured recursion reaches on a new thread marked with
+/// `stack`, which loads the extension (`stack_mib: 16`) and runs the document.
+fn measured_depth(stack: WorkerStack) -> u64 {
+    let (diagnostics, items) = on_marked_worker(stack, || {
+        run_plan(&registry_with([package_of(MEASURED_MODULE, json!({ "stack_mib": 16 }))]))
+    });
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(items.len(), 1, "{items:?}");
+    items[0].as_u64().expect("a depth")
+}
+
+/// On two threads created with the same stack and marked with the same size,
+/// the extension's recursion gets deeper under the larger reserved share that
+/// the thread declares.
+#[test]
+fn a_larger_reserved_share_gives_the_extension_a_deeper_stack() {
+    let smaller = measured_depth(WorkerStack::new(SMALL_STACK).with_reserved(1 << 20));
+    let larger = measured_depth(WorkerStack::new(SMALL_STACK).with_reserved(3 << 20));
+    assert!(smaller < larger, "{smaller} is not below {larger}");
 }
 
 #[test]

@@ -1228,3 +1228,45 @@ fn a_cancelled_build_stops_with_the_kind_cancelled_and_lists_the_paths_read() {
     assert_eq!(read[..before.len()], before.iter().map(String::as_str).collect::<Vec<_>>()[..]);
     assert_eq!(read[before.len()..], ["doc/paper.flm"]);
 }
+
+// --- the root state of a request --------------------------------------------------------------
+
+/// `Request::root_state` is called with the language of the prepared registry at each build,
+/// and the primary file is parsed from the state it returns: here, the base scope alone, where
+/// `\footnote` is unknown. A function that fails stops the build with a problem of the input.
+#[test]
+fn the_request_s_root_state_is_the_state_the_content_is_parsed_from() {
+    use std::sync::Mutex;
+
+    use flm_core::techy::core::ParsingStateDelta;
+    use flm_core::techy::core::specs::ScopeOp;
+    use flm_host::session::RootState;
+
+    let plain = run(one_file(NOTE), request(Some("text")));
+    assert!(!plain.has_errors(), "{:?}", plain.diagnostics);
+
+    let called_with: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::clone(&called_with);
+    let root_state: RootState = Arc::new(move |lang| {
+        calls.lock().unwrap().push(lang as *const _ as usize);
+        let delta = ParsingStateDelta::new().scope_op(ScopeOp::ReplaceStack(lang.base_scope().to_vec()));
+        Ok(lang.derive_state(&delta)?)
+    });
+    let mut with_root = request(Some("text"));
+    with_root.root_state = Some(root_state);
+    let prepared = prepare(with_root, Arc::new(one_file(NOTE)), &[], &Scope::none()).expect("prepared");
+    assert!(called_with.lock().unwrap().is_empty(), "prepare does not call the function");
+    let built = build(&prepared, &Scope::none()).expect("built");
+    build(&prepared, &Scope::none()).expect("built again");
+    let lang = prepared.registry().lang() as *const _ as usize;
+    assert_eq!(*called_with.lock().unwrap(), [lang, lang], "called with the registry's language at each build");
+    assert!(built.has_errors(), "`\\footnote` is reported at the root");
+    assert!(format!("{:?}", built.diagnostics).contains("footnote"), "{:?}", built.diagnostics);
+
+    let mut failing = request(Some("text"));
+    failing.root_state = Some(Arc::new(|_| Err("no state for this document".into())));
+    let prepared = prepare(failing, Arc::new(one_file(NOTE)), &[], &Scope::none()).expect("prepared");
+    let error = build(&prepared, &Scope::none()).err().expect("the build stops");
+    assert_eq!(error.kind, PrepareErrorKind::Input);
+    assert_eq!(error.problems.len(), 1, "{:?}", error.problems);
+}

@@ -12,9 +12,10 @@
 //   of the hole `holes[i]`), `NOTAG` (`\notag`, which a writer of the TeX
 //   string writes and the text backend leaves out, the formula's source not
 //   holding it), or `TAG_OPEN` and `TAG_CLOSE` (`\tag*{` and `}` around a
-//   tag's hole, which a writer of the TeX string writes and the text backend
-//   leaves out, writing only the tag's content after the line). A math
-//   group's parts are its content, without
+//   tag's hole, which a writer of the TeX string writes; the text and
+//   LuaLaTeX rules skip them and write `\tag*{…}` around a
+//   `flm.pres.math-text` marked `at_tag` themselves, `push_tag` in
+//   `lower.js`). A math group's parts are its content, without
 //   delimiters; an environment's parts are the whole environment, from
 //   `\begin{name}` to `\end{name}`;
 // - `holes`, numbered in document order, each one of:

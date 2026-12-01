@@ -47,7 +47,10 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("lang/copy", &[]),
     (
         "lang/mint",
-        &["ArgLayout", "BodyLayout", "Mode", "CallableKind", "FallbackKind", "ArgDef", "arg_def_from_code", "BodyDef", "SyntaxDef", "ElementDef", "FallbackDef", "ScopedPackageDef"],
+        &[
+            "ArgLayout", "BodyLayout", "Mode", "FlmEvent", "CallableKind", "FallbackKind", "ArgDef", "arg_def_from_code", "BodyDef", "SyntaxDef",
+            "ElementDef", "FallbackDef", "ScopedPackageDef",
+        ],
     ),
     ("lang/rewrites/blocks", &["argument_holds_blocks"]),
     (
@@ -113,6 +116,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "BODY_SLOT", "LABEL_SLOT", "ITEM_SLOT", "CELL_SLOT",
         ],
     ),
+    ("stdlib/backends/text", &["FLUSH_RIGHT", "RULED"]),
     ("stdlib/features/citations", &["PROVIDERS_SLOT", "CitationEntry", "ProviderCx"]),
     ("stdlib/features/compose", &["TEMPLATES_SLOT", "ENGINES_SLOT", "TemplateCx"]),
     (

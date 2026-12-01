@@ -91,7 +91,7 @@ pub struct WorkflowBlock {
 }
 
 /// One chain a block writes under `feature_order`: features named in the
-/// order they must take in the registry (`math-mathjax < phfqit`).
+/// order they must take in the registry (`userdefs < mymacros`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainBlock {
     /// The key's path: `feature_order` for a chain written alone,

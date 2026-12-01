@@ -3,10 +3,10 @@
 //! contract; and the guard helpers bound every traversal.
 //!
 //! Where the stack budget starts refusing, measured on a 64 MiB worker thread
-//! with the 48 MiB budget: nesting depth about 2 260 in a debug build and about
-//! 13 800 in a release build (roughly 3.5 KB of stack per nesting level in
-//! release, several times that in debug). The depths below stay far on either
-//! side of both figures, so no test depends on the profile.
+//! with the budget at the top of a library thread: nesting depth about 2 260 in
+//! a debug build and about 13 800 in a release build (roughly 3.5 KB of stack
+//! per nesting level in release, several times that in debug). The depths below
+//! stay far on either side of both figures, so no test depends on the profile.
 
 mod common;
 
@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use flm_core::model::doc::FragmentLayout;
-use flm_core::lang::guard::{self, is_worker_thread, run_with_worker_stack};
+use flm_core::lang::guard::{self, run_with_worker_stack, worker_stack};
 use flm_core::lang::{
-    parse_fragment, Flm, FragmentError, GuardPolicy, LangInputs, NestingTooDeep, ParseOptions,
+    parse_fragment, BuiltLang, Flm, FragmentError, GuardPolicy, LangInputs, NestingTooDeep,
+    ParseOptions,
 };
 use techy::core::node::NodeRef;
 use techy::error::DiagnosticInfo;
@@ -29,7 +30,7 @@ use techy::serialize::{
 use techy::transform::{Restage, RestageContext, RestageError};
 use techy::visit::{VisitContext, VisitFlow, WalkError};
 
-use common::{build, lang, parse, source};
+use common::{build, lang, on_a_marked_small_thread, parse, source};
 
 fn nested(depth: usize) -> String {
     format!("{}x{}", "{".repeat(depth), "}".repeat(depth))
@@ -149,7 +150,42 @@ fn the_parse_entry_point_leaves_the_calling_thread_unmarked() {
     let lang = lang(Vec::new());
     let fragment = parse(&lang, "a");
     assert_eq!(fragment.tree().node_count(), 2);
-    assert!(!is_worker_thread());
+    assert_eq!(worker_stack(), None);
+}
+
+/// Whether `text` parses, or is refused by the guard, on the calling thread.
+fn parses(lang: &BuiltLang, text: &str) -> bool {
+    let result =
+        parse_fragment(lang, source(text), FragmentLayout::default(), &ParseOptions::default());
+    match result {
+        Ok(_) => true,
+        Err(FragmentError::NestingTooDeep(_)) => false,
+        Err(other) => panic!("expected a tree or the guard's refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn nesting_too_deep_for_the_declared_stack_is_refused_in_place_on_a_small_marked_thread() {
+    // 1 500 levels: below the refusal depth of a library thread in either
+    // profile, and above that of a 4 MiB declaration in either profile (about 140
+    // in debug and 860 in release, scaling the module docs' figures). The parse
+    // is refused only if it runs on the 4 MiB thread itself.
+    let lang = Arc::new(lang(Vec::new()));
+    let text = Arc::new(nested(1_500));
+    let on_library_thread = {
+        let (lang, text) = (Arc::clone(&lang), Arc::clone(&text));
+        run_with_worker_stack(move || parses(&lang, &text)).unwrap()
+    };
+    assert!(on_library_thread);
+    let on_small_thread = on_a_marked_small_thread(move || parses(&lang, &text));
+    assert!(!on_small_thread);
+}
+
+#[test]
+fn shallow_input_parses_on_a_small_marked_thread() {
+    let lang = lang(Vec::new());
+    let count = on_a_marked_small_thread(move || parse(&lang, &nested(2)).tree().node_count());
+    assert!(count > 2);
 }
 
 // --- the traversal helpers -------------------------------------------------------------------

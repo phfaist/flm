@@ -303,8 +303,11 @@ pub struct RegionsOutput {
     /// entry artifact, in the order in which they are added to the output's
     /// artifact set ([`ArtifactSet::insert_entry_with`]): the backend's own
     /// files (the recomposed LaTeX's style file), then the output's artifact
-    /// table `flm.output.<backend>.artifacts`, which only the `graphics`
-    /// feature's publish stage writes (its copies of images). Empty for an
+    /// table `flm.output.<backend>.artifacts`, which the `graphics` feature's
+    /// publish stage writes (its copies of images), or a publish stage of the
+    /// program that the plan prefers in its place ([a publish stage of your
+    /// own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)).
+    /// Empty for an
     /// output of one file. An assembler reads each table when a stage of the
     /// plan writes it.
     pub artifacts: Vec<TableHandle<ArtifactSet>>,

@@ -27,11 +27,21 @@ rustdoc-args = ["--html-in-header", "docs/rustdoc-header.html"]
 workspace = true
 
 [features]
-default = ["fs"]
+default = ["fs", "parallel", "docs"]
 # The disk: reading files (`files::DiskFiles`) and writing outputs
 # (`output::DiskSink`), and the host service `programs` (`host_programs`). Without it the
-# crate performs no input or output and compiles for WebAssembly.
+# crate performs no input or output and compiles for WebAssembly; a program for
+# WebAssembly also leaves `parallel` out, since it cannot create a thread.
 fs = ["dep:nix", "dep:junction"]
+# The thread pool of `flm-core` (its feature `parallel`): the builds run their per-tree
+# work on it. Without it, each step of a run goes through `flm-core`'s
+# `guard::on_worker_thread`, which runs it in place on a thread that the program marked as
+# a worker thread, with no thread created: the choice of a program with one thread, which
+# marks that thread before its first call into the library.
+parallel = ["flm-core/parallel"]
+# The documentation texts of declarations (the feature `docs` of `flm-core`), which the
+# documentation views show. Without it, the texts are dropped.
+docs = ["flm-core/docs"]
 # Image files: the resolver, the inspector and the in-process converter of the module
 # `graphics`, and the feature `graphics-files` of the package `std`.
 graphics = ["dep:image", "dep:png", "dep:kamadak-exif", "dep:lopdf", "dep:roxmltree"]
@@ -42,7 +52,10 @@ citations = ["dep:autocitefetch", "dep:autocitefetch-std", "dep:hayagriva", "dep
 # serving the outputs to a browser on this machine.
 watch = ["fs", "dep:notify", "dep:notify-debouncer-full", "dep:tiny_http", "dep:percent-encoding", "dep:which", "dep:yaml-edit", "dep:flate2", "dep:zip"]
 # JavaScript extensions: the engine `js` in the loader of every preparation. Off by
-# default, so that flm-host without its default features still compiles for WebAssembly.
+# default, as every engine: a program chooses the engines it runs. The engine is QuickJS,
+# whose C sources the crate `rquickjs-sys` compiles, so a build with this feature needs a C
+# compiler for its target. It compiles for WebAssembly (`wasm32-unknown-unknown`) with a
+# `clang` that has that target and `llvm-ar`.
 js = ["flm-ext/quickjs"]
 # Extensions compiled to WebAssembly: the engine `wasm` in the loader of every preparation,
 # and the collections a request carries. Off by default, as `js`.
@@ -60,7 +73,9 @@ sqlite = ["cachette/sqlite"]
 download = ["dep:ureq"]
 
 [dependencies]
-flm-core = { workspace = true, default-features = true }
+# The library, without its default features: this crate's features `parallel` and `docs`
+# turn them on.
+flm-core = { workspace = true }
 # The extension layer: the loader, the data engine, the block step.
 flm-ext = { workspace = true, default-features = true }
 # Settings arrive as data in the library's one data model.

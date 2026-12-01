@@ -27,6 +27,12 @@ The macros are written in formulas. A macro whose replacement is valid in runnin
 (`\Ident`, `\bit{0}`) works there too; any other is an error at a use in running text,
 and the document is still rendered. In running text a backtick is a quotation mark.
 
+The macros work under either math processor of the `flm` program, `math-mathjax` (the
+default) and `math-techxt` (`math: techxt`), with no feature order to state. Both
+processors declare the commands of their notation *weakly*, as defaults that any other
+definition replaces, so where a processor also defines one of the extension's macros, such
+as `\ket`, `\Re` or `\Im`, the extension's definition applies.
+
 ## Quantity macros
 
 Each stands for a quantity and writes its optional parts only when they are given. The
@@ -50,8 +56,9 @@ declares with the same arguments and a template of its own.
 
 ## The WebAssembly form
 
-The extension is compiled into the `flm` program, like `flmdoc`, `profile-pdf-latex` and
-`syntax-highlight`. To build its standalone WebAssembly form:
+The extension is compiled into the `flm` program, like `flmdoc`,
+`profile-pdf-latex` and `syntax-highlight`. To build its standalone WebAssembly
+form:
 
 ```sh
 extensions/rust/build-wasm.sh phfpack

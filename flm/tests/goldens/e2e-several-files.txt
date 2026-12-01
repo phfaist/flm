@@ -1,5 +1,7 @@
 == The Journal ==
+===========================
 A document of several files
+===========================
 
 Ann Author
 

@@ -4178,7 +4178,7 @@
         "properties": {
           "args": {
             "$ref": "#/$defs/ArgListData",
-            "description": "The arguments, in the order they are written at a use site. Each\nargument gives its syntax as a structured syntax: a map whose key\n`syntax` holds the name of a standard kind of argument and whose other\nkeys hold the kind's parameters, beside the argument's own keys\n(`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `docs`, `role`),\nas in `{syntax: delimited-group, delimiters: [\"(\", \")\"], name: size}`\nfor a group in parentheses named `size`. An argument code is a\nshorthand for a structured syntax: in a map, the key `code` holds it in\nplace of `syntax`, so `{code: \"r()\", name: size}` declares the same\nargument; a code alone (`\"{\"`) declares an argument with no other key.\nThe list is written in one of three shapes: one text in which each\ncharacter is one code (`\"[{\"`); a list of codes (`[\"[\", \"r()\"]`); or a\nlist whose entries are each a code or a map. The kinds and their\nparameters are listed in the documentation of the standard\nkinds, and the codes\nin the table of argument codes."
+            "description": "The arguments, in the order they are written at a use site. Each\nargument gives its syntax as a structured syntax: a map whose key\n`syntax` holds the name of a standard kind of argument and whose other\nkeys hold the kind's parameters, beside the argument's own keys\n(`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `events`, `docs`,\n`role`),\nas in `{syntax: delimited-group, delimiters: [\"(\", \")\"], name: size}`\nfor a group in parentheses named `size`. An argument code is a\nshorthand for a structured syntax: in a map, the key `code` holds it in\nplace of `syntax`, so `{code: \"r()\", name: size}` declares the same\nargument; a code alone (`\"{\"`) declares an argument with no other key.\nThe list is written in one of three shapes: one text in which each\ncharacter is one code (`\"[{\"`); a list of codes (`[\"[\", \"r()\"]`); or a\nlist whose entries are each a code or a map. The kinds and their\nparameters are listed in the documentation of the standard\nkinds, and the codes\nin the table of argument codes."
           },
           "content": {
             "anyOf": [
@@ -4344,13 +4344,13 @@
           },
           {
             "$ref": "#/$defs/ArgDataFields",
-            "description": "The argument's syntax with the argument's name, parsing mode, layout,\nopaque wrapper, scoped packages, documentation and role."
+            "description": "The argument's syntax with the argument's name, parsing mode, layout,\nopaque wrapper, scoped packages, state events, documentation and role."
           }
         ],
-        "description": "One argument of a macro or environment declared in settings given as data:\neither its argument code alone (`\"{\"`), or an argument's map, which gives\nits syntax (a structured syntax or a code) with the argument's name,\nparsing mode, layout, opaque wrapper, scoped packages, documentation and\nrole.\n\nIt converts into an argument declaration (`ArgDef`) through `TryFrom`,\nwhich reads a code with `arg_def_from_code`; the module\ndocumentation describes both forms of a syntax."
+        "description": "One argument of a macro or environment declared in settings given as data:\neither its argument code alone (`\"{\"`), or an argument's map, which gives\nits syntax (a structured syntax or a code) with the argument's name,\nparsing mode, layout, opaque wrapper, scoped packages, state events,\ndocumentation and role.\n\nIt converts into an argument declaration (`ArgDef`) through `TryFrom`,\nwhich reads a code with `arg_def_from_code`; the module\ndocumentation describes both forms of a syntax."
       },
       "ArgDataFields": {
-        "description": "An argument written as a map in settings given as data: its syntax, given\nas a code or as a structured syntax, exactly one of the two, and its name,\nparsing mode, layout, opaque wrapper, scoped packages, documentation and\nrole (see `ArgData`).",
+        "description": "An argument written as a map in settings given as data: its syntax, given\nas a code or as a structured syntax, exactly one of the two, and its name,\nparsing mode, layout, opaque wrapper, scoped packages, state events,\ndocumentation and role (see `ArgData`).",
         "oneOf": [
           {
             "type": "object",
@@ -4485,6 +4485,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -4545,6 +4553,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -4609,6 +4625,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -4669,6 +4693,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -4736,6 +4768,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -4811,6 +4851,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -4884,6 +4932,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -4945,6 +5001,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -5009,6 +5073,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -5069,6 +5141,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -5142,6 +5222,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -5205,6 +5293,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -5265,6 +5361,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -5342,6 +5446,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -5409,6 +5521,14 @@
                   "type": "string"
                 },
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
                 "default": []
               },
               "role": {
@@ -5501,6 +5621,14 @@
                 "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
                 "default": []
               },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
               "role": {
                 "type": [
                   "string",
@@ -5566,6 +5694,26 @@
           }
         ],
         "description": "How the block-structure pass lays out an\nargument's content: as inline\ncontent, as a region of blocks, or as whichever of the two the content\ncalls for.\n\nInline content is running text (words, formulas, commands such as\n`\\emph{…}`) with no paragraph inside it. A region of blocks holds\nparagraphs and block-level constructs such as lists. The layout belongs to\nthe command's declaration (`ArgDef::layout`); an author cannot choose it\nwhere the command is written.\n\nAn argument declared with an opaque wrapper (`ArgDef::opaque_wrapper`)\ntakes only `Inline`: the block-structure pass carries\nits content over as written, so no other layout could take effect. An\nargument read in mathematics mode is an opaque\nregion, which the\nblock-structure pass carries over untouched, so it may not be declared\n`Blocks`. Minting reports a declaration that breaks\neither rule\n(`MintError::LayoutOnOpaqueWrappedArgument`,\n`MintError::BlocksOnMathArgument`).\nA layout declared on an argument whose reader yields raw text or places\nits content under an opaque wrapper by construction (a verbatim argument, a\ncharacters-only group) is not reported; it has no effect, since the\nargument's content is an opaque region.\n\n`arg_layout_of` returns the declared layout of an\nargument of a parsed node;\n`argument_holds_blocks`\nreturns whether an argument holds blocks, before and after the\nblock-structure pass alike."
+      },
+      "FlmEvent": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "exit-math-context",
+            "description": "Reads the content with the rules and the mode of the innermost enclosing text outside mathematics, as the argument of `\\text{…}` is read. The commands and environments available are kept."
+          },
+          {
+            "type": "string",
+            "const": "standard-scope",
+            "description": "Replaces the scope stack by that of the standard state of the parse.\n\nThe tokenizer rules, the mode and the state's data are those of the\nstate where the change is applied: only the commands and environments\nthat resolve change."
+          },
+          {
+            "type": "string",
+            "const": "standard-state",
+            "description": "Reads the content in the standard state: its commands and environments, its rules and its mode. An included file with parsing settings of its own, such as its own comment prefix, keeps them."
+          }
+        ],
+        "description": "A state event, listed in the `events` of the declaration of an argument or of an environment's body: a change of parsing state that applies where the argument or the body is read, and whose effect depends on that place. The standard state is the state a document starts in, unless the program that parses the document sets another."
       },
       "DefinitionContent": {
         "anyOf": [
@@ -5840,7 +5988,7 @@
       },
       "heading_rules": {
         "$ref": "#/$defs/HeadingRules",
-        "description": "The characters of the rule under a heading at the root heading level\nand one level deeper: `=` and `-` (`HeadingRules::Ascii`, the\ndefault), or `═` and `─` (`HeadingRules::Unicode`). The `#`\ncharacters in front of a deeper heading are the same either way. In\nsettings data, `ascii` or `unicode`.",
+        "description": "The characters of the rule under a heading at the root heading level\nand one level deeper: `=` and `-` (`HeadingRules::Ascii`, the\ndefault), or `═` and `─` (`HeadingRules::Unicode`). The `#`\ncharacters in front of a deeper heading are the same either way. The\nrule lines of a `flm.pres.text.ruled` node, such as those around the\ntitle, use the character of the root level. In settings data, `ascii`\nor `unicode`.",
         "x-flm-bind": "render"
       }
     },
@@ -5896,7 +6044,7 @@
           },
           "heading_rules": {
             "$ref": "#/$defs/HeadingRules",
-            "description": "The characters of the rule under a heading at the root heading level\nand one level deeper: `=` and `-` (`HeadingRules::Ascii`, the\ndefault), or `═` and `─` (`HeadingRules::Unicode`). The `#`\ncharacters in front of a deeper heading are the same either way. In\nsettings data, `ascii` or `unicode`."
+            "description": "The characters of the rule under a heading at the root heading level\nand one level deeper: `=` and `-` (`HeadingRules::Ascii`, the\ndefault), or `═` and `─` (`HeadingRules::Unicode`). The `#`\ncharacters in front of a deeper heading are the same either way. The\nrule lines of a `flm.pres.text.ruled` node, such as those around the\ntitle, use the character of the root level. In settings data, `ascii`\nor `unicode`."
           }
         },
         "description": "The text backend's render options: the line width, the width of a tab, the\nstop after a run-in heading's title, whether links print their address,\nthe heading level printed as a first-level heading, how a table is framed\nand which characters draw the rule under a heading.\n\nThe `text` feature declares them with\n`Bind::Render`, so their values come\nfrom the render request rather than from the document (a caller sets them\nin the render options of `Overrides`), and\nthey are part of what identifies a plan (`PlanKey`):\ntwo runs asking for different widths use two plans. As settings, the\nfields are the settings keys of the `text` feature."
@@ -5929,7 +6077,7 @@
             "description": "`═` (U+2550) under a heading at the root heading level, `─` (U+2500)\nunder a heading one level deeper."
           }
         ],
-        "description": "The characters of the rule under a heading in the text output\n(`TextRenderOptions::heading_rules`). In settings data, `ascii` or\n`unicode`."
+        "description": "The characters of the rule under a heading in the text output\n(`TextRenderOptions::heading_rules`). The rule lines of a\n`flm.pres.text.ruled` node use the character of the root level. In\nsettings data, `ascii` or `unicode`."
       }
     }
   },

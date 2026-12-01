@@ -459,6 +459,7 @@ pub const TYPES: &[TypeRow] = &[
     unit("Severity"),
     unit("NodeKindName"),
     unit("Mode"),
+    unit("FlmEvent"),
     unit("StandardTable"),
     unit("Arity"),
     unit("Unit"),
@@ -920,6 +921,7 @@ pub fn unit_enum_tokens(rust: &str) -> Option<Vec<(&'static str, Value)>> {
         "Severity" => api::techy::error::Severity: [Error, Warning, Note],
         "NodeKindName" => api::techy::node::NodeKindName: [Chars, Group, Callable, Comment, List],
         "Mode" => api::lang::mint::Mode: [Text, Math],
+        "FlmEvent" => api::lang::mint::FlmEvent: [ExitMathContext, StandardScope, StandardState],
         "StandardTable" => api::core::registry::StandardTable: [LoweredTrees, LoweredPieces, Regions, ArtifactSet],
         "Arity" => api::core::services::Arity: [Single, OrderedMany],
         "Unit" => api::progress::Unit: [Items, Bytes],
@@ -1542,8 +1544,9 @@ pub const HAND_WRITTEN: &[Hand] = &[
   docs(text: string): this;
   mode(mode: Mode): this;
   scoped(name: string): this;
+  event(event: FlmEvent): this;
   role(name: string): this;
-  toJSON(): ({ code: string } | ArgStdKind) & { name: string | null; layout: ArgLayout; opaque_wrapper: boolean; docs: string; mode: Mode | null; scoped: string[]; role: string | null };
+  toJSON(): ({ code: string } | ArgStdKind) & { name: string | null; layout: ArgLayout; opaque_wrapper: boolean; docs: string; mode: Mode | null; scoped: string[]; events: FlmEvent[]; role: string | null };
 }",
     },
     Hand { module: "lang/mint", item: "arg_def_from_code", ts: "export function arg_def_from_code(code: string): ArgDef;" },
@@ -1561,7 +1564,8 @@ pub const HAND_WRITTEN: &[Hand] = &[
   verbatim(): this;
   mode(mode: Mode): this;
   scoped(name: string): this;
-  toJSON(): { layout: BodyLayout; opaque_wrapper: boolean; verbatim: boolean; mode: Mode | null; scoped: string[] };
+  event(event: FlmEvent): this;
+  toJSON(): { layout: BodyLayout; opaque_wrapper: boolean; verbatim: boolean; mode: Mode | null; scoped: string[]; events: FlmEvent[] };
 }",
     },
     Hand {
@@ -1571,6 +1575,7 @@ pub const HAND_WRITTEN: &[Hand] = &[
   constructor(owner: string, names: string[], syntax: SyntaxDef, element: ElementSpec);
   docs(text: string): this;
   modes(list: Mode[]): this;
+  weak(): this;
   owner(): string | null;
   names(): string[] | null;
   syntax(): SyntaxDef | null;

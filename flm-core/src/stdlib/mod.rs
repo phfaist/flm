@@ -144,7 +144,8 @@
 //! features define one command name in the same parsing mode, it decides whose
 //! definition applies: the later one, and the clash is reported unless the feature
 //! order places that feature explicitly after the other, or that feature declares an
-//! override (see [`crate::lang::mint::packages`]).
+//! override. A weak declaration of the name applies only where no feature declares the
+//! name ordinarily in that mode, whatever the order (see [`crate::lang::mint::packages`]).
 //!
 //! # Every workflow validates: the collection `flm.validated`
 //!

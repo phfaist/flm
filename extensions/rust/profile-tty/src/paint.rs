@@ -21,6 +21,7 @@
 //! | [`Heading`](Style::Heading) at depth 0 | bold (SGR 1), bright cyan |
 //! | [`Heading`](Style::Heading) at depth 1 or more | bold, cyan |
 //! | [`HeadingRule`](Style::HeadingRule) | cyan |
+//! | [`Rule`](Style::Rule) | cyan, as the rule of a heading at depth 0 |
 //! | [`TableBorder`](Style::TableBorder) | bright black (a gray) |
 //! | [`Bold`](Style::Bold) | bold |
 //! | [`Italic`](Style::Italic), [`Emphasis`](Style::Emphasis) | italic (SGR 3) |
@@ -151,6 +152,9 @@ pub enum Style {
         /// The heading's depth.
         depth: u8,
     },
+    /// The rule lines the text output draws above and under a block set apart by them
+    /// (`rule`), such as a document's title.
+    Rule,
     /// The characters the text output draws for a table (`table-border`): its frame, or the
     /// rule under its header rows.
     TableBorder,
@@ -213,6 +217,7 @@ impl StyledText {
             let style = match mark.get("style")?.as_str()? {
                 "heading" => Style::Heading { depth: depth(mark)? },
                 "heading-rule" => Style::HeadingRule { depth: depth(mark)? },
+                "rule" => Style::Rule,
                 "table-border" => Style::TableBorder,
                 "bold" => Style::Bold,
                 "italic" => Style::Italic,
@@ -389,7 +394,7 @@ fn palette(style: &Style) -> Option<(Attrs, Option<&str>)> {
     match style {
         Style::Heading { depth: 0 } => Some((Attrs { bold: true, fg: fg(BRIGHT_CYAN), ..attrs }, None)),
         Style::Heading { .. } => Some((Attrs { bold: true, fg: fg(CYAN), ..attrs }, None)),
-        Style::HeadingRule { .. } => Some((Attrs { fg: fg(CYAN), ..attrs }, None)),
+        Style::HeadingRule { .. } | Style::Rule => Some((Attrs { fg: fg(CYAN), ..attrs }, None)),
         Style::TableBorder => Some((Attrs { fg: fg(BRIGHT_BLACK), ..attrs }, None)),
         Style::Bold => Some((Attrs { bold: true, ..attrs }, None)),
         Style::Italic | Style::Emphasis => Some((Attrs { italic: true, ..attrs }, None)),
@@ -830,12 +835,13 @@ mod tests {
     fn the_palette_paints_every_style_name_the_projection_writes() {
         // Every name the text output's projection writes, with what the palette makes of it
         // under the standard colors, its SGR parameters; a link follows, with its hyperlink.
-        let names: [(&str, Value, Option<&str>); 13] = [
+        let names: [(&str, Value, Option<&str>); 14] = [
             ("heading", json!(0), Some("0;1;96")),
             ("heading", json!(1), Some("0;1;36")),
             ("heading", json!(3), Some("0;1;36")),
             ("heading-rule", json!(0), Some("0;36")),
             ("heading-rule", json!(2), Some("0;36")),
+            ("rule", Value::Null, Some("0;36")),
             ("table-border", Value::Null, Some("0;90")),
             ("bold", Value::Null, Some("0;1")),
             ("italic", Value::Null, Some("0;3")),

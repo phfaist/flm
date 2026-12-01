@@ -1,6 +1,6 @@
-//! The `text` feature: it registers the text backend, its native element
-//! set, its stages and tables, its render options, the `text` output and the
-//! `text` workflow.
+//! The `text` feature: it registers the text backend, its two construct
+//! elements, its native element set, its stages and tables, its render
+//! options, the `text` output and the `text` workflow.
 //!
 //! A feature ([`FlmFeature`]) contributes a related bundle of things to a
 //! registry. The `text` feature ([`TextBackend`], obtained as a shared value
@@ -13,7 +13,11 @@
 //! # The elements the backend writes natively
 //!
 //! The backend's native set ([`native_elements`]) is the whole [presentation
-//! vocabulary](crate::stdlib::backends::pres) plus the six [structural
+//! vocabulary](crate::stdlib::backends::pres), the two [construct
+//! elements](super::construct) of the text backend,
+//! [`flm.pres.text.flush-right`](super::construct::FLUSH_RIGHT) and
+//! [`flm.pres.text.ruled`](super::construct::RULED), which this feature
+//! registers, and the six [structural
 //! elements](crate::lang::structural::StructuralElements) of [`FLOW_THROUGH`],
 //! whose meaning plain text does not need to translate: `flm.text`,
 //! `flm.group`, `flm.opaque-wrapper`, `flm.comment`, `flm.container` and
@@ -72,6 +76,7 @@ use crate::stdlib::backends::lowering::{LoweredTrees, lowered_table_name};
 use crate::stdlib::backends::pieces::{LoweredPieces, PiecesStage, lowered_pieces_table_name};
 use crate::stdlib::backends::pres;
 
+use super::construct;
 use super::emit::TEXT_OUTPUT;
 use super::stages::{
     BACKEND, EXTENSION, MEDIA_TYPE, TEXT_DOCUMENT, TEXT_REGIONS, TextRegionsStage,
@@ -117,35 +122,44 @@ pub const FLOW_THROUGH: [&str; 6] = [
 
 /// Returns the backend's native element set, the elements its emitter writes
 /// without a lowering rule: every element of the presentation vocabulary
-/// ([`pres::ALL`]), then the elements of [`FLOW_THROUGH`].
+/// ([`pres::ALL`]), the two construct elements ([`construct::ALL`]), then the
+/// elements of [`FLOW_THROUGH`], in that order.
 ///
 /// # Examples
 ///
 /// ```
 /// use flm_core::stdlib::backends::pres;
-/// use flm_core::stdlib::backends::text::{FLOW_THROUGH, native_elements};
+/// use flm_core::stdlib::backends::text::{FLOW_THROUGH, construct, native_elements};
 ///
 /// let native = native_elements();
-/// assert_eq!(native.len(), pres::ALL.len() + FLOW_THROUGH.len());
+/// assert_eq!(native.len(), pres::ALL.len() + construct::ALL.len() + FLOW_THROUGH.len());
 /// assert!(native.iter().any(|element| element.as_str() == pres::PAR));
+/// assert!(native.iter().any(|element| element.as_str() == construct::RULED));
 /// ```
 pub fn native_elements() -> Vec<ElementName> {
-    pres::ALL.iter().chain(FLOW_THROUGH.iter()).map(|name| ElementName::from(*name)).collect()
+    pres::ALL
+        .iter()
+        .chain(construct::ALL.iter())
+        .chain(FLOW_THROUGH.iter())
+        .map(|name| ElementName::from(*name))
+        .collect()
 }
 
 /// The `text` feature, which registers the text backend (see the module
 /// documentation).
 ///
 /// [`feature()`] returns it as a shared value that a package entry can list.
-/// It registers: the lowered-trees table `flm.lowered.text` that the lowering
-/// stage writes; the pieces stage ([`PiecesStage`] for `text`) and the
-/// lowered-pieces table `flm.lowered.text.pieces` it writes; the regions stage
+/// It registers: the construct elements `flm.pres.text.flush-right` and
+/// `flm.pres.text.ruled` ([`construct::register`]); the lowered-trees table
+/// `flm.lowered.text` that the lowering stage writes; the pieces stage
+/// ([`PiecesStage`] for `text`) and the lowered-pieces table
+/// `flm.lowered.text.pieces` it writes; the regions stage
 /// ([`TextRegionsStage`]) and its table `flm.output.text.regions`, together
 /// with the [`RegionsOutput`] that describes the `text` output's regions to a
 /// host (contributed to the service slot `flm.output.regions`); the output
 /// tables `flm.output.text` and `flm.output.text.document`; the settings of
-/// [`TextRenderOptions`]; the backend with its lowering, emit and final
-/// stages; the `text` output; and the `text` workflow.
+/// [`TextRenderOptions`]; the backend with its lowering, emit and final stages;
+/// the `text` output; and the `text` workflow.
 #[derive(Debug, Default)]
 pub struct TextBackend;
 
@@ -160,6 +174,7 @@ impl FlmFeature for TextBackend {
     }
 
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        construct::register(b)?;
         b.table_named::<LoweredTrees>(
             lowered_table_name(&BACKEND.into()),
             "the text backend's lowered trees, one per document tree",

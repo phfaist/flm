@@ -1,5 +1,5 @@
 Results [P. Shor, a code of length \(9\), 1995]
-===========================================
+===============================================
 
 A paragraph citing [D. Knuth, The Art of Computer Programming, 1984], then a
 chunk of several calls [L. Lamport, A Document Preparation System,

@@ -9,11 +9,13 @@
 //! The output depends only on the document, the root node and the profile:
 //! the printer makes one pass over the document with one explicit work stack,
 //! uses no hash-map iteration and no floating point, and keeps only a record
-//! of the table cells it has already printed, which depends on nothing but
-//! the cell and the width, so two runs give the same bytes. The printer calls itself only for
-//! table cells, which it prints in separate runs.
+//! of the nodes it has printed apart (table cells, and the children of
+//! `flush_right` and `ruled` nodes), which depends on nothing but the node and
+//! the width, so two runs give the same bytes. The printer calls
+//! itself only for the nodes it prints apart, in separate runs: table cells,
+//! and the children of `flush_right` and `ruled` nodes (section 6).
 //!
-//! The rest of this documentation describes the five mechanisms that make up
+//! The rest of this documentation describes the six mechanisms that make up
 //! the printer's behavior, for a reader who needs to predict the output
 //! exactly or to maintain the printer. The names in code font below that no
 //! link leads to (`Frame`, `Flat`, `Break`, `fits`, `IndentId`, `IndentUnit`,
@@ -48,8 +50,13 @@
 //! or when the whole rest of the document has been walked. It answers *no* as
 //! soon as the total exceeds the room left, or when it reaches an
 //! unconditional break (`hardline`, `blocksep`, a `raw` block of several
-//! lines, a table that has columns and rows) inside the group being tested, since such a group cannot
-//! print on one line at all.
+//! lines, a table that has columns and rows, a `ruled` node whose child
+//! prints something) inside the group being tested, since such a group cannot
+//! print on one line at all. A `flush_right` node counts as an atom as wide as
+//! its gap and its child's one line, or as nothing when its child prints
+//! nothing; the columns counted for the unbroken `line`s directly before it
+//! are given back, since the node replaces their spaces by its own (section
+//! 6).
 //!
 //! Walking on past the group makes prose wrap correctly. Each space between
 //! two words of [`fill_words`](super::DocBuf::fill_words) is its own group;
@@ -182,13 +189,46 @@
 //! prints nothing gets an empty span at the next content character after the
 //! table or, if nothing follows, at the end of the text before the final
 //! newline.
+//!
+//! The marks inside the child of a `flush_right` or a `ruled` node come at
+//! their place in the order the marks are opened, each placed where the
+//! child's text lands (section 6), one span per mark, as anywhere else. A
+//! `ruled` node given a mark reports one span under it for its rule line
+//! above, before the marks of its child, and one for its rule line under,
+//! after them. A mark inside a child that prints nothing gets an empty span
+//! at the next content character.
+//!
+//! # 6. Nodes printed apart: `flush_right` and `ruled`
+//!
+//! The printer prints the child of a `flush_right` or a `ruled` node in a
+//! separate run, as it prints a table's cells, then writes the lines of that
+//! printing into its own output:
+//!
+//! - The child of `flush_right` is printed with no width limit, on one line.
+//!   The node replaces the spaces not yet written on the current line (the
+//!   space of an unbroken `line` before it) by its own: as many as bring the
+//!   child's end to the last column of the width, where the current column,
+//!   the gap and the child fit in the width, and otherwise the gap, or none
+//!   at the start of a line. The child's text is then written as content.
+//! - The child of `ruled` is printed at the width the node's indentation
+//!   stack leaves, with an empty stack. The node is written as a block: the
+//!   rule line above, if any, each line of the child under the node's stack
+//!   (a blank line with the stack trimmed, as for a table), and the rule
+//!   line under, if any. A rule line is the node's character repeated to the
+//!   widest line of the child's printing.
+//!
+//! The record of the nodes printed apart serves the child's printing to the
+//! fitting scan, which needs the width of a `flush_right` child and whether a
+//! `ruled` child prints anything.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::doc::{ColSpec, DocBuf, DocId, MarkId, Node, PoolRange, RawPolicy, TableCell, TableDef};
+use super::doc::{
+    ColSpec, DocBuf, DocId, MarkId, Node, PoolRange, RawPolicy, RuledDef, TableCell, TableDef,
+};
 use super::table::{self, AssembledLine, RenderedCell, RowLine};
 use super::width::{UnicodeMeasure, WidthMeasure};
 
@@ -294,6 +334,10 @@ pub struct PrintOutput {
 /// [`DocBuf::clear`]: an id beyond the arena's nodes panics with an index
 /// error. An id from another arena that is within range refers to the node at
 /// that index instead, a caller error the engine cannot detect.
+///
+/// In a debug build, also if the child of a
+/// [`flush_right`](super::DocBuf::flush_right) node prints a line break (see
+/// that constructor's requirements).
 pub fn print(buf: &DocBuf, root: DocId, profile: &Profile) -> String {
     print_full(buf, root, profile).text
 }
@@ -306,6 +350,9 @@ pub fn print(buf: &DocBuf, root: DocId, profile: &Profile) -> String {
 ///
 /// As for [`print()`]: `root` must have been created by `buf`, and not before
 /// a call to [`DocBuf::clear`].
+///
+/// In a debug build, also if the child of a
+/// [`flush_right`](super::DocBuf::flush_right) node prints a line break.
 pub fn print_full(buf: &DocBuf, root: DocId, profile: &Profile) -> PrintOutput {
     print_with_measure(buf, root, profile.width, &UnicodeMeasure)
 }
@@ -323,13 +370,20 @@ pub(crate) fn print_with_measure(
     width: Option<u32>,
     measure: &dyn WidthMeasure,
 ) -> PrintOutput {
-    let cells = CellRenders::default();
-    let mut printer = Printer::new(buf, measure, width, &cells);
+    let apart = SeparatePrints::default();
+    let mut printer = Printer::new(buf, measure, width, &apart);
     printer.run(root);
     printer.finish()
 }
 
-/// The table cells one print has printed, by cell and width.
+/// The text of `run`, a node printed apart, without its final newline: empty
+/// where the node prints nothing.
+fn printed_text(run: &PrintOutput) -> &str {
+    run.text.strip_suffix('\n').unwrap_or(&run.text)
+}
+
+/// The nodes one print has printed apart, by node and width: the table
+/// cells, and the children of `flush_right` and `ruled` nodes.
 ///
 /// A cell is printed by a separate run of the printer, at width 1 and with no
 /// width limit to measure it, and at its column's width to show it; a table
@@ -341,12 +395,15 @@ pub(crate) fn print_with_measure(
 /// same cell and width, and the output is the same. The record keeps the
 /// marks of the printing with its text, so a table nested in a cell, whose
 /// cells' marks were placed into the cell's printing, places them once more
-/// into the enclosing table.
+/// into the enclosing table. The children of `flush_right` and `ruled` nodes
+/// are printed apart in the same way and recorded with the cells: the
+/// fitting scan asks for them as well as the node's printing.
 #[derive(Default)]
-struct CellRenders(RefCell<BTreeMap<CellAtWidth, Rc<PrintOutput>>>);
+struct SeparatePrints(RefCell<BTreeMap<NodeAtWidth, Rc<PrintOutput>>>);
 
-/// A table cell and the width it is printed at (`None` for no limit).
-type CellAtWidth = (DocId, Option<u32>);
+/// A node printed apart and the width it is printed at (`None` for no
+/// limit).
+type NodeAtWidth = (DocId, Option<u32>);
 
 /// The printing of one cell of a table at its column's width, with its
 /// position in the table, for placing its marks.
@@ -468,8 +525,9 @@ struct Printer<'a> {
     pending_starts: Vec<u32>,
     /// The position immediately after the last content character written.
     last_end: Pos,
-    /// The table cells printed so far by this print and its separate runs.
-    cells: &'a CellRenders,
+    /// The nodes printed apart so far by this print and its separate runs
+    /// (table cells, and the children of `flush_right` and `ruled` nodes).
+    apart: &'a SeparatePrints,
 }
 
 impl<'a> Printer<'a> {
@@ -477,12 +535,12 @@ impl<'a> Printer<'a> {
         buf: &'a DocBuf,
         measure: &'a dyn WidthMeasure,
         width: Option<u32>,
-        cells: &'a CellRenders,
+        apart: &'a SeparatePrints,
     ) -> Self {
         Printer {
             buf,
             measure,
-            cells,
+            apart,
             width,
             out: String::new(),
             stack: Vec::new(),
@@ -590,6 +648,12 @@ impl<'a> Printer<'a> {
                 }
                 Node::Table { def } => {
                     self.emit_table(f.indent, buf.table_def(def));
+                }
+                Node::FlushRight { gap, child } => {
+                    self.emit_flush_right(f.indent, child, u32::from(gap));
+                }
+                Node::Ruled { def } => {
+                    self.emit_ruled(f.indent, buf.ruled_def(def));
                 }
                 Node::Mark { id: mark, child } => {
                     let idx = self.open_mark(mark);
@@ -1014,25 +1078,27 @@ impl<'a> Printer<'a> {
     // tables
     // ========================================================================
 
-    /// Prints `cell` on its own, at `width`, with this printer's measure and
+    /// Prints `node` on its own, at `width`, with this printer's measure and
     /// an empty indentation stack (the table's own stack applies to the
     /// assembled lines), and returns the text and the marks of that printing;
-    /// [`emit_table`](Self::emit_table) places the marks into the table.
+    /// [`emit_table`](Self::emit_table) places the marks into the table, and
+    /// [`emit_flush_right`](Self::emit_flush_right) and
+    /// [`emit_ruled`](Self::emit_ruled) into the lines they write.
     ///
     /// Each printing of a table asks for each of its cells at three widths
     /// (width 1, no limit, and the column's computed width), and each cell is
     /// printed once per width for the whole print: the text is recorded in
-    /// [`CellRenders`], and a later request at the same width reads the
+    /// [`SeparatePrints`], and a later request at the same width reads the
     /// record, so a nested table does not multiply the printings of its
     /// innermost cells by three per level.
-    fn render_cell(&self, cell: DocId, width: Option<u32>) -> Rc<PrintOutput> {
-        if let Some(done) = self.cells.0.borrow().get(&(cell, width)) {
+    fn print_apart(&self, node: DocId, width: Option<u32>) -> Rc<PrintOutput> {
+        if let Some(done) = self.apart.0.borrow().get(&(node, width)) {
             return Rc::clone(done);
         }
-        let mut printer = Printer::new(self.buf, self.measure, width, self.cells);
-        printer.run(cell);
+        let mut printer = Printer::new(self.buf, self.measure, width, self.apart);
+        printer.run(node);
         let output = Rc::new(printer.finish());
-        self.cells.0.borrow_mut().insert((cell, width), Rc::clone(&output));
+        self.apart.0.borrow_mut().insert((node, width), Rc::clone(&output));
         output
     }
 
@@ -1048,14 +1114,14 @@ impl<'a> Printer<'a> {
     /// cell printed at width 1 (every break opportunity broken), which is the
     /// widest atom (or raw line) plus the indentation around it.
     fn cell_min(&self, cell: DocId) -> u32 {
-        self.max_line_width(&self.render_cell(cell, Some(1)).text)
+        self.max_line_width(&self.print_apart(cell, Some(1)).text)
     }
 
     /// A cell's **maximum** width: the widest line of the cell printed with no
     /// width limit, where only its unconditional breaks (`hardline`,
     /// `blocksep`, newlines of raw content) end lines.
     fn cell_max(&self, cell: DocId) -> u32 {
-        self.max_line_width(&self.render_cell(cell, None).text)
+        self.max_line_width(&self.print_apart(cell, None).text)
     }
 
     /// Lays out and writes a table: measure the cells, compute the column
@@ -1119,8 +1185,8 @@ impl<'a> Printer<'a> {
                 let lines: Vec<String> = match cell {
                     None => Vec::new(),
                     Some(cell) => {
-                        let output = self.render_cell(cell.doc, cell_width);
-                        let s = output.text.strip_suffix('\n').unwrap_or(&output.text);
+                        let output = self.print_apart(cell.doc, cell_width);
+                        let s = printed_text(&output);
                         let lines = if s.is_empty() {
                             Vec::new()
                         } else {
@@ -1316,6 +1382,184 @@ impl<'a> Printer<'a> {
     }
 
     // ========================================================================
+    // flush_right and ruled
+    // ========================================================================
+
+    /// Records the marks of `run`, the separate printing of a node whose
+    /// text is written into this printing, each position placed by `place`
+    /// (from a byte offset and a line and column of `run`). Where `run`
+    /// printed nothing, its marks get empty spans at the next content
+    /// character, as a mark whose child prints nothing does.
+    fn add_run_marks(&mut self, run: &PrintOutput, place: impl Fn(usize, LineCol) -> Pos) {
+        let prints_nothing = printed_text(run).is_empty();
+        for span in &run.marks {
+            if prints_nothing {
+                let idx = self.open_mark(span.id);
+                self.marks[idx as usize].empty = true;
+            } else {
+                self.marks.push(MarkState {
+                    id: span.id,
+                    start: Some(place(span.bytes.start, span.start)),
+                    end: Some(place(span.bytes.end, span.end)),
+                    empty: false,
+                });
+            }
+        }
+    }
+
+    /// Writes the node `flush_right(child, gap)`: `child` printed apart, with
+    /// no width limit, and its one line placed at the right edge of the width
+    /// where it fits, otherwise `gap` columns after what precedes it (see
+    /// [`DocBuf::flush_right`]).
+    fn emit_flush_right(&mut self, indent: IndentId, child: DocId, gap: u32) {
+        let run = self.print_apart(child, None);
+        let text = printed_text(&run);
+        debug_assert!(
+            !text.contains('\n'),
+            "the child of flush_right must print on one line: {text:?}"
+        );
+        if text.is_empty() {
+            self.add_run_marks(&run, |_, _| Pos::default());
+            return;
+        }
+        let width = self.measure.str_width(text);
+        self.flush_break(indent);
+        let at_line_start = !self.line_open;
+        self.open_line(indent);
+        // The space of an unbroken `line` just before the node is replaced
+        // by the placement's own spaces.
+        self.col -= self.pending_space;
+        self.pending_space = 0;
+        let before = self.col;
+        let fits = self
+            .width
+            .is_some_and(|w| u64::from(before) + u64::from(gap) + u64::from(width) <= u64::from(w));
+        let pad = match self.width {
+            Some(w) if fits => w - before - width,
+            _ if at_line_start => 0,
+            _ => gap,
+        };
+        self.pending_space = pad;
+        self.col += pad;
+        self.emit(indent, text);
+        let start = Pos {
+            byte: self.out.len() - text.len(),
+            line: self.line,
+            col: self.col - width,
+        };
+        self.add_run_marks(&run, |byte, at| Pos {
+            byte: start.byte + byte,
+            line: start.line + at.line,
+            col: if at.line == 0 { start.col + at.col } else { at.col },
+        });
+    }
+
+    /// Writes one rule line of a `ruled` node under `indent`, and records its
+    /// span under `mark`, if given.
+    fn write_rule_line(&mut self, indent: IndentId, rule: &str, mark: Option<MarkId>) {
+        self.open_line(indent);
+        self.note_visible_start();
+        let start = Pos {
+            byte: self.out.len(),
+            line: self.line,
+            col: self.col,
+        };
+        self.out.push_str(rule);
+        self.col += self.measure.str_width(rule);
+        self.note_visible_end();
+        if let Some(id) = mark {
+            self.marks.push(MarkState {
+                id,
+                start: Some(start),
+                end: Some(self.last_end),
+                empty: false,
+            });
+        }
+    }
+
+    /// Writes a `ruled` node: its child printed apart, at the width the
+    /// indentation leaves, its lines written under `indent` between the rule
+    /// lines the node asks for (see [`DocBuf::ruled`]).
+    ///
+    /// Like a table, the node is a block, except where its child prints
+    /// nothing: it then leaves the current line and any pending break as
+    /// they are.
+    fn emit_ruled(&mut self, indent: IndentId, def: RuledDef) {
+        let width = self
+            .width
+            .map(|w| w.saturating_sub(self.stack_width(indent)));
+        let run = self.print_apart(def.child, width);
+        let text = printed_text(&run);
+        if text.is_empty() {
+            self.add_run_marks(&run, |_, _| Pos::default());
+            return;
+        }
+        let lines: Vec<&str> = text.split('\n').collect();
+        let rule_width = lines
+            .iter()
+            .map(|line| self.measure.str_width(line))
+            .max()
+            .unwrap_or(0);
+        // A child whose characters are all of width 0 gets no rule line: a
+        // rule of no character would be a blank line.
+        let rule: String = std::iter::repeat_n(def.rule, rule_width as usize).collect();
+        let mark = def.mark;
+
+        if self.line_open {
+            self.request_break(0);
+        }
+        self.flush_break(indent);
+        let mut first = true;
+        if def.above && !rule.is_empty() {
+            self.write_rule_line(indent, &rule, mark);
+            first = false;
+        }
+        // Where each line's text starts in the output, and in the child's
+        // text.
+        let mut starts: Vec<Pos> = Vec::with_capacity(lines.len());
+        let mut offsets: Vec<usize> = Vec::with_capacity(lines.len());
+        let mut offset = 0;
+        for line in &lines {
+            if !first {
+                self.hard_nl();
+            }
+            first = false;
+            if line.is_empty() {
+                self.open_blank_line(indent);
+            } else {
+                self.open_line(indent);
+                self.note_visible_start();
+            }
+            starts.push(Pos {
+                byte: self.out.len(),
+                line: self.line,
+                col: self.col,
+            });
+            offsets.push(offset);
+            offset += line.len() + 1;
+            if !line.is_empty() {
+                self.out.push_str(line);
+                self.col += self.measure.str_width(line);
+                self.note_visible_end();
+            }
+        }
+        self.last_indent = indent;
+        self.add_run_marks(&run, |byte, at| {
+            let k = at.line as usize;
+            Pos {
+                byte: starts[k].byte + (byte - offsets[k]),
+                line: starts[k].line,
+                col: starts[k].col + at.col,
+            }
+        });
+        if def.below && !rule.is_empty() {
+            self.hard_nl();
+            self.write_rule_line(indent, &rule, mark);
+        }
+        self.request_break(0);
+    }
+
+    // ========================================================================
     // the fitting scan
     // ========================================================================
 
@@ -1336,6 +1580,14 @@ impl<'a> Printer<'a> {
         // Index into the work stack, walked from the top downwards once the
         // group's own content is exhausted.
         let mut cont = self.stack.len();
+        // The columns of the unbroken `line`s counted since the last content
+        // character, starting with the spaces already pending on the line: a
+        // `flush_right` node replaces them by its own spaces.
+        let mut spaces = if self.pending_break.is_none() && self.line_open {
+            i64::from(self.pending_space)
+        } else {
+            0
+        };
 
         loop {
             let (mode, id) = match scan.pop() {
@@ -1357,7 +1609,11 @@ impl<'a> Printer<'a> {
             };
             match buf.node(id) {
                 Node::Text(range) => {
-                    rem -= i64::from(self.measure.str_width(buf.text_at(range)));
+                    let s = buf.text_at(range);
+                    if !s.is_empty() {
+                        spaces = 0;
+                    }
+                    rem -= i64::from(self.measure.str_width(s));
                     if rem < 0 {
                         return false;
                     }
@@ -1365,6 +1621,7 @@ impl<'a> Printer<'a> {
                 Node::Line => match mode {
                     Mode::Flat => {
                         rem -= 1;
+                        spaces += 1;
                         if rem < 0 {
                             return false;
                         }
@@ -1405,6 +1662,9 @@ impl<'a> Printer<'a> {
                     match s.find('\n') {
                         // Single-line raw measures like an atom.
                         None => {
+                            if !s.is_empty() {
+                                spaces = 0;
+                            }
                             rem -= i64::from(self.measure.str_width(s));
                             if rem < 0 {
                                 return false;
@@ -1419,6 +1679,34 @@ impl<'a> Printer<'a> {
                                 return rem >= 0;
                             }
                         },
+                    }
+                }
+                Node::FlushRight { gap, child } => {
+                    // An atom of the gap and the child's one line, or nothing.
+                    // The spaces of unbroken `line`s just before it are
+                    // replaced by the placement's own spaces, as the printer
+                    // does.
+                    let run = self.print_apart(child, None);
+                    let text = printed_text(&run);
+                    if !text.is_empty() {
+                        let width = self.max_line_width(text);
+                        rem += spaces;
+                        rem -= i64::from(gap) + i64::from(width);
+                        spaces = 0;
+                        if rem < 0 {
+                            return false;
+                        }
+                    }
+                }
+                Node::Ruled { def } => {
+                    // A block, unless its child prints nothing; whether it
+                    // does is the same at every width.
+                    let run = self.print_apart(buf.ruled_def(def).child, None);
+                    if !printed_text(&run).is_empty() {
+                        match mode {
+                            Mode::Flat => return false,
+                            Mode::Break => return true,
+                        }
                     }
                 }
                 Node::Table { def } => {

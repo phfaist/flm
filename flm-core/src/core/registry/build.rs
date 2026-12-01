@@ -101,7 +101,7 @@ use crate::lang::mint::{ArgDef, BodyDef, ElementDef, SyntaxDef};
 use crate::lang::origin::FlmOrigin;
 use crate::lang::rules::FlmParsing;
 use crate::lang::structural::{self, StructuralElementSpecs, StructuralElements};
-use crate::lang::{FlmDiagnostics, LangInputs, build_language};
+use crate::lang::{FlmDiagnostics, FlmEvent, LangInputs, build_language};
 
 /// Everything a registry build takes besides the features: how source text is
 /// parsed, which structural elements the language starts from, the limits on
@@ -369,7 +369,7 @@ impl RegistryBuilder {
     ///
     /// let mut builder = RegistryBuilder::new();
     /// builder.feature_order(FeatureChain::parse(
-    ///     "math-mathjax < userdefs",
+    ///     "mymacros < userdefs",
     ///     "front matter of doc.flm, line 4",
     /// )?);
     /// # Ok::<(), flm_core::core::registry::ChainError>(())
@@ -1001,17 +1001,19 @@ fn attach_aspects(
 /// The inputs, in order: the versions of this crate and of techy, the host's
 /// build identity, the parsing settings, the structural elements with their
 /// aspects, every feature's name and version, the element declarations
-/// (owner, callable names, syntax, element type name, aspects and modes; the
-/// syntax covers the parser identity, mode, layout, opaque wrapper and scoped
-/// packages of each argument and body, as [`digest_syntax`] lists), the
+/// (owner, callable names, syntax, element type name, aspects, modes and
+/// whether the declaration is weak; the
+/// syntax covers the parser identity, mode, layout, opaque wrapper, scoped
+/// packages and state events of each argument and body, as [`digest_syntax`]
+/// lists), the
 /// fallbacks, the scoped packages, the overrides, the rewrite stages with their
 /// refinements, the ordering edges, the option declarations, and every
 /// feature's own digest input. What stages compute and what backends emit are
 /// not inputs: they follow from these inputs.
 ///
 /// The only `Debug` texts used as inputs are those of plain derived data
-/// (techy's parse mode, and the parsing, argument-layout and body
-/// declarations), never of a value whose `Debug` text could contain a pointer
+/// (techy's parse mode, FLM's state events ([`FlmEvent`]), and the parsing,
+/// argument-layout and body declarations), never of a value whose `Debug` text could contain a pointer
 /// address, which would differ between two runs of the same program.
 fn digest_of_roster(
     roster: &Roster,
@@ -1048,7 +1050,9 @@ fn digest_of_roster(
         for aspect in aspects {
             hasher.write_str(aspect);
         }
-        hasher.write_str(&format!("{:?}", def.modes));
+        // The mark is appended to the modes' text, in one input.
+        let weak = if def.weak { " weak" } else { "" };
+        hasher.write_str(&format!("{:?}{weak}", def.modes));
     };
     for def in &roster.elements {
         digest_def(&mut hasher, def);
@@ -1110,10 +1114,12 @@ fn digest_of_roster(
 /// identity ([`FlmArgumentParser::identity`](crate::lang::mint::FlmArgumentParser::identity),
 /// which for a tack-on argument covers each field's name, arguments and
 /// repeatability), its mode, its layout, whether it is declared with an
-/// opaque wrapper and its scoped packages; and for a body its layout, whether
+/// opaque wrapper, its scoped packages and its state events; and for a body
+/// its layout, whether
 /// it is declared with an opaque wrapper, its parser's identity
 /// ([`FlmBodyParser::identity`](crate::lang::mint::FlmBodyParser::identity)),
-/// its mode and its scoped packages. Documentation strings change no parse
+/// its mode, its scoped packages and its state events. Documentation strings
+/// change no parse
 /// and are not inputs.
 ///
 /// A parser that a feature defines is an input through its identity; what
@@ -1145,8 +1151,8 @@ fn digest_syntax(hasher: &mut Fnv1a64, syntax: &SyntaxDef) {
 
 /// Adds a list of arguments to the digest: for each argument, its name, its
 /// parser's identity (preceded by its length), its mode, its layout, whether
-/// it is declared with an opaque wrapper and its scoped packages, as
-/// [`digest_body`] does for a body; see [`digest_syntax`].
+/// it is declared with an opaque wrapper, its scoped packages and its state
+/// events, as [`digest_body`] does for a body; see [`digest_syntax`].
 fn digest_args(hasher: &mut Fnv1a64, args: &[ArgDef]) {
     for arg in args {
         hasher.write_str(arg.name.as_deref().unwrap_or(""));
@@ -1159,12 +1165,14 @@ fn digest_args(hasher: &mut Fnv1a64, args: &[ArgDef]) {
         for package in &arg.scoped {
             hasher.write_str(package.as_str());
         }
+        digest_events(hasher, &arg.events);
     }
 }
 
 /// Adds a body declaration to the digest: its layout, whether it is declared
 /// with an opaque wrapper, its parser's identity (or the fact that it has
-/// none), its mode and its scoped packages; see [`digest_syntax`].
+/// none), its mode, its scoped packages and its state events; see
+/// [`digest_syntax`].
 fn digest_body(hasher: &mut Fnv1a64, body: &BodyDef) {
     hasher.write_str(&format!("{:?}", body.layout));
     hasher.write_u64(u64::from(body.opaque_wrapper));
@@ -1179,6 +1187,16 @@ fn digest_body(hasher: &mut Fnv1a64, body: &BodyDef) {
     hasher.write_str(&format!("{:?}", body.mode));
     for package in &body.scoped {
         hasher.write_str(package.as_str());
+    }
+    digest_events(hasher, &body.events);
+}
+
+/// Adds the state events of an argument or a body declaration to the
+/// digest: their number, then each event, in the order they are declared.
+fn digest_events(hasher: &mut Fnv1a64, events: &[FlmEvent]) {
+    hasher.write_u64(events.len() as u64);
+    for event in events {
+        hasher.write_str(&format!("{event:?}"));
     }
 }
 

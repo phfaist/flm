@@ -23,14 +23,18 @@
 //! (`flm.metadata.title`), [`AUTHOR`] (`flm.metadata.author`) and [`DATE`]
 //! (`flm.metadata.date`). On each output:
 //!
-//! - on the plain-text, HTML and rendered-LaTeX outputs, each piece is a block of its
-//!   own whose role is its element's name and whose kind token is `metadata`
+//! - on the HTML and rendered-LaTeX outputs, each piece is a block of its own whose
+//!   role is its element's name and whose kind token is `metadata`
 //!   ([`KIND_METADATA`]; a `<div>` on HTML). The title and the date hold one
 //!   paragraph. The authors hold each author, one after the other, as a group of
 //!   lines: the name, each affiliation, the email address (a link to `mailto:` and
 //!   the address) and each note, each on a line of its own in a span whose role is
 //!   the part's element name ([`rules`]). The HTML page also uses the words of the
 //!   title piece as its `<title>`;
+//! - on the plain-text output, each piece is such a block too, with two differences
+//!   ([`text`]): the title is in bold, between two rule lines as wide as its widest
+//!   printed line, and each part of an author after the name is indented by `1em`
+//!   (two columns). The date and the authors' block are as on the other outputs;
 //! - on the recomposed LaTeX, each piece is what a LaTeX document passes to `\title`,
 //!   `\author` and `\date`: the title and the date are their content written back as
 //!   LaTeX; each author is the name, `\thanks{…}` for each note, then each affiliation
@@ -77,8 +81,8 @@
 //! - the synthesized elements of the three pieces, of one author ([`AUTHOR_ENTRY`],
 //!   `flm.metadata.author.entry`) and of its parts ([`AUTHOR_NAME`],
 //!   [`AUTHOR_AFFILIATION`], [`AUTHOR_EMAIL`], [`AUTHOR_NOTE`]); no document can write
-//!   them. Their default lowering rules are in [`rules`], and their rules on the
-//!   recomposed LaTeX in [`latex`];
+//!   them. Their default lowering rules are in [`rules`], their rules on the
+//!   recomposed LaTeX in [`latex`], and their rules on the plain text in [`text`];
 //! - the diagnostic `flm.metadata.failed` ([`MetadataFailed`]), for a part of the
 //!   metadata that could not be built.
 //!
@@ -94,6 +98,9 @@
 //!   macro construct, so that a registry without the LaTeX features still builds, with
 //!   those rules set aside (excluded from rule selection; see
 //!   [`PeerName`](crate::core::registry::PeerName)).
+//! - `text` ([`text`](crate::stdlib::backends::text)): the rules on the plain text are
+//!   registered with peer declarations of the backend and of the construct element
+//!   `flm.pres.text.ruled`, in the same way.
 //! - `check` ([`CheckWorkflow`](crate::stdlib::CheckWorkflow)): the capability
 //!   [`READ`] joins the collection `flm.validated`.
 //!
@@ -109,7 +116,8 @@
 //!   [`KIND_METADATA`]; the payloads [`AffiliationPayload`] and [`EmailPayload`].
 //! - The stage: [`BUILD`], [`READ`], [`BuildMetadata`], [`MetadataFailed`].
 //! - The lowering rules: [`rules`] ([`MetaTextRule`], [`AuthorRule`], [`EntryRule`],
-//!   [`PartRule`], [`EmailRule`]) and [`latex`].
+//!   [`PartRule`], [`EmailRule`]), [`latex`] and [`text`] ([`TitleTextRule`],
+//!   [`EntryTextRule`]).
 //! - The style identifier [`STYLE`] ([`stylesheet`]), which the general rules
 //!   require at every piece they stage, and the `latex-rendered` definition
 //!   piece delivering it, [`latex_rendered`].
@@ -119,6 +127,7 @@ pub mod data;
 pub mod latex;
 pub mod latex_rendered;
 pub mod rules;
+pub mod text;
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -143,6 +152,7 @@ pub use data::{
     TITLE_KEY, metadata_schema,
 };
 pub use rules::{AuthorRule, EmailRule, EntryRule, MetaTextRule, PartRule};
+pub use text::{EntryTextRule, TitleTextRule};
 
 /// The feature's registered name, `metadata`.
 pub const FEATURE: &str = "metadata";
@@ -525,6 +535,7 @@ impl FlmFeature for Metadata {
         )?;
         rules::declare(b)?;
         latex::register(b)?;
+        text::register(b)?;
         b.style_def(stylesheet())?;
         latex_rendered::register(b)?;
         for (name, docs) in [

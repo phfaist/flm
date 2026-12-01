@@ -81,8 +81,9 @@ Five things in the sample show how the language works:
   definitions](#author-definitions)). Without such a definition, `\myname` is
   an unknown macro and an error.
 - The mathematics is printed as its source, with the equation's number,
-  `(1)`, written as a `\tag*` because the text backend has no other way to show
-  it (see [mathematics](#mathematics)).
+  `(1)`, written as a `\tag*`: on the text output, the math processors
+  `math-passthrough` and `math-mathjax` keep each formula as its source (see
+  [mathematics](#mathematics)).
 - `sec:missing` is a label no construct defines, so that reference is reported
   and its label text is printed instead.
 
@@ -1259,7 +1260,9 @@ comes before it.
 A line that can be numbered states what it is numbered by: the counter
 `flm.math.equation` and the counter style its number is shown in, both declared
 by the `math` feature. A numbered line shows its number where a `\tag` written by
-the author would be (the text backend writes it as `\tag*{(1)}`), and a
+the author would be (on the text output, `math-passthrough` and `math-mathjax` write it as
+`\tag*{(1)}` in the formula's source, and `math-techxt` sets it at the right edge of the
+line), and a
 reference to it shows that number: `\ref{eq:euler}` shows `Eq. (3)` (with a
 no-break space) and `\eqref{eq:euler}` shows `(3)`. A line whose author wrote a
 `\tag` takes no number and is not counted, and a reference to it shows the tag's
@@ -2889,6 +2892,10 @@ and only the expansion policy `Always` avoids it.
   that claims a name another feature already declares in a mode it applies in,
   unless it is marked as explicitly replacing that declaration
   ([`Definition::overriding`](crate::lang::rewrites::userdefs::Definition::overriding)).
+  A name that the other feature declares *weakly*, as the math processors
+  `math-mathjax` and `math-techxt` declare the commands of their notation, needs
+  no mark: the user definition applies in place of the weak declaration (see
+  [Weak declarations](crate::lang::mint::ElementDef::weak)).
 
 ### Differences from the Python implementation
 

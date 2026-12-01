@@ -1165,8 +1165,9 @@ pub fn feature_order_schema() -> Value {
         "description": "The order of features: one chain, or a list. A chain is `NAME < NAME < … < NAME`, \
             two or more features' names (not packages'), each placed after the one before it; the chains of \
             every source add up. A feature that is not in use is left out of a chain. Chains that place \
-            features in a circle are an error. Where several features define one command, the chains choose \
-            the definition that applies: that of the feature they place after the others.",
+            features in a circle are an error. Where several features define one command in a mode, the chains \
+            choose among the ordinary definitions (among the weak ones where none is ordinary): that of the \
+            feature they place after the others.",
         "anyOf": [
             { "type": "string" },
             { "type": "array", "items": { "type": "string" } },

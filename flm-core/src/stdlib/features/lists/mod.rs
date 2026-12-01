@@ -84,7 +84,7 @@
 //! [scoped packages](crate::guide::concepts_overview#scoped-packages)); the
 //! body of every list environment refers to it. Everything after an `\item`
 //! up to the next one, or to the end of the body, is the item's content,
-//! which is block content: paragraphs, nested lists, displayed formulas. An
+//! which is block content (e.g. paragraphs, nested lists). An
 //! empty item is still an item. Whitespace and comments before the first
 //! `\item` are skipped; any other content there is the error
 //! [`ContentBeforeItem`].

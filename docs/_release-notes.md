@@ -1,5 +1,21 @@
 # FLM Release Notes
 
+## flm 0.7.0
+
+Welcome to the new rust version of FLM, the Flexible Latex-like Markup language!
+This rust-based version is a complete redesign of FLM, which existed earlier as
+a [python project](https://github.com/phfaist/flm/tree/main-py).
+
+Some improvements with respect to version 0.6.0:
+
+- Improved integration for custom hosts, especially for Node/Browser
+  environments (clock on wasm, stack size budget).
+- Custom root parser settings: Parse fragments and documents with a special
+  state loaded; return to standard state when descending into subparses.
+- Some core language improvements and general fixes (weak declarations, text
+  output improvements)
+
+
 ## flm 0.6.0
 
 Welcome to the new rust version of FLM, the Flexible Latex-like Markup language!

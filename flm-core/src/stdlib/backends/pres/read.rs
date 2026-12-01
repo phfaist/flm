@@ -349,11 +349,12 @@ pub fn holds_text<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>) -> bool
 ///
 /// Call this on a worker thread (see
 /// [`on_worker_thread`](crate::lang::guard::on_worker_thread)): copying the
-/// run and recomposing it are both recursive walks, guarded by a budget sized
-/// for a worker thread's stack, and a thread with a smaller stack can
-/// overflow before the guard refuses. Every stage of a run already executes
-/// on such a thread, and the text emitter's entry point
-/// ([`emit`](crate::stdlib::backends::text::emit())) creates one for itself.
+/// run and recomposing it are both recursive walks, guarded by the stack that
+/// remains on the thread it runs on, which a worker thread declares. Every
+/// stage of a run already executes on a worker thread, and the text emitter's
+/// entry point ([`emit`](crate::stdlib::backends::text::emit())) creates one
+/// for itself. On a thread that declares no stack, the guard applies techy's
+/// small default budget, and a deeply nested run gives its [`plain_text`].
 pub fn recompose_source(nodes: &[NodeRef<'_, Flm>]) -> String {
     let Some(first) = nodes.first() else { return String::new() };
     // The run copied verbatim into a value tree (the language's one copy

@@ -25,25 +25,37 @@ pub struct JsSettings {
     /// A nested handler call has a budget of its own; the outer call's resumes.
     /// Creating an engine instance (evaluating the extension's modules and
     /// calling its default export) has the same budget.
-    pub time_budget: Option<Duration>,
-    /// The JavaScript stack an engine may use, in bytes. Default: 1 MiB. It must
-    /// stay below what remains of the real stack of every thread that runs a
-    /// handler: `flm-core`'s workers have 64 MiB; a thread the program creates
-    /// has what the program gave it (2 MiB by default from Rust). Exceeding it
-    /// is an ordinary exception the handler may catch (`RangeError`); the engine
-    /// is kept.
     ///
-    /// The host's value is also what the program states its threads that are
-    /// not worker threads allow. An engine instance keeps the stack it was
-    /// created with for every call made on it, so the stack is decided by the
-    /// thread the instance is created on: an instance created on a worker
-    /// thread (`flm_core::lang::guard::is_worker_thread`) gets the extension's
-    /// `stack_mib`; one created on any other thread, such as the thread that
-    /// loads the extension, gets the smaller of `stack_mib` and this value.
-    /// The value is not capped: a host that sets it must keep it below the
-    /// real stack of every thread that creates an instance (below the worker
-    /// threads' `WORKER_STACK_SIZE` on a worker thread), or a deep recursion
-    /// overflows the thread instead of raising a `RangeError`.
+    /// The budget is measured on the host's clock ([`JsHost::with_clock`]).
+    /// Loading an extension that has a time budget, the host's or its
+    /// manifest's, with a host that has no clock fails the load.
+    pub time_budget: Option<Duration>,
+    /// The JavaScript stack an engine may use, in bytes. Default: 1 MiB. On a
+    /// thread that is not a worker thread, it must stay below what remains of
+    /// the thread's real stack (see the last paragraph). Exceeding it is an
+    /// ordinary exception the handler may catch (`RangeError`); the engine is
+    /// kept.
+    ///
+    /// An engine instance keeps the stack it was created with for every call
+    /// made on it, so the stack is decided by the thread the instance is
+    /// created on:
+    ///
+    /// - on a worker thread, a thread that declared its stack size
+    ///   (`flm_core::lang::guard::worker_stack`), the instance gets the
+    ///   extension's stack (this value, or the manifest's `stack_mib`), at most
+    ///   the reserved share that the thread declares
+    ///   (`flm_core::lang::guard::WorkerStack::reserved`), which the recursion
+    ///   guard leaves unused: at most 16 MiB on the threads that `flm-core`
+    ///   creates;
+    /// - on any other thread, such as the thread that loads the extension, it
+    ///   gets the smaller of the extension's stack and this value, which is
+    ///   what the program states its threads that are not worker threads
+    ///   allow (2 MiB by default from Rust for a thread the program creates).
+    ///
+    /// The value is not capped on a thread that is not a worker thread: a host
+    /// that sets it must keep it below the real stack of every such thread
+    /// that creates an instance, or a deep recursion overflows the thread
+    /// instead of raising a `RangeError`.
     pub stack_size: usize,
     /// Strict mode: a fresh engine for every handler call, so that nothing a
     /// script keeps at module level survives a call. For tests. Default: off.
@@ -56,9 +68,8 @@ impl JsSettings {
     /// setting (`memory_mib` the memory, `stack_mib` the stack, `time_s` the
     /// time budget, each converted from MiB or seconds); an absent one keeps
     /// it. What every engine instance of that extension is created with, but
-    /// for the stack of an instance created on a thread that is not a worker
-    /// thread, which is at most the host's value (see
-    /// [`stack_size`](JsSettings::stack_size)).
+    /// for the stack, which the thread the instance is created on also limits
+    /// (see [`stack_size`](JsSettings::stack_size)).
     pub fn with_limits(&self, limits: &crate::manifest::JsLimits) -> JsSettings {
         let mib = |n: u64| usize::try_from(n).ok().and_then(|n| n.checked_mul(1 << 20)).unwrap_or(usize::MAX);
         let mut settings = self.clone();
@@ -87,8 +98,15 @@ impl Default for JsSettings {
 }
 
 /// The engine host: the settings, the modules the program offers to every
-/// extension, the log sink. Cheap to clone (an `Arc` inside); every clone
-/// is the same host, and the engines are keyed by it.
+/// extension, the log sink, and the clock that measures the time budgets.
+/// Cheap to clone (an `Arc` inside); every clone is the same host, and the
+/// engines are keyed by it.
+///
+/// The clock of [`JsHost::new`] is the standard library's monotonic clock,
+/// except on `wasm32-unknown-unknown`, whose standard library has no clock:
+/// there a host has no clock until the program gives one with
+/// [`JsHost::with_clock`], and an extension with a time budget fails to
+/// load without it.
 #[derive(Clone)]
 pub struct JsHost(Arc<HostInner>);
 
@@ -97,6 +115,35 @@ struct HostInner {
     settings: JsSettings,
     modules: BTreeMap<String, Arc<str>>,
     console: Console,
+    clock: Option<Clock>,
+}
+
+/// A clock of a host: the time elapsed since an origin of the clock's
+/// choosing.
+pub(crate) type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// What measures the time budget of every handler call of one extension: the
+/// host's clock and the budget.
+#[derive(Clone)]
+pub(crate) struct Timer {
+    /// The host's clock.
+    pub clock: Clock,
+    /// The time one handler call may run.
+    pub budget: Duration,
+}
+
+/// The standard library's monotonic clock, from an origin taken now; none on
+/// a target whose standard library has no clock.
+fn default_clock() -> Option<Clock> {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    {
+        let origin = std::time::Instant::now();
+        Some(Arc::new(move || origin.elapsed()))
+    }
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    {
+        None
+    }
 }
 
 /// The process-wide counter of hosts: two hosts never share engines, even with
@@ -105,14 +152,46 @@ static NEXT_HOST: AtomicU64 = AtomicU64::new(1);
 
 impl JsHost {
     /// A host with `settings`, no modules, and no log sink: the `console`
-    /// output of its extensions goes nowhere.
+    /// output of its extensions goes nowhere. Its clock is the standard
+    /// library's monotonic clock, whose origin is taken here; on
+    /// `wasm32-unknown-unknown`, whose standard library has no clock, the
+    /// host has none ([`JsHost::with_clock`] gives one).
     pub fn new(settings: JsSettings) -> JsHost {
         JsHost(Arc::new(HostInner {
             id: NEXT_HOST.fetch_add(1, Ordering::Relaxed),
             settings,
             modules: BTreeMap::new(),
             console: Console::default(),
+            clock: default_clock(),
         }))
+    }
+
+    /// Measures the time budgets ([`JsSettings::time_budget`] and the
+    /// manifests' `time_s`) on `clock`, which answers the time elapsed since
+    /// an origin of its choosing. The clock must never go backward, and must
+    /// be cheap: it is read at each interrupt check of a running script. It
+    /// is read only while a time budget runs.
+    ///
+    /// A program for `wasm32-unknown-unknown` must give a clock to load an
+    /// extension that has a time budget. A program built with
+    /// `wasm-bindgen` meets `Send + Sync` with a closure that calls an
+    /// imported free function, such as a binding of `performance.now()`
+    /// converted to a [`Duration`], and captures no JavaScript value.
+    ///
+    /// On that target, QuickJS's C code also imports the function
+    /// `env.__rquickjs_host_now_us` (a wall clock, in microseconds since the
+    /// Unix epoch, as a 64-bit float): the program defines it, or its
+    /// JavaScript side gives the import, as the documentation of `rquickjs`
+    /// describes. This binding defines nothing for it.
+    pub fn with_clock(self, clock: impl Fn() -> Duration + Send + Sync + 'static) -> JsHost {
+        self.rebuild(|inner| inner.clock = Some(Arc::new(clock)))
+    }
+
+    /// This host without a clock, as on a target whose standard library has
+    /// none. For the binding's tests. Not part of the interface.
+    #[doc(hidden)]
+    pub fn without_clock(self) -> JsHost {
+        self.rebuild(|inner| inner.clock = None)
     }
 
     /// Adds a module every extension loaded with this host may import by
@@ -196,6 +275,27 @@ impl JsHost {
         &self.0.modules
     }
 
+    /// The timer of the extension `stem` whose settings are `settings`: none
+    /// without a time budget, the host's clock and the budget otherwise.
+    ///
+    /// # Errors
+    ///
+    /// The text of the failure when the extension has a time budget and the
+    /// host no clock.
+    pub(crate) fn timer(&self, settings: &JsSettings, stem: &str) -> Result<Option<Timer>, String> {
+        let Some(budget) = settings.time_budget else {
+            return Ok(None);
+        };
+        match &self.0.clock {
+            Some(clock) => Ok(Some(Timer { clock: Arc::clone(clock), budget })),
+            None => Err(format!(
+                "Misconfigured JavaScript host: missing clock for the time budget ({} ms) of the extension ‘{stem}’; \
+                 use ‘JsHost::with_clock’",
+                u64::try_from(budget.as_millis()).unwrap_or(u64::MAX)
+            )),
+        }
+    }
+
     /// The host with `change` applied. When no other clone of this host
     /// exists, the identity is kept: an engine instance created with it may
     /// outlive the extensions that used it, but no extension of the changed
@@ -211,6 +311,7 @@ impl JsHost {
                 settings: shared.settings.clone(),
                 modules: shared.modules.clone(),
                 console: shared.console.clone(),
+                clock: shared.clock.clone(),
             },
         };
         change(&mut inner);
@@ -224,6 +325,7 @@ impl fmt::Debug for JsHost {
             .field("id", &self.0.id)
             .field("settings", &self.0.settings)
             .field("modules", &self.0.modules.keys().collect::<Vec<_>>())
+            .field("clock", &self.0.clock.is_some())
             .finish_non_exhaustive()
     }
 }

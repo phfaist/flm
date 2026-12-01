@@ -34,6 +34,8 @@
 //! | [`raw`](DocBuf::raw) | verbatim lines, never reflowed |
 //! | [`table`](DocBuf::table) | rows of cells laid out in computed columns |
 //! | [`mark`](DocBuf::mark) | ask the printer to report where the child is printed |
+//! | [`flush_right`](DocBuf::flush_right) | set the child on one line, ending at the right edge of the width where it fits |
+//! | [`ruled`](DocBuf::ruled) | the child on lines of its own, with a rule line as wide as its widest line above it, under it, or both |
 //! | [`fill_words`](DocBuf::fill_words) | prose: the words of a text, with one group around each space between two words |
 //!
 //! Each constructor's documentation states how the printer treats its node;
@@ -50,7 +52,9 @@
 //! - `children`: the children of every sequence, appended into one shared
 //!   pool; a `Concat` node holds only a range into it;
 //! - `rows`, `cells`, `cols`, `tables`: the data of table nodes, held outside
-//!   the nodes.
+//!   the nodes;
+//! - `rules`: the data of [`ruled`](DocBuf::ruled) nodes, held outside the
+//!   nodes.
 //!
 //! Building a document therefore makes no heap allocation per node, and a
 //! [`DocId`] is a plain `u32`, cheap to copy onto the printer's work stack.
@@ -283,6 +287,11 @@ pub(crate) enum Node {
     Table { def: u32 },
     /// A mark around `child`.
     Mark { id: MarkId, child: DocId },
+    /// `child` set on one line, at the right edge of the width where it fits,
+    /// otherwise `gap` columns after what precedes it.
+    FlushRight { gap: u16, child: DocId },
+    /// A child with rule lines; `def` is its index in the arena's rule pool.
+    Ruled { def: u32 },
 }
 
 /// The data of a [`Node::Table`], held in the arena's table pool.
@@ -304,8 +313,23 @@ pub(crate) struct TableDef {
     pub(crate) border_mark: Option<MarkId>,
 }
 
+/// The data of a [`Node::Ruled`], held in the arena's rule pool.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct RuledDef {
+    /// The content between the rule lines.
+    pub(crate) child: DocId,
+    /// The character the rule lines repeat.
+    pub(crate) rule: char,
+    /// Whether a rule line stands above the child.
+    pub(crate) above: bool,
+    /// Whether a rule line stands under the child.
+    pub(crate) below: bool,
+    /// The mark under which the printer reports the rule lines, if any.
+    pub(crate) mark: Option<MarkId>,
+}
+
 /// A layout document: an arena of layout nodes, with its pools of text,
-/// children, rows, cells, columns and tables.
+/// children, rows, cells, columns, tables and rules.
 ///
 /// An emitter builds a layout document by calling the constructors
 /// ([`text`](Self::text), [`line`](Self::line), [`group`](Self::group), ...),
@@ -326,8 +350,8 @@ pub(crate) struct TableDef {
 ///
 /// Every constructor panics if the arena or one of its pools would grow past
 /// `u32::MAX` entries (about four billion nodes, children, rows, cells,
-/// columns or tables, or four gigabytes of text), a size no document reaches;
-/// the panic message gives the pool.
+/// columns, tables or rules, or four gigabytes of text), a size no document
+/// reaches; the panic message gives the pool.
 #[derive(Clone, Default, Debug)]
 pub struct DocBuf {
     nodes: Vec<Node>,
@@ -337,6 +361,7 @@ pub struct DocBuf {
     cells: Vec<TableCell>,
     cols: Vec<ColSpec>,
     tables: Vec<TableDef>,
+    rules: Vec<RuledDef>,
 }
 
 impl DocBuf {
@@ -356,6 +381,7 @@ impl DocBuf {
         self.cells.clear();
         self.cols.clear();
         self.tables.clear();
+        self.rules.clear();
     }
 
     /// The number of nodes in the arena.
@@ -394,6 +420,12 @@ impl DocBuf {
     #[inline]
     pub(crate) fn table_def(&self, def: u32) -> TableDef {
         self.tables[def as usize]
+    }
+
+    /// The data of the ruled node at index `def` of the rule pool.
+    #[inline]
+    pub(crate) fn ruled_def(&self, def: u32) -> RuledDef {
+        self.rules[def as usize]
     }
 
     /// The rows of a table, each a range into the cells pool.
@@ -869,6 +901,167 @@ impl DocBuf {
             border_mark,
         });
         self.push(Node::Table { def })
+    }
+
+    /// Sets `child` on one line, at the right edge of the width where it fits
+    /// there, and otherwise `gap` columns after what precedes it on its line:
+    /// an equation's number at the end of its formula's last line.
+    ///
+    /// `child` is printed on its own, with no width limit and no indentation,
+    /// and the line it prints is placed on the current line: its break
+    /// opportunities print as spaces (a `softbreak` as nothing), and its
+    /// width is the display width of that line. The node is placed as
+    /// follows:
+    ///
+    /// - Where the profile has a width, and the columns before `child` on its
+    ///   line (the indentation, the prefixes and the content already written
+    ///   there), `gap` and the width of `child` fit in it, `child` ends at the
+    ///   last column of the width; spaces fill the columns before it.
+    /// - Otherwise `child` follows what precedes it on its line after `gap`
+    ///   spaces; at the start of a line, where nothing precedes it, it starts
+    ///   after the indentation, with no gap.
+    ///
+    /// The space of an unbroken [`line`](Self::line) directly before the node
+    /// is not counted among the columns before it: the spaces of the
+    /// placement replace it. The right edge is the profile's width whatever
+    /// the indentation, and inside a [table](Self::table) cell it is the
+    /// cell's width, at which the cell is printed. A `child` that prints
+    /// nothing prints nothing and adds no space. The fitting scan (the
+    /// printer's test of whether a group fits, see the
+    /// [`printer`](super::printer) module) counts the node as an atom as wide
+    /// as `gap` plus the width of `child`, and as nothing when `child` prints
+    /// nothing; like the placement, it does not count the space of an
+    /// unbroken `line` directly before the node.
+    ///
+    /// A mark around the node covers the text of `child`, not the spaces
+    /// before it; the marks inside `child` are reported where its text lands,
+    /// in the order they are opened, as anywhere else in the document.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::layout::{DocBuf, Profile, print};
+    ///
+    /// let mut b = DocBuf::new();
+    /// let formula = b.text("E = mc^2");
+    /// let number = b.text("(1)");
+    /// let tag = b.flush_right(number, 4);
+    /// let line = b.concat(&[formula, tag]);
+    ///
+    /// // At a width, the number ends at the last column of the width.
+    /// assert_eq!(print(&b, line, &Profile::new(Some(20))), "E = mc^2         (1)\n");
+    /// // With no width, or where it does not fit, it follows after the gap.
+    /// assert_eq!(print(&b, line, &Profile::new(None)), "E = mc^2    (1)\n");
+    /// assert_eq!(print(&b, line, &Profile::new(Some(12))), "E = mc^2    (1)\n");
+    /// ```
+    ///
+    /// # Requirements
+    ///
+    /// `child` must print on one line: it must hold no unconditional line
+    /// break ([`hardline`](Self::hardline), [`blocksep`](Self::blocksep), a
+    /// [`raw`](Self::raw) block of several lines, a table or a
+    /// [`ruled`](Self::ruled) node that prints something). This is a
+    /// requirement on the emitter's code, like the requirements on an atom.
+    ///
+    /// # Panics
+    ///
+    /// The printer panics in a debug build if the printing of `child` holds a
+    /// line break: the requirement above is checked by a debug assertion. A
+    /// release build writes that printing as it is, and the line and column
+    /// counts of the output are then wrong. In any build, this constructor
+    /// panics if the arena's node pool would overflow (see [`DocBuf`]).
+    pub fn flush_right(&mut self, child: DocId, gap: u16) -> DocId {
+        self.push(Node::FlushRight { gap, child })
+    }
+
+    /// Sets `child` on lines of its own, with a rule line above it if
+    /// `above` and under it if `below`: `rule` repeated to the display width
+    /// of the widest line that `child` prints, written under the same
+    /// indentation and prefixes as the lines of `child`. A heading underlined
+    /// with `=`, a title between two rules.
+    ///
+    /// `child` is printed on its own, at the width that the enclosing
+    /// indentation leaves (with no width limit where the profile has none)
+    /// and with an empty indentation stack; its lines are then written under
+    /// the node's indentation stack, as a table's lines are, a blank line of
+    /// `child` with that stack trimmed of trailing whitespace. The width of a
+    /// line of `child` does not count the enclosing indentation, so the rule
+    /// is as wide as the widest line of the child's own text, a line it
+    /// wraps included.
+    ///
+    /// The node is a block: it starts on a line of its own and ends its last
+    /// line. A `child` that prints nothing makes the node print nothing: no
+    /// rule line, and no line break, as for a table that prints nothing. The
+    /// fitting scan treats the node as a block, except where `child` prints
+    /// nothing.
+    ///
+    /// `mark`, when given, is the mark under which
+    /// [`print_full`](super::print_full) reports the rule lines, one
+    /// [`MarkSpan`](super::MarkSpan) per line, as a table reports its border.
+    /// The marks inside `child` are reported where its text lands; a mark over
+    /// several lines of `child` gives one span, as anywhere else in the
+    /// document. The spans come in the order of the output: the rule line
+    /// above, the marks inside `child`, the rule line under it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::layout::{DocBuf, MarkId, Profile, print, print_full};
+    ///
+    /// let mut b = DocBuf::new();
+    /// let title = b.fill_words("Bounds on approximate codes");
+    /// let ruled = b.ruled(title, '=', true, true, Some(MarkId(0)));
+    ///
+    /// // The title wraps; the rules are as wide as its widest line.
+    /// let out = print_full(&b, ruled, &Profile::new(Some(20)));
+    /// assert_eq!(
+    ///     out.text,
+    ///     "=================\nBounds on\napproximate codes\n=================\n"
+    /// );
+    /// let rules: Vec<&str> = out.marks.iter().map(|m| &out.text[m.bytes.clone()]).collect();
+    /// assert_eq!(rules, ["=================", "================="]);
+    ///
+    /// // Under an indentation, the rule is written after it.
+    /// let heading = b.text("Introduction");
+    /// let underlined = b.ruled(heading, '-', false, true, None);
+    /// let indented = b.nest(2, underlined);
+    /// assert_eq!(
+    ///     print(&b, indented, &Profile::new(Some(40))),
+    ///     "  Introduction\n  ------------\n"
+    /// );
+    /// ```
+    ///
+    /// # Requirements
+    ///
+    /// `rule` must be one column wide ([`display_width`](super::display_width)
+    /// of 1); in particular it is not `'\n'` or `'\t'`.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, if `rule` is not one column wide: the requirement
+    /// above is checked by a debug assertion. In any build, if the arena's
+    /// node or rule pool would overflow (see [`DocBuf`]).
+    pub fn ruled(
+        &mut self,
+        child: DocId,
+        rule: char,
+        above: bool,
+        below: bool,
+        mark: Option<MarkId>,
+    ) -> DocId {
+        debug_assert!(
+            !rule.is_control() && super::display_width(rule.encode_utf8(&mut [0; 4])) == 1,
+            "the character of a rule line must be one column wide"
+        );
+        let def = pool_len(self.rules.len(), "rule");
+        self.rules.push(RuledDef {
+            child,
+            rule,
+            above,
+            below,
+            mark,
+        });
+        self.push(Node::Ruled { def })
     }
 
     /// Creates prose: the words of `s`, separated by spaces that each break

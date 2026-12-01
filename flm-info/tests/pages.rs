@@ -11,8 +11,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use flm_core::core::plan::{Overrides, Plan};
-use flm_core::core::registry::{PackageEntry, PackageFactory, RegistryBuilder, RegistryInputs};
+use flm_core::core::registry::{
+    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, PackageFactory, RegistryBuilder, RegistryInputs,
+};
 use flm_core::core::settings::PackageSettings;
+use flm_core::lang::FlmEvent;
+use flm_core::lang::mint::{ArgDef, BodyDef, CallableKind, ElementDef, SyntaxDef};
+use flm_core::model::element::ElementSpec;
+use flm_core::model::names::ElementName;
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_info::Environment;
 use flm_info::pages::{
@@ -275,6 +281,91 @@ fn a_page_lists_the_texts_it_embeds_with_their_sources() {
     }
     let features = tree.page("features/").unwrap();
     assert!(texts(&features).iter().any(|item| item.text == features.summary && item.source == TextSource::Flm));
+}
+
+/// A feature that declares the environment `fielded`: its argument `{note}` is read under
+/// `standard-scope`, and its body under `standard-state` and then `exit-math-context`.
+struct Fielded;
+
+impl FlmFeature for Fielded {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("t-fielded", "An environment read under state events")
+    }
+
+    fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        let owner = b.feature().clone();
+        b.element(ElementDef::new(
+            owner,
+            ["fielded"],
+            SyntaxDef::Environment {
+                args: vec![ArgDef::mandatory("note").event(FlmEvent::StandardScope)],
+                body: BodyDef::new().event(FlmEvent::StandardState).event(FlmEvent::ExitMathContext),
+            },
+            Arc::new(ElementSpec::new(ElementName::from("t-fielded.fielded"))),
+        ))
+    }
+}
+
+/// The page of a declaration shows the state events of an argument and of a body, by
+/// their names and in the order declared, beside their scoped packages; the view of the
+/// command holds them.
+#[test]
+fn the_page_of_a_declaration_shows_the_events_of_an_argument_and_of_a_body() {
+    let mut builder = RegistryBuilder::new();
+    builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    builder.use_package(flm_core::math_passthrough::package());
+    builder.use_package(PackageEntry::new("fielded").feature(Arc::new(Fielded)));
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    let env = Environment::new(registry, None, Vec::new());
+    let views = env.command(CallableKind::Environment, "fielded");
+    let [view] = views.as_slice() else { panic!("one declaration of `fielded`: {views:?}") };
+    assert_eq!(view.arguments[0].events, [FlmEvent::StandardScope]);
+    let body = view.body.as_ref().expect("the body of `fielded`");
+    assert_eq!(body.events, [FlmEvent::StandardState, FlmEvent::ExitMathContext]);
+    let tree = Tree::new(&env, None);
+    let page = tree.page("features/t-fielded/environments/fielded").expect("the page of `fielded`");
+    let text = source(&page, &SourceOptions::default());
+    let argument = "\\docparam[events={\\begin{docinlinelist} \\item \\verbcode{standard-scope} \\end{docinlinelist}}]{{note}}";
+    assert!(text.contains(argument), "{text}");
+    let body = "events={\\begin{docinlinelist} \\item \\verbcode{standard-state} \\item \\verbcode{exit-math-context} \\end{docinlinelist}}]{…}{body}";
+    assert!(text.contains(body), "{text}");
+}
+
+/// A feature that declares the macro `tweak` weakly and the macro `tplain` ordinarily.
+struct Weak;
+
+impl FlmFeature for Weak {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("t-weak", "A weak and an ordinary declaration")
+    }
+
+    fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        let owner = b.feature().clone();
+        let declare = |name: &str| {
+            let element = Arc::new(ElementSpec::new(ElementName::from(format!("t-weak.{name}"))));
+            ElementDef::new(owner.clone(), [name], SyntaxDef::Macro { args: Vec::new() }, element)
+        };
+        b.element(declare("tweak").weak())?;
+        b.element(declare("tplain"))
+    }
+}
+
+/// The page of a weak declaration shows that it is weak; the page of an ordinary
+/// declaration does not.
+#[test]
+fn the_page_of_a_weak_declaration_shows_that_it_is_weak() {
+    let mut builder = RegistryBuilder::new();
+    builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    builder.use_package(flm_core::math_passthrough::package());
+    builder.use_package(PackageEntry::new("weak").feature(Arc::new(Weak)));
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    let env = Environment::new(registry, None, Vec::new());
+    let tree = Tree::new(&env, None);
+    for (name, weak) in [("tweak", true), ("tplain", false)] {
+        let page = tree.page(&format!("features/t-weak/macros/{name}")).expect("the page of the macro");
+        let text = source(&page, &SourceOptions::default());
+        assert_eq!(text.contains("\\docfield{Weak declaration}"), weak, "{text}");
+    }
 }
 
 #[test]

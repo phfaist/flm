@@ -121,9 +121,9 @@ fn an_option_shapes_the_environment_not_the_pages() {
 fn recursive_text_shows_the_pages_below() {
     let dir = folder("recursive-text", false);
     let text = shown(&dir, &["--math", "passthrough", "-r", "features/headings/macros"]);
-    assert!(text.starts_with("Macros of feature headings\n"), "{text}");
+    assert!(text.starts_with("==========================\nMacros of feature headings\n"), "{text}");
     for title in ["Macro \\section\n", "Macro \\subsection\n", "Macro \\paragraph\n"] {
-        assert!(text.contains(&format!("\n\n{title}")), "{title:?} in {text}");
+        assert!(text.contains(&format!("=\n{title}")), "{title:?} in {text}");
     }
     assert!(!text.contains("\n\n\n"), "one blank line between pages:\n{text}");
 }
@@ -289,7 +289,7 @@ fn a_documentation_text_that_does_not_parse_is_shown_as_plain_text() {
     let output = flm(&dir, &["--math", "passthrough", "-d", "doc/draft/draft.flm", "workflows/draft", "workflows/", "/"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.starts_with("Workflow draft\n"), "{text}");
+    assert!(text.starts_with("==============\nWorkflow draft\n==============\n"), "{text}");
     assert!(text.contains("\nThe text output, 50% narrower, with {an unbalanced brace.\n"), "{text}");
     assert!(text.contains("\nIt extends `text`.\n"), "{text}");
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -304,7 +304,7 @@ fn a_documentation_text_that_does_not_parse_is_shown_as_plain_text() {
     let output = flm(&dir, &["--math", "passthrough", "-d", "doc/draft/draft.flm", pages[0], pages[1]]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.starts_with("Macro \\project\n"), "{text}");
+    assert!(text.starts_with("==============\nMacro \\project\n"), "{text}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("warning: ") && stderr.contains(&format!("{file}:16:9")), "{stderr}");
     for written in ["The project, 10% {done.\n", "It is written as text.\n"] {

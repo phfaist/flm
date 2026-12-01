@@ -5,11 +5,12 @@
 mod common;
 
 use flm_core::core::registry::DefContent;
+use flm_core::layout::display_width;
 use flm_core::stdlib::backends::{html, text};
 use serde_json::json;
 
 use common::documents::{self, ENVIRONMENT};
-use common::{html_of, registry, registry_with, selected_rule, text_of};
+use common::{html_of, registry, registry_with, selected_rule, text_at_width, text_of};
 
 /// The diagnostics of the extension's in `diagnostics`.
 fn own(diagnostics: &[String]) -> Vec<&str> {
@@ -90,9 +91,19 @@ fn an_environment_shows_each_line_with_its_number_or_tag_and_keeps_its_drawing()
     let (text, diagnostics) = text_of(&registry, ENVIRONMENT);
     assert_eq!(diagnostics, Vec::<String>::new());
     // The second line of the matrix keeps its leading spaces and its runs of
-    // spaces, so that it stays aligned under the first; the number follows
-    // the line's last printed line.
-    assert_eq!(text, "Lines:\n\n  𝑎 = ⎛  1  2 ⎞\n      ⎝ 30  4 ⎠ (1)\n  𝑏 ≤ c (T)\n\nDone.\n");
+    // spaces, so that it stays aligned under the first; the number ends the
+    // line's last printed line, at the right edge of the width.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(&lines[..3], ["Lines:", "", "  𝑎 = ⎛  1  2 ⎞"]);
+    assert_eq!(lines[3].strip_suffix("(1)").map(str::trim_end), Some("      ⎝ 30  4 ⎠"));
+    assert_eq!(&lines[5..], ["", "Done."]);
+    for (line, tag) in [(lines[3], "(1)"), (lines[4], "(T)")] {
+        assert!(line.ends_with(&format!(" {tag}")), "{line:?}");
+        assert_eq!(display_width(line), 80, "{line:?}");
+    }
+    let (text, diagnostics) = text_at_width(&registry, ENVIRONMENT, None);
+    assert_eq!(diagnostics, Vec::<String>::new());
+    assert_eq!(text, "Lines:\n\n  𝑎 = ⎛  1  2 ⎞\n      ⎝ 30  4 ⎠    (1)\n  𝑏 ≤ c    (T)\n\nDone.\n");
     let (html, _, diagnostics) = html_of(&registry, ENVIRONMENT);
     assert_eq!(diagnostics, Vec::<String>::new());
     assert_eq!(
@@ -110,9 +121,9 @@ fn an_environment_shows_each_line_with_its_number_or_tag_and_keeps_its_drawing()
 fn a_line_that_shows_nothing_at_its_tag_is_written_without_one() {
     let registry = registry();
     let source = documents::UNTAGGED_LINE;
-    let (text, diagnostics) = text_of(&registry, source);
+    let (text, diagnostics) = text_at_width(&registry, source, None);
     assert_eq!(diagnostics, Vec::<String>::new());
-    assert_eq!(text, "  𝑎\n  𝑏 (1)\n");
+    assert_eq!(text, "  𝑎\n  𝑏    (1)\n");
     let (html, _, diagnostics) = html_of(&registry, source);
     assert_eq!(diagnostics, Vec::<String>::new());
     assert_eq!(
@@ -122,6 +133,32 @@ fn a_line_that_shows_nothing_at_its_tag_is_written_without_one() {
          <span class=\"math-techxt-line\" id=\"eq--2oqua\"><span class=\"math-techxt-text\">𝑏</span>\
          <span class=\"math-techxt-tag\">(1)</span></span></span>"
     );
+}
+
+#[test]
+fn a_number_where_the_line_has_no_room_follows_the_formula_after_the_gap() {
+    let registry = registry();
+    let (text, diagnostics) = text_at_width(&registry, ENVIRONMENT, Some(16));
+    assert_eq!(diagnostics, Vec::<String>::new());
+    // The drawing is not broken to make room for the number; the line that
+    // has room for its tag ends at the right edge.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(&lines[2..5], ["  𝑎 = ⎛  1  2 ⎞", "      ⎝ 30  4 ⎠    (1)", "  𝑏 ≤ c      (T)"]);
+    assert_eq!(display_width(lines[4]), 16);
+}
+
+#[test]
+fn a_number_in_a_list_item_ends_at_the_right_edge() {
+    let registry = registry();
+    let (text, diagnostics) = text_of(&registry, documents::IN_ITEM);
+    assert_eq!(diagnostics, Vec::<String>::new());
+    let line = text.lines().find(|line| line.contains('𝐸')).expect("the formula's line");
+    assert!(line.ends_with(" (1)"), "{text}");
+    assert_eq!(display_width(line), 80, "{text}");
+    let (text, diagnostics) = text_at_width(&registry, documents::IN_ITEM, None);
+    assert_eq!(diagnostics, Vec::<String>::new());
+    let line = text.lines().find(|line| line.contains('𝐸')).expect("the formula's line");
+    assert!(line.ends_with("𝑐²    (1)"), "{text}");
 }
 
 #[test]
@@ -197,4 +234,32 @@ fn the_stylesheet_loads_the_font_of_the_setting() {
     let [DefContent::Inline(text)] = style.content.as_slice() else { panic!("one inline part: {style:?}") };
     assert!(text.contains(r#"src: url("fonts/Julia\"Mono\\x.woff2") format("woff2");"#), "{text}");
     assert!(text.contains("@layer flm {"), "{text}");
+}
+
+#[test]
+fn the_five_commands_of_the_extension_are_declared_and_render() {
+    // Each name is declared by the feature, whatever category of the
+    // converter's definitions defines it.
+    let registry = registry();
+    for name in ["llangle", "rrangle", "mathopen", "mathclose", "mkern"] {
+        let declared = registry.declarations().elements_of("math-techxt").any(|def| {
+            def.element.name.as_str() == "math-techxt.macro" && def.names.iter().any(|declared| declared.as_str() == name)
+        });
+        assert!(declared, "{name}");
+    }
+    for (source, rendered) in [
+        ("\\(\\llangle x \\rrangle\\)", "⟪𝑥⟫"),
+        ("\\(\\lvert A\\rrangle\\)", "|𝐴⟫"),
+        ("\\(\\left\\llangle x \\right\\rrangle\\)", "⟪𝑥⟫"),
+        // An opening delimiter is not spaced as an operator.
+        ("\\(a \\mathopen{+} b\\)", "𝑎+𝑏"),
+        ("\\(\\mathopen{}\\left\\lvert x\\right\\rvert\\mathclose{}\\)", "|𝑥|"),
+        ("\\(a\\mkern 1.5mu b\\)", "𝑎𝑏"),
+        ("\\(a\\mkern -1.8mu b\\)", "𝑎𝑏"),
+        ("\\(a\\mkern - 2 MU + b\\)", "𝑎 + 𝑏"),
+    ] {
+        let (text, diagnostics) = text_of(&registry, &format!("A {source} B.\n"));
+        assert_eq!(diagnostics, Vec::<String>::new(), "{source}");
+        assert_eq!(text, format!("A {rendered} B.\n"), "{source}");
+    }
 }

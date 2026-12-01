@@ -1843,7 +1843,8 @@ fn the_standard_package_resolves_every_peer_declaration() {
     // rule every content feature holds and by the LaTeX family's placeholder
     // rule; `html`, by the page's rules of the `xnotes` feature and by the image
     // rule of the `graphics` feature; `text`, by the image rule of the `graphics`
-    // feature; and `latex-rendered`, by the image rule of the `graphics` feature.
+    // feature and by the text rules of the `metadata` feature; and
+    // `latex-rendered`, by the image rule of the `graphics` feature.
     let backends: Vec<(&str, &str, bool)> = registry
         .peer_backends()
         .iter()
@@ -1875,6 +1876,7 @@ fn the_standard_package_resolves_every_peer_declaration() {
             ("citations", "latex-recomposed", true),
             ("userdefs", "latex-recomposed", true),
             ("metadata", "latex-recomposed", true),
+            ("metadata", "text", true),
             ("toc", "latex-recomposed", true),
             ("latex", "latex-recomposed", true),
             ("math-passthrough", "latex-recomposed", true)
@@ -1882,12 +1884,15 @@ fn the_standard_package_resolves_every_peer_declaration() {
     );
     assert!(!registry.peer_elements().is_empty());
     assert!(registry.peer_elements().iter().all(|entry| entry.resolved));
-    // The LaTeX family's constructs, which the recomposition rules stage, and
-    // the shared vocabulary's elements, which the `xnotes` and `toc` features
-    // declare so that they build without the lowering feature.
+    // The LaTeX family's constructs, which the recomposition rules stage, the
+    // shared vocabulary's elements, which the `xnotes` and `toc` features
+    // declare so that they build without the lowering feature, and the text
+    // backend's ruled construct, which the title's text rule of the `metadata`
+    // feature stages.
     assert!(registry.peer_elements().iter().all(|entry| {
         entry.name.as_str().starts_with("flm.pres.latex.")
             || (["xnotes", "toc"].contains(&entry.owner.as_str()) && pres::ALL.contains(&entry.name.as_str()))
+            || (entry.owner.as_str() == "metadata" && entry.name.as_str() == "flm.pres.text.ruled")
     }));
     // The thirty-five peer tables: the anchors table the `math-passthrough`
     // feature's rule for a display-math environment, the heading rule, the list rule, the

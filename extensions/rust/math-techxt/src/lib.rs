@@ -18,11 +18,27 @@
 //! gives a meaning of its own (its text commands, `\tag`, `\nonumber`,
 //! `\label` and `\ensuremath`), and except the names that techxt's whole
 //! library gives to a category of its document library (`symbols_extra` also
-//! holds `\eqref`, `\ref`, `\cite`, … as placeholders).
-//! A command of techxt's document library, such as `\eqref`, `\ref` or
-//! `\cite`, is therefore an unknown command inside a formula. The macros are
-//! elements `math-techxt.macro`, the environments elements
+//! holds `\eqref`, `\ref`, `\cite`, … as placeholders). A command of
+//! techxt's document library, such as `\eqref`, `\ref` or `\cite`, is
+//! therefore an unknown command inside a formula.
+//!
+//! It also declares five commands of the extension's own, which formulas
+//! written for LaTeX use, each in math mode only:
+//! `\llangle` (⟪) and `\rrangle` (⟫), an opening and a closing delimiter as
+//! `\langle` and `\rangle` are; `\mathopen{…}` and `\mathclose{…}`, whose
+//! argument's atoms are opening or closing delimiters, an empty argument
+//! rendering nothing; and `\mkern`, followed by one length written without
+//! braces (a number and a unit, as in `\mkern 1.5mu` or `\mkern -1.8mu`),
+//! which renders nothing. They are declared whatever category of the
+//! converter's definitions defines them.
+//!
+//! The macros are elements `math-techxt.macro`, the environments elements
 //! `math-techxt.environment`, each carrying its category as its data.
+//!
+//! Every one of these declarations is weak: it applies only where no feature
+//! declares the name ordinarily in math mode, whatever the feature order. A
+//! package or a document that defines a command of the notation, such as
+//! `\ket`, gives the definition that applies inside a formula.
 //!
 //! The line break `\\` ends a row of a matrix, `cases`, `aligned`, `split` or
 //! `array` written in a math group. Directly in the body of a display-math
@@ -31,13 +47,16 @@
 //!
 //! # The converter
 //!
-//! The feature builds one converter when it registers, from techxt's seven
-//! notation categories (`symbols_extra`, `base`, `accents`, `fontstyles`,
-//! `mathcore`, `mathenvs`, `subsuperscripts`) and nothing of its document
-//! library, in techxt's `Fancy` mode (Unicode symbols, scripts and alphabets
-//! with TeX's spacing) and without a wrap width. The parse language is techy's
-//! plain `Latexlike`, under which a defining command defines nothing; most
-//! defining commands are not declared inside a formula at all (see
+//! The feature builds one converter when it registers, from the extension's
+//! own category of definitions, `math-techxt` (the five commands above), under
+//! techxt's seven notation categories (`symbols_extra`, `base`, `accents`,
+//! `fontstyles`, `mathcore`, `mathenvs`, `subsuperscripts`) and nothing of its
+//! document library: a definition that techxt gives one of the five names
+//! shadows the extension's. The converter renders in techxt's `Fancy` mode
+//! (Unicode symbols, scripts and alphabets with TeX's spacing) and without a
+//! wrap width. The parse language is techy's plain `Latexlike`, under which a
+//! defining command defines nothing; most defining commands are not declared
+//! inside a formula at all (see
 //! [What a formula may hold](#what-a-formula-may-hold)).
 //!
 //! # The rendering and the check
@@ -117,7 +136,8 @@
 //! - on `text`, an inline formula as text within its line; a displayed
 //!   formula on lines of its own, indented by two columns, its spaces kept so
 //!   that a drawing over several lines stays aligned; an equation line's tag
-//!   after its last printed line;
+//!   at the right edge of its last printed line, or four columns after the
+//!   formula where the line has no room or the output no width;
 //! - on `html`, `<span>` elements of the extension's own classes
 //!   (`math-techxt`, `math-techxt-display`, `math-techxt-line`,
 //!   `math-techxt-text`, `math-techxt-tag`), each equation line carrying its
@@ -137,6 +157,7 @@
 //! its source, on every backend.
 
 mod check;
+mod commands;
 mod feature;
 mod render;
 mod rules;
@@ -155,11 +176,11 @@ pub static FLM_EXTENSION: flm_ext::guest::CompiledExtension =
 /// `math-techxt`), and the prefix of every name the feature declares.
 pub const FEATURE: &str = "math-techxt";
 
-/// The element of every macro of techxt's that the feature declares:
-/// `math-techxt.macro`.
+/// The element of every macro the feature declares, techxt's and the five
+/// commands of the extension's own: `math-techxt.macro`.
 pub const MACRO: &str = "math-techxt.macro";
 
-/// The element of every environment of techxt's that the feature declares:
+/// The element of every environment the feature declares:
 /// `math-techxt.environment`.
 pub const ENVIRONMENT: &str = "math-techxt.environment";
 

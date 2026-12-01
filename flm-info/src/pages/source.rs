@@ -829,6 +829,7 @@ fn command_declaration(doc: &mut Doc, page: &CommandPageView, view: &CommandView
         }
         let keys = keys
             .value("scoped", &code_list(&body.scoped))
+            .value("events", &code_list(&body.events.iter().map(word).collect::<Vec<_>>()))
             .flag("kept", body.opaque_wrapper)
             .value("reader", body.reader.as_deref().unwrap_or_default());
         arguments.push(Param { keys, form: String::from("…"), name: String::from("body"), role: String::new(), text: String::new() });
@@ -848,6 +849,9 @@ fn command_declaration(doc: &mut Doc, page: &CommandPageView, view: &CommandView
     }
     doc.params(Some("Fields written after it"), &fields);
     doc.field("Element type", &link_code(&paths::entity("element", &view.element.name, None), &view.element.name));
+    if view.weak {
+        doc.field("Weak declaration", "applies in a mode only where no feature declares the name ordinarily in that mode");
+    }
     doc.end_item();
 }
 
@@ -874,9 +878,9 @@ fn signature(kind: CallableKind, name: &str, arguments: &[ArgumentView]) -> Stri
 }
 
 /// One argument of a command that the feature `feature` declares, as a parameter: its
-/// written form, its name, its role and its text, with the facts of its layout, mode and
-/// scoped packages when they are not the default, of its opaque wrapper when the
-/// declaration places one, and of `field`, the field it belongs to.
+/// written form, its name, its role and its text, with the facts of its layout, mode,
+/// scoped packages and state events when they are not the default, of its opaque wrapper
+/// when the declaration places one, and of `field`, the field it belongs to.
 fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&str>) -> Param {
     let layout = word(&argument.layout);
     let mut keys = Keys::new();
@@ -888,6 +892,7 @@ fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&s
     }
     let keys = keys
         .value("scoped", &code_list(&argument.scoped))
+        .value("events", &code_list(&argument.events.iter().map(word).collect::<Vec<_>>()))
         .flag("kept", argument.opaque_wrapper)
         .value("field", &field.map(code).unwrap_or_default());
     let source = doc.declared(Some(feature), &argument.docs);

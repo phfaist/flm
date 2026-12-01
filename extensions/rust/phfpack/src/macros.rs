@@ -45,7 +45,7 @@ pub enum MacroArg {
     /// A size slot of the given kind.
     Size(SlotKind),
     /// An ordinary argument, declared as [`ArgDef`].
-    Arg(ArgDef),
+    Arg(Box<ArgDef>),
 }
 
 impl Macro {
@@ -66,7 +66,7 @@ impl Macro {
                     slots.push((index, kind));
                     defs.push(kind.arg());
                 }
-                MacroArg::Arg(def) => defs.push(def),
+                MacroArg::Arg(def) => defs.push(*def),
             }
         }
         let mut definition = Definition::new(kind, name, defs).extra_placeholder(CONFIG_PLACEHOLDER, true);
@@ -93,8 +93,8 @@ impl Macro {
             .map(|arg| {
                 Ok(match *arg {
                     RowArg::Size(kind) => MacroArg::Size(kind),
-                    RowArg::Code(code) => MacroArg::Arg(ArgDef::from_code(code)?),
-                    RowArg::Named(name, code) => MacroArg::Arg(ArgDef::named_from_code(name, code)?),
+                    RowArg::Code(code) => MacroArg::Arg(Box::new(ArgDef::from_code(code)?)),
+                    RowArg::Named(name, code) => MacroArg::Arg(Box::new(ArgDef::named_from_code(name, code)?)),
                 })
             })
             .collect::<Result<_, ExtError>>()?;

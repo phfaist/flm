@@ -16,13 +16,20 @@
 //! ([`Engine::drain`]): a refused `import()` is only met then, and so is a
 //! promise rejected with no handler (recorded by the runtime's promise
 //! rejection tracker); either fails the entry.
+//!
+//! An instance's JavaScript stack is set when it is created, from the thread
+//! it is created on: the extension's stack, at most the reserved share of the
+//! stack that a worker thread declares
+//! (`flm_core::lang::guard::WorkerStack::reserved`), and on any other thread at
+//! most the host's setting
+//! ([`JsSettings::stack_size`](super::JsSettings::stack_size)).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rquickjs::{
     CatchResultExt, CaughtError, Coerced, Context, Ctx, Exception, Function, Module, Object, Persistent, Runtime,
@@ -31,7 +38,7 @@ use rquickjs::{
 use flm_core::progress::Scope;
 use serde_json::json;
 
-use super::host::JsHost;
+use super::host::{JsHost, Timer};
 use super::modules::{
     module_path, FreeRefusals, ModuleLoader, ModuleResolver, ModuleState, SharedState, Unnamed, ENTRY, ENTRY_JS,
 };
@@ -92,9 +99,9 @@ pub(crate) struct Engine {
     modules: SharedState,
     /// The extension's stem, for the messages.
     stem: String,
-    /// The deadline the interrupt handler compares the clock with; `None` while
-    /// no handler runs or the budget is unlimited.
-    deadline: Rc<Cell<Option<Instant>>>,
+    /// The time budget of the instance's calls and the deadline the interrupt
+    /// handler compares the clock with.
+    deadline: SharedDeadline,
     /// The scope of the handler call under way, whose build the interrupt
     /// handler asks about; [`Scope::none`] while no handler runs.
     progress: ScopeCell,
@@ -114,8 +121,6 @@ pub(crate) struct Engine {
     live: Cell<Option<NonNull<rquickjs::qjs::JSContext>>>,
     /// How many entries into this instance are running on this thread.
     depth: Cell<u32>,
-    /// The time budget of one handler call.
-    time_budget: Option<Duration>,
     /// The memory limit, for the rendering of its failure.
     memory_limit: Option<usize>,
     /// Set by the instance's allocator when it refused an allocation (the
@@ -175,9 +180,66 @@ impl Running<'_> {
     }
 }
 
-/// The deadline an engine's interrupt handler compares the clock with; `None`
-/// while no budget of that engine runs or the budget is unlimited.
-type DeadlineCell = Rc<Cell<Option<Instant>>>;
+/// The time budget of an engine's calls, shared by the engine, its interrupt
+/// handler, [`RUNNING`] and the [`PausedBudget`]s.
+type SharedDeadline = Rc<Deadline>;
+
+/// The time budget of an engine's calls: the extension's timer, and the
+/// deadline its interrupt handler compares the timer's clock with, as a time
+/// of that clock. Each deadline is read only against its own engine's clock,
+/// so that the running budget and a paused one may belong to two hosts. With
+/// no timer, the clock is never read.
+struct Deadline {
+    /// The clock and the budget; `None` without a budget.
+    timer: Option<Timer>,
+    /// The deadline; `None` while no budget of the engine runs, or when the
+    /// deadline is past what a `Duration` holds (no limit).
+    at: Cell<Option<Duration>>,
+}
+
+impl Deadline {
+    /// A budget measured by `timer`, not running.
+    fn new(timer: Option<Timer>) -> Deadline {
+        Deadline { timer, at: Cell::new(None) }
+    }
+
+    /// The budget of one call, for the messages.
+    fn budget(&self) -> Option<Duration> {
+        self.timer.as_ref().map(|timer| timer.budget)
+    }
+
+    /// Starts the budget: the deadline is the clock's time plus the budget.
+    fn start(&self) {
+        self.resume(self.budget());
+    }
+
+    /// Sets the deadline `remaining` after the clock's time; `None` is no
+    /// limit.
+    fn resume(&self, remaining: Option<Duration>) {
+        let at = match (&self.timer, remaining) {
+            (Some(timer), Some(remaining)) => (timer.clock)().checked_add(remaining),
+            _ => None,
+        };
+        self.at.set(at);
+    }
+
+    /// Pauses the budget: clears the deadline and answers the time that
+    /// remained before it (zero once it has passed); `None` when no deadline
+    /// was set.
+    fn pause(&self) -> Option<Duration> {
+        let at = self.at.take()?;
+        let timer = self.timer.as_ref()?;
+        Some(at.saturating_sub((timer.clock)()))
+    }
+
+    /// Whether the deadline is set and the clock has reached it.
+    fn passed(&self) -> bool {
+        match (self.at.get(), &self.timer) {
+            (Some(at), Some(timer)) => (timer.clock)() >= at,
+            _ => false,
+        }
+    }
+}
 
 /// The scope of the handler call under way on an engine, whose build its
 /// interrupt handler asks about.
@@ -192,39 +254,33 @@ enum Interrupt {
     Cancelled,
 }
 
-/// A running budget: the deadline cell of the call (or of the engine's
-/// creation) it belongs to, and the budget of the call it interrupts, paused
-/// until this one ends; for a handler call, its engine's scope cell with the
-/// scope it held before. See [`Engine::start_budget`]. Dropping it ends the
-/// budget (also when the call unwinds).
+/// A running budget: the budget of the call (or of the engine's creation) it
+/// belongs to, and the budget of the call it interrupts, paused until this
+/// one ends; for a handler call, its engine's scope cell with the scope it
+/// held before. See [`Engine::start_budget`]. Dropping it ends the budget
+/// (also when the call unwinds).
 pub(crate) struct PausedBudget {
-    /// The deadline cell of the running call's engine.
-    own: DeadlineCell,
+    /// The budget of the running call's engine.
+    own: SharedDeadline,
     /// The scope cell of the running call's engine, with the scope it held
     /// before the call (a nested call's restores the outer call's).
     scope: Option<(ScopeCell, Scope)>,
-    /// The deadline cell of the call this one interrupts, with the deadline it
-    /// had; `None` when no other call was running on this thread.
-    outer: Option<(DeadlineCell, Option<Instant>)>,
-    /// When the outer budget was paused.
-    paused_at: Instant,
+    /// The budget of the call this one interrupts, with the time that
+    /// remained of it (`None`: no limit); `None` when no other call was
+    /// running on this thread.
+    outer: Option<(SharedDeadline, Option<Duration>)>,
 }
 
 impl PausedBudget {
-    /// Starts the budget `budget` in the deadline cell `own`, pausing the
-    /// budget of the innermost call running on this thread, whatever its
-    /// engine.
-    fn start(own: &DeadlineCell, budget: Option<Duration>) -> PausedBudget {
-        let now = Instant::now();
+    /// Starts the budget `own`, pausing the budget of the innermost call
+    /// running on this thread, whatever its engine.
+    fn start(own: &SharedDeadline) -> PausedBudget {
         let outer = RUNNING.with(|running| {
-            running.borrow().last().map(|cell| {
-                let previous = cell.replace(None);
-                (Rc::clone(cell), previous)
-            })
+            running.borrow().last().map(|deadline| (Rc::clone(deadline), deadline.pause()))
         });
-        own.set(deadline_after(now, budget));
+        own.start();
         RUNNING.with(|running| running.borrow_mut().push(Rc::clone(own)));
-        PausedBudget { own: Rc::clone(own), scope: None, outer, paused_at: now }
+        PausedBudget { own: Rc::clone(own), scope: None, outer }
     }
 }
 
@@ -236,23 +292,17 @@ impl Drop for PausedBudget {
                 running.pop();
             }
         });
-        // Cleared first: when the outer call runs on the same engine, the cell
-        // is the same, and the outer's deadline is what it must hold after.
-        self.own.set(None);
+        // Cleared first: when the outer call runs on the same engine, the
+        // budget is the same, and the outer's deadline is what it must hold
+        // after.
+        self.own.at.set(None);
         if let Some((cell, previous)) = self.scope.take() {
             *cell.borrow_mut() = previous;
         }
-        if let Some((cell, previous)) = &self.outer {
-            let elapsed = self.paused_at.elapsed();
-            cell.set(previous.and_then(|deadline| deadline.checked_add(elapsed)));
+        if let Some((deadline, remaining)) = &self.outer {
+            deadline.resume(*remaining);
         }
     }
-}
-
-/// The deadline `budget` after `now`: `None` when the budget is unlimited, or
-/// so large that the deadline is past what the clock can represent.
-fn deadline_after(now: Instant, budget: Option<Duration>) -> Option<Instant> {
-    budget.and_then(|budget| now.checked_add(budget))
 }
 
 /// A duration in whole milliseconds, for a message (saturated at `u64::MAX`).
@@ -261,10 +311,10 @@ fn millis(duration: Duration) -> u64 {
 }
 
 thread_local! {
-    /// The deadline cells of the calls running on this thread (and of an
+    /// The budgets of the calls running on this thread (and of an
     /// engine's creation, whose modules have a call's budget), innermost
     /// last. Only the innermost budget runs; the others are paused.
-    static RUNNING: RefCell<Vec<DeadlineCell>> = const { RefCell::new(Vec::new()) };
+    static RUNNING: RefCell<Vec<SharedDeadline>> = const { RefCell::new(Vec::new()) };
     /// The engines of this thread. Each is shared (`Rc`) between the map and
     /// the entries running on it, so the map is borrowed only for a moment and
     /// a nested entry into another engine can create it.
@@ -307,20 +357,23 @@ impl Engine {
         files: Option<Box<dyn ExtensionFiles>>,
     ) -> Result<Created, NotCreated> {
         // The extension's settings. The stack is decided by the thread this
-        // instance is created on, and kept for every later call on it: a
-        // worker thread has at least `WORKER_STACK_SIZE` (which bounds
-        // `stack_mib`), any other thread what the host's setting states.
+        // instance is created on, and kept for every later call on it: on a
+        // worker thread, at most the reserved share of the stack the thread
+        // declares, which the recursion guard leaves unused; on any other
+        // thread, at most what the host's setting states.
         let mut settings = extension.settings.clone();
-        if !flm_core::lang::guard::is_worker_thread() {
-            settings.stack_size = settings.stack_size.min(host.settings().stack_size);
-        }
+        let thread_stack = match flm_core::lang::guard::worker_stack() {
+            Some(declared) => declared.reserved(),
+            None => host.settings().stack_size,
+        };
+        settings.stack_size = settings.stack_size.min(thread_stack);
         let settings = &settings;
         let stem = extension.extension.stem.as_str();
-        let deadline: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let deadline: SharedDeadline = Rc::new(Deadline::new(extension.timer.clone()));
         // Creating an instance has the budget of one handler call; a call
         // running on this thread (a creation inside a live call) is paused
         // for the whole creation.
-        let budget = PausedBudget::start(&deadline, settings.time_budget);
+        let budget = PausedBudget::start(&deadline);
         let failed = |detail: String| {
             NotCreated::one(format!("the engine of the extension `{stem}` could not start: {detail}"))
         };
@@ -336,7 +389,7 @@ impl Engine {
             let interrupted = Rc::clone(&interrupted);
             let progress = Rc::clone(&progress);
             move || {
-                let why = if deadline.get().is_some_and(|at| Instant::now() >= at) {
+                let why = if deadline.passed() {
                     Interrupt::Time
                 } else if progress.borrow().cancelled() {
                     Interrupt::Cancelled
@@ -369,10 +422,10 @@ impl Engine {
         runtime.set_host_promise_rejection_tracker(Some(tracker));
         let context = Context::full(&runtime).map_err(|e| failed(e.to_string()))?;
         // The budget counts from here: what precedes is the binding's work.
-        deadline.set(deadline_after(Instant::now(), settings.time_budget));
+        deadline.start();
         let limits = Limits {
             interrupted: &interrupted,
-            time_budget: settings.time_budget,
+            time_budget: deadline.budget(),
             memory_limit: settings.memory_limit,
             memory_reached: &memory_reached,
         };
@@ -485,7 +538,6 @@ impl Engine {
                 registered: Registered::default(),
                 live: Cell::new(None),
                 depth: Cell::new(0),
-                time_budget: settings.time_budget,
                 memory_limit: settings.memory_limit,
                 memory_reached,
             },
@@ -525,13 +577,13 @@ impl Engine {
             self.memory_reached.set(false);
         }
         let previous = self.progress.replace(progress.clone());
-        let mut budget = PausedBudget::start(&self.deadline, self.time_budget);
+        let mut budget = PausedBudget::start(&self.deadline);
         budget.scope = Some((Rc::clone(&self.progress), previous));
         budget
     }
 
     /// Ends the time budget [`Engine::start_budget`] started, and resumes the
-    /// outer call's, moved later by the time the inner call took. (Dropping
+    /// outer call's with the time that remained of it. (Dropping
     /// the [`PausedBudget`] does the same.)
     pub(crate) fn end_budget(&self, paused: PausedBudget) {
         drop(paused);
@@ -626,7 +678,7 @@ impl Engine {
     fn limits(&self) -> Limits<'_> {
         Limits {
             interrupted: &self.interrupted,
-            time_budget: self.time_budget,
+            time_budget: self.deadline.budget(),
             memory_limit: self.memory_limit,
             memory_reached: &self.memory_reached,
         }
@@ -1099,7 +1151,8 @@ impl TestPackage {
     /// # Errors
     ///
     /// [`ExtError::Argument`] for a path that is absolute or leaves the
-    /// extension's folder, or for no module at all.
+    /// extension's folder, for no module at all, or for a time budget of the
+    /// host's settings when the host has no clock.
     pub fn new(host: &JsHost, modules: &[(&str, &str)]) -> Result<TestPackage, ExtError> {
         let refused = |detail: String| ExtError::Argument { method: "TestPackage::new".to_string(), detail };
         let mut recorded = BTreeMap::new();
@@ -1115,10 +1168,12 @@ impl TestPackage {
             recorded.insert(resolved, Arc::from(*text));
         }
         let main = main.ok_or_else(|| refused("a test package must have a main module".to_string()))?;
+        let timer = host.timer(host.settings(), "test").map_err(refused)?;
         Ok(TestPackage(Arc::new(JsExtension {
             id: binding::next_extension_id(),
             host: host.clone(),
             settings: host.settings().clone(),
+            timer,
             extension: ExtensionIdentity { identity: "test".to_string(), stem: "test".to_string(), name: "test".to_string() },
             main,
             modules: recorded,

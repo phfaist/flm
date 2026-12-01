@@ -2156,7 +2156,7 @@ pub mod lang {
 
     /// The guest's side of `flm:lang/mint`. Mirrors `flm_core::lang::mint`: the declarations of elements and fallbacks, and the argument and body definitions they carry.
     pub mod mint {
-        pub use crate::api::lang::mint::{ArgLayout, BodyDef, BodyLayout, FallbackKind, Mode};
+        pub use crate::api::lang::mint::{ArgLayout, BodyDef, BodyLayout, FallbackKind, Mode, FlmEvent};
         pub use crate::guest::hand::lang_mint::{ArgDef, ArgStdKind, TackOnField, ElementDef, SyntaxDef, FallbackDef, ScopedPackageDef, ArgListData};
         pub use crate::guest::core::registry::CallableKind;
     }
@@ -3327,6 +3327,11 @@ pub mod stdlib {
         /// The guest's side of `flm:stdlib/backends/pres`. Mirrors `flm_core::stdlib::backends::pres::names`: the names of the standard presentation elements and of their content slots, which a rule's body stages with `Lowerer::pres`, `Lowerer::pres_slots` or `pres_tree`, and declares with `LoweringDecl::produces`.
         pub mod pres {
             pub use crate::api::stdlib::backends::pres::{PAR, BLOCK, BLOCK_HEADING, RUNIN_HEADING, SPAN, LIST, CELLS, LINES, LINE, VERBATIM, MATH_PASSTHROUGH, MATH_TEXT, LINK, IMAGE, UNSUPPORTED, DROPPED, UNKNOWN, DECO_RUNIN, DECO_FINAL, DECO_MARGIN, DECO_MARK, SUBTREE, ALL, BODY_SLOT, LABEL_SLOT, ITEM_SLOT, CELL_SLOT};
+        }
+
+        /// The guest's side of `flm:stdlib/backends/text`. Mirrors `flm_core::stdlib::backends::text::construct`: the text backend's two construct elements, which a rule's body on the `text` backend stages as any presentation element, and declares with `LoweringDecl::produces`.
+        pub mod text {
+            pub use crate::api::stdlib::backends::text::{FLUSH_RIGHT, RULED};
         }
     }
 

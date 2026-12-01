@@ -44,8 +44,8 @@ pub const PROVIDERS_SLOT: &str = flm_core::stdlib::features::citations::PROVIDER
 /// carries for one key.
 ///
 /// The adapter runs a provider on the thread of the retrieve stage, a
-/// worker thread with a large stack. A provider whose call fails (an
-/// [`ExtError`]) answers, for every key of the call, the error
+/// worker thread. A provider whose call fails (an [`ExtError`]) answers,
+/// for every key of the call, the error
 /// `flm.ext.handler-failed: the citation provider ... failed: ...`, which the
 /// retrieve stage reports at each key's first citation; those keys then have
 /// no entry, and no later provider is asked about them. An answer with fewer

@@ -4,12 +4,13 @@
 //! the tests' own; no API module is involved.
 #![cfg(feature = "quickjs")]
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use flm_core::progress::{LogLevel, LogRecord, LogSink};
-use flm_ext::quickjs::{eval_for_test, set_test_packages, JsHost, JsSettings, TestPackage};
-use flm_ext::ExtError;
+use flm_ext::quickjs::{eval_for_test, set_test_packages, JsEngine, JsHost, JsSettings, TestPackage};
+use flm_ext::{Engine, ExtError, ExtensionIdentity, LoadError, Manifest, MemoryFiles};
 use serde_json::json;
 
 /// A main module with a module-level counter: `bump()` answers 1, 2, 3, … for
@@ -18,6 +19,34 @@ const COUNTER: &str = "let n = 0; export function bump() { n += 1; return n; }";
 
 fn host(settings: JsSettings) -> JsHost {
     JsHost::new(settings)
+}
+
+/// A stepping test clock: a counter of milliseconds, shared by its clones,
+/// that advances 1 ms at each read.
+#[derive(Clone, Default)]
+struct Steps(Arc<AtomicU64>);
+
+impl Steps {
+    /// How many times the clock was read.
+    fn reads(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// The clock: each read advances the counter and answers it.
+    fn clock(&self) -> impl Fn() -> Duration + Send + Sync + 'static {
+        let counter = Arc::clone(&self.0);
+        move || Duration::from_millis(counter.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+}
+
+/// A host with `settings` whose clock is `steps`.
+fn stepped(settings: JsSettings, steps: &Steps) -> JsHost {
+    JsHost::new(settings).with_clock(steps.clock())
+}
+
+/// The settings of the default with the time budget `budget`.
+fn budget(budget: Option<Duration>) -> JsSettings {
+    JsSettings { time_budget: budget, ..JsSettings::default() }
 }
 
 /// The test extension of the main module `main.js` (its text `main`) and the
@@ -278,7 +307,7 @@ fn console_output_reaches_the_host_sink_with_its_level() {
 
 #[test]
 fn a_handler_over_its_time_budget_is_interrupted_and_the_engine_is_replaced() {
-    let host = host(JsSettings { time_budget: Some(Duration::from_millis(50)), ..JsSettings::default() });
+    let host = stepped(budget(Some(Duration::from_millis(50))), &Steps::default());
     let package = package(&host, COUNTER, &[]);
     assert_eq!(eval(&host, &package, "return main.bump();"), "1");
     assert_eq!(eval(&host, &package, "return main.bump();"), "2");
@@ -289,7 +318,7 @@ fn a_handler_over_its_time_budget_is_interrupted_and_the_engine_is_replaced() {
 
 #[test]
 fn a_module_that_does_not_finish_within_the_time_budget_fails_the_engine_s_creation() {
-    let host = host(JsSettings { time_budget: Some(Duration::from_millis(50)), ..JsSettings::default() });
+    let host = stepped(budget(Some(Duration::from_millis(50))), &Steps::default());
     let package = package(&host, r#"import "./helpers.js";"#, &[("helpers.js", "while (true) {}")]);
     let (_, data) = eval_err(&host, &package, "return 1;");
     assert_eq!(data["limit"], "time");
@@ -566,7 +595,7 @@ fn a_rejection_whose_reason_has_no_text_is_reported_by_another_form() {
 
 #[test]
 fn a_nested_call_over_its_time_budget_poisons_the_engine_and_the_outer_call_continues() {
-    let host = host(JsSettings { time_budget: Some(Duration::from_millis(50)), ..JsSettings::default() });
+    let host = stepped(budget(Some(Duration::from_millis(50))), &Steps::default());
     let package = package(&host, COUNTER, &[]);
     let answer = eval(
         &host,
@@ -602,34 +631,76 @@ fn a_nested_call_of_another_package_creates_its_engine_and_reenters_the_first() 
 #[test]
 fn a_nested_call_of_another_package_pauses_the_outer_call_s_budget() {
     const SPIN: &str = "let s = 0; for (let i = 0; i < 300000; i++) { s += i; } return 'spun';";
-    // B has no budget of its own (another host), so that only A's counts.
-    let free = host(JsSettings { time_budget: None, ..JsSettings::default() });
-    let b = package(&free, COUNTER, &[]);
-    // How long one call of SPIN takes here.
-    eval(&free, &b, SPIN);
-    let start = Instant::now();
-    eval(&free, &b, SPIN);
-    let spin = start.elapsed().max(Duration::from_millis(1));
-    let budget = (spin * 3).max(Duration::from_millis(100));
-    let calls = (2 * budget).as_millis() / spin.as_millis().max(1) + 1;
-    // A calls B for twice A's budget in all, then works a little itself:
-    // only A's own time counts against A's budget.
-    let host = host(JsSettings { time_budget: Some(budget), ..JsSettings::default() });
+    // Both hosts read one clock. B's budget is never reached, so that only
+    // A's counts; B's interrupt checks advance the clock past A's budget.
+    let steps = Steps::default();
+    let never_reached = stepped(budget(Some(Duration::from_secs(1 << 40))), &steps);
+    let b = package(&never_reached, COUNTER, &[]);
+    let outer = Duration::from_millis(200);
+    let host = stepped(budget(Some(outer)), &steps);
     let a = package(&host, COUNTER, &[]);
     set_test_packages(&[a.clone(), b]);
+    // A calls B many times, then works a little itself: only A's own time
+    // counts against A's budget.
     let source = format!(
-        "const r = []; for (let k = 0; k < {calls}; k++) {{ r.push(__flm_test_nested_in(1, {SPIN:?})); }} \
+        "const r = []; for (let k = 0; k < 40; k++) {{ r.push(__flm_test_nested_in(1, {SPIN:?})); }} \
          let s = 0; for (let i = 0; i < 100000; i++) {{ s += i; }} \
          return r.every(x => x === 'spun') ? 'ok' : r.join('|');"
     );
     assert_eq!(eval(&host, &a, &source), "ok");
+    let advanced = u128::from(steps.reads());
+    assert!(advanced > 2 * outer.as_millis(), "the clock advanced {advanced} ms");
 }
 
 #[test]
-fn a_time_budget_past_the_clock_s_range_is_no_limit() {
-    let host = host(JsSettings { time_budget: Some(Duration::MAX), ..JsSettings::default() });
+fn a_budget_whose_sum_with_the_clock_overflows_is_no_limit() {
+    let host = stepped(budget(Some(Duration::MAX)), &Steps::default());
     let package = package(&host, COUNTER, &[]);
     assert_eq!(eval(&host, &package, "return __flm_test_nested('return main.bump();');"), "1");
+}
+
+#[test]
+fn without_a_time_budget_the_clock_is_never_read() {
+    let steps = Steps::default();
+    let host = stepped(budget(None), &steps);
+    let package = package(&host, COUNTER, &[]);
+    // The engine's creation and a call.
+    assert_eq!(eval(&host, &package, "let s = 0; for (let i = 0; i < 100000; i++) { s += i; } return main.bump();"), "1");
+    // A nested call.
+    assert_eq!(eval(&host, &package, "return __flm_test_nested('return main.bump();');"), "2");
+    assert_eq!(steps.reads(), 0);
+}
+
+/// Loads the extension `wc` of one main module, whose manifest gives the
+/// limits `limits`, with the js engine over `host`.
+fn load_with(host: &JsHost, limits: serde_json::Value) -> Result<(), Vec<LoadError>> {
+    const MAIN: &str =
+        r#"export default function (ext) { ext.package("_", { features: { words: { register(b) {} } } }); }"#;
+    let value = json!({ "extension": { "engine": "js", "js": { "main": "main.js", "limits": limits } } });
+    let manifest = match Manifest::read("wc", &value) {
+        Ok(manifest) => manifest,
+        Err(errors) => panic!("the manifest is refused: {errors:?}"),
+    };
+    let identity = ExtensionIdentity { identity: "wc".to_string(), stem: "wc".to_string(), name: "wc".to_string() };
+    let files = Box::new(MemoryFiles::new().with_text("main.js", MAIN));
+    JsEngine::new(host.clone()).load(&identity, &manifest, files).map(drop)
+}
+
+#[test]
+fn a_host_without_a_clock_refuses_a_time_budget_and_runs_an_extension_without_one() {
+    let host = JsHost::new(budget(None)).without_clock();
+    match load_with(&host, json!({ "time_s": 5 })) {
+        Ok(()) => panic!("an extension with a time budget loads with a host without a clock"),
+        Err(errors) => assert!(matches!(errors[..], [LoadError::Load { .. }]), "{errors:?}"),
+    }
+    if let Err(errors) = load_with(&host, json!({})) {
+        panic!("an extension without a time budget does not load: {errors:?}");
+    }
+    let package = package(&host, COUNTER, &[]);
+    assert_eq!(eval(&host, &package, "return __flm_test_nested('return main.bump();');"), "1");
+    // The host's own budget, with no clock, refuses a test package too.
+    let timed = JsHost::new(JsSettings::default()).without_clock();
+    assert!(matches!(TestPackage::new(&timed, &[("main.js", COUNTER)]), Err(ExtError::Argument { .. })));
 }
 
 #[test]

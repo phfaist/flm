@@ -16,8 +16,9 @@
 //!
 //! 1. **Builds the packages.** [Minting](crate::lang::mint) builds techy
 //!    packages and specifications from the declarations: one package per
-//!    declaring feature and per set of parsing modes its declarations are
-//!    available in, the scoped packages, the package holding the fallback
+//!    declaring feature, per weakness of its declarations
+//!    ([`ElementDef::weak`]) and per set of parsing modes they are available
+//!    in, the scoped packages, the package holding the fallback
 //!    specifications, and the package holding the specifications of the field
 //!    macros (such as `\label`) that a tack-on argument absorbs. A tack-on
 //!    argument is the argument of a construct that absorbs the field macros
@@ -33,8 +34,9 @@
 //!    [structural elements](crate::lang::structural) and the parsing settings,
 //!    and a new scope stack holding, outermost first, the fallback provider
 //!    ([`FlmFallbackProvider`], which resolves every name no declaration
-//!    defines), techy's built-in package that handles `\begin` and `\end`, and the features'
-//!    packages in registration order.
+//!    defines), techy's built-in package that handles `\begin` and `\end`, the
+//!    features' packages of weak declarations in registration order, and the
+//!    features' packages of ordinary declarations in registration order.
 //! 3. **Builds the driver** ([`FlmDriver`]) and installs the [recursion
 //!    guard](crate::lang::guard) of the policy that the inputs specify
 //!    ([`LangInputs::guard`]).
@@ -54,6 +56,15 @@
 //! language is built from the declarations that have no problem. The caller
 //! decides whether to proceed; [`BuiltLang::is_sound`] tells whether there was
 //! any problem.
+//!
+//! # Parsing from a state of one's own
+//!
+//! The built language keeps the parts a program needs to build a state of its
+//! own for a parse: [`BuiltLang::base_scope`], the entries every scope stack
+//! keeps, and [`BuiltLang::scoped_package`], the package of a scoped package by
+//! its name. A state derived with [`BuiltLang::derive_state`] is passed to
+//! [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state) or to
+//! [`assemble_with_state`](crate::model::assemble::assemble_with_state).
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,11 +97,16 @@ use crate::lang::structural::StructuralElements;
 pub struct LangInputs {
     /// The features' element declarations: each element with the syntax it is
     /// written in, in registration order. Where two features define the same
-    /// name, the later feature's package takes precedence; two definitions in
-    /// one parsing mode are also reported as a [`LangBuildError::Mint`] unless
-    /// the later feature is explicitly after the other
+    /// name in one parsing mode, the later feature's package takes precedence
+    /// among the ordinary declarations of the name in that mode, or among its
+    /// weak ones ([`ElementDef::weak`]) where it has no ordinary one; the
+    /// weak ones play no part where an ordinary one exists. Two definitions
+    /// that decide in one mode are also reported as a [`LangBuildError::Mint`]
+    /// unless the later feature is explicitly after the other
     /// ([`explicitly_before`](Self::explicitly_before)) or its override
-    /// declares the redefinition ([`overrides`](Self::overrides)).
+    /// declares the redefinition ([`overrides`](Self::overrides)). The
+    /// [module documentation of `packages`](crate::lang::mint::packages)
+    /// states the rule.
     pub elements: Vec<ElementDef>,
     /// The features' fallbacks: policies for callables that no declaration
     /// defines, each limited to the parsing modes it applies in.
@@ -115,17 +131,21 @@ pub struct LangInputs {
     /// one, two features defining the same name in one parsing mode is an
     /// error that identifies both features, unless
     /// [`explicitly_before`](Self::explicitly_before) places the feature
-    /// registered last after the others. Only the override of the feature
-    /// registered last among those that define the name in a mode is
-    /// consulted, in that mode.
+    /// registered last after the others. The features concerned are those
+    /// that declare the name ordinarily in the mode, or weakly where none
+    /// declares it ordinarily. Only the override of the feature registered
+    /// last among them is consulted, in that mode; an override never makes a
+    /// weak declaration apply over an ordinary one.
     pub overrides: Vec<OverrideDef>,
     /// The pairs `(a, b)` of features such that the feature order places `a`
     /// explicitly before `b` ([`crate::core::registry::order`]). Where features
-    /// define one name in one parsing mode, the definition of the feature
-    /// registered last applies there without an error when every other of
-    /// those features is explicitly before it
-    /// ([`crate::lang::mint::packages`]). The registry fills this from the
-    /// chains of its feature order; it is empty by default.
+    /// define one name in one parsing mode (ordinarily, or weakly where none
+    /// defines it ordinarily), the definition of the feature registered last
+    /// among them applies there without an error when every other of those
+    /// features is explicitly before it ([`crate::lang::mint::packages`]); no
+    /// pair makes a weak declaration apply over an ordinary one. The registry
+    /// fills this from the chains of its feature order; it is empty by
+    /// default.
     pub explicitly_before: BTreeSet<(FeatureName, FeatureName)>,
     /// The document's parsing settings: comment recognition, the comment
     /// prefix, and whether `$` delimits mathematics.
@@ -230,7 +250,9 @@ impl std::error::Error for LangBuildError {}
 ///
 /// It holds the techy `Language` value, the parsing state every parse of a
 /// document starts from, the providers and the structural elements that
-/// state refers to, the table of every registered callable name, and the
+/// state refers to, the scoped packages ([`BuiltLang::scoped_package`]) and
+/// the base scope ([`BuiltLang::base_scope`]) from which a program builds a
+/// state of its own, the table of every registered callable name, and the
 /// problems the build collected. Pass it to
 /// [`parse_fragment`](crate::lang::parse_fragment).
 ///
@@ -241,6 +263,8 @@ pub struct BuiltLang {
     language: Language<Flm>,
     initial_state: Arc<ParsingState<Flm>>,
     providers: Vec<Arc<dyn SpecsProvider<Flm>>>,
+    base_scope: Vec<Arc<dyn SpecsProvider<Flm>>>,
+    scoped: BTreeMap<Name, Arc<dyn SpecsProvider<Flm>>>,
     fallback: Arc<FlmFallbackProvider>,
     structural: Arc<StructuralElements>,
     symbols: BTreeMap<Symbol, FeatureName>,
@@ -283,16 +307,119 @@ impl BuiltLang {
     /// package holding the specifications of the field macros that tack-on
     /// arguments absorb
     /// ([`ArgStdKind::TackOn`](crate::lang::mint::ArgStdKind::TackOn)); the
-    /// declaring features' packages (one per feature and per set of parsing
-    /// modes its declarations are available in); and the scoped packages.
+    /// declaring features' packages (one per feature, per weakness of its
+    /// declarations and per set of parsing modes they are available in), in
+    /// the order of the scope stack: every package of weak declarations
+    /// ([`ElementDef::weak`]), then every package of ordinary declarations,
+    /// each part in registration order; and the scoped packages.
     ///
     /// A [reading session](crate::dump::session) needs this list to rebuild a
     /// serialized parse, in which a specification is referred to by identity and
     /// looked up in the package it came from. techy's built-in package that
     /// handles `\begin` and `\end` is not in the list; it is reachable through
-    /// the initial state's scope stack.
+    /// the initial state's scope stack and through [`BuiltLang::base_scope`].
+    /// A scoped package is in the list under its declared name, which can
+    /// also be the name of a feature's package; [`BuiltLang::scoped_package`]
+    /// finds a scoped package by its name.
     pub fn providers(&self) -> &[Arc<dyn SpecsProvider<Flm>>] {
         &self.providers
+    }
+
+    /// Returns the techy package of the [scoped
+    /// package](crate::lang::mint::ScopedPackageDef) declared under `name`, or
+    /// `None` when no feature declares a scoped package of that name. The
+    /// package of a feature is not a scoped package: its name gives `None`.
+    ///
+    /// A program adds the package to a state with
+    /// `derive_state(&ParsingStateDelta::new().push_provider(package))`
+    /// ([`BuiltLang::derive_state`]), so that the names it declares resolve in
+    /// the parse that starts from that state, or puts it in a scope stack of
+    /// its own (see [`BuiltLang::base_scope`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
+    /// use flm_core::stdlib::features::lists;
+    /// use flm_core::stdlib::{self, StdlibConfig};
+    /// use flm_core::techy::core::ParsingStateDelta;
+    ///
+    /// let mut builder = RegistryBuilder::new();
+    /// builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    /// let registry = builder.build(&RegistryInputs::new())?;
+    /// let lang = registry.lang();
+    ///
+    /// // The package that defines `\item`, added to a state of the program's own.
+    /// let items = lang.scoped_package(lists::PACKAGE).expect("declared by the lists feature");
+    /// let state = lang.derive_state(&ParsingStateDelta::new().push_provider(items))?;
+    /// assert!(state.scopes().providers().iter().any(|p| p.name() == lists::PACKAGE));
+    /// let standard = lang.initial_state().scopes().providers();
+    /// assert!(!standard.iter().any(|p| p.name() == lists::PACKAGE));
+    ///
+    /// // A name under which no feature declares a scoped package.
+    /// assert!(lang.scoped_package("no.such.package").is_none());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn scoped_package(&self, name: &str) -> Option<Arc<dyn SpecsProvider<Flm>>> {
+        self.scoped.get(name).cloned()
+    }
+
+    /// Returns the entries that every scope stack keeps, outermost first: the
+    /// fallback provider ([`BuiltLang::fallback`]), then techy's built-in
+    /// package that handles `\begin` and `\end`. The standard stack
+    /// (`lang.initial_state().scopes().providers()`) is these entries followed
+    /// by the features' packages of weak declarations
+    /// ([`ElementDef::weak`]), in registration order, then the features'
+    /// packages of ordinary declarations, in registration order.
+    ///
+    /// A program builds a reduced scope stack of its own from them, for
+    /// instance followed by one [scoped package](BuiltLang::scoped_package),
+    /// and installs it with a scope operation (techy's
+    /// `ScopeOp::ReplaceStack`) in a state derived with
+    /// [`BuiltLang::derive_state`]. A parse from that state
+    /// ([`parse_fragment_with_state`](crate::lang::parse_fragment_with_state),
+    /// [`assemble_with_state`](crate::model::assemble::assemble_with_state))
+    /// then follows these rules:
+    ///
+    /// - text, groups, comments, mathematics delimiters and paragraph breaks
+    ///   are rules of the tokenizer, not packages, and stay available;
+    /// - a command that no package of the stack defines is reported as unknown;
+    /// - `\input` is declared by a feature (the standard feature
+    ///   [`input`](crate::stdlib::features::input)), so a reduced stack hides it
+    ///   unless a scoped package of the stack declares an inclusion macro;
+    /// - an argument and an environment's body are read in the scope that
+    ///   applies at their command, or in the scope of the standard state when
+    ///   their declaration carries an event that restores it
+    ///   ([`FlmEvent`](crate::lang::FlmEvent), declared with
+    ///   [`ArgDef::event`](crate::lang::mint::ArgDef::event) and
+    ///   [`BodyDef::event`](crate::lang::mint::BodyDef::event)), with the
+    ///   scoped packages that their declaration names added
+    ///   ([`ArgDef::scoped`](crate::lang::mint::ArgDef::scoped),
+    ///   [`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped));
+    /// - `\begin{name}` needs groups to be enabled in the state's rules.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::lang::{build_language, LangInputs};
+    /// use flm_core::techy::core::specs::ScopeOp;
+    /// use flm_core::techy::core::ParsingStateDelta;
+    ///
+    /// let lang = build_language(LangInputs::new());
+    /// // The base scope opens the standard stack.
+    /// let standard = lang.initial_state().scopes().providers();
+    /// assert_eq!(lang.base_scope().len(), 2);
+    /// assert!(lang.base_scope().iter().zip(standard).all(|(a, b)| a.name() == b.name()));
+    ///
+    /// // A state whose stack holds the base scope alone.
+    /// let stack = ScopeOp::ReplaceStack(lang.base_scope().to_vec());
+    /// let reduced = lang
+    ///     .derive_state(&ParsingStateDelta::new().scope_op(stack))
+    ///     .expect("a stack replacement applies outside a parse");
+    /// assert_eq!(reduced.scopes().providers().len(), 2);
+    /// ```
+    pub fn base_scope(&self) -> &[Arc<dyn SpecsProvider<Flm>>] {
+        &self.base_scope
     }
 
     /// Returns the fallback provider: the provider at the bottom of the scope
@@ -312,10 +439,13 @@ impl BuiltLang {
     }
 
     /// Returns every callable name the features' packages register, with the
-    /// feature whose definition applies: the last registered, since a later
-    /// feature's package takes precedence over an earlier one's. A name that two
-    /// features define in parsing modes that do not overlap is listed once,
-    /// also under the last registered.
+    /// feature whose definition applies: the last registered among those that
+    /// declare the name ordinarily, since a later feature's package takes
+    /// precedence over an earlier one's and an ordinary declaration over a
+    /// weak one ([`ElementDef::weak`]); the last registered when every
+    /// declaration of the name is weak. A name that two features define in
+    /// parsing modes that do not overlap is listed once, under the feature
+    /// these rules give over all its modes.
     pub fn symbols(&self) -> &BTreeMap<Symbol, FeatureName> {
         &self.symbols
     }
@@ -359,9 +489,13 @@ impl BuiltLang {
     /// elements). The library's own use is the parse of a [user
     /// definition](crate::lang::rewrites::userdefs::Definition)'s template, which
     /// runs with the [`Template`](crate::lang::RestrictedInterior::Template)
-    /// restricted-interior policy and the package of placeholders added. Pass
-    /// the result to
-    /// [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state).
+    /// restricted-interior policy and the package of placeholders added. A
+    /// program can add a [scoped package](BuiltLang::scoped_package), or
+    /// replace the scope stack with one of its own that starts with
+    /// [`BuiltLang::base_scope`]. Pass the result to
+    /// [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state),
+    /// or to [`assemble_with_state`](crate::model::assemble::assemble_with_state)
+    /// for a whole document.
     ///
     /// # Errors
     ///
@@ -388,31 +522,37 @@ impl BuiltLang {
     /// Returns a language with the same initial state and guard that keeps at
     /// most `diagnostics_limit` diagnostics per parse (`None` restores techy's
     /// own default) and reads included files with `input_resolver` when one is
-    /// given (with this language's input resolver otherwise). A parse with
-    /// options of its own ([`ParseOptions`](crate::lang::ParseOptions)) runs
-    /// with such a language. Cheap: the state is shared and only the driver is
-    /// copied.
+    /// given (with this language's input resolver otherwise). A parse whose
+    /// options ([`ParseOptions`](crate::lang::ParseOptions)) set no standard
+    /// state runs with such a language. Cheap: the state is shared and only
+    /// the driver is copied.
     pub fn language_for_parse(
         &self,
         diagnostics_limit: Option<usize>,
         input_resolver: Option<Arc<dyn InputResolver>>,
     ) -> Language<Flm> {
-        self.language_recording(diagnostics_limit, input_resolver, None)
+        self.language_recording(diagnostics_limit, input_resolver, None, None)
     }
 
     /// Builds every per-parse language:
     /// [`language_for_parse`](Self::language_for_parse), with the driver also
-    /// carrying `placements` when given (the record of heading inputs that the
+    /// carrying `standard_state` when given (the standard state of the parse,
+    /// [`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state))
+    /// and `placements` when given (the record of heading inputs that the
     /// assembly of a document reads back, [`crate::model::assemble`]).
     pub(crate) fn language_recording(
         &self,
         diagnostics_limit: Option<usize>,
         input_resolver: Option<Arc<dyn InputResolver>>,
+        standard_state: Option<Arc<ParsingState<Flm>>>,
         placements: Option<Arc<Placements>>,
     ) -> Language<Flm> {
         let mut driver = self.driver.clone().with_diagnostics_limit(diagnostics_limit);
         if let Some(resolver) = input_resolver {
             driver = driver.with_input_resolver(resolver);
+        }
+        if let Some(state) = standard_state {
+            driver = driver.with_standard_state(state);
         }
         if let Some(placements) = placements {
             driver = driver.with_placements(placements);
@@ -489,7 +629,8 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
 
     // The scope stack, outermost first: the fallback gate at the bottom (so every
     // defined name shadows it), the seed's builtin dispatch package, then the
-    // features' packages in registration order.
+    // features' packages in the order minting gives: the weak declarations'
+    // under the ordinary declarations', each part in registration order.
     let mut stack: Vec<Arc<dyn SpecsProvider<Flm>>> = Vec::new();
     let mut providers: Vec<Arc<dyn SpecsProvider<Flm>>> = Vec::new();
     let gate: Arc<dyn SpecsProvider<Flm>> = fallback.clone();
@@ -500,14 +641,17 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
     let fields_package: Arc<dyn SpecsProvider<Flm>> = minted.fields.clone();
     providers.push(fields_package);
     stack.extend(seed.scopes().providers().iter().cloned());
+    let base_scope = stack.clone();
     for package in &minted.packages {
         let provider: Arc<dyn SpecsProvider<Flm>> = package.clone();
         stack.push(Arc::clone(&provider));
         providers.push(provider);
     }
-    for package in minted.scoped.values() {
-        let provider: Arc<dyn SpecsProvider<Flm>> = package.clone();
-        providers.push(provider);
+    let mut scoped: BTreeMap<Name, Arc<dyn SpecsProvider<Flm>>> = BTreeMap::new();
+    for (name, package) in minted.scoped {
+        let provider: Arc<dyn SpecsProvider<Flm>> = package;
+        providers.push(Arc::clone(&provider));
+        scoped.insert(name, provider);
     }
 
     let delta = ParsingStateDelta::new()
@@ -522,7 +666,8 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
         }
     };
 
-    let mut driver = FlmDriver::new(Recovery::Tolerant, diagnostics_limit);
+    let mut driver =
+        FlmDriver::new(Recovery::Tolerant, diagnostics_limit, Arc::clone(&initial_state));
     if let Some(resolver) = input_resolver {
         driver = driver.with_input_resolver(resolver);
     }
@@ -533,6 +678,8 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
         language,
         initial_state,
         providers,
+        base_scope,
+        scoped,
         fallback,
         structural,
         symbols: minted.symbols,

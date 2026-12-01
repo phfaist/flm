@@ -1618,7 +1618,7 @@ fn expansion_of(
     value: &UserDefinition,
     lw: &mut dyn Lowerer,
 ) -> Result<Arc<NodeTree<Flm>>, LowerError> {
-    // The copy and the expansion run under the fixed stack budget, the
+    // The copy and the expansion run under the stack budget, the
     // policy every registry outside a test runs under: the lowering façade
     // exposes no guard policy, and the use site is one subtree on the
     // lowering stage's worker thread.
@@ -2006,7 +2006,7 @@ fn resolved_default(
     variant: &ModeVariant,
     index: usize,
 ) -> Result<Option<NodeTree<Flm>>, LowerError> {
-    // The instantiation runs under the fixed stack budget, the policy every
+    // The instantiation runs under the stack budget, the policy every
     // registry outside a test runs under: the lowering façade exposes no
     // guard policy, and the use site is one subtree on the lowering stage's
     // worker thread.

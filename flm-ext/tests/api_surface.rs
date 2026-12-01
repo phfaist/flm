@@ -180,7 +180,7 @@ fn the_surface_has_the_pinned_counts() {
     assert_eq!(count(ItemClass::SealedTrait), 35, "the sealed façade traits");
     assert_eq!(count(ItemClass::ExtensionTrait), 10, "the extension-side traits");
     assert_eq!(count(ItemClass::OpaqueType), 13, "the opaque value types");
-    assert_eq!(count(ItemClass::Constant), 115, "the constants");
+    assert_eq!(count(ItemClass::Constant), 117, "the constants");
     let dispatched: Vec<&str> = inventory.modules.iter().filter(|module| has_module_arms(module)).map(|module| module.path.as_str()).collect();
     assert_eq!(
         dispatched,
@@ -201,6 +201,7 @@ fn the_surface_has_the_pinned_counts() {
             "stdlib/backends/latex/preamble",
             "stdlib/backends/lowering",
             "stdlib/backends/pres",
+            "stdlib/backends/text",
             "stdlib/features/citations",
             "stdlib/features/compose",
             "stdlib/features/math",
@@ -786,7 +787,7 @@ fn the_constants_are_read_from_the_compiled_table() {
         inventory.of_class(ItemClass::Constant).map(|(module, item)| (module.path.clone(), item.name.clone())).collect();
     let table: Vec<(&str, &str, Value)> = names.iter().map(|(module, name)| (module.as_str(), name.as_str(), json!(name))).collect();
     let values = constant_values(&inventory, &table, false).expect("every constant");
-    assert_eq!(values.len(), 115);
+    assert_eq!(values.len(), 117);
     assert_eq!(values[0].2, json!(values[0].1));
     let missing = table.iter().filter(|(_, name, _)| *name != "TAG").cloned().collect::<Vec<_>>();
     assert_eq!(
@@ -829,6 +830,7 @@ fn names_answers_every_constant_of_its_module() {
         "stdlib/backends/latex/packages",
         "stdlib/backends/latex/preamble",
         "stdlib/backends/pres",
+        "stdlib/backends/text",
         "stdlib/features/citations",
         "stdlib/features/compose",
         "stdlib/features/math",

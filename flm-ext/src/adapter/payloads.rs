@@ -2,16 +2,20 @@
 //! extension may give as data, the reader that rebuilds the payload from its
 //! projection.
 //!
-//! The table holds every element of the standard presentation vocabulary
-//! ([`pres::names::ALL`](flm_core::stdlib::backends::pres::names::ALL)), each
-//! read through its payload type's `from_projection`, and the HTML construct
-//! [`flm.pres.html.tag`](flm_core::stdlib::backends::html::construct::TAG)
-//! with children ([`HtmlTagPayload::from_projection`]), and the four
-//! construct elements of the LaTeX family
-//! ([`ALL`](flm_core::stdlib::backends::latex::construct::ALL)), each read
-//! through its payload type's `from_projection`; a tag whose payload holds
-//! `markup` (the construct's markup body) is refused, since that body is not
-//! offered to extensions.
+//! The table holds four groups of elements, each read through its payload
+//! type's `from_projection`:
+//!
+//! - every element of the standard presentation vocabulary
+//!   ([`pres::names::ALL`](flm_core::stdlib::backends::pres::names::ALL));
+//! - the HTML construct
+//!   [`flm.pres.html.tag`](flm_core::stdlib::backends::html::construct::TAG)
+//!   with children ([`HtmlTagPayload::from_projection`]); a tag whose payload
+//!   holds `markup` (the construct's markup body) is refused, since that body
+//!   is not offered to extensions;
+//! - the four construct elements of the LaTeX family
+//!   ([`ALL`](flm_core::stdlib::backends::latex::construct::ALL));
+//! - the two construct elements of the text backend
+//!   ([`ALL`](flm_core::stdlib::backends::text::construct::ALL)).
 //!
 //! Beside the table, [`DataPayload`]: the one payload type of every
 //! presentation element a scripted feature declares
@@ -35,6 +39,7 @@ use flm_core::stdlib::backends::pres::payload::{
     LinePayload, LinesPayload, LinkPayload, ListPayload, MathPassthroughPayload, MathTextPayload, ParPayload,
     SpanPayload, SubtreePayload, UnknownPayload, UnsupportedPayload, VerbatimPayload,
 };
+use flm_core::stdlib::backends::text::construct::{FlushRightPayload, RuledPayload, FLUSH_RIGHT, RULED};
 use flm_core::techy::serialize::{DeserializeError, SerialValue};
 use serde_json::Value;
 
@@ -73,8 +78,9 @@ fn boxed<P: PresPayload>(payload: P) -> Arc<dyn PresPayload> {
 }
 
 /// The table, in the order of [`names::ALL`], then the HTML construct, then
-/// the LaTeX family's constructs in their registration order.
-const READERS: [(&str, Reader); 27] = [
+/// the LaTeX family's constructs and the text backend's, each in their
+/// registration order.
+const READERS: [(&str, Reader); 29] = [
     (names::PAR, |_, value| ParPayload::from_projection(value).map(boxed)),
     (names::BLOCK, |_, value| BlockPayload::from_projection(value).map(boxed)),
     (names::BLOCK_HEADING, |element, value| HeadingPayload::from_projection(element, value).map(boxed)),
@@ -102,6 +108,8 @@ const READERS: [(&str, Reader); 27] = [
     (ENVIRONMENT, |_, value| LatexEnvironmentPayload::from_projection(value).map(boxed)),
     (RAW, |_, value| LatexRawPayload::from_projection(value).map(boxed)),
     (DEFINITION, |_, value| LatexDefinitionPayload::from_projection(value).map(boxed)),
+    (FLUSH_RIGHT, |_, value| FlushRightPayload::from_projection(value).map(boxed)),
+    (RULED, |_, value| RuledPayload::from_projection(value).map(boxed)),
 ];
 
 /// The names of the elements the table holds, in its order.
@@ -155,10 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn the_table_holds_the_vocabulary_the_tag_and_the_latex_constructs() {
+    fn the_table_holds_the_vocabulary_the_tag_and_the_constructs() {
         let mut expected: Vec<&str> = names::ALL.to_vec();
         expected.push(TAG);
         expected.extend(flm_core::stdlib::backends::latex::construct::ALL);
+        expected.extend(flm_core::stdlib::backends::text::construct::ALL);
         assert_eq!(elements().collect::<Vec<_>>(), expected);
     }
 }

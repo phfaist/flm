@@ -8,9 +8,11 @@
 //!   the intended text without deciding where the lines end: the words as
 //!   *atoms* (texts printed whole), the places where a line may end and where
 //!   it must end, indentation, per-line prefixes such as a quotation's `> `,
-//!   verbatim blocks, tables, and *marks* (requests to report where a part of
-//!   the document is printed). The constructors of [`DocBuf`] are the whole set
-//!   of things a layout document can hold; the [`doc`] module lists them.
+//!   verbatim blocks, tables, a text set at the right edge of a line, rule
+//!   lines as wide as the block they stand above or under, and *marks*
+//!   (requests to report where a part of the document is printed). The
+//!   constructors of [`DocBuf`] are the whole set of things a layout document
+//!   can hold; the [`doc`] module lists them.
 //! - **A profile** ([`Profile`]): the target line width in columns, or `None`
 //!   for no wrapping. It is the engine's only option.
 //! - **The output**: the printer, [`print()`] or [`print_full`], decides the
@@ -79,6 +81,17 @@
 //!   inside a frame of box-drawing characters with a rule of the frame under
 //!   the header rows (`Box`). A table given a border mark reports what it
 //!   draws under that mark, one span per run of drawn characters on a line.
+//! - **[`flush_right`](DocBuf::flush_right) reaches the right edge**: its
+//!   child, set on one line, ends at the last column of the width where the
+//!   columns before it on its line, its gap and its own width fit in the
+//!   width, and otherwise follows what precedes it after the gap; inside a
+//!   table cell the edge is the cell's. The fitting scan counts it as an atom
+//!   of its gap and its child.
+//! - **[`ruled`](DocBuf::ruled) rules are as wide as their child**: each rule
+//!   line repeats one character to the display width of the child's widest
+//!   printed line, a line it wraps included, and is written under the
+//!   child's indentation and prefixes. The node reports its rule lines under
+//!   its mark, one span per line.
 //! - **[`mark`](DocBuf::mark) positions**: [`print_full`] reports, for every
 //!   occurrence of a mark, the byte range and the 0-based line and column
 //!   range of the marked part's content characters, in the order the marks
@@ -87,12 +100,15 @@
 //!   column by column, each placed where its cell's text lands in the table.
 //!   A mark inside a cell over several lines of the cell gives one span per
 //!   line of the cell, because the table interleaves the cell's lines with
-//!   the rest of the row. A mark never changes the layout.
+//!   the rest of the row. The marks inside the child of a `flush_right` or a
+//!   `ruled` node are reported where its text lands, in their order, one span
+//!   per mark. A mark never changes the layout.
 //! - **Determinism**: the output depends only on the layout document, the root
 //!   node passed to the printer and the profile. The printer uses no hash-map
-//!   iteration and no floating point, and the record it keeps of the table
-//!   cells it has already printed depends only on each cell and the width, so
-//!   two runs give the same bytes.
+//!   iteration and no floating point, and the record it keeps of the nodes it
+//!   has printed apart (table cells, and the children of `flush_right` and
+//!   `ruled` nodes) depends only on each node and the width, so two runs give
+//!   the same bytes.
 //!
 //! # Example
 //!
@@ -141,17 +157,21 @@
 //!   printer wraps against, offered for an emitter that aligns text by hand (a
 //!   rule of `=` as wide as a heading, a label padded to a column).
 //! - **The requirements on the constructors' input are checked in debug builds
-//!   only.** An atom or a prefix must not contain `'\n'` or `'\t'`. These are
-//!   requirements on the emitter's code, not on a document's content, and a
-//!   violation has to be fixed in the emitter, so a release build does not
-//!   spend time on the check.
-//! - **A table that prints nothing is not a block.** A table with no columns,
-//!   with no rows, or whose cells all print nothing leaves the surrounding line
-//!   and any requested line break as they are, because output that does not
-//!   exist should not force a line break. The fitting scan (the printer's test
-//!   of whether a group fits on the line, see the [`printer`] module) agrees
-//!   for the two cases it can decide without printing the cells (no columns, no
-//!   rows); it still treats a table whose rows all print nothing as a block.
+//!   only.** An atom or a prefix must not contain `'\n'` or `'\t'`, the child
+//!   of a [`flush_right`](DocBuf::flush_right) must print on one line, and the
+//!   character of a [`ruled`](DocBuf::ruled) node's rule lines must be one
+//!   column wide. These are requirements on the emitter's code, not on a
+//!   document's content, and a violation has to be fixed in the emitter, so a
+//!   release build does not spend time on the check.
+//! - **A table or a `ruled` node that prints nothing is not a block.** A table
+//!   with no columns, with no rows, or whose cells all print nothing, and a
+//!   [`ruled`](DocBuf::ruled) node whose child prints nothing, leave the
+//!   surrounding line and any requested line break as they are, because
+//!   output that does not exist should not force a line break. The fitting
+//!   scan (the printer's test of whether a group fits on the line, see the
+//!   [`printer`] module) agrees for a `ruled` node, and for the two cases of a
+//!   table it can decide without printing the cells (no columns, no rows); it
+//!   still treats a table whose rows all print nothing as a block.
 //!
 //! # Known limitations
 //!
@@ -162,6 +182,10 @@
 //! - A [`raw`](DocBuf::raw) block of one line is measured like an atom by the
 //!   fitting scan, even under [`RawPolicy::Exempt`], where it starts a new
 //!   line.
+//! - The child of a [`ruled`](DocBuf::ruled) node is printed on its own and
+//!   its lines are written under the node's indentation, as a table's cells
+//!   are; a [`raw`](DocBuf::raw) block under [`RawPolicy::Exempt`] inside it
+//!   is therefore written under that indentation, not at column 0.
 //! - The fitting scan stops once the width is used up by content characters,
 //!   but it can pass through many nodes of zero width in a layout document
 //!   whose nodes are shared many times; it has no limit on its number of

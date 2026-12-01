@@ -4,7 +4,8 @@
 //! techxt's definitions library is a stack of categories, later ones
 //! shadowing earlier ones (`techxt::defs::standard`). The first seven render
 //! notation; the others render a document (headings, lists, references,
-//! citations, links, …). The converter is built from the seven notation
+//! citations, links, …). The converter is built from the extension's own
+//! category, [`CATEGORY`] (the module `commands`), under the seven notation
 //! categories alone ([`definitions`]), so nothing of the document library
 //! exists in it.
 //!
@@ -12,6 +13,10 @@
 //! arguments), the macros and environments of that set that a formula may
 //! use ([`Vocabulary::of`]):
 //!
+//! - the five macros of the extension's category ([`NAMES`]: `\llangle`,
+//!   `\rrangle`, `\mathopen`, `\mathclose`, `\mkern`), whatever category of
+//!   the set defines them, so that a definition techxt gives one of them
+//!   shadows the extension's and the name stays declared;
 //! - every macro and environment of the categories [`WHOLE_CATEGORIES`] that
 //!   is visible in math mode (in every mode, or in math mode only);
 //! - of the category `base`, only the entries that mathematics uses
@@ -24,10 +29,15 @@
 //!   document category's definition;
 //! - and except the names that the `math` feature gives a meaning of its own
 //!   ([`is_math_feature_name`]): its text commands and `\ensuremath`, which
-//!   it declares in math mode, where a second declaration of the name would
-//!   make the registry build fail; and the tag, the no-number mark and the
-//!   label of a display-math environment's body, which are its numbering and
-//!   its labels.
+//!   it declares ordinarily in math mode, where a weak declaration of the name
+//!   would never apply; and the tag, the no-number mark and the label of a
+//!   display-math environment's body, which are its numbering and its labels.
+//!
+//! Every declaration is weak (`ElementDef::weak`): it applies in math mode
+//! only where no feature declares the name ordinarily there, whatever the
+//! feature order. A package or a document that defines a name of the
+//! notation, such as `\ket`, gives the definition that applies, with no
+//! feature order naming `math-techxt`.
 //!
 //! The line break `\\` is declared as techxt's other macros are, so that a
 //! matrix, `cases`, `aligned`, `split` or `array` written in a math group holds
@@ -54,13 +64,17 @@ use techxt::convert::Latexlike;
 use techxt::def::{CallableKind, DefinitionSet, ModeVisibility};
 use techxt::defs;
 
+use crate::math_techxt::commands::{self, CATEGORY, NAMES};
 use crate::math_techxt::{ENVIRONMENT, MACRO};
 
-/// The converter's definitions: techxt's seven notation categories, stacked
-/// in the order of `techxt::defs::standard`, later categories shadowing
-/// earlier ones.
+/// The converter's definitions: the extension's own category [`CATEGORY`],
+/// then techxt's seven notation categories, stacked in the order of
+/// `techxt::defs::standard`, later categories shadowing earlier ones. The
+/// extension's category comes first, so that a definition techxt gives one of
+/// its names shadows the extension's.
 pub fn definitions() -> DefinitionSet<Latexlike> {
     DefinitionSet::new()
+        .with(commands::category())
         .with(defs::symbols_extra::category())
         .with(defs::base::category())
         .with(defs::accents::category())
@@ -78,7 +92,8 @@ pub const WHOLE_CATEGORIES: [&str; 5] = ["symbols_extra", "accents", "fontstyles
 /// The macros of the category `base` that the feature declares, each without
 /// its backslash.
 ///
-/// This is the one list of names written by hand. It exists because `base`
+/// This is the one list of techxt's names written by hand (the extension's
+/// own commands are listed in [`NAMES`]). It exists because `base`
 /// mixes the commands of mathematics with those of running text (`\par`,
 /// `\footnote`, `\newpage`, the counters, the text symbols), and techxt's
 /// table records no difference between them: every entry is visible in every
@@ -166,22 +181,27 @@ impl Vocabulary {
     /// use, read from its table (`DefinitionSet::symbols`), as the module
     /// documentation states them.
     ///
-    /// `library` is techxt's whole library (`techxt::defs::standard`). An
-    /// entry of `set` is left out when `library`'s table attributes the same
-    /// macro or environment to another category: `symbols_extra` holds a
-    /// placeholder under some names of the document library (`\eqref`,
-    /// `\ref`, `\cite`, `\section`, `\newcommand`, …), which a document
-    /// category of the whole library replaces with its own definition, later
-    /// categories shadowing earlier ones.
+    /// A macro of [`NAMES`] visible in math mode is admitted by its name,
+    /// whatever category defines it. `library` is techxt's whole library
+    /// (`techxt::defs::standard`). Another entry of `set` is left out when
+    /// `library`'s table attributes the same macro or environment to another
+    /// category: `symbols_extra` holds a placeholder under some names of the
+    /// document library (`\eqref`, `\ref`, `\cite`, `\section`,
+    /// `\newcommand`, …), which a document category of the whole library
+    /// replaces with its own definition, later categories shadowing earlier
+    /// ones.
     pub fn of(set: &DefinitionSet<Latexlike>, library: &DefinitionSet<Latexlike>) -> Vocabulary {
         let library = library.symbols();
         let mut vocabulary = Vocabulary::default();
         for entry in set.symbols().entries() {
-            if library.get(entry.kind, entry.name).is_some_and(|whole| whole.category != entry.category) {
+            let own = entry.kind == CallableKind::Macro && NAMES.contains(&entry.name);
+            if !own && library.get(entry.kind, entry.name).is_some_and(|whole| whole.category != entry.category) {
                 continue;
             }
             let in_math = matches!(entry.modes, ModeVisibility::Anywhere | ModeVisibility::MathOnly);
-            let admitted = if entry.category == "base" {
+            let admitted = if own {
+                true
+            } else if entry.category == "base" {
                 entry.kind == CallableKind::Macro && BASE_ADMITTED.contains(&entry.name)
             } else {
                 WHOLE_CATEGORIES.contains(&entry.category)
@@ -203,20 +223,24 @@ impl Vocabulary {
     /// the macros as one declaration of the element [`MACRO`] with the macro
     /// syntax and no arguments, and the environments as one declaration of
     /// the element [`ENVIRONMENT`] with the environment syntax, no arguments
-    /// and a body read inline in math mode; each in math mode only, its
-    /// element carrying the category as its data (`{"category": …}`).
+    /// and a body read inline in math mode; each weak and in math mode only,
+    /// its element carrying the category as its data (`{"category": …}`). A
+    /// name that another feature declares ordinarily in math mode takes that
+    /// feature's definition there.
     ///
     /// # Errors
     ///
-    /// The host's refusal; a name that another feature declares in math mode
-    /// makes the registry build fail with the registry's error for two
-    /// declarations of one command.
+    /// The host's refusal.
     pub fn declare(&self, b: &mut FeatureBuilder, owner: &str) -> Result<(), ExtError> {
         for (category, names) in &self.macros {
-            let docs = format!("A macro of techxt's definitions `{category}`, rendered by techxt inside a formula.");
+            let docs = if category == CATEGORY {
+                "A macro of the extension's own definitions, rendered by techxt inside a formula.".to_string()
+            } else {
+                format!("A macro of techxt's definitions `{category}`, rendered by techxt inside a formula.")
+            };
             let element = ElementSpec::new(MACRO).with_value(json!({ "category": category })).docs(docs.as_str());
             let syntax = SyntaxDef::Macro { args: Vec::new() };
-            b.element(ElementDef::new(owner, names, syntax, element).modes([Mode::Math])?.docs(docs)?)?;
+            b.element(ElementDef::new(owner, names, syntax, element).modes([Mode::Math])?.weak()?.docs(docs)?)?;
         }
         let body = BodyDef::new().layout(BodyLayout::Inline).mode(Mode::Math);
         for (category, names) in &self.environments {
@@ -224,7 +248,7 @@ impl Vocabulary {
                 format!("An environment of techxt's definitions `{category}`, rendered by techxt inside a formula.");
             let element = ElementSpec::new(ENVIRONMENT).with_value(json!({ "category": category })).docs(docs.as_str());
             let syntax = SyntaxDef::Environment { args: Vec::new(), body: body.clone() };
-            b.element(ElementDef::new(owner, names, syntax, element).modes([Mode::Math])?.docs(docs)?)?;
+            b.element(ElementDef::new(owner, names, syntax, element).modes([Mode::Math])?.weak()?.docs(docs)?)?;
         }
         Ok(())
     }
@@ -268,7 +292,34 @@ mod tests {
         // No category of the document library.
         let categories: Vec<&String> = vocabulary.macros.keys().chain(vocabulary.environments.keys()).collect();
         for category in categories {
-            assert!(category == "base" || WHOLE_CATEGORIES.contains(&category.as_str()), "{category}");
+            assert!(
+                [CATEGORY, "base"].contains(&category.as_str()) || WHOLE_CATEGORIES.contains(&category.as_str()),
+                "{category}"
+            );
         }
+    }
+
+    #[test]
+    fn the_names_of_the_extension_are_declared_whatever_category_defines_them() {
+        for name in NAMES {
+            assert!(holds(&Vocabulary::of(&definitions(), &defs::standard()).macros, name), "{name}");
+        }
+        // A category of techxt's that defines the names, pushed after the
+        // extension's, shadows it; the names stay declared, under that
+        // category, even when techxt's whole library gives them to a category
+        // the set does not hold.
+        let mut shadowing = techxt::def::Category::new("later");
+        let mut document = techxt::def::Category::new("document");
+        for name in NAMES {
+            shadowing.add_macro(techxt::def::MacroDef::new(name).math_mode_only());
+            document.add_macro(techxt::def::MacroDef::new(name));
+        }
+        let set = definitions().with(shadowing);
+        let vocabulary = Vocabulary::of(&set, &defs::standard().with(document));
+        let later = vocabulary.macros.get("later").expect("the shadowing category declares macros");
+        for name in NAMES {
+            assert!(later.iter().any(|declared| declared == name), "{name}");
+        }
+        assert!(!vocabulary.macros.contains_key(CATEGORY));
     }
 }

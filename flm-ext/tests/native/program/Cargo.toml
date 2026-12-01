@@ -12,8 +12,8 @@
 # `flm.take`, and that its two exports run (the extensions load; a registry of their packages
 # builds, each feature's `register` sending its request); and that the module of `one`, built
 # in that run (where the program turns on `native`), lacks the guest's exports, so that the
-# engine `wasm` refuses it. `build.rs` links the program's module with flm-core's worker stack
-# size.
+# engine `wasm` refuses it. `build.rs` holds the one number of the module's stack, 8 MiB: it
+# links the module with it and gives it to `src/lib.rs`, which marks its thread with it.
 #
 # A standalone crate (its own workspace, outside the repository's, whose members are the three
 # crates), with the release profile of `flm-ext/tests/native/stub/`. The lockfile `Cargo.lock`

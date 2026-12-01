@@ -1,11 +1,12 @@
 // The math-mathjax extension: mathematics processed by MathJax. One package,
 // `_`, which declares the host service `cache` and the values cache
 // `typeset.mathml` (`render.js`), with one feature, `math-mathjax`, which
-// declares the commands and environments of MathJax's TeX packages in math
-// mode (read from MathJax when the feature registers) and the two delimiters
-// `\llangle` and `\rrangle` (`definitions.js`), checks the formulas, and
-// lowers them on the HTML, text, recomposed-LaTeX and latex-rendered
-// backends. It requires the `math` feature.
+// declares weakly the commands and environments of MathJax's TeX packages in
+// math mode (read from MathJax when the feature registers) and the two
+// delimiters `\llangle` and `\rrangle`, and ordinarily the commands of its
+// `preamble` that `export_commands` lists (`definitions.js`), checks the
+// formulas, and lowers them on the HTML, text, recomposed-LaTeX and
+// latex-rendered backends. It requires the `math` feature.
 //
 // The feature's settings (its configuration):
 //

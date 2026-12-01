@@ -59,8 +59,9 @@ flm:
 A command is available inside a formula when it belongs to techxt's notation and
 techxt's document library does not define it. techxt's definitions come in categories:
 seven render notation, and the others render a document (headings, lists, references,
-citations, links, graphics, the title, the preamble). The extension renders with the
-seven notation categories alone and declares, inside formulas:
+citations, links, graphics, the title, the preamble). The extension renders with its
+own category of five commands and the seven notation categories, nothing of the
+document library, and declares, inside formulas:
 
 - the commands and environments of the categories `mathcore`, `mathenvs`, `fontstyles`,
   `symbols_extra` and `accents` that techxt accepts in mathematics: the Greek letters,
@@ -81,10 +82,23 @@ seven notation categories alone and declares, inside formulas:
     `\underrightarrow`, `\underleftrightarrow`, `\overleftharpoon`,
     `\overrightharpoon`, `\overbrace`, `\underbrace`, `\overgroup`, `\undergroup`,
     `\overbracket`, `\underbracket`, `\overlinesegment` and `\underlinesegment`;
-  - `\phantom`, `\hphantom`, `\vphantom`, `\smash` and `\boxed`.
+  - `\phantom`, `\hphantom`, `\vphantom`, `\smash` and `\boxed`;
+- five commands of the extension's own, which formulas written for LaTeX use:
+  - `\llangle` (⟪) and `\rrangle` (⟫), the double angle brackets, an opening and a
+    closing delimiter as `\langle` and `\rangle` are, also after `\left`, `\right` or
+    `\bigl` (`\llangle x \rrangle` is `⟪𝑥⟫`);
+  - `\mathopen{…}` and `\mathclose{…}`, which make what they hold an opening or a
+    closing delimiter; with an empty argument, as in
+    `\mathopen{}\left\lvert x\right\rvert\mathclose{}`, they render nothing;
+  - `\mkern`, followed by a length written without braces: optional signs, a number and
+    a unit, as in `\mkern 1.5mu` or `\mkern -1.8mu`. It renders nothing. Without a
+    length after it, the extension's parser reports a missing argument, and what
+    follows is read as the formula's content.
 
-This list of `base`'s commands is the one list the extension writes by hand; every other
-name is read from techxt's tables when the extension loads.
+This list of `base`'s commands and the five commands of the extension's own are the
+names the extension writes by hand; every other name is read from techxt's tables when
+the extension loads. Should techxt define one of the five, its definition applies, and
+the command stays available inside a formula.
 
 The rest of `base` (paragraphs, footnotes, page breaks, counters, the text symbols) and
 techxt's document library are not commands of a formula. A name that the document
@@ -103,17 +117,24 @@ A formula defines nothing: `\newcommand` and the other defining commands of tech
 document library are unknown commands there, and the few that stay declared
 (`\definecolor`, `\colorlet`, `\providecolor` and `\provideenvironment`, listed below)
 define nothing. A user definition of the `userdefs` feature applies inside formulas as
-usual. A document's own definition of a command or environment that the extension
-declares fails the build, with an error naming both features; the definition then takes
-another name. A feature that defines such a command clashes in the same way, and the
-feature order chooses which definition applies: a chain that places the other feature
-after `math-techxt` gives that feature's definition precedence. For example, for a
-feature `mymacros` of a package the document uses:
+usual.
+
+The extension declares its whole vocabulary *weakly*: every command and environment of a
+formula, those listed below that are not notation (`\definecolor`, `\colorlet`, …)
+included. Each applies only where no other feature declares the same name ordinarily in
+math mode. A document's own definition of such a command, under `userdefs`, therefore
+applies in place of the extension's, and so does a definition in another package the
+document uses, such as the `\ket` of the extension `phfpack`; no feature order needs to
+be stated. For example, with this front matter, `\(\ket{\psi}\)` uses the document's
+`\ket`:
 
 ```yaml
 flm:
-  feature_order:
-    - math-techxt < mymacros
+  math: techxt
+  features:
+    userdefs:
+      macros:
+        ket: {content: '\lvert #1 \rangle', args: '{'}
 ```
 
 ## The two stages and what they report
@@ -164,7 +185,9 @@ tag. Each output writes it in its own way.
 - **Text.** An inline formula is text within its line. A displayed formula, or a
   display-math environment, stands on lines of its own inside its paragraph, indented by
   two columns, with its spaces kept so that a drawing over several lines stays aligned;
-  an equation line's number or tag follows the line's last printed line after one space.
+  an equation line's number or tag ends the line's last printed line at the right edge of
+  the output's width, or follows the formula after four columns where the line has no room
+  or the output has no width (`-O text.width=null`).
 - **HTML.** The formulas are `<span>` elements of the extension's own classes, which are
   not part of FLM's HTML contract. The outermost span of each formula also carries FLM's
   mark of a formula, which a stylesheet or a script of the page reads whatever wrote the
@@ -253,9 +276,6 @@ design gives from techxt's tables, or work not yet done.
   renders its content: `align`, `align*`, `alignat`, `alignat*`, `displaymath`, `dmath`,
   `dmath*`, `eqnarray`, `eqnarray*`, `equation`, `equation*`, `flalign`, `flalign*`,
   `gather`, `gather*`, `math`, `multline`, `multline*` and `subequations`.
-- **techxt's known defects** (not yet done, in techxt). `\xrightarrow` and `\xleftarrow`
-  render nothing, their label included. A relation of `symbols_extra` gets no relation
-  spacing: `a \lessapprox b` is `𝑎⪅𝑏`, where `a \leq b` is `𝑎 ≤ 𝑏`.
 
 ## The files
 
@@ -265,6 +285,7 @@ design gives from techxt's tables, or work not yet done.
 | `src/lib.rs` | the package `_` and its feature `math-techxt` |
 | `src/settings.rs` | the setting `font_url` and its reader |
 | `src/vocabulary.rs` | the converter's definitions and the commands declared inside formulas |
+| `src/commands.rs` | the five commands of the extension's own, and the reading of `\mkern`'s length |
 | `src/feature.rs` | the registration of the feature |
 | `src/check.rs` | the check stage |
 | `src/render.rs` | the rendering stage and its table |

@@ -35,7 +35,12 @@
 # - `msrv`: the toolchains 1.86 and 1.88 (`rustup toolchain install 1.86 1.88`), the
 #   floors that the crates declare in their `rust-version` (1.86 for the library crates
 #   flm-core and flm-info, 1.88 for the others);
-# - `wasm`: the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`);
+# - `wasm`: the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`),
+#   and, for the JavaScript engine, whose C sources are compiled for that target, a `clang`
+#   on the PATH that has the target `wasm32` with `llvm-ar` in its program folders (on
+#   Debian and Ubuntu, the packages `clang` and `llvm`); Apple's `clang` has no such target:
+#   there, the variables CC_wasm32_unknown_unknown and AR_wasm32_unknown_unknown name the
+#   `clang` and the `llvm-ar` of an LLVM installed apart (Homebrew's `llvm`);
 # - `latex`: `pdflatex`, `lualatex` and `latexmk` on the PATH, with the LaTeX packages the
 #   generated documents load (a full TeX Live has them), and Poppler's `pdftotext`; on
 #   macOS, the MacTeX folder /Library/TeX/texbin is added to the PATH when `pdflatex` is
@@ -95,7 +100,7 @@ describe() { # describe <part>
         docs)     echo "the API documentation with warnings denied" ;;
         msrv)     echo "the crates build with the oldest Rust versions they declare" ;;
         features) echo "the builds and tests with default features turned off, and the parallel build on one thread" ;;
-        wasm)     echo "the builds for WebAssembly, and the tests of extensions compiled to WebAssembly" ;;
+        wasm)     echo "the builds for WebAssembly, the JavaScript engine among them, and the tests of extensions compiled to WebAssembly" ;;
         latex)    echo "the tests that compile the generated LaTeX documents" ;;
         browser)  echo "the tests of the live preview's page in Chrome without a window" ;;
         npm)      echo "the tests that run the tools of the npm workspace (npm/)" ;;
@@ -373,13 +378,16 @@ fi
 if selected features; then
     part features
     # flm-core without its default features `parallel` and `docs` (the sequential path).
-    # Package-scoped on purpose: in a workspace build, flm-host turns the features back on.
+    # Package-scoped on purpose: in a workspace build, the program flm turns the features
+    # back on (through the features `parallel` and `docs` of flm-host).
     run_tests test-core-nodefault cargo test $locked -p flm-core --no-default-features
     run clippy-core-nodefault  cargo clippy $locked -p flm-core --all-targets --no-default-features -- -D warnings
     # The parallel build on a pool of one thread.
     run_tests test-core-1thread env RAYON_NUM_THREADS=1 cargo test $locked -p flm-core
-    # The host library without the disk, and with each optional feature alone.
-    run test-host-nodefault    cargo test $locked -p flm-host --no-default-features --test watch_update --no-fail-fast
+    # The host library without its default features: no disk, no thread pool and no
+    # documentation texts (`one_thread` builds a document on one marked thread), then with
+    # each optional feature alone. Package-scoped on purpose, as above.
+    run test-host-nodefault    cargo test $locked -p flm-host --no-default-features --test watch_update --test one_thread --no-fail-fast
     run check-host-graphics    cargo check $locked -p flm-host --no-default-features --features graphics
     run check-host-citations   cargo check $locked -p flm-host --no-default-features --features citations
     run check-host-watch       cargo check $locked -p flm-host --no-default-features --features watch
@@ -402,6 +410,11 @@ if selected wasm; then
     # compiled to WebAssembly is written against.
     run wasm-ext               cargo check $locked -p flm-ext --no-default-features --target $wasm_target
     run wasm-guest-client      cargo check $locked -p flm-ext --no-default-features --features guest --target $wasm_target
+    # The JavaScript engine (QuickJS) in the extension layer, and in the host library
+    # without the disk: the crate `rquickjs-sys` compiles QuickJS's C sources for the target,
+    # with a `clang` that has the target `wasm32` and the `llvm-ar` beside it.
+    run wasm-ext-quickjs       cargo check $locked -p flm-ext --no-default-features --features quickjs --target $wasm_target
+    run wasm-host-js           cargo check $locked -p flm-host --no-default-features --features js --target $wasm_target
     # The extension `phfpack` (written in Rust) in its WebAssembly form: the package
     # `flm-extensions` selected alone with the extension's feature, so that `flm-ext` has the
     # guest client without the feature `native`, as extensions/rust/build-wasm.sh builds it.

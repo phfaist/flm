@@ -14,7 +14,7 @@
 //! The lowering stage ([`super::stage`]) calls the driver once per frozen
 //! tree; the pieces stage calls it once per piece. Everything here runs on
 //! the caller's thread, which the runner has made a worker thread (a thread
-//! with a large stack; see
+//! that declared its stack size; see
 //! [`on_worker_thread`](crate::lang::guard::on_worker_thread)).
 //!
 //! # Rounds

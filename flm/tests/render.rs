@@ -87,7 +87,7 @@ fn render_prints_the_page_on_standard_output() {
     assert!(stdout(&output).contains("world"));
     let text = flm(&dir, &["render", "-p", "text", "paper.flm"]);
     // The title of the front matter comes first.
-    assert_eq!(stdout(&text), "A paper\n\nHello world.\n");
+    assert_eq!(stdout(&text), "=======\nA paper\n=======\n\nHello world.\n");
     assert!(listing(&dir) == ["paper.flm"]);
 }
 
@@ -95,7 +95,7 @@ fn render_prints_the_page_on_standard_output() {
 fn no_final_newline_with_n() {
     let dir = with_file("newline", PAPER);
     let output = flm(&dir, &["render", "-p", "text", "-n", "paper.flm"]);
-    assert_eq!(stdout(&output), "A paper\n\nHello world.");
+    assert_eq!(stdout(&output), "=======\nA paper\n=======\n\nHello world.");
     let html = flm(&dir, &["render", "-f", "html", "-n", "paper.flm"]);
     assert!(!stdout(&html).ends_with('\n'), "{}", stdout(&html));
     let html = flm(&dir, &["render", "-f", "html", "paper.flm"]);

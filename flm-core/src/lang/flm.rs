@@ -15,6 +15,9 @@
 //!   verbatim text, opaque wrappers and paragraphs.
 //! - [`FlmCallableType`] — the forms a callable node takes: macro, environment,
 //!   special character sequence, and two forms the library creates itself.
+//! - [`FlmEvent`] — the state events: the requests, carried by a change of
+//!   parsing state, whose effect depends on where the change is applied
+//!   during a parse. The parse driver ([`FlmDriver`]) resolves them.
 //! - [`FlmNodeExts`] — which data is attached to nodes, to arguments and to
 //!   node slots (techy's `ParsedSlot`, the parts of a node's content outside
 //!   its arguments, such as an environment's body).
@@ -39,9 +42,9 @@ use techy::core::{
     StateData,
 };
 use techy::latexlike::{
-    builtin_package, default_token_rules, BodyMarker, Event, InvocationSyntaxData,
-    LatexlikeCallableType, LatexlikeGroupType, LatexlikeLang, MathGroupForm, Mode,
-    StdEnvironmentSyntax,
+    builtin_package, default_token_rules, BodyMarker, InvocationSyntaxData,
+    LatexlikeCallableType, LatexlikeEvent, LatexlikeGroupType, LatexlikeLang, MathGroupForm,
+    Mode, StdEnvironmentSyntax,
 };
 use techy::serialize::{DeserializableValue, SerializableValue};
 use techy::source::SourceSpan;
@@ -217,6 +220,120 @@ impl ClosedVocabulary for FlmCallableType {
     ];
 }
 
+/// The state events of FLM: requests, carried by a change of parsing state,
+/// whose effect depends on where the change is applied.
+///
+/// A change of parsing state (techy's `ParsingStateDelta`) states rules,
+/// a mode, scope operations and the state's data, which apply wherever the
+/// change is applied. An event states instead what the change should reach,
+/// and the parse driver ([`FlmDriver`]) computes, at the point where the
+/// change is applied, the change that reaches it. An argument's or an
+/// environment body's declaration carries events in this way
+/// ([`ArgDef::event`](crate::lang::mint::ArgDef::event),
+/// [`BodyDef::event`](crate::lang::mint::BodyDef::event)): the argument
+/// of `\text{…}` leaves mathematics with
+/// [`ExitMathContext`](FlmEvent::ExitMathContext), whatever mathematics
+/// encloses it.
+///
+/// [`StandardScope`](FlmEvent::StandardScope) and
+/// [`StandardState`](FlmEvent::StandardState) restore the *standard state of
+/// the parse*: the initial state of the built language
+/// ([`BuiltLang::initial_state`](crate::lang::BuiltLang::initial_state)),
+/// unless the parse sets another one
+/// ([`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state)).
+/// A program that parses a document from a state of its own, for instance
+/// one whose scope stack holds only the [base
+/// scope](crate::lang::BuiltLang::base_scope) and one [scoped
+/// package](crate::lang::BuiltLang::scoped_package), uses them to read the
+/// content of an element of that package as standard content. Under such a
+/// reduced stack:
+///
+/// - text, groups, comments, mathematics delimiters and paragraph breaks are
+///   tokenizer rules, not packages, and stay available;
+/// - a command that no package of the stack defines is reported as unknown;
+/// - `\input` is declared by a feature, so a reduced stack hides it unless a
+///   scoped package of the stack declares an inclusion macro;
+/// - an argument and an environment's body are read in the scope that
+///   applies at their command, or in the scope of the standard state when
+///   their declaration carries an event that restores it
+///   ([`StandardScope`](FlmEvent::StandardScope),
+///   [`StandardState`](FlmEvent::StandardState)), with the scoped packages
+///   that their declaration names added;
+/// - `\begin{name}` needs groups to be enabled.
+///
+/// An event is resolved only during a parse, where the driver knows the
+/// enclosing parsing states and the standard state. A state derived outside a
+/// parse, with [`BuiltLang::derive_state`](crate::lang::BuiltLang::derive_state),
+/// cannot carry an event: the derivation fails.
+///
+/// An event is written everywhere by one name: `exit-math-context`,
+/// `standard-scope` and `standard-state`, in techy's serialization, in
+/// `serde`'s and in the JSON schema. More events may be added in a later
+/// version, so a `match` on this type needs a wildcard arm.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(SerializableValue, DeserializableValue)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(description = "A state event, listed in the `events` of the declaration of an \
+    argument or of an environment's body: a change of parsing state that applies where the \
+    argument or the body is read, and whose effect depends on that place. The standard state \
+    is the state a document starts in, unless the program that parses the document sets \
+    another.")]
+pub enum FlmEvent {
+    /// Restores the innermost enclosing context that is not mathematics: its
+    /// tokenizer rules and its mode, or those of the outermost context when
+    /// every enclosing context is mathematics. The scope stack and the state's
+    /// data are kept.
+    ///
+    /// An argument or a body declared in text mode carries this event
+    /// ([`ArgDef::mode`](crate::lang::mint::ArgDef::mode)), so that the argument
+    /// of `\text{…}` is read with the rules of the text around the
+    /// mathematics.
+    #[schemars(description = "Reads the content with the rules and the mode of the innermost \
+        enclosing text outside mathematics, as the argument of `\\text{…}` is read. The \
+        commands and environments available are kept.")]
+    #[serial(name = "exit-math-context")]
+    ExitMathContext,
+    /// Replaces the scope stack by that of the standard state of the parse.
+    ///
+    /// The tokenizer rules, the mode and the state's data are those of the
+    /// state where the change is applied: only the commands and environments
+    /// that resolve change.
+    #[serial(name = "standard-scope")]
+    StandardScope,
+    /// Restores the standard state of the parse: its scope stack, its
+    /// tokenizer rules, its mode and its data
+    /// ([`FlmStateExt`]).
+    ///
+    /// The parsing settings of the file being read are kept. An included file
+    /// with parsing settings of its own, such as its own comment prefix, keeps
+    /// them inside a region that declares this event: the state restored is
+    /// the standard state with these settings applied, as `\input` applies
+    /// them ([`crate::lang::input`]).
+    ///
+    /// The settings of a file are those that its parsing state records
+    /// ([`FlmStateExt::parsing`]). A program that changes the tokenizer rules
+    /// of the state it parses a document from does so with rule overrides and
+    /// leaves the recorded parsing settings as they are; under that state,
+    /// this event restores the rules of the standard state.
+    #[schemars(description = "Reads the content in the standard state: its commands and \
+        environments, its rules and its mode. An included file with parsing settings of its \
+        own, such as its own comment prefix, keeps them.")]
+    #[serial(name = "standard-state")]
+    StandardState,
+}
+
+impl LatexlikeEvent for FlmEvent {
+    fn exit_math_context() -> FlmEvent {
+        FlmEvent::ExitMathContext
+    }
+
+    fn is_exit_math_context(&self) -> bool {
+        matches!(self, FlmEvent::ExitMathContext)
+    }
+}
+
 /// The data FLM attaches to the three parts of a tree where techy lets a
 /// language attach data: nodes, arguments and node slots (techy's
 /// `ParsedSlot`, the parts of a node's content outside its arguments, such as
@@ -253,7 +370,7 @@ impl Lang for Flm {
     type CallableTypeId = FlmCallableType;
     type ModeId = Mode;
     type StateExt = FlmStateExt;
-    type Event = Event;
+    type Event = FlmEvent;
     type SessionExt = ();
     type SourceOrigin = FlmOrigin;
     type Tokenization = StdTokenization;
@@ -289,27 +406,33 @@ impl Lang for Flm {
     /// Checks the events that come with a change of parsing state made outside
     /// a parse.
     ///
-    /// One event can only be interpreted with the stack of enclosing parsing
-    /// states: the request to leave a mathematics context, which restores the
-    /// context that enclosed it. [`FlmDriver`] interprets that event during a
-    /// parse. Outside a parse there is no enclosing stack, so this method
-    /// refuses the event with an error instead of dropping it.
+    /// Every event of FLM ([`FlmEvent`]) is resolved by the parse driver
+    /// ([`FlmDriver`]), from the stack of enclosing parsing states and from
+    /// the standard state of the parse. Outside a parse there is neither, so
+    /// this method refuses every event with an error instead of dropping it.
+    /// Outside a parse, the standard state is the initial state of the built
+    /// language itself, which a program derives from directly.
     ///
     /// # Errors
     ///
-    /// `FinalizeError` when the events include the request to leave a
-    /// mathematics context. Such a state can only be derived during a parse.
+    /// `FinalizeError` when `events` is not empty. A state whose change
+    /// carries an event can only be derived during a parse.
     fn finalize_transition(
         new: &mut StateData<Self>,
         prev: &ParsingState<Self>,
-        events: &[Event],
+        events: &[FlmEvent],
     ) -> Result<(), FinalizeError> {
         let _ = (new, prev);
-        if events.iter().any(|event| matches!(event, Event::ExitMathContext)) {
-            return Err(FinalizeError::new(
-                "the ExitMathContext event needs the enclosing-state stack: derive \
-                 through a parse context, where the driver lowers it",
-            ));
+        if let Some(event) = events.first() {
+            let name = match event {
+                FlmEvent::ExitMathContext => "exit-math-context",
+                FlmEvent::StandardScope => "standard-scope",
+                FlmEvent::StandardState => "standard-state",
+            };
+            return Err(FinalizeError::new(format!(
+                "Unresolved state event ‘{name}’: derive the state with \
+                 ‘ParseContext::derive_state’ during a parse"
+            )));
         }
         Ok(())
     }
@@ -403,8 +526,10 @@ mod tests {
     }
 
     #[test]
-    fn an_exit_math_event_is_refused_out_of_parse() {
+    fn each_event_is_refused_out_of_parse() {
         let seed = ParsingState::<Flm>::lang_initial().expect("seed state");
-        assert!(seed.derived(&ParsingStateDelta::new().event(Event::ExitMathContext)).is_err());
+        for event in [FlmEvent::ExitMathContext, FlmEvent::StandardScope, FlmEvent::StandardState] {
+            assert!(seed.derived(&ParsingStateDelta::new().event(event.clone())).is_err(), "{event:?}");
+        }
     }
 }

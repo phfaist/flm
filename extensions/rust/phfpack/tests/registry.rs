@@ -6,12 +6,10 @@ mod common;
 use std::sync::Arc;
 
 use flm_core::core::registry::{
-    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, RegistryBuildError, RegistryBuilder,
-    RegistryInputs,
+    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, RegistryBuilder, RegistryInputs,
 };
 use flm_core::core::settings::PackageSettings;
-use flm_core::lang::mint::{ElementDef, MintError, SyntaxDef};
-use flm_core::lang::LangBuildError;
+use flm_core::lang::mint::{ElementDef, SyntaxDef};
 use flm_core::model::element::ElementSpec;
 use flm_core::techy::latexlike::Mode;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -168,7 +166,8 @@ fn the_package_entry_holds_the_one_feature() {
 }
 
 /// A stand-in for the feature `math-mathjax` of the extension that processes
-/// mathematics with MathJax: it defines `\Im` in math mode, as MathJax does.
+/// mathematics with MathJax: it declares `\Im` weakly in math mode, as MathJax's
+/// notation is declared.
 struct MathJaxStandIn;
 
 impl FlmFeature for MathJaxStandIn {
@@ -178,46 +177,25 @@ impl FlmFeature for MathJaxStandIn {
 
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         let element = Arc::new(ElementSpec::new("math-mathjax.Im"));
-        b.element(ElementDef::new("math-mathjax", ["Im"], SyntaxDef::Macro { args: Vec::new() }, element).modes([Mode::Math]))
+        b.element(
+            ElementDef::new("math-mathjax", ["Im"], SyntaxDef::Macro { args: Vec::new() }, element)
+                .modes([Mode::Math])
+                .weak(),
+        )
     }
 }
 
-/// Builds the standard package, `math-passthrough`, the stand-in for
-/// `math-mathjax` and then `package`, as the initial list `std`, the math
-/// processor `mathjax` and `use: [phfpack]` register them.
-fn with_mathjax(
-    package: flm_core::core::registry::PackageEntry,
-) -> Result<Arc<flm_core::core::registry::FlmRegistry>, RegistryBuildError> {
+#[test]
+fn the_package_states_no_feature_order_and_builds_beside_a_weak_processor() {
+    let entry = package();
+    assert!(entry.feature_order.is_empty());
+    let built = factory().build(&PackageSettings::new()).expect("the package");
+    assert!(built.feature_order.is_empty());
     let mut builder = RegistryBuilder::new();
     builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
     builder.use_package(flm_core::math_passthrough::package());
     builder.feature(Arc::new(MathJaxStandIn));
-    builder.use_package(package);
-    builder.build(&RegistryInputs::new())
-}
-
-#[test]
-fn the_package_places_phfqit_after_math_mathjax() {
-    let entry = package();
-    assert_eq!(entry.feature_order.len(), 1);
-    let names: Vec<&str> = entry.feature_order[0].names().iter().map(|name| name.as_str()).collect();
-    assert_eq!(names, ["math-mathjax", "phfqit"]);
-    assert_eq!(entry.feature_order[0].origin(), format!("package {PACKAGE}"));
-    // The factory builds the same chain without any settings.
-    let built = factory().build(&PackageSettings::new()).expect("the package");
-    assert_eq!(built.feature_order.len(), 1);
-    // With `math-mathjax` loaded, `\Im` of both is allowed: `phfqit`'s applies.
-    assert!(with_mathjax(entry.clone()).is_ok());
-    // Without the chain, the two definitions of `\Im` clash.
-    let mut bare = entry;
-    bare.feature_order.clear();
-    let error = with_mathjax(bare).expect_err("the definitions clash");
-    let clash = error.errors.iter().any(|error| {
-        matches!(error, BuildError::Lang(LangBuildError::Mint(MintError::Clash { symbol, modes, owners, .. }))
-            if symbol.name == "Im"
-                && modes.as_slice() == [Mode::Math]
-                && owners.iter().any(|owner| owner.as_str() == "phfqit")
-                && owners.iter().any(|owner| owner.as_str() == "math-mathjax"))
-    });
-    assert!(clash, "{}", error.render());
+    builder.use_package(entry);
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    assert!(registry.build_diagnostics().is_empty());
 }

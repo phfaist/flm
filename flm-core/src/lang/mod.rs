@@ -24,8 +24,8 @@
 //! # The submodules and what each holds
 //!
 //! - [`flm`] — the language type [`Flm`], the group classes
-//!   ([`FlmGroupType`]) and the callable forms ([`FlmCallableType`]); [`Flm`]
-//!   gives every node its element.
+//!   ([`FlmGroupType`]), the callable forms ([`FlmCallableType`]) and the
+//!   state events ([`FlmEvent`]); [`Flm`] gives every node its element.
 //! - [`origin`] — [`FlmOrigin`], where a source comes from, and the aliases
 //!   [`FlmSource`], [`FlmSpan`], [`FlmDiagnostic`] and [`FlmDiagnostics`].
 //! - [`ext`] — the data FLM attaches to parsing states ([`FlmStateExt`]) and to
@@ -110,7 +110,7 @@ pub use ext::{
     FlmNodeExt, FlmStateExt, PresPayload, TemplateCommandRule, TemplateInteriorRules,
     TextSourceMap, TextSourcePiece, RestrictedInterior,
 };
-pub use flm::{Flm, FlmCallableType, FlmGroupType, FlmNodeExts};
+pub use flm::{Flm, FlmCallableType, FlmEvent, FlmGroupType, FlmNodeExts};
 pub use guard::{GuardPolicy, NestingTooDeep};
 pub use input::{IncludedFile, IncludedFileProblem, InputError, InputHeading, InputResolver};
 pub use origin::{FlmDiagnostic, FlmDiagnostics, FlmOrigin, FlmSource, FlmSpan};

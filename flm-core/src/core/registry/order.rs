@@ -54,11 +54,12 @@
 //!
 //! The final order is the registration order everywhere: the features register
 //! in that order, so it decides the order of the scope stack of the language
-//! (where two features define one name, the definition of the feature placed
-//! last applies), the numbering of what they declare, and the ties between
-//! stages. Whether two features that define one name may do so without an
-//! override depends on whether the feature placed last is explicitly after
-//! the other (see [`crate::lang::mint::packages`]).
+//! (among the ordinary declarations of a name in a mode, or among its weak ones
+//! where it has none, the definition of the feature placed last applies), the
+//! numbering of what they declare, and the ties between stages. Whether two
+//! such features may define one name without an override depends on whether
+//! the feature placed last is explicitly after the other (see
+//! [`crate::lang::mint::packages`]).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -84,10 +85,10 @@ use crate::model::names::FeatureName;
 /// ```
 /// use flm_core::core::registry::FeatureChain;
 ///
-/// let chain = FeatureChain::parse("math-mathjax < phfqit", "package phfpack")?;
-/// assert_eq!(chain.names(), ["math-mathjax", "phfqit"]);
-/// assert_eq!(chain.origin(), "package phfpack");
-/// assert_eq!(chain.to_string(), "math-mathjax < phfqit");
+/// let chain = FeatureChain::parse("userdefs < mymacros", "package mymacros")?;
+/// assert_eq!(chain.names(), ["userdefs", "mymacros"]);
+/// assert_eq!(chain.origin(), "package mymacros");
+/// assert_eq!(chain.to_string(), "userdefs < mymacros");
 /// # Ok::<(), flm_core::core::registry::ChainError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +99,7 @@ pub struct FeatureChain {
 
 impl FeatureChain {
     /// Reads a chain from `text`, a list of feature names separated by `<`,
-    /// such as `math-mathjax < phfqit`; `origin` says where the chain comes
+    /// such as `userdefs < mymacros`; `origin` says where the chain comes
     /// from, for messages.
     ///
     /// A name is one or more characters, none of them whitespace or `<`.
@@ -108,7 +109,7 @@ impl FeatureChain {
     /// appears twice. It does not check that the names are features of any
     /// registry.
     ///
-    /// The origin is a text the caller chooses, such as `package phfpack` or
+    /// The origin is a text the caller chooses, such as `package mymacros` or
     /// `front matter of doc.flm, line 4`; the registry build quotes it when
     /// the chain is part of a cycle ([`BuildError::FeatureOrderCycle`]).
     ///
@@ -157,10 +158,10 @@ impl FeatureChain {
     /// ```
     /// use flm_core::core::registry::FeatureChain;
     ///
-    /// let chain = FeatureChain::parse("math-mathjax < phfqit", "feature_order[1]")?;
-    /// let chain = chain.with_origin("package phfpack");
-    /// assert_eq!(chain.origin(), "package phfpack");
-    /// assert_eq!(chain.to_string(), "math-mathjax < phfqit");
+    /// let chain = FeatureChain::parse("userdefs < mymacros", "feature_order[1]")?;
+    /// let chain = chain.with_origin("package mymacros");
+    /// assert_eq!(chain.origin(), "package mymacros");
+    /// assert_eq!(chain.to_string(), "userdefs < mymacros");
     /// # Ok::<(), flm_core::core::registry::ChainError>(())
     /// ```
     pub fn with_origin(self, origin: impl Into<String>) -> FeatureChain {
@@ -431,9 +432,9 @@ mod tests {
             assert_eq!(chain.names(), ["a", "b", "c"], "{text}");
             assert_eq!(chain.to_string(), "a < b < c");
         }
-        let chain = FeatureChain::parse("math-mathjax < phfqit", "package phfpack").expect("a chain");
-        assert_eq!(chain.names(), ["math-mathjax", "phfqit"]);
-        assert_eq!(chain.origin(), "package phfpack");
+        let chain = FeatureChain::parse("userdefs < mymacros", "package mymacros").expect("a chain");
+        assert_eq!(chain.names(), ["userdefs", "mymacros"]);
+        assert_eq!(chain.origin(), "package mymacros");
         // Any character but whitespace and `<` belongs to a name: no other
         // character is treated specially.
         let chain = FeatureChain::parse("a>b < c.d/e", "here").expect("a chain");
@@ -495,7 +496,7 @@ mod tests {
     #[test]
     fn a_cycle_among_loaded_features_names_the_cycle_and_its_chains() {
         let chains = vec![
-            FeatureChain::parse("b < c", "package phfpack").expect("a chain"),
+            FeatureChain::parse("b < c", "package mymacros").expect("a chain"),
             FeatureChain::parse("p < q", "package other").expect("a chain"),
             FeatureChain::parse("c < x < a", "front matter of doc.flm, line 4").expect("a chain"),
             FeatureChain::parse("a < b", "package base").expect("a chain"),

@@ -1522,11 +1522,14 @@ impl<'a> FeatureBuilder<'a> {
     }
 
     /// Declares a scoped package. A scoped package is a set of element
-    /// declarations that can be written only inside the environment bodies and
-    /// arguments whose declarations refer to the package by name
+    /// declarations that is on no scope stack until something adds it: the
+    /// declaration of an environment body or an argument that refers to the
+    /// package by name
     /// ([`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped),
     /// [`ArgDef::scoped`](crate::lang::mint::ArgDef::scoped)), for instance
-    /// `\item` inside a list's body. See [`ScopedPackageDef`].
+    /// `\item` inside a list's body, or a program that adds it to a parsing
+    /// state ([`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package)).
+    /// See [`ScopedPackageDef`].
     ///
     /// The package and each of its elements are attributed to this feature.
     ///
@@ -1547,10 +1550,11 @@ impl<'a> FeatureBuilder<'a> {
     /// kind `kind` (macro, environment or special character sequence), explicitly
     /// replaces another feature's definition of it.
     ///
-    /// Two features that define one callable name in one parsing mode are
-    /// otherwise a build error, unless the feature order places the feature
-    /// registered last explicitly after every other feature that defines the
-    /// name in that mode ([`crate::core::registry::order`]); with this
+    /// Two features that define one callable name in one parsing mode, both
+    /// ordinarily or, where no feature defines it ordinarily in that mode, both
+    /// weakly ([`crate::lang::mint::packages`]), are otherwise a build error,
+    /// unless the feature order places the feature registered last explicitly
+    /// after every other of them ([`crate::core::registry::order`]); with this
     /// declaration, a feature made to replace another states so. The
     /// declaration counts only where this feature's definition applies: in
     /// each mode in which the feature is registered last among those that

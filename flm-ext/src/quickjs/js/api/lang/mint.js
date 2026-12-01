@@ -17,7 +17,7 @@ const MODULE = module("lang/mint");
 // [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }`); Rust's
 // `ArgDef::new` takes the standard kind itself, or a parser of a feature's
 // own, which data cannot carry. Written as the map `{ code, name, layout,
-// opaque_wrapper, docs, mode, scoped, role }`, with the keys of the
+// opaque_wrapper, docs, mode, scoped, events, role }`, with the keys of the
 // structured syntax in place of `code` for an argument declared by one.
 export class ArgDef {
   constructor(syntax) {
@@ -30,6 +30,7 @@ export class ArgDef {
     this.docs_ = "";
     this.mode_ = null;
     this.scoped_ = [];
+    this.events_ = [];
     this.role_ = null;
   }
   static named(name, syntax) { const arg = new ArgDef(syntax); arg.name = name; return arg; }
@@ -46,18 +47,21 @@ export class ArgDef {
   // Mirrors `ArgDef::scoped`: the commands of the scoped package `name` are
   // legal inside the argument.
   scoped(name) { this.scoped_.push(name); return this; }
+  // Mirrors `ArgDef::event`: the argument is read under the state event
+  // `event` (`FlmEvent.StandardState`), after the events declared before it.
+  event(event) { this.events_.push(event); return this; }
   // Mirrors `ArgDef::role`: the argument's role, the registered name of what
   // it holds (`flm.refs.target`).
   role(name) { this.role_ = name; return this; }
   toJSON() {
     const syntax = this.code === null ? this.syntax_ : { code: this.code };
-    return { ...syntax, name: this.name, layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, docs: this.docs_, mode: this.mode_, scoped: this.scoped_, role: this.role_ };
+    return { ...syntax, name: this.name, layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, docs: this.docs_, mode: this.mode_, scoped: this.scoped_, events: this.events_, role: this.role_ };
   }
   // The argument the map `data` declares, as Rust writes an argument it
   // answers (`arg_def_from_code`, `refs.label_fields_arg`); the arguments
   // of a tack-on argument's fields are read the same way.
   static read_(data) {
-    const { code, name, layout, opaque_wrapper, docs, mode, scoped, role, ...syntax } = data;
+    const { code, name, layout, opaque_wrapper, docs, mode, scoped, events, role, ...syntax } = data;
     if (syntax.syntax === "tack-on") {
       syntax.fields = syntax.fields.map((field) => ({ ...field, args: field.args.map(ArgDef.read_) }));
     }
@@ -66,6 +70,7 @@ export class ArgDef {
     arg.opaque_wrapper_ = opaque_wrapper ?? false;
     arg.mode_ = mode ?? null;
     arg.scoped_ = scoped ?? [];
+    arg.events_ = events ?? [];
     arg.role_ = role ?? null;
     return arg;
   }
@@ -75,7 +80,7 @@ export const ArgLayout = Object.freeze({ Inline: "inline", Blocks: "blocks", Inl
 
 // An environment's body: `new BodyDef()` and the builder methods.
 export class BodyDef {
-  constructor() { this.layout_ = BodyLayout.FromRole; this.opaque_wrapper_ = false; this.verbatim_ = false; this.mode_ = null; this.scoped_ = []; }
+  constructor() { this.layout_ = BodyLayout.FromRole; this.opaque_wrapper_ = false; this.verbatim_ = false; this.mode_ = null; this.scoped_ = []; this.events_ = []; }
   layout(layout) { this.layout_ = layout; return this; }
   blocks() { return this.layout(BodyLayout.Blocks); }
   // Mirrors `BodyDef::with_opaque_wrapper`: the body's content is placed
@@ -86,7 +91,10 @@ export class BodyDef {
   // Mirrors `BodyDef::scoped`: the commands of the scoped package `name` are
   // legal inside the body.
   scoped(name) { this.scoped_.push(name); return this; }
-  toJSON() { return { layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, verbatim: this.verbatim_, mode: this.mode_, scoped: this.scoped_ }; }
+  // Mirrors `BodyDef::event`: the body is read under the state event
+  // `event` (`FlmEvent.StandardState`), after the events declared before it.
+  event(event) { this.events_.push(event); return this; }
+  toJSON() { return { layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, verbatim: this.verbatim_, mode: this.mode_, scoped: this.scoped_, events: this.events_ }; }
 }
 
 export const BodyLayout = Object.freeze({ Inline: "inline", Blocks: "blocks", FromRole: "from-role" });
@@ -95,10 +103,12 @@ export const FallbackKind = Object.freeze({ Macro: "macro", Environment: "enviro
 
 export const Mode = Object.freeze({ Text: "text", Math: "math" });
 
+export const FlmEvent = Object.freeze({ ExitMathContext: "exit-math-context", StandardScope: "standard-scope", StandardState: "standard-state" });
+
 // An element declaration: `new ElementDef(owner, names, syntax, element)`
 // and the builder methods. A declaration a user definition's helper made
 // (`ud.element_def(…)`) holds a token instead of fields: its accessors answer
-// `null`, and `docs`/`modes` are asked of Rust.
+// `null`, and `docs`/`modes`/`weak` are asked of Rust.
 export class ElementDef extends Handle {
   constructor(owner, names, syntax, element) {
     super(null);
@@ -108,6 +118,7 @@ export class ElementDef extends Handle {
     this.element_ = element;
     this.docs_ = "";
     this.modes_ = null;
+    this.weak_ = false;
   }
   docs(text) {
     if (this._token !== null) { this._token = call(this, "docs", [text])._token; return this; }
@@ -119,13 +130,18 @@ export class ElementDef extends Handle {
     this.modes_ = list;
     return this;
   }
+  weak() {
+    if (this._token !== null) { this._token = call(this, "weak", [])._token; return this; }
+    this.weak_ = true;
+    return this;
+  }
   owner() { return this._token === null ? this.owner_ : null; }
   names() { return this._token === null ? this.names_ : null; }
   syntax() { return this._token === null ? this.syntax_ : null; }
   element() { return this._token === null ? this.element_ : null; }
   toJSON() {
     if (this._token !== null) return super.toJSON();
-    return { owner: this.owner_, names: this.names_, syntax: this.syntax_, element: this.element_, docs: this.docs_, modes: this.modes_ };
+    return { owner: this.owner_, names: this.names_, syntax: this.syntax_, element: this.element_, docs: this.docs_, modes: this.modes_, weak: this.weak_ };
   }
 }
 register_class("element_def", ElementDef);

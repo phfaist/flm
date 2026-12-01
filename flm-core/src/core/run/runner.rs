@@ -96,13 +96,17 @@
 //! # Worker threads
 //!
 //! The rewrite stages and every batch run on a worker thread. A worker thread is
-//! a thread created with at least
-//! [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack;
-//! every guarded run (a parse, a rewrite, an emit) must execute on one
-//! ([`on_worker_thread`](crate::lang::guard::on_worker_thread)). Under the Cargo
+//! a thread that declares its stack size with
+//! [`mark_worker_thread`](crate::lang::guard::mark_worker_thread); every guarded
+//! run (a parse, a rewrite, an emit) must execute on one
+//! ([`on_worker_thread`](crate::lang::guard::on_worker_thread)), and its budget
+//! is the stack that remains on the thread, less the reserved share that the
+//! thread declares and the library's own margin. Under the Cargo
 //! feature `parallel` of `flm-core`, unless [`RunOptions::sequential`] is set,
-//! the work runs on the threads of the runner's own pool, which are worker
-//! threads.
+//! the work runs on the threads of the runner's own pool, which are created
+//! with [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of
+//! stack and marked with this size and the default reserved share
+//! ([`WorkerStack::new`](crate::lang::guard::WorkerStack::new)).
 //! Otherwise it runs on the calling thread when that thread is marked as a
 //! worker thread, and on a thread created for the purpose when it is not.
 //!
@@ -1203,9 +1207,11 @@ where
 
 /// The runner's thread pool, built the first time it is needed.
 ///
-/// Its threads are created with the large stack the recursion guard expects,
-/// and each is marked as such once when the pool starts it, so that guarded
-/// work never has to create a thread of its own.
+/// Its threads are created with
+/// [`WORKER_STACK_SIZE`](guard::WORKER_STACK_SIZE) bytes of stack, and the
+/// first action of each is to mark itself as a worker thread with this size
+/// and the default reserved share, so
+/// that guarded work never has to create a thread of its own.
 #[cfg(feature = "parallel")]
 fn pool() -> Result<&'static rayon::ThreadPool, RunError> {
     use std::sync::OnceLock;
@@ -1213,7 +1219,9 @@ fn pool() -> Result<&'static rayon::ThreadPool, RunError> {
     let pool = POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
             .stack_size(guard::WORKER_STACK_SIZE)
-            .start_handler(|_| guard::mark_worker_thread())
+            .start_handler(|_| {
+                guard::mark_worker_thread(guard::WorkerStack::new(guard::WORKER_STACK_SIZE))
+            })
             .build()
             .map_err(|error| error.to_string())
     });

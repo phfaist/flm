@@ -478,6 +478,11 @@ function of the same module returns; the `check_` functions never panic.
   cell or table pool.
 - [`DocBuf::fill_words`](crate::layout::doc::DocBuf::fill_words) — the node, text
   or children pool.
+- [`DocBuf::flush_right`](crate::layout::doc::DocBuf::flush_right) — the node
+  pool.
+- [`DocBuf::ruled`](crate::layout::doc::DocBuf::ruled) — the node or rule pool.
+  *Debug builds only*, additionally: the character of the rule lines is not one
+  column wide.
 
 ## `layout::printer`
 
@@ -489,6 +494,11 @@ function of the same module returns; the `check_` functions never panic.
   `buf` instead, which the layout engine cannot detect.
 - [`print_full`](crate::layout::printer::print_full) — the same condition as
   `print`.
+- [`print`](crate::layout::printer::print) and
+  [`print_full`](crate::layout::printer::print_full), *debug builds only*: the
+  child of a [`flush_right`](crate::layout::doc::DocBuf::flush_right) node
+  prints a line break. A release build writes that child's printing as it is,
+  and the line and column counts of the output are then wrong.
 
 ## `untechxt`
 

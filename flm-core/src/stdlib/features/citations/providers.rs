@@ -306,7 +306,7 @@ impl<'a> ProviderCx<'a> {
     /// then refuses it.
     ///
     /// The retrieve stage calls the citation providers on a worker thread (a
-    /// thread with a large enough stack; see
+    /// thread that declared its stack size; see
     /// [`on_worker_thread`](crate::lang::guard::on_worker_thread)); a citation
     /// provider that calls this method on another thread of its own runs it on
     /// a worker thread too, as the copy into a synthesized value requires.
@@ -336,7 +336,7 @@ impl<'a> ProviderCx<'a> {
     /// text: a diagnostic about them has no position.
     ///
     /// The retrieve stage calls the citation providers on a worker thread (a
-    /// thread with a large enough stack; see
+    /// thread that declared its stack size; see
     /// [`on_worker_thread`](crate::lang::guard::on_worker_thread)); a citation
     /// provider that calls this method on another thread of its own runs it on
     /// a worker thread too, as the copy into a synthesized value requires.

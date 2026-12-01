@@ -23,9 +23,16 @@ Every formula is then written for MathJax, in one of two modes.
   line's identifier, so that a reference to it leads there.
 
 On the recomposed LaTeX and on the text output the formulas are written as the
-author wrote them, with their numbers, in both modes. On the text output, a
-displayed formula or a display-math environment stands on lines of its own,
-indented, inside its paragraph, as the standard features set one.
+author wrote them, in both modes, with two exceptions on the text output given
+below. On the recomposed LaTeX, LaTeX numbers the equation lines. On the text
+output, a formula inside the argument of a text command is written as its plain
+text, without its delimiters (`\(\text{when \(z>0\)}\)` is written
+`\(\text{when z>0}\)`), and the `\label`, `\tag` and `\nonumber` of each equation
+line are left out, and the line's number or tag is written at the end
+of the line's TeX as `\tag*{…}`, as the `math-passthrough` feature writes it
+(`E = m c^2 .\tag*{(1)}`); a displayed formula or a display-math environment
+stands on lines of its own, indented, inside its paragraph, as the standard
+features set one.
 
 Beyond MathJax's packages, the extension defines two commands inside a
 formula, whatever `packages` lists: the delimiters `\llangle` (⟪, U+27EA, an
@@ -71,17 +78,14 @@ that each is an unknown command inside a formula:
   (`aligned`, `gathered`, `split`, `multlined`, `cases`, the matrices, `array`
   and the others) remain.
 
-A feature that defines a command MathJax also defines (for example `\Im` or
-`\Re`) clashes with MathJax's definition. The feature order chooses which
-definition applies: a chain that places the other feature after `math-mathjax`
-gives that feature's definition precedence. For example, for a feature
-`mymacros` of a package the document uses:
-
-```yaml
-flm:
-  feature_order:
-    - math-mathjax < mymacros
-```
+The extension declares the commands and environments of MathJax's packages,
+and its two delimiters, *weakly*: each applies only where no other feature
+declares the same name ordinarily in math mode. A feature that defines a
+command MathJax also defines (for example `\Im`, `\Re` or the `\ket` of the
+`physics` package) therefore gives the definition that applies, with no feature
+order to state: a package such as `phfpack`, or a document's own user
+definitions (the `userdefs` feature). The commands of the setting `preamble`
+that `export_commands` lists are declared ordinarily (see below).
 
 ## Installing it
 
@@ -134,7 +138,10 @@ change a setting for every formula, which a formula itself may not hold:
 processes it once, before any formula, and what it outputs for it is
 discarded; the extension hands it to MathJax as written. A command the
 preamble defines may be used inside a formula only when `export_commands`
-lists it, and is then declared as MathJax's own commands are. A name in
+lists it, and is then declared as an FLM command in math mode, ordinarily: the
+document's author wrote it, and two definitions an author wrote do not replace
+each other silently, so another definition of the same name is an error unless
+the feature order places one of the two features after the other. A name in
 `export_commands` that a MathJax package already defines changes nothing, so
 the commands listed above stay unknown inside a formula whatever it lists. A
 preamble that MathJax rejects, and a name in `export_commands` that neither the
@@ -164,11 +171,15 @@ The bundled packages are `base`, `ams`, `amscd`, `boldsymbol`, `braket`,
 (`vendor/bundle.js`).
 
 A document's own definition of a command or environment that a loaded package
-also defines fails the build: for example, a document that defines `\ket`
-while the `physics` package is loaded meets the error ``macro `ket` is defined
-by features `userdefs` and `math-mathjax` in mode Math``. The author then
-leaves that package out of `packages`, or gives the definition another name.
-An empty `packages` list declares no MathJax command.
+also defines applies in place of MathJax's: for example, a document that
+defines `\ket` under `userdefs` while the `physics` package is loaded gets its
+own `\ket`. A document's own definition of a command that `export_commands`
+lists fails the build, with an error naming the features `userdefs` and
+`math-mathjax`, unless the feature order settles the clash: the author either
+gives the definition another name or states the chain `math-mathjax < userdefs`,
+under which the document's definition applies (the error message lists the
+chains). An empty
+`packages` list declares no MathJax command.
 
 In both modes, the outermost element of each formula carries FLM's mark of a formula,
 which a stylesheet or a script of the page reads whatever wrote the formula: the class

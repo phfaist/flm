@@ -115,10 +115,10 @@ impl MagickConverter {
     /// stable, and removed when unused for 90 days.
     ///
     /// A value has the record `null` and one blob, `image`, the converted image. Its cost is
-    /// the time that its conversion took; the declared default cost, for a value stored
-    /// without one, is 500 ms. Its key is the SHA-256 digest, in lowercase
-    /// hexadecimal digits, of the identity of the program, the names of both formats, each
-    /// option with whether it is given, and the content with its length.
+    /// the time that its program ran, from its start to the end of the run; the declared
+    /// default cost, for a value stored without one, is 500 ms. Its key is the SHA-256
+    /// digest, in lowercase hexadecimal digits, of the identity of the program, the names of
+    /// both formats, each option with whether it is given, and the content with its length.
     pub const CACHE: ValuesDeclaration = ValuesDeclaration {
         name: Cow::Borrowed("flm.graphics-files.magick.converted"),
         version: 1,
@@ -220,8 +220,10 @@ impl MagickConverter {
     }
 
     /// Runs the program over `request`, with its content on the standard input, and
-    /// returns the result read from the standard output.
-    fn run(&self, request: &ConversionRequest<'_>) -> Result<Vec<u8>, GraphicsConvertError> {
+    /// returns the result read from the standard output, with the time from the program's
+    /// start to the end of the run. The standard library's clock is read only once the
+    /// program has started.
+    fn run(&self, request: &ConversionRequest<'_>) -> Result<(Vec<u8>, Duration), GraphicsConvertError> {
         let program = &self.program;
         let could_not_start = |detail: &dyn std::fmt::Display| {
             GraphicsConvertError::new(format!("the program `{program}` could not be started: {detail}"))
@@ -234,6 +236,7 @@ impl MagickConverter {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| could_not_start(&error))?;
+        let started = Instant::now();
         let mut stdin = child.stdin.take().expect("the standard input is piped");
         // The content is written from a thread of its own while the output is read, so
         // that neither side waits for the other with a full pipe.
@@ -261,7 +264,7 @@ impl MagickConverter {
         written.map_err(|error| {
             GraphicsConvertError::new(format!("the image could not be handed to the program `{program}`: {error}"))
         })?;
-        Ok(output.stdout)
+        Ok((output.stdout, started.elapsed()))
     }
 }
 
@@ -288,12 +291,12 @@ impl GraphicsConverter for MagickConverter {
         } else if let Some(found) = cache.as_ref().and_then(|cache| cache.get(&key)) {
             Ok(found)
         } else {
-            let started = Instant::now();
-            let converted = self.run(request);
-            if let (Ok(converted), Some(cache)) = (&converted, &cache) {
-                cache.put(&key, converted, started.elapsed());
-            }
-            converted
+            self.run(request).map(|(converted, took)| {
+                if let Some(cache) = &cache {
+                    cache.put(&key, &converted, took);
+                }
+                converted
+            })
         };
         if let Ok(converted) = &converted {
             *result = Some(converted.clone());
@@ -320,8 +323,8 @@ impl Cached<'_> {
         found.bytes.into_iter().find(|(blob, _)| *blob == name).map(|(_, bytes)| bytes)
     }
 
-    /// Stores the image `converted` under `key`, with the time `took` that its conversion
-    /// took as its cost.
+    /// Stores the image `converted` under `key`, with the time `took` that its program ran
+    /// as its cost.
     fn put(&self, key: &str, converted: &[u8], took: Duration) {
         let Ok(name) = BlobName::new(IMAGE_BLOB) else { return };
         let millis = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);

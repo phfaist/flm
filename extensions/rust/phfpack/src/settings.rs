@@ -684,7 +684,7 @@ fn declaration_macros(name: &str, declaration: MacroData) -> Result<Vec<Macro>, 
             let mut args: Vec<MacroArg> =
                 [SlotKind::Backtick, SlotKind::Star, SlotKind::Bracket].map(MacroArg::Size).into();
             let leading = args.len();
-            args.extend(list.arg_defs().map_err(refused("delimited_args"))?.into_iter().map(MacroArg::Arg));
+            args.extend(list.arg_defs().map_err(refused("delimited_args"))?.into_iter().map(|def| MacroArg::Arg(Box::new(def))));
             (args, leading + fields.argument_number_offset)
         }
         (None, Some(list)) => {
@@ -693,13 +693,13 @@ fn declaration_macros(name: &str, declaration: MacroData) -> Result<Vec<Macro>, 
                     .arg_defs()
                     .map_err(refused("args"))?
                     .into_iter()
-                    .map(MacroArg::Arg)
+                    .map(|def| MacroArg::Arg(Box::new(def)))
                     .collect(),
                 MacroArgList::List(entries) => entries
                     .into_iter()
                     .map(|entry| match entry {
                         MacroArgEntry::Slot(slot) => MacroArg::Size(slot.into()),
-                        MacroArgEntry::Arg(arg) => MacroArg::Arg(arg),
+                        MacroArgEntry::Arg(arg) => MacroArg::Arg(Box::new(arg)),
                     })
                     .collect(),
             };

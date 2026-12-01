@@ -1,6 +1,8 @@
 //! The synthesized elements of the metadata's pieces, and their default lowering
 //! rules. Every backend uses these rules, except that the `latex-recomposed` backend
-//! has rules of its own for each of them ([`latex`](super::latex)).
+//! has rules of its own for each of them ([`latex`](super::latex)), and the `text`
+//! backend has rules of its own for the title and for one author
+//! ([`text`](super::text)).
 //!
 //! The elements are [`TITLE`], [`AUTHOR`], [`AUTHOR_ENTRY`], [`AUTHOR_NAME`],
 //! [`AUTHOR_AFFILIATION`], [`AUTHOR_EMAIL`], [`AUTHOR_NOTE`] and [`DATE`]. They are
@@ -60,7 +62,7 @@ use crate::model::aspects::{BlockRole, BlockRoleAspect, FixedBlockRole};
 use crate::model::element::ElementSpec;
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::lowering::lower_blocks_with_edges;
-use crate::stdlib::backends::pres::{self, BlockPayload, LinePayload, LinesPayload, LinkPayload, SpanPayload};
+use crate::stdlib::backends::pres::{self, BlockPayload, Length, LinePayload, LinesPayload, LinkPayload, SpanPayload};
 use crate::stdlib::features::href::LINK_KIND;
 
 use super::{
@@ -80,7 +82,7 @@ pub fn rule_name(element: &str) -> String {
 
 /// Returns the payload of the block the rules of the three pieces stage: the
 /// element's name as its role, and the kind token [`KIND_METADATA`].
-fn block(role: &str) -> BlockPayload {
+pub(super) fn block(role: &str) -> BlockPayload {
     BlockPayload { role: Some(Name::from(role)), kinds: vec![Name::from(KIND_METADATA)], anchor: None, doc_role: None }
 }
 
@@ -125,7 +127,8 @@ pub(super) fn inline_content(
 }
 
 /// The default lowering rule of the title and of the date, the elements
-/// [`TITLE`] and [`DATE`], on every backend except `latex-recomposed`. It stages
+/// [`TITLE`] and [`DATE`], on every backend except `latex-recomposed` (and, for
+/// the title, `text`, [`TitleTextRule`](super::TitleTextRule)). It stages
 ///
 /// ```text
 /// flm.pres.block { role: <the element's name>, kinds: [metadata] }
@@ -172,11 +175,12 @@ impl Lower for AuthorRule {
 }
 
 /// The default lowering rule of one author, the element [`AUTHOR_ENTRY`], on every
-/// backend except `latex-recomposed`. It stages one `flm.pres.lines` holding one
-/// `flm.pres.line` per part of the author (the name, each affiliation, the email
-/// address, each note, in this order), each line holding its part lowered through
-/// the part's rule ([`PartRule`], [`EmailRule`]). The lines carry no indentation
-/// and the default alignment.
+/// backend except `latex-recomposed` and `text`
+/// ([`EntryTextRule`](super::EntryTextRule)). It stages one `flm.pres.lines`
+/// holding one `flm.pres.line` per part of the author (the name, each
+/// affiliation, the email address, each note, in this order), each line holding
+/// its part lowered through the part's rule ([`PartRule`], [`EmailRule`]). The
+/// lines carry no indentation and the default alignment.
 #[derive(Debug, Default)]
 pub struct EntryRule;
 
@@ -187,13 +191,26 @@ impl Lower for EntryRule {
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
-        let mut lines = Vec::new();
-        for one in each_child(&node)? {
-            let part = lw.lower_nodes(cx, one)?;
-            lines.push(lw.pres_with(cx, &ElementName::from(pres::LINE), LinePayload::default(), part)?);
-        }
-        Ok(Lowering::Emit(vec![lw.pres_with(cx, &ElementName::from(pres::LINES), LinesPayload, lines)?]))
+        Ok(Lowering::Emit(vec![entry_lines(&node, cx, lw, |_| Length::default())?]))
     }
+}
+
+/// Stages the `flm.pres.lines` of the author `node`: one `flm.pres.line` per part,
+/// in order, each holding the part lowered through its rule and indented by
+/// `indent` of the part's element name.
+pub(super) fn entry_lines(
+    node: &NodeRef<'_, Flm>,
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    indent: impl Fn(&str) -> Length,
+) -> Result<BuildId, LowerError> {
+    let mut lines = Vec::new();
+    for (one, child) in each_child(node)?.into_iter().zip(node.children().iter()) {
+        let part = lw.lower_nodes(cx, one)?;
+        let line = LinePayload { indent_left: indent(child.ext().element.name.as_str()), ..LinePayload::default() };
+        lines.push(lw.pres_with(cx, &ElementName::from(pres::LINE), line, part)?);
+    }
+    lw.pres_with(cx, &ElementName::from(pres::LINES), LinesPayload, lines)
 }
 
 /// The default lowering rule of an author's name, of an affiliation and of a note,

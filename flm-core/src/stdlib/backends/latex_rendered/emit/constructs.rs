@@ -102,7 +102,7 @@ impl Emitter<'_> {
         if self.definitions.iter().any(|definition| definition.name == name) {
             return;
         }
-        let mut sub = Emitter::new(self.options);
+        let mut sub = Emitter::new(self.options, self.depth_limit);
         sub.depth = self.depth;
         sub.flow = true;
         sub.no_break = 1;

@@ -27,6 +27,11 @@
 //!   the start, and the tree is placed at the command's node
 //!   ([`DocContent::resolve`]), so that the walk visits it there.
 //!
+//! The primary file is parsed from the initial parsing state of the language;
+//! [`assemble_with_state`] parses it from a state the caller chooses, and each
+//! included file follows, since it is parsed under the state at its `\input`
+//! command.
+//!
 //! A heading input may include files in turn, of either kind. Later stages see
 //! trees and the walk only; whether a tree came from an included file plays no
 //! part in them.
@@ -34,7 +39,7 @@
 use std::sync::Arc;
 
 use techy::core::node::NodeId;
-use techy::core::Language;
+use techy::core::{Language, ParsingState};
 use techy::error::Diagnostic;
 
 use crate::lang::input::{heading_source, is_placing, InputPlacementLost, PlacedRoot, Placements};
@@ -63,9 +68,13 @@ use crate::model::doc::{DocContent, Fragment, FragmentLayout};
 /// the parse ([`InputPlacementLost`]), is reported in the tree of the file that
 /// includes it, and adds no tree.
 ///
-/// Each file is parsed on a worker thread (a thread with a large enough stack;
-/// see [`on_worker_thread`](crate::lang::guard::on_worker_thread)), created
-/// when the calling thread is not one.
+/// Each file is parsed on a worker thread (a thread that declared its stack
+/// size; see [`on_worker_thread`](crate::lang::guard::on_worker_thread)),
+/// created when the calling thread is not one.
+///
+/// The primary file is parsed from the initial parsing state of `lang`
+/// ([`BuiltLang::initial_state`]). To parse it from another state, use
+/// [`assemble_with_state`].
 ///
 /// Use [`Doc::new`](crate::model::doc::Doc::new) or
 /// [`Doc::with_options`](crate::model::doc::Doc::with_options) to make a
@@ -121,9 +130,66 @@ pub fn assemble(
     layout: FragmentLayout,
     options: &ParseOptions,
 ) -> Result<DocContent, FragmentError> {
+    assemble_with_state(lang, source, layout, options, Arc::clone(lang.initial_state()))
+}
+
+/// Parses `source`, the primary file of a document, with the language `lang`,
+/// starting from the parsing state `state`, and returns the document's
+/// content, as [`assemble`] does.
+///
+/// `state` must be derived from the initial parsing state of `lang` with
+/// [`BuiltLang::derive_state`], as for
+/// [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state). A
+/// program uses it to parse a document under a root state of its own: for
+/// instance a state with a [scoped package](BuiltLang::scoped_package) added,
+/// or with a scope stack of its own built from [`BuiltLang::base_scope`].
+///
+/// Only the primary file starts from `state`. Each included file is parsed
+/// under the parsing state that applies at its `\input` command, so a content
+/// input or a heading input written at the top level of the primary file is
+/// parsed under `state`, and one written in an argument or an environment's
+/// body under the state that applies there.
+///
+/// The parameters `layout` and `options` and the behavior of the assembly are
+/// the same as for [`assemble`]. [`assemble`] calls this function with the
+/// initial parsing state of `lang`.
+///
+/// # Errors
+///
+/// Returns the same errors as [`assemble`].
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+/// use flm_core::lang::{build_language, FlmOrigin, FlmSource, LangInputs, ParseOptions};
+/// use flm_core::model::assemble::assemble_with_state;
+/// use flm_core::model::doc::FragmentLayout;
+/// use flm_core::techy::core::specs::ScopeOp;
+/// use flm_core::techy::core::ParsingStateDelta;
+///
+/// // A root state whose scope stack keeps the base scope alone.
+/// let lang = build_language(LangInputs::new());
+/// let root = lang
+///     .derive_state(&ParsingStateDelta::new().scope_op(ScopeOp::ReplaceStack(lang.base_scope().to_vec())))
+///     .expect("a stack replacement applies outside a parse");
+/// let source = Arc::new(FlmSource::new("Hello").with_origin(FlmOrigin::new("main.flm")));
+/// let content = assemble_with_state(
+///     &lang, source, FragmentLayout::default(), &ParseOptions::default(), root,
+/// )
+/// .expect("the input is shallow enough to parse");
+/// assert_eq!(content.len(), 1);
+/// ```
+pub fn assemble_with_state(
+    lang: &BuiltLang,
+    source: Arc<FlmSource>,
+    layout: FragmentLayout,
+    options: &ParseOptions,
+    state: Arc<ParsingState<Flm>>,
+) -> Result<DocContent, FragmentError> {
     let placements = Arc::new(Placements::default());
     let language = language_for_assembly(lang, options, Arc::clone(&placements));
-    let primary = parse_with(&language, source, layout, Arc::clone(lang.initial_state()), None)?;
+    let primary = parse_with(&language, source, layout, state, None)?;
     let assembled = assemble_tree(&language, &placements, primary, 0);
     let mut content = DocContent::new();
     insert(&mut content, assembled, true);

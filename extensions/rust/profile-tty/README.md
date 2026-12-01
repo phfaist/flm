@@ -20,15 +20,18 @@ flm render -p tty -o - paper.flm | less -R
 `-o out/` writes the file `out/index.ansi`.
 
 The workflow `tty` is the workflow `text` with the extension's output `tty` in place of
-`text`: it runs the same checks, and its layout is the layout of `text`, with two settings
-of the text backend that a terminal shows well: the tables are framed with box-drawing
-characters (`text.table_frame=box`) and the rules under the headings are drawn with `═` and
-`─` (`text.heading_rules=unicode`); it also sets the graphics settings and selects the
+`text`: it runs the same checks, and its layout is the layout of `text`, with three
+settings of the text backend that suit a terminal. The tables are framed with box-drawing
+characters (`text.table_frame=box`). The rules under the headings are drawn with `═` and
+`─`, and the rules above and under the document's title with `═`, the character of the
+rule under a heading at the root heading level (`text.heading_rules=unicode`). A link's
+address is not printed after its content (`text.link_addresses=false`), since the link is
+a hyperlink that carries the address. It also sets the graphics settings and selects the
 rule that draws the images (see [Images](#images)). `-O text.table_frame=none` and
-`-O text.heading_rules=ascii` give the plain look back. The render options of the text
-backend change it in the same way, for instance `-O text.width=100` or
-`-O text.link_addresses=false`. The program does not measure the terminal: the width is the
-text backend's, 80 columns unless an option sets it.
+`-O text.heading_rules=ascii` give the plain look back, and `-O text.link_addresses=true`
+prints the addresses. The render options of the text backend change it in the same way,
+for instance `-O text.width=100`. The program does not measure the terminal: the width is
+the text backend's, 80 columns unless an option sets it.
 
 ## What the escape sequences show
 
@@ -45,8 +48,9 @@ one of the sixteen standard colors of the terminal, whose values the terminal's 
 chooses:
 
 - the title of a first-level heading: bright cyan;
-- the title of a deeper heading, the rules under the headings and the `#` characters in
-  front of a deep heading: cyan;
+- the title of a deeper heading, the rules under the headings, the `#` characters in
+  front of a deep heading, and the rules above and under a block set apart by them, such
+  as the document's title: cyan;
 - the frame of a table, and the rule under its header rows: bright black;
 - a link to an address outside the document: bright blue.
 

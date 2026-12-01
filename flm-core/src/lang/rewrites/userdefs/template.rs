@@ -1153,6 +1153,13 @@ fn mode_name(mode: Mode) -> String {
 /// its origin marks it as a user definition's text where
 /// [`TemplateSpec::user_definition`] asks for it.
 ///
+/// The template is parsed from the template state in its mode
+/// ([`TemplateLanguage::state`]). The standard state of the parse
+/// ([`ParseOptions::standard_state`]) is the template state in text mode: an
+/// argument or a body that declares
+/// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState) restores
+/// it, so that a placeholder written there is still a placeholder.
+///
 /// # Errors
 ///
 /// The same as [`compile_template`], except the failure to build the template
@@ -1173,13 +1180,20 @@ pub fn compile_template_with(
         )]
     };
     let state = language.state(lang, spec.mode).map_err(|error| failed(error.to_string()))?;
+    // The standard state of the parse is the template state in text mode, so
+    // that a region that restores the standard state keeps the placeholders.
+    let standard = match spec.mode {
+        Mode::Text => Arc::clone(&state),
+        _ => language.state(lang, Mode::Text).map_err(|error| failed(error.to_string()))?,
+    };
+    let options = ParseOptions { standard_state: Some(standard), ..ParseOptions::default() };
     // The layout is immaterial: nothing block-related exists at parse (session
     // 03 Q2), and only the fragment's tree and diagnostics are kept.
     let fragment = parse_fragment_with_state(
         lang,
         Arc::clone(&source),
         FragmentLayout::default(),
-        &ParseOptions::default(),
+        &options,
         state,
     )
     .map_err(|error| failed(error.to_string()))?;

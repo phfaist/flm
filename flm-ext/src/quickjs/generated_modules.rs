@@ -37,6 +37,7 @@ pub(crate) const API_MODULES: &[(&str, &str)] = &[
     ("flm:stdlib/backends/latex/preamble", include_str!("js/api/stdlib/backends/latex/preamble.js")),
     ("flm:stdlib/backends/lowering", include_str!("js/api/stdlib/backends/lowering.js")),
     ("flm:stdlib/backends/pres", include_str!("js/api/stdlib/backends/pres.js")),
+    ("flm:stdlib/backends/text", include_str!("js/api/stdlib/backends/text.js")),
     ("flm:stdlib/features/citations", include_str!("js/api/stdlib/features/citations.js")),
     ("flm:stdlib/features/compose", include_str!("js/api/stdlib/features/compose.js")),
     ("flm:stdlib/features/math", include_str!("js/api/stdlib/features/math.js")),

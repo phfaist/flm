@@ -828,8 +828,8 @@ pub struct PackageEntry {
     /// registry builder.
     pub features: Vec<Arc<dyn FlmFeature>>,
     /// The chains of the feature order that the package states, such as
-    /// `math-mathjax < phfqit` for a package whose definitions are to apply
-    /// over those of `math-mathjax`. They may name the features of any
+    /// `userdefs < mymacros` for a package whose definitions are to apply
+    /// over those of `userdefs`. They may name the features of any
     /// package; the registry build combines them with every other chain it is
     /// given ([`super::order`]).
     pub feature_order: Vec<FeatureChain>,
@@ -869,7 +869,7 @@ impl PackageEntry {
     /// ```
     /// use flm_core::core::registry::{FeatureChain, PackageEntry};
     ///
-    /// let chain = FeatureChain::parse("math-mathjax < mine", "package mine")?;
+    /// let chain = FeatureChain::parse("userdefs < mine", "package mine")?;
     /// let mine = PackageEntry::new("mine").feature_order(chain);
     /// assert_eq!(mine.feature_order.len(), 1);
     /// # Ok::<(), flm_core::core::registry::ChainError>(())

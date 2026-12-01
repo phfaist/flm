@@ -36,8 +36,9 @@ flm-host = ["dep:flm-host", "dep:flm-ext"]
 [dependencies]
 # Without the library's default cargo features (its stages run in parallel; it keeps the
 # documentation texts of declarations, `docs`), as the extension layer depends on it: a
-# program chooses them through its own dependency on `flm-core`, and keeps `docs` on to
-# see the documentation texts that the views show.
+# program chooses them through its own dependency on `flm-core` or through the features
+# `parallel` and `docs` of the host library, and keeps `docs` on to see the documentation
+# texts that the views show.
 flm-core = { workspace = true, default-features = false }
 # The host library (cargo feature `flm-host`), without its default features: the layer
 # reads a prepared document and touches no file of its own.

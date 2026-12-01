@@ -16,8 +16,9 @@
 //! - [`FallbackDef`], what a macro or an environment that no declaration
 //!   defines means in given parsing modes, passed to
 //!   [`FeatureBuilder::fallback`](crate::core::registry::FeatureBuilder::fallback);
-//! - [`ScopedPackageDef`], a set of element declarations available only inside
-//!   certain environment bodies and arguments, passed to
+//! - [`ScopedPackageDef`], a set of element declarations that is on no scope
+//!   stack until the declaration of an environment body or an argument, or a
+//!   program, adds it, passed to
 //!   [`FeatureBuilder::scoped_package`](crate::core::registry::FeatureBuilder::scoped_package);
 //! - [`OverrideDef`], a feature's statement that its definition of a name
 //!   replaces another feature's, made with
@@ -27,7 +28,8 @@
 //! written, and [`ArgDef`], which declares one argument: the parser that reads
 //! it ([`FlmArgumentParser`], most often one of the standard kinds of
 //! [`ArgStdKind`]) and what the declaration says around the parser (name,
-//! parsing mode, layout, opaque wrapper, scoped packages, documentation).
+//! parsing mode, layout, opaque wrapper, scoped packages, state events,
+//! documentation).
 //! [`BodyDef`] does the
 //! same for an environment's body. Settings given as data write an argument
 //! declaration as a map, whose syntax is a standard kind written as data or a
@@ -40,7 +42,7 @@ use techy::latexlike::Mode;
 
 use crate::model::element::ElementSpec;
 use crate::model::names::{FeatureName, Name};
-use crate::lang::flm::FlmCallableType;
+use crate::lang::flm::{FlmCallableType, FlmEvent};
 use crate::lang::mint::codes::{ArgCode, ArgData};
 use crate::lang::mint::parsers::{
     ArgStdKind, FlmArgumentParser, FlmBodyParser, IntoFlmArgumentParser, IntoFlmBodyParser,
@@ -205,13 +207,14 @@ pub enum ArgLayout {
 /// character sequence: the parser that reads it, the name it can be read by,
 /// the parsing mode it is read in, how its content is laid out, whether its
 /// content is kept as written under an opaque wrapper, the scoped packages
-/// available inside it, documentation, and what it holds (its role).
+/// available inside it, the state events it is read under, documentation, and
+/// what it holds (its role).
 ///
 /// The parser is one field among the others ([`ArgDef::kind`]): one of the
 /// standard argument kinds ([`ArgStdKind`]) for the forms FLM provides, or a
 /// parser of a feature's own ([`FlmArgumentParser`]) for a syntax they cannot
-/// express. Either way, minting applies the name, mode, layout, opaque wrapper
-/// and scoped packages declared here around the parser.
+/// express. Either way, minting applies the name, mode, layout, opaque
+/// wrapper, scoped packages and events declared here around the parser.
 ///
 /// Give an argument a name whenever anything reads it: reading by name keeps
 /// working when the argument list changes later, reading by position does not.
@@ -226,13 +229,13 @@ pub enum ArgLayout {
 /// [`ArgDef::optional`] create a declaration; the builder methods
 /// [`mode`](ArgDef::mode), [`layout`](ArgDef::layout),
 /// [`blocks`](ArgDef::blocks), [`with_opaque_wrapper`](ArgDef::with_opaque_wrapper),
-/// [`scoped`](ArgDef::scoped), [`docs`](ArgDef::docs) and
-/// [`role`](ArgDef::role) each change one thing. Settings given as data write
-/// an argument as its argument code, or as a map of its syntax (a structured
-/// syntax, the standard kind written as data, or a code) with the argument's
-/// name, parsing mode, layout, opaque wrapper, scoped packages, documentation
-/// and role ([`ArgData`], which converts into an `ArgDef` through `TryFrom`;
-/// see [`super::codes`]).
+/// [`scoped`](ArgDef::scoped), [`event`](ArgDef::event),
+/// [`docs`](ArgDef::docs) and [`role`](ArgDef::role) each change one thing.
+/// Settings given as data write an argument as its argument code, or as a map
+/// of its syntax (a structured syntax, the standard kind written as data, or a
+/// code) with the argument's name, parsing mode, layout, opaque wrapper,
+/// scoped packages, state events, documentation and role ([`ArgData`], which
+/// converts into an `ArgDef` through `TryFrom`; see [`super::codes`]).
 ///
 /// Two declarations are equal (`PartialEq`) when every field is equal, the
 /// code they were read from included ([`ArgDef::code`]). Their parsers are
@@ -286,6 +289,9 @@ pub struct ArgDef {
     /// declarations are available inside this argument. See
     /// [`ArgDef::scoped`].
     pub scoped: Vec<Name>,
+    /// The state events the argument is read under ([`FlmEvent`]), in the
+    /// order they are declared; empty by default. See [`ArgDef::event`].
+    pub events: Vec<FlmEvent>,
     /// Documentation of the argument. The library does not act on it; the
     /// registry keeps it with the declaration
     /// ([`FlmRegistry::declarations`](crate::core::registry::FlmRegistry::declarations))
@@ -305,8 +311,8 @@ impl ArgDef {
     /// Creates the declaration of an argument read by `kind`, with no name, so
     /// that it can be read only by position. Its content is inline
     /// ([`ArgLayout::Inline`]) and not placed under an opaque wrapper by the
-    /// declaration, it is read in the mode the command is written in, and no
-    /// scoped package is available inside it.
+    /// declaration, it is read in the mode the command is written in, no
+    /// scoped package is available inside it, and it declares no event.
     ///
     /// `kind` is a standard kind (`ArgDef::new(ArgStdKind::Star)`), a parser
     /// of one's own passed by value, or a parser already shared as
@@ -320,6 +326,7 @@ impl ArgDef {
             layout: ArgLayout::Inline,
             opaque_wrapper: false,
             scoped: Vec::new(),
+            events: Vec::new(),
             docs: String::new(),
             role: None,
             code: None,
@@ -487,6 +494,38 @@ impl ArgDef {
         self
     }
 
+    /// Builder: adds one more state event ([`FlmEvent`]) that the argument
+    /// is read under, after those declared before.
+    ///
+    /// An event asks the parse for a state computed where the command is
+    /// written: [`FlmEvent::StandardState`] reads the argument under the
+    /// standard state of the parse, whatever state the command is written
+    /// in, and [`FlmEvent::StandardScope`] under the standard scope with the
+    /// token rules of the place of the command. The three fields that
+    /// declare a change of state are applied as one change: what the events
+    /// resolve to first, in the order listed, then the [mode](ArgDef::mode)
+    /// and the [scoped packages](ArgDef::scoped). So an argument can be read
+    /// under the standard state, in mathematics, with a scoped package of
+    /// its own.
+    ///
+    /// [`FlmEvent::ExitMathContext`] asks for what `.mode(Mode::Text)` asks
+    /// for; the mode is the documented way to leave mathematics, and
+    /// declaring both changes nothing more.
+    ///
+    /// ```
+    /// use flm_core::lang::FlmEvent;
+    /// use flm_core::lang::mint::ArgDef;
+    ///
+    /// // A caption that holds ordinary document content wherever the
+    /// // command is written.
+    /// let caption = ArgDef::mandatory("caption").event(FlmEvent::StandardState);
+    /// assert_eq!(caption.events, [FlmEvent::StandardState]);
+    /// ```
+    pub fn event(mut self, event: FlmEvent) -> ArgDef {
+        self.events.push(event);
+        self
+    }
+
     /// Builder: sets the argument's documentation.
     pub fn docs(mut self, docs: impl Into<String>) -> ArgDef {
         self.docs = crate::kept_docs(docs);
@@ -538,6 +577,7 @@ impl PartialEq for ArgDef {
             && self.layout == other.layout
             && self.opaque_wrapper == other.opaque_wrapper
             && self.scoped == other.scoped
+            && self.events == other.events
             && self.docs == other.docs
             && self.role == other.role
             && self.code == other.code
@@ -582,19 +622,19 @@ pub enum BodyLayout {
 
 /// The declaration of an environment's body: how it is laid out, which parser
 /// reads it, which parsing mode it is read in, whether its content is kept as
-/// written under an opaque wrapper, and which scoped packages are available
-/// inside it.
+/// written under an opaque wrapper, which scoped packages are available
+/// inside it, and which state events it is read under.
 ///
 /// [`BodyDef::new`] (the same as `BodyDef::default()`) declares a body laid
 /// out by the element's block role, read the ordinary way, read in the mode
-/// the environment is written in, with no opaque wrapper and with no scoped
-/// package; each builder method changes one of these.
+/// the environment is written in, with no opaque wrapper, with no scoped
+/// package and with no event; each builder method changes one of these.
 ///
 /// The body parser is one field among the others ([`BodyDef::parser`]): a body
 /// that is not read the ordinary way (raw text, or content a feature checks as
 /// it reads it) holds the object that reads it, and minting applies the
-/// layout, mode, opaque wrapper and scoped packages declared here around that
-/// object.
+/// layout, mode, opaque wrapper, scoped packages and events declared here
+/// around that object.
 #[derive(Debug, Clone, Default)]
 pub struct BodyDef {
     /// How the [block-structure pass](crate::lang::rewrites::blocks) lays out
@@ -628,13 +668,16 @@ pub struct BodyDef {
     /// declarations are available inside this body, such as the package that
     /// defines `\item` inside a list environment. See [`BodyDef::scoped`].
     pub scoped: Vec<Name>,
+    /// The state events the body is read under ([`FlmEvent`]), in the order
+    /// they are declared; empty by default. See [`BodyDef::event`].
+    pub events: Vec<FlmEvent>,
 }
 
 impl BodyDef {
     /// Creates the declaration of a body read the ordinary way, laid out by
     /// the element's block role ([`BodyLayout::FromRole`]), read in the mode
-    /// the environment is written in, with no opaque wrapper and no scoped
-    /// package. The same as `BodyDef::default()`.
+    /// the environment is written in, with no opaque wrapper, no scoped
+    /// package and no event. The same as `BodyDef::default()`.
     pub fn new() -> BodyDef {
         BodyDef::default()
     }
@@ -666,8 +709,8 @@ impl BodyDef {
     ///
     /// Only the parser's reading of the body is used: the environment's
     /// arguments are those of the declaration, the body is read under the
-    /// mode and the scoped packages declared here, and what the parser read
-    /// is placed under an opaque wrapper when the declaration asks for one
+    /// mode, the scoped packages and the events declared here, and what the
+    /// parser read is placed under an opaque wrapper when the declaration asks for one
     /// ([`BodyDef::with_opaque_wrapper`]).
     ///
     /// `parser` is a parser passed by value, or one already shared as
@@ -699,6 +742,26 @@ impl BodyDef {
     /// [`ArgDef::scoped`].
     pub fn scoped(mut self, package: impl Into<Name>) -> BodyDef {
         self.scoped.push(package.into());
+        self
+    }
+
+    /// Builder: adds one more state event ([`FlmEvent`]) that the body is
+    /// read under, after those declared before; the rules are those of
+    /// [`ArgDef::event`].
+    ///
+    /// An environment whose body declares [`FlmEvent::StandardState`] holds
+    /// ordinary document content wherever it is written, even in a document
+    /// parsed from a restricted state:
+    ///
+    /// ```
+    /// use flm_core::lang::FlmEvent;
+    /// use flm_core::lang::mint::BodyDef;
+    ///
+    /// let body = BodyDef::new().blocks().event(FlmEvent::StandardState);
+    /// assert_eq!(body.events, [FlmEvent::StandardState]);
+    /// ```
+    pub fn event(mut self, event: FlmEvent) -> BodyDef {
+        self.events.push(event);
         self
     }
 }
@@ -812,6 +875,17 @@ impl SyntaxDef {
 /// a mathematics-mode `\textbf` are two different commands. A declaration
 /// with no syntax ([`SyntaxDef::Synthesized`]) carries the field and ignores
 /// it.
+///
+/// A declaration is ordinary unless it is marked weak with
+/// [`ElementDef::weak`]. A weak declaration of a name applies in a parsing
+/// mode only where no feature gives that name an ordinary declaration in that
+/// mode, whatever the order of the features: a mathematics processor declares
+/// its notation weakly, so that a package or a document that defines `\ket`
+/// replaces the processor's `\ket` without naming the processor in a feature
+/// order. The [module documentation of minting](super::packages) states the
+/// rule. A declaration in a [`ScopedPackageDef`] may not be weak
+/// ([`MintError::WeakInScopedPackage`](super::MintError::WeakInScopedPackage)),
+/// and a declaration with no syntax ignores the mark.
 #[derive(Clone)]
 pub struct ElementDef {
     /// The feature that declares the element. Error messages identify the
@@ -842,6 +916,11 @@ pub struct ElementDef {
     /// unless the feature lists others with [`ElementDef::modes`]. Ignored for
     /// [`SyntaxDef::Synthesized`], which no document writes.
     pub modes: Vec<Mode>,
+    /// Whether the declaration is weak: it then applies in a parsing mode only
+    /// where no feature declares the name ordinarily in that mode. Off unless
+    /// the feature sets it with [`ElementDef::weak`]. Ignored for
+    /// [`SyntaxDef::Synthesized`], which no document writes.
+    pub weak: bool,
 }
 
 impl ElementDef {
@@ -861,6 +940,7 @@ impl ElementDef {
             element,
             docs: String::new(),
             modes: vec![Mode::Text],
+            weak: false,
         }
     }
 
@@ -878,6 +958,17 @@ impl ElementDef {
         self.modes = modes.into_iter().collect();
         self
     }
+
+    /// Builder: marks the declaration weak. In each of its parsing modes, it
+    /// then applies only where no feature declares the same name ordinarily
+    /// in that mode, whatever the order of the features; where several
+    /// features declare the name weakly and none ordinarily, the feature order
+    /// decides among the weak declarations as among ordinary ones (see the
+    /// [module documentation of minting](super::packages)).
+    pub fn weak(mut self) -> ElementDef {
+        self.weak = true;
+        self
+    }
 }
 
 impl fmt::Debug for ElementDef {
@@ -888,6 +979,7 @@ impl fmt::Debug for ElementDef {
             .field("syntax", &self.syntax)
             .field("element", &self.element.name)
             .field("modes", &self.modes)
+            .field("weak", &self.weak)
             .finish()
     }
 }
@@ -1039,7 +1131,11 @@ impl fmt::Debug for ScopedPackageDef {
 /// ([`crate::core::registry::order`]), or that feature declares an override.
 /// An override thus prevents that report in each mode where `owner` is the
 /// feature registered last among those that define the name; elsewhere it is
-/// not consulted and has no effect. A feature declares an override with
+/// not consulted and has no effect. These rules decide among the ordinary
+/// definitions of the name in a mode, or among its weak ones
+/// ([`ElementDef::weak`]) where it has no ordinary one; an override never
+/// makes a weak definition apply over an ordinary one. A feature declares an
+/// override with
 /// [`FeatureBuilder::override_callable`](crate::core::registry::FeatureBuilder::override_callable).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverrideDef {

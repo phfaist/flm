@@ -11,6 +11,10 @@
 //! The test also checks that the module links (the extension crates write no export when
 //! `flm-ext`'s feature `native` is on) and that it imports neither `flm.call` nor `flm.take`
 //! (the requests are answered in the same process).
+//!
+//! The module is linked with a stack of 8 MiB, and `build_registry` marks its thread with
+//! the same number, [`STACK_SIZE`], which `build.rs` writes for both: a host with one thread
+//! declares the stack it links, and flm-core's recursion guard reads its budget from it.
 
 use std::sync::Arc;
 
@@ -21,6 +25,8 @@ use flm_ext::guest::NamedExtension;
 use flm_ext::native::NativeEngine;
 use flm_ext::{ExtensionLoader, MemoryFiles, MemorySource};
 use serde_json::json;
+
+include!(concat!(env!("OUT_DIR"), "/stack_size.rs"));
 
 /// The table of code of the extensions compiled into the program.
 static EXTENSIONS: &[NamedExtension] = &[
@@ -51,11 +57,12 @@ pub extern "C" fn load_two_extensions() -> u32 {
 /// `two`; answers how many of their tables `one.notes` and `two.notes` the registry holds
 /// (2), or 0 when an extension does not load or the registry does not build.
 ///
-/// The thread is marked as a worker thread: the module is linked with a stack of flm-core's
-/// `WORKER_STACK_SIZE` (`build.rs`), and this target cannot start a thread.
+/// The thread is marked as a worker thread with the stack the module is linked with
+/// ([`STACK_SIZE`], 8 MiB, `build.rs`) and the default reserved share, since this target
+/// cannot start a thread: flm-core's recursion guard reads its budget from that declaration.
 #[unsafe(no_mangle)]
 pub extern "C" fn build_registry() -> u32 {
-    flm_core::lang::guard::mark_worker_thread();
+    flm_core::lang::guard::mark_worker_thread(flm_core::lang::guard::WorkerStack::new(STACK_SIZE));
     let loader = loader();
     let mut builder = RegistryBuilder::new();
     builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));

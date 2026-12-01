@@ -1,23 +1,21 @@
 # Migrating from Python FLM
 
-This chapter is for a reader who knows the Python implementation of FLM, the
-first one (its documents, its `flm` program, its Python interface or its
-features), and moves to this library. It gives the correspondence between the
-Python concepts and this library's items, and it lists every difference in
-behavior between the two implementations: first the language and each feature,
-then the four output formats, then the command line. A difference in reporting
+This chapter is for a reader who knows the earlier Python implementation of FLM,
+and is in the process of moving to this new Rust version.
+It gives the correspondence between the
+Python concepts and this library's items, and it lists the main differences in
+behavior between the two implementations.
+We first cover the language with its features,
+then the four output formats, then the command line use.
+A difference in reporting
 is given by severity (Error, Warning or Note) and by the identifier of the
 condition reported, `flm.<feature>.<condition>`
 ([diagnostics](crate::guide::concepts_overview#diagnostics)).
 
 This chapter is the only place where a difference from the Python implementation
-is recorded. The other chapters state this library's rules on their own terms,
-and the ones that use a name carried over from the Python implementation point
-here. Where this chapter lists no difference, the other chapters describe this
-library's behavior and make no claim about the Python implementation's. The
-wording of a diagnostic message is not compared: a message is written for a
-person and is not a stable interface, so a message worded differently is not a
-difference.
+is recorded. It is provided for convenience only, and does not claim to be an
+exhaustive recipe for converting old documents.
+
 
 ## The concept map
 
@@ -2630,9 +2628,13 @@ implementation yet, so a document that needs them cannot be ported yet:
   way, have no counterpart here: the numbering feature supports sub-numbers,
   but the mathematics feature asks for none. The Python implementation has no
   `subequations` environment either, and nothing in it creates a sub-number.
-- **Alternative sources for an image on the page** (`srcset`), and converters
-  that turn a drawing (SVG, PDF) into pixels with a program other than
-  ImageMagick (the Python program could use `cairosvg`, Ghostscript or
+- **Alternative sources for an image on the page** (`srcset`) from a document
+  option: no document option and no standard strategy produces them. A program
+  that embeds FLM supplies them with a publish stage of its own ([images and how
+  an output reaches
+  them](crate::guide::rendering#images-and-how-an-output-reaches-them)).
+- **Converters that turn a drawing** (SVG, PDF) into pixels with a program other
+  than ImageMagick (the Python program could use `cairosvg`, Ghostscript or
   `pdftocairo`).
 - **Semantic environments** (the Python `markup` feature's
   `semantic_environments`): an environment written as a block with a role of

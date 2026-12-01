@@ -12,18 +12,27 @@
 //! module maps each presentation element onto the engine's constructors and
 //! lets the engine produce the characters.
 //!
+//! # The pieces and the content
+//!
+//! The emitter prints, in order, the pieces placed before the content (such
+//! as the title, the authors, the date and the table of contents), the
+//! lowered trees in document order, and the pieces placed after the content
+//! (such as the list of notes), each one blank line after the one before it.
+//! A piece or a tree that prints nothing adds no blank line, so a document
+//! with no piece starts with its content.
+//!
 //! # What each element prints
 //!
 //! In a **run of blocks** (a tree's top level, a block's body, a list item),
 //! blocks are separated by one blank line. The blocks of a run are `par`,
-//! `block`, `block-heading`, `list`, `cells`, `lines`, `subtree`, a block
-//! `image`, a block `verbatim` and an `unknown` environment, and the
-//! containers holding one of them. Everything else in the run, a displayed
-//! formula, `unsupported` and `dropped` included, is inline content: each
-//! maximal stretch of it is filled as one paragraph, as inside a `par`, so a
-//! displayed formula takes lines of its own with no blank line beside it, and
-//! a blank line separates blocks only. The table below says how each element
-//! prints wherever it stands in a run of blocks:
+//! `block`, `block-heading`, `list`, `cells`, `lines`, `subtree`, the construct
+//! element `text.ruled`, a block `image`, a block `verbatim` and an `unknown`
+//! environment, and the containers holding one of them. Everything else in
+//! the run, a displayed formula, `unsupported` and `dropped` included, is
+//! inline content: each maximal stretch of it is filled as one paragraph, as
+//! inside a `par`, so a displayed formula takes lines of its own with no blank
+//! line beside it, and a blank line separates blocks only. The table below
+//! says how each element prints wherever it stands in a run of blocks:
 //!
 //! | lowered element | printed as |
 //! |---|---|
@@ -39,6 +48,7 @@
 //! | `unknown` (environment) | its begin and end lines around its body blocks (see below) |
 //! | `image` (block) | `[image: <alt or src>]` |
 //! | `subtree` | the placed tree's lowered blocks, printed at this node |
+//! | `text.ruled` ([`RULED`]) | its body as a run of blocks, with a rule line above it and one under it as its payload asks (see below) |
 //! | `flm.container`, `flm.group`, `flm.opaque-wrapper` | their children: as a run of blocks when a block of a run is among their descendants, otherwise as inline content filled with the text around them |
 //! | `flm.comment`, `flm.parbreak` | nothing; the blocks on either side of them are separate |
 //!
@@ -47,8 +57,9 @@
 //! - An unattributed environment (an environment no feature declares) prints
 //!   `\begin{name}` on a line of its own, then its lowered body as a run of
 //!   blocks, then `\end{name}` on a line of its own.
-//! - A `block-heading` prints the heading text, then a rule as wide as that
-//!   text: `=` for a heading at the root heading level
+//! - A `block-heading` prints the heading text, then a rule as wide as the
+//!   widest line that text prints, so a title that wraps gets a rule as wide
+//!   as its longest line: `=` for a heading at the root heading level
 //!   ([`TextRenderOptions::root_heading_level`], 1 by default), `-` for a
 //!   heading one level deeper, or `═` and `─` when
 //!   [`TextRenderOptions::heading_rules`] is
@@ -75,6 +86,15 @@
 //!   rows (the default), or inside a frame of box-drawing characters with a
 //!   rule of the frame under the header rows. Row headers, rules at the edges
 //!   of cells and custom cell styles are not shown in this output.
+//! - A `text.ruled` node, the construct element `flm.pres.text.ruled`
+//!   ([`RULED`], [`RuledPayload`]), prints its body as a run of blocks on lines
+//!   of its own, with a rule line above it when its payload's `above` is set
+//!   and one under it when `below` is set. A rule line is the character of a
+//!   heading at the root level (`=`, or `═` under
+//!   [`Unicode`](super::HeadingRules::Unicode) rules) repeated to the width of
+//!   the widest line the body prints, written under the same indentation as
+//!   the body ([`DocBuf::ruled`]). A body that prints nothing prints no rule
+//!   line either.
 //!
 //! In **inline content**, text is split into words at breakable whitespace
 //! ([`is_breakable_space`]: every whitespace character except the
@@ -91,6 +111,7 @@
 //! | `math-passthrough` (display) | on lines of its own, the source inside `\[…\]` (or `\begin{env}…\end{env}` for an environment), indented by two columns |
 //! | `verbatim` (inline) | one atom; content holding a newline or a tab is printed as a block instead |
 //! | `deco-mark` | the decoration, printed at its decoration mark (see below) |
+//! | `text.flush-right` ([`FLUSH_RIGHT`]) | its content on one line, ending at the last column of the line width where the columns already on its line, a gap of [`FLUSH_RIGHT_GAP`] columns and the content fit there; otherwise, and where the line has no width, the gap and then the content after what precedes it ([`DocBuf::flush_right`]); content that cannot print on one line is reported ([`FlushRightLines`]) and printed where the node stands |
 //! | `unknown` (macro) | its source spelling, `\name`, as one atom |
 //! | `image` (inline), `unsupported`, `dropped` | as in a run of blocks, as one atom |
 //! | a `flm.parbreak` | a space |
@@ -149,8 +170,8 @@
 //! table; that node's span and provenance lead to the source the text was
 //! written from. A position mark never refers to a node of a [frozen
 //! tree](crate::guide::concepts_overview#frozen-trees-and-computed-data),
-//! because a lowered node may stand for no single node of the document. The bytes
-//! printed for a piece carry no mark.
+//! because a lowered node may stand for no single node of the document. The
+//! bytes printed for a piece carry no mark.
 //!
 //! # Style marks: what plain text could not show
 //!
@@ -159,12 +180,13 @@
 //! prints such content as plain text, and records where it printed it in a
 //! *style mark* ([`TextStyleMark`], in [`TextOutput::styles`]). It also records
 //! a style mark for the characters it draws to set content apart: the rule
-//! under a heading, the frame or the rule of a table. A style mark holds the
-//! byte range and the line and column range of the characters it covers, and
-//! the property ([`TextStyle`]). A program that writes the text to a medium
-//! able to show the property reads the style marks; the extension
-//! `profile-tty`, which is compiled into the `flm` program, paints them with
-//! terminal escape sequences. A style mark never changes the printed text.
+//! under a heading, the rule lines of a `text.ruled` node, the frame or the
+//! rule of a table. A style mark holds the byte range and the line and column
+//! range of the characters it covers, and the property ([`TextStyle`]). A
+//! program that writes the text to a medium able to show the property reads
+//! the style marks; the extension `profile-tty`, which is compiled into the
+//! `flm` program, paints them with terminal escape sequences. A style mark
+//! never changes the printed text.
 //!
 //! The marks belong to the text backend, and the painting to the program
 //! that writes the text. Only the printer knows where a node's content lands
@@ -184,6 +206,7 @@
 //! | `link` | [`Link`](TextStyle::Link), holding the link's target as the payload has it, over the link's content; the ` <address>` printed after it is outside it |
 //! | `verbatim`, inline or as a block | [`Verbatim`](TextStyle::Verbatim) over the content |
 //! | `cells` | [`TableBorder`](TextStyle::TableBorder) over each run of characters drawn for the table on a line: a whole frame line or rule line, each bar of a line of the rows |
+//! | `text.ruled` | [`Rule`](TextStyle::Rule) over each rule line, one mark per line |
 //!
 //! A superscript or subscript span gets no style mark, since its text is
 //! already written in Unicode superscript or subscript forms; nor does any
@@ -217,11 +240,10 @@
 //!   ordinary character there. A content group found inside one is therefore
 //!   the wrapper of an argument that a user definition's template
 //!   ([`template`](crate::lang::rewrites::userdefs::template)) substituted
-//!   there, and its
-//!   braces belong to the syntax of the call, not to the content: its children
-//!   are printed and its braces are not. Every other node inside verbatim
-//!   content is printed as its source spelling, braces included, since a
-//!   macro's braces are part of what the author wrote.
+//!   there, and its braces belong to the syntax of the call, not to the
+//!   content: its children are printed and its braces are not. Every other
+//!   node inside verbatim content is printed as its source spelling, braces
+//!   included, since a macro's braces are part of what the author wrote.
 //! - **Mathematics prints as its source, with delimiters**: `\(…\)` for inline
 //!   mathematics, `\[…\]` for display mathematics, `\begin{env}…\end{env}` for
 //!   a math environment. The delimiters the author wrote are not part of the
@@ -248,23 +270,32 @@
 //!   document. Presentation is dropped that way; content never is.
 //! - **A lowered tree need not be structured into blocks.** Consecutive inline
 //!   nodes in a run of blocks are filled together as one paragraph, split at
-//!   the blocks of the run and at paragraph breaks, so a tree that went through no
-//!   block-structure pass still prints.
-//! - **The walk is bounded** by [`DEPTH_LIMIT`]. A tree that nests deeper,
-//!   counting the trees it places, prints nothing and is reported as
-//!   `flm.text.nesting-too-deep` ([`NestingTooDeep`]).
+//!   the blocks of the run and at paragraph breaks, so a tree that went through
+//!   no block-structure pass still prints.
+//! - **The walk is bounded** by a depth limit, read once when the walk starts
+//!   from the stack that remains on its worker thread for guarded operations:
+//!   that stack divided by an estimate of the stack one level of the walk uses
+//!   (12 KiB). At the top of a thread of the library, which declares
+//!   [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE), the limit is
+//!   just under 4096 levels; a thread that declares a smaller stack gives a
+//!   smaller limit. A tree that nests deeper, counting the trees it places,
+//!   prints nothing and is reported as `flm.text.nesting-too-deep`
+//!   ([`NestingTooDeep`]).
 //!
 //! # Diagnostics
 //!
 //! The emitter reports, at error severity: [`MissingSubtree`] and
 //! [`SubtreeCycle`] for a tree placed inside another that cannot be printed;
 //! [`PiecePlacement`] for a piece that places a tree; [`NestingTooDeep`] for a
-//! tree nested beyond [`DEPTH_LIMIT`]; [`NoWorkerThread`] when it cannot run at
-//! all; and the presentation condition `flm.pres.heading-above-root`
+//! tree nested beyond the depth limit; [`NoWorkerThread`] when it cannot run at
+//! all; [`FlushRightLines`] for content of a `text.flush-right` node that
+//! cannot print on one line; and the presentation condition
+//! `flm.pres.heading-above-root`
 //! ([`HeadingAboveRoot`](crate::stdlib::backends::pres::HeadingAboveRoot))
-//! for a heading above the root heading level. A [condition](crate::guide::concepts_overview#diagnostics) is
-//! the typed body of a diagnostic; each condition's documentation states what
-//! the emitter prints instead.
+//! for a heading above the root heading level. A
+//! [condition](crate::guide::concepts_overview#diagnostics) is the typed body
+//! of a diagnostic; each condition's documentation states what the emitter
+//! prints instead.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -272,7 +303,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use techy::core::node::{NodeId, NodeKind, NodeRef, NodeTree, SlotRole};
+use techy::core::node::{NodeId, NodeKind, NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
 use techy::serialize::SerialValue;
 
@@ -284,7 +315,7 @@ use crate::lang::structural;
 use crate::lang::{nowhere, Flm, FlmDiagnostics, FlmGroupType, FlmOrigin};
 use crate::layout::{
     self, ColAlign, ColSpec, DocBuf, DocId, LineCol, MarkId, Profile, RawPolicy, TableCell,
-    display_width, is_breakable_space, print_full,
+    display_width, is_breakable_space, print, print_full,
 };
 use crate::core::piece::PiecePlace;
 use crate::model::names::Name;
@@ -298,6 +329,7 @@ use crate::stdlib::backends::pres::{
     payload_of, plain_text, recompose_source,
 };
 
+use super::construct::{FLUSH_RIGHT, FLUSH_RIGHT_GAP, RULED, RuledPayload};
 use super::stages::{TableFrame, TextRenderOptions};
 use super::superscript::{subscript_form, superscript_form};
 
@@ -382,6 +414,11 @@ pub enum TextStyle {
         /// [`Heading`](Self::Heading).
         depth: u8,
     },
+    /// A rule line the text output draws above or under the body of a
+    /// [`flm.pres.text.ruled`](super::construct::RULED) node, such as the
+    /// rules around a document's title. The emitter records one mark for each
+    /// rule line.
+    Rule,
     /// The characters the text output draws for a table: its frame, or the
     /// rule of `-` under its header rows
     /// ([`TextRenderOptions::table_frame`]).
@@ -417,13 +454,14 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Returns the style's name as the projection of [`TextOutput`] writes it
-    /// (the `style` key of each style mark): `heading`, `heading-rule`,
-    /// `table-border`, `bold`, `italic`, `emphasis`, `underline`, `monospace`, `small-caps`,
-    /// `verbatim` or `link`.
+    /// (the `style` key of each style mark): `heading`, `heading-rule`, `rule`,
+    /// `table-border`, `bold`, `italic`, `emphasis`, `underline`, `monospace`,
+    /// `small-caps`, `verbatim` or `link`.
     pub fn name(&self) -> &'static str {
         match self {
             TextStyle::Heading { .. } => "heading",
             TextStyle::HeadingRule { .. } => "heading-rule",
+            TextStyle::Rule => "rule",
             TextStyle::TableBorder => "table-border",
             TextStyle::Bold => "bold",
             TextStyle::Italic => "italic",
@@ -637,6 +675,28 @@ pub const TEXT_OUTPUT: TableName<TextOutput> = TableName::new("flm.output.text")
 
 // --- conditions ---------------------------------------------------------------------------
 
+/// Condition `flm.text.flush-right-lines`: the content of a
+/// [`flm.pres.text.flush-right`](super::construct::FLUSH_RIGHT) node prints on
+/// more than one line, so it cannot be set at the right edge of one line.
+///
+/// Content takes several lines when it holds a line break: two blocks of a
+/// run, for instance, or verbatim content of several lines. The lowering rule
+/// that staged the node gave it that content, so this condition reports a
+/// mistake in a feature rather than in a document. Reported at error severity, at the
+/// node. Recovery: the content is printed where the node stands, as the
+/// content of a span is, and nothing is set at the right edge.
+#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
+#[diagnostic(
+    id = "flm.text.flush-right-lines",
+    message = "Misconfigured element ‘flm.pres.text.flush-right’: its content must fit on \
+               one line (it takes {lines} lines)"
+)]
+pub struct FlushRightLines {
+    /// The number of lines the content prints on when printed alone, with no
+    /// line width.
+    pub lines: usize,
+}
+
 /// Condition `flm.text.missing-subtree`: a `flm.pres.subtree` node places a
 /// tree that has no lowered form for the text backend, because its lowering
 /// failed or because the document has no tree with that identifier.
@@ -698,13 +758,14 @@ pub struct PiecePlacement {
 /// Condition `flm.text.worker-thread-unavailable`: the emitter could not run
 /// on a worker thread, so it was not run.
 ///
-/// A worker thread is a thread created with at least
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack
-/// and marked as such ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
-/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one when
+/// A worker thread is a thread marked with the size of its stack
+/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
+/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
+/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack, when
 /// the calling thread is not one (see [the recursion guard and worker
 /// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)). The emitter
-/// needs one because its walk recurses as deeply as the trees nest. The
+/// needs one because its walk recurses as deeply as the trees nest, and its
+/// depth limit is read from the stack that the thread declares. The
 /// calling thread was not a worker thread, and the operating system refused to
 /// create one. Reported at error severity, with no position in the document.
 /// Recovery: the run has no text output.
@@ -728,24 +789,22 @@ pub struct NoWorkerThread {
 /// an upper bound on two frames of the inline or of the block recursion,
 /// measured under 4 KiB in a debug build (a thousand nested spans print on a
 /// 4 MiB stack and overflow a 2 MiB one). It is three times the measurement,
-/// so that the limit holds in every build profile.
+/// so that the limit holds in every build profile. A walk's depth limit is the
+/// stack that remains for guarded operations when it starts, divided by this
+/// estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// The nesting depth, 4096 levels, past which the emitter does not print a
-/// tree and reports `flm.text.nesting-too-deep` ([`NestingTooDeep`]).
-///
-/// It is the recursion guard's stack budget
-/// ([`STACK_BUDGET`](crate::lang::guard::STACK_BUDGET)) divided by the
-/// emitter's estimate of the stack one level uses. A tree that came from a
-/// parsed document never comes near it, since the parse refuses far shallower
-/// nesting. A lowered tree can, when its lowering rules stage (build into the
-/// lowered tree) levels of their own, or when placed trees form a long chain;
-/// the levels of the placed trees count toward the depth of the tree that
-/// places them.
-pub const DEPTH_LIMIT: usize = guard::STACK_BUDGET / LEVEL_STACK_ESTIMATE;
-
 /// Condition `flm.text.nesting-too-deep`: a lowered tree, counting the trees
-/// it places, nests deeper than the emitter's depth limit ([`DEPTH_LIMIT`]).
+/// it places, nests deeper than the emitter's depth limit, which the walk
+/// reads when it starts from the stack that remains on its thread (see the
+/// [module documentation](self)). The detail gives the limit, in levels.
+///
+/// A tree that came from a parsed document never comes near the limit on a
+/// thread of the library, since the parse refuses far shallower nesting. A
+/// lowered tree can, when its lowering rules stage (build into the lowered
+/// tree) levels of their own, or when placed trees form a long chain; the
+/// levels of the placed trees count toward the depth of the tree that places
+/// them.
 ///
 /// Every recursive walk of a tree in this library is bounded in this way, and
 /// each reports its own condition, so a diagnostic tells which step reached
@@ -804,7 +863,7 @@ pub struct Emitted {
 /// lists what each element prints.
 ///
 /// The walk recurses as deeply as the trees nest, so it must run on a worker
-/// thread, a thread with a large stack
+/// thread, a thread that declared its stack size
 /// ([`on_worker_thread`](crate::lang::guard::on_worker_thread)): `emit` runs it
 /// on the calling thread when that thread is a worker thread, and on a new
 /// worker thread otherwise. A problem in the trees never makes `emit` fail or
@@ -833,8 +892,9 @@ pub fn emit(
 /// The emission itself, once the caller is known to be on a worker thread: the
 /// pieces placed before the content, every tree of `order` that no other tree
 /// places, in order, then the trees a placement cycle left unprinted, then the
-/// pieces placed after the content, one blank line apart, printed at the
-/// width of `options`.
+/// pieces placed after the content, one blank line apart (see the [module
+/// documentation](self#the-pieces-and-the-content)), printed at the width of
+/// `options`.
 fn emit_on_worker_thread(
     trees: &LoweredTrees,
     order: &[TreeId],
@@ -853,6 +913,7 @@ fn emit_on_worker_thread(
         printed: BTreeSet::new(),
         block_containers: Vec::new(),
         depth: 0,
+        depth_limit: guard::levels_within_budget(LEVEL_STACK_ESTIMATE),
         refused: false,
         piece: None,
         script: None,
@@ -922,8 +983,8 @@ fn emit_on_worker_thread(
 /// One token of an inline run: an atom (possibly itself filled prose), a
 /// breakable space (a *gap*), a non-breaking space joining the atoms on either
 /// side of it (a *tie*, which, like a gap, prints nothing at the start of a
-/// run), or a node that takes lines of its own
-/// ([`takes_lines_of_its_own`]).
+/// run), or a node that takes lines of its own: a block of a run
+/// ([`is_run_block`]) or a displayed formula.
 enum Tok {
     Gap,
     Tie,
@@ -990,6 +1051,8 @@ struct Emitter<'t> {
     block_containers: Vec<BTreeSet<usize>>,
     /// The open levels of the walk.
     depth: usize,
+    /// The number of levels the walk may open, read when it starts.
+    depth_limit: usize,
     /// Whether the depth limit was hit while printing the current top-level
     /// tree.
     refused: bool,
@@ -1066,14 +1129,14 @@ fn is_element(node: &NodeRef<'_, Flm>, name: &str) -> bool {
 
 /// Whether a node is a block of a run of blocks, separated from its
 /// neighbors in the run by a blank line: a paragraph, a block, a block
-/// heading, a list, cells, lines, a placed subtree, a block image, a block
-/// verbatim, an unattributed environment.
+/// heading, a list, cells, lines, a placed subtree, a ruled run of blocks
+/// ([`RULED`]), a block image, a block verbatim, an unattributed environment.
 ///
 /// An image is a block where its payload says it is one (the content of a
 /// float, where two images are two blocks) and an atom of the text where it
 /// is inline; verbatim content likewise follows its payload. A displayed
-/// formula is not a block of a run: it stands in the inline content around it
-/// ([`takes_lines_of_its_own`]).
+/// formula is not a block of a run: it stands in the inline content around it,
+/// on lines of its own.
 fn is_run_block(node: &NodeRef<'_, Flm>) -> bool {
     let name = element_of(node).name.as_str();
     match name {
@@ -1083,7 +1146,8 @@ fn is_run_block(node: &NodeRef<'_, Flm>) -> bool {
         | pres::LIST
         | pres::CELLS
         | pres::LINES
-        | pres::SUBTREE => true,
+        | pres::SUBTREE
+        | RULED => true,
         pres::IMAGE => payload_of::<ImagePayload>(node)
             .is_some_and(|payload| payload.display == ImageDisplay::Block),
         pres::VERBATIM => payload_of::<VerbatimPayload>(node)
@@ -1094,16 +1158,6 @@ fn is_run_block(node: &NodeRef<'_, Flm>) -> bool {
             .is_some_and(|payload| payload.kind == UnknownKind::Environment),
         _ => false,
     }
-}
-
-/// Whether a node takes lines of its own inside an inline run, with no blank
-/// line beside it: a block of a run ([`is_run_block`]), or a displayed
-/// formula.
-fn takes_lines_of_its_own(node: &NodeRef<'_, Flm>) -> bool {
-    is_run_block(node)
-        || (is_element(node, pres::MATH_PASSTHROUGH)
-            && payload_of::<MathPassthroughPayload>(node)
-                .is_some_and(|payload| payload.display == MathDisplay::Display))
 }
 
 /// The layout engine's alignment for a cell's alignment.
@@ -1292,24 +1346,6 @@ fn deco_shape(element: &str, plain: Flat, stop: &str) -> (Flat, Before, bool) {
     }
 }
 
-/// The children of `node` that hold its content: the nodes of every slot
-/// except the attached slots (where the lowering driver moves decorations,
-/// which are printed at their decoration marks instead), or every child of a
-/// node with no slot.
-fn content_children<'t>(node: &NodeRef<'t, Flm>) -> Vec<NodeRef<'t, Flm>> {
-    match node.slots() {
-        Some(slots) if !slots.is_empty() => slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.role != SlotRole::Attached)
-            .flat_map(|(index, _)| {
-                node.slot_content_nodes(index).map(|nodes| nodes.iter().collect::<Vec<_>>()).unwrap_or_default()
-            })
-            .collect(),
-        _ => node.children().iter().collect(),
-    }
-}
-
 /// What a decoration is preceded by ([`deco_shape`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Before {
@@ -1342,7 +1378,7 @@ impl<'t> Emitter<'t> {
     /// Opens one level of the walk; returns `false`, and records the refusal,
     /// past the depth limit.
     fn descend(&mut self) -> bool {
-        if self.depth >= DEPTH_LIMIT {
+        if self.depth >= self.depth_limit {
             self.refused = true;
             return false;
         }
@@ -1389,7 +1425,7 @@ impl<'t> Emitter<'t> {
             self.refused = false;
             self.diags.push(Diagnostic::error(
                 NestingTooDeep {
-                    detail: format!("more than {DEPTH_LIMIT} levels"),
+                    detail: format!("more than {} levels", self.depth_limit),
                 },
                 root.span().clone(),
             ));
@@ -1620,6 +1656,7 @@ impl<'t> Emitter<'t> {
             pres::VERBATIM => self.verbatim_block(node)?,
             pres::SUBTREE => self.subtree(node)?,
             pres::UNKNOWN => self.unknown_environment(node)?,
+            RULED => self.ruled(node)?,
             _ => {
                 let toks = self.inline_tokens(node);
                 return self.fill(toks);
@@ -1647,11 +1684,10 @@ impl<'t> Emitter<'t> {
     /// ([`TextRenderOptions::root_heading_level`], counted from 0 by
     /// [`heading_depth`]; a heading above the root is reported and written at
     /// depth 0), and `depth + 1` `#` characters in front of it below that — three
-    /// for a heading two levels below the root. The rule is as wide as the
-    /// words of the title (a decoration in it counted as it is printed,
-    /// [`printed_words`](Self::printed_words)) plus the addresses its links
-    /// print after them, and drawn with the characters
-    /// [`heading_rules`](TextRenderOptions::heading_rules) chooses.
+    /// for a heading two levels below the root. The rule is drawn by the layout
+    /// engine ([`DocBuf::ruled`]), as wide as the widest line the title prints,
+    /// with the characters [`heading_rules`](TextRenderOptions::heading_rules)
+    /// chooses.
     fn heading(&mut self, node: &NodeRef<'_, Flm>) -> Option<DocId> {
         let level = payload_of::<HeadingPayload>(node)
             .map_or(self.options.root_heading_level, |payload| payload.level);
@@ -1664,17 +1700,6 @@ impl<'t> Emitter<'t> {
         };
         let body: Vec<NodeRef<'_, Flm>> =
             node.body().map(|b| b.iter().collect()).unwrap_or_default();
-        let mut plain = normalized(&self.printed_words(node, &body));
-        for link in body
-            .iter()
-            .flat_map(|child| std::iter::once(*child).chain(child.descendants()))
-            .filter(|descendant| is_element(descendant, pres::LINK))
-        {
-            if let Some(address) = self.printed_address(&link) {
-                plain.push(' ');
-                plain.push_str(&address);
-            }
-        }
         let toks = self.inline_run(node, &body);
         let text = self.fill(toks);
         // The title carries the heading's style mark, and the rule under it or
@@ -1684,11 +1709,8 @@ impl<'t> Emitter<'t> {
             Some(rule) => {
                 let text = text?;
                 let title = self.styled(TextStyle::Heading { depth }, text);
-                let underline = rule.to_string().repeat(display_width(&plain) as usize);
-                let bar = self.buf.text(&underline);
-                let bar = self.styled(TextStyle::HeadingRule { depth }, bar);
-                let br = self.buf.hardline();
-                Some(self.buf.concat(&[title, br, bar]))
+                let mark = self.mark_id(MarkFor::Style(TextStyle::HeadingRule { depth }));
+                Some(self.buf.ruled(title, rule, false, true, Some(mark)))
             }
             None => {
                 let prefix = format!("{} ", "#".repeat(usize::from(depth) + 1));
@@ -1701,6 +1723,40 @@ impl<'t> Emitter<'t> {
                 Some(self.styled(TextStyle::Heading { depth }, title))
             }
         }
+    }
+
+    /// A [`flm.pres.text.ruled`](RULED) node: its body as a run of blocks,
+    /// set by the layout engine ([`DocBuf::ruled`]) between the rule lines its
+    /// payload asks for, drawn with the character of a heading at the root
+    /// level ([`heading_rules`](TextRenderOptions::heading_rules)), each rule
+    /// line under the style mark [`Rule`](TextStyle::Rule). Nothing when the
+    /// body prints nothing.
+    fn ruled(&mut self, node: &NodeRef<'_, Flm>) -> Option<DocId> {
+        let payload = payload_of::<RuledPayload>(node).copied().unwrap_or_default();
+        let body: Vec<NodeRef<'_, Flm>> =
+            node.body().map(|b| b.iter().collect()).unwrap_or_default();
+        let content = self.block_run_of(Some(node), &body)?;
+        let mark = self.mark_id(MarkFor::Style(TextStyle::Rule));
+        // Depth 0 always has a rule character; `=` is the ASCII one.
+        let rule = self.options.heading_rules.rule(0).unwrap_or('=');
+        Some(self.buf.ruled(content, rule, payload.above, payload.below, Some(mark)))
+    }
+
+    /// The content of a [`flm.pres.text.flush-right`](FLUSH_RIGHT) node,
+    /// `content`, set by the layout engine at the right edge of its line
+    /// ([`DocBuf::flush_right`], with the gap [`FLUSH_RIGHT_GAP`]). Content
+    /// that prints on more than one line when printed alone cannot be set
+    /// there: it is reported as `flm.text.flush-right-lines`
+    /// ([`FlushRightLines`]) and returned as it is, to stand where the node
+    /// stands.
+    fn flush_right(&mut self, node: &NodeRef<'_, Flm>, content: DocId) -> DocId {
+        let alone = print(&self.buf, content, &Profile::new(None));
+        let lines = alone.strip_suffix('\n').unwrap_or(&alone).split('\n').count();
+        if lines > 1 {
+            self.diags.push(Diagnostic::error(FlushRightLines { lines }, node.span().clone()));
+            return content;
+        }
+        self.buf.flush_right(content, FLUSH_RIGHT_GAP)
     }
 
     /// A `flm.pres.list`: one entry per label/item pair, every item's blocks
@@ -2099,39 +2155,6 @@ impl<'t> Emitter<'t> {
         Some(deco_shape(element, plain, stop))
     }
 
-    /// The words of `nodes`, the content run of the presentation node
-    /// `carrier`, as this backend prints them, for measuring: text as
-    /// written, and a decoration the lowering driver moved out of a node's
-    /// content as it is printed at its decoration mark
-    /// ([`deco_text`](Self::deco_text)),
-    /// not as its bare words in the attached slot.
-    fn printed_words(&self, carrier: &NodeRef<'_, Flm>, nodes: &[NodeRef<'_, Flm>]) -> String {
-        let mut out = String::new();
-        for node in nodes {
-            if let Some(text) = node.chars() {
-                out.push_str(text);
-            } else if is_element(node, pres::DECO_MARK) {
-                let Some((text, before, after)) =
-                    decoration_at(carrier, node).and_then(|deco| self.deco_text(&deco))
-                else {
-                    continue;
-                };
-                match before {
-                    Before::Nothing => {}
-                    Before::Gap => out.push(' '),
-                    Before::Tie => out.push('\u{a0}'),
-                }
-                out.push_str(&text.text);
-                if after {
-                    out.push(' ');
-                }
-            } else {
-                out.push_str(&self.printed_words(node, &content_children(node)));
-            }
-        }
-        out
-    }
-
     /// One node of an inline run, as tokens; none past the depth limit.
     fn inline_tokens(&mut self, node: &NodeRef<'_, Flm>) -> Vec<Tok> {
         if !self.descend() {
@@ -2278,6 +2301,13 @@ impl<'t> Emitter<'t> {
                 }
                 self.buf.text(&text)
             }
+            FLUSH_RIGHT => {
+                let body: Vec<NodeRef<'_, Flm>> =
+                    node.body().map(|b| b.iter().collect()).unwrap_or_default();
+                let toks = self.inline_run(node, &body);
+                let Some(content) = self.fill(toks) else { return Vec::new() };
+                self.flush_right(node, content)
+            }
             pres::DECO_MARK => return Vec::new(),
             pres::DECO_RUNIN | pres::DECO_FINAL | pres::DECO_MARGIN => {
                 // A decoration met in a run with no mark standing for it: it was
@@ -2288,7 +2318,9 @@ impl<'t> Emitter<'t> {
                 // layout.
                 return self.deco_tokens(node);
             }
-            _ if takes_lines_of_its_own(node) => {
+            // A block of a run inside inline content takes lines of its own,
+            // with no blank line beside it.
+            _ if is_run_block(node) => {
                 return match self.block(node) {
                     Some(doc) => vec![Tok::Block(doc)],
                     None => Vec::new(),

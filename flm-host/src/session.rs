@@ -6,8 +6,9 @@
 //! before those the document lists
 //! (the *initial list*), the math processor (the package that processes the document's
 //! mathematics), the packages used after those the document lists, the settings given on
-//! the command line, the top-level layout, how the output's files are named and where they
-//! go, and whether to write the output when the document has errors. A *workflow* is a
+//! the command line, the top-level layout, the state the primary file is parsed from (the
+//! *root state*), how the output's files are named and where they go, and whether to write
+//! the output when the document has errors. A *workflow* is a
 //! named set of demands together with the choices that go with them
 //! ([`WorkflowDef`](flm_core::core::registry::WorkflowDef)): the outputs it delivers and
 //! what else it asks of the plan.
@@ -37,6 +38,22 @@
 //! of the run, in [`Built::diagnostics`]. A `PrepareError` also carries the diagnostics
 //! found before the step that stopped ([`PrepareError::diagnostics`]), which a program
 //! reports with its problems.
+//!
+//! # The state the content is parsed from
+//!
+//! [`build`] parses the input's primary file from the built language's initial state
+//! ([`BuiltLang::initial_state`]), or from the state that the request's
+//! [`root_state`](Request::root_state) returns. That field holds a function, which `build`
+//! calls with the language of the prepared registry at each build: a state belongs to one
+//! built language, and *prepare* builds the language. An included file is parsed under the
+//! state at its `\input`, so it follows the document. An argument or a body that declares
+//! the event [`StandardState`](flm_core::lang::FlmEvent::StandardState) is read in the
+//! standard state of the parse ([`ParseOptions::standard_state`]), which is the language's
+//! initial state, under the parsing settings of the file being read: an included file with
+//! parsing settings of its own keeps them. The texts that features parse themselves (the title
+//! of the front matter, the texts of citations and of numbering styles) are parsed from the
+//! initial state. No key of the front matter, no setting of a package and no option of the
+//! `flm` program chooses the root state: a program sets it in Rust.
 //!
 //! # Progress and cancellation
 //!
@@ -117,6 +134,7 @@
 //! help how they divide the work.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::sync::Arc;
 
 use flm_core::core::plan::{Overrides, Plan, workflow_request};
@@ -124,8 +142,9 @@ use flm_core::core::registry::{
     BuildError, FlmRegistry, PackageCatalog, PackageFactory, RegistryBuilder, RegistryInputs, Site,
 };
 use flm_core::core::run::{Externals, Run, RunOptions, RunOutcome};
-use flm_core::lang::{FlmDiagnostic, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::assemble::assemble;
+use flm_core::lang::{BuiltLang, Flm, FlmDiagnostic, FlmOrigin, FlmSource, ParseOptions};
+use flm_core::model::assemble::assemble_with_state;
+use flm_core::techy::core::ParsingState;
 use flm_core::model::doc::{Doc, FragmentLayout};
 use flm_core::core::settings::PackageSettings;
 use flm_core::model::names::{CapName, Name};
@@ -314,6 +333,36 @@ pub struct FlmInEffect {
     pub default_profile: FlmValue<String>,
 }
 
+/// The function that gives the state from which [`build`] parses the input's primary file
+/// ([`Request::root_state`]), called with the built language of the prepared registry.
+///
+/// The state it returns must be derived from that language's initial state
+/// ([`BuiltLang::derive_state`]), as for [`assemble_with_state`], for example with the
+/// language's [base scope](BuiltLang::base_scope) and one of its [scoped
+/// packages](BuiltLang::scoped_package). It may fail for a reason of the program's own
+/// besides a failed derivation, hence the boxed error; `build` then stops with a
+/// [`PrepareError`] of kind [`Input`](PrepareErrorKind::Input) that holds one problem.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use flm_core::techy::core::ParsingStateDelta;
+/// use flm_core::techy::core::specs::ScopeOp;
+/// use flm_host::session::{Input, Request, RootState};
+///
+/// // The primary file is parsed with the base scope alone: the features' macros and
+/// // environments are available only where an argument or a body restores them.
+/// let root_state: RootState = Arc::new(|lang| {
+///     let delta = ParsingStateDelta::new().scope_op(ScopeOp::ReplaceStack(lang.base_scope().to_vec()));
+///     Ok(lang.derive_state(&delta)?)
+/// });
+/// let mut request = Request::new(Input::Text(String::from("Hello.")));
+/// request.root_state = Some(root_state);
+/// ```
+pub type RootState = Arc<
+    dyn Fn(&BuiltLang) -> Result<Arc<ParsingState<Flm>>, Box<dyn Error + Send + Sync>> + Send + Sync,
+>;
+
 /// The session request: what to build, and where the output goes. See the [module
 /// documentation](self).
 ///
@@ -374,6 +423,15 @@ pub struct Request {
     /// How the content is read at its top level; when given, it replaces the front matter's
     /// `layout`. Without either, the library's default applies.
     pub layout: Option<FragmentLayout>,
+    /// The state the input's primary file is parsed from ([`RootState`]): [`build`] calls
+    /// the function with the language of the prepared registry at each build. `None`, the
+    /// default: the built language's initial state. An included file is parsed under the
+    /// state at its `\input`; the texts that features parse themselves (the title of the
+    /// front matter, the texts of citations and of numbering styles) are parsed from the
+    /// initial state. No key of the front matter, no setting of a package and no option of
+    /// the `flm` program sets it. See "The state the content is parsed from" in the [module
+    /// documentation](self).
+    pub root_state: Option<RootState>,
     /// How the artifacts of the outputs are named ([`Naming`]); by default, into a folder
     /// ([`Naming::Folder`]). Every file of the request shares one stem, the file name
     /// that [`Naming::File`] gives less the extension of one of the outputs, or `index`
@@ -421,7 +479,9 @@ pub struct Request {
     /// them; by default the default settings and no module. An extension's manifest may
     /// raise the limits for its own instances (`extension.js.limits`); the host's stack
     /// setting stays what bounds an instance created on a thread that is not a worker
-    /// thread, such as the thread that loads the extension (`JsSettings::stack_size`).
+    /// thread, such as the thread that loads the extension (`JsSettings::stack_size`). The
+    /// host carries the clock that measures the time budgets (`JsHost::with_clock`); on
+    /// `wasm32-unknown-unknown` the default host has none, and the program gives its own.
     #[cfg(feature = "js")]
     pub js_host: flm_ext::quickjs::JsHost,
     /// The host of the extensions compiled to WebAssembly that the request's documents use
@@ -470,8 +530,10 @@ pub struct Request {
     /// [`cache`](Request::cache), shared by documents. The `flm` program gives the downloader
     /// that connects to the internet (`download::network_downloader`, cargo feature
     /// `download`). Like the program the converter `magick` runs, it is a property of the
-    /// host, never a setting. The citations do not use it: they fetch through
-    /// the field `citations` alone.
+    /// host, never a setting. The value carries the clock of its record of failed requests
+    /// ([`Downloads::with_clock`](crate::download::Downloads::with_clock)); on
+    /// `wasm32-unknown-unknown`, `Downloads::new` gives none, and the program gives its own.
+    /// The citations do not use it: they fetch through the field `citations` alone.
     pub downloads: crate::download::Downloads,
     /// The caches ([`CacheHost`](crate::cache::CacheHost)): the manager that keeps the
     /// results of costly work, and the text that identifies the document among the
@@ -497,10 +559,11 @@ impl Request {
     /// Returns a request for `input` with every other field at its default: no output
     /// format and no profile given, the initial list `std` and none given on the command
     /// line, no math processor and none given on the command line, no package added on the
-    /// command line, no setting, no sink (nothing is written), artifacts named into a
-    /// folder, the current folder as the output folder, an empty search path, no extension
-    /// compiled into the program and no collection, no log sink for the extensions' console, no host service
-    /// `programs`, no downloader, and caches that keep nothing.
+    /// command line, no setting, the language's initial state as the root state, no sink
+    /// (nothing is written), artifacts named into a folder, the current folder as the output
+    /// folder, an empty search path, no extension compiled into the program and no
+    /// collection, no log sink for the extensions' console, no host service `programs`, no
+    /// downloader, and caches that keep nothing.
     pub fn new(input: Input) -> Request {
         Request {
             input,
@@ -513,6 +576,7 @@ impl Request {
             uses: None,
             options: Vec::new(),
             layout: None,
+            root_state: None,
             naming: Naming::Folder,
             output_folder: OutputFolder::default(),
             sink: None,
@@ -572,7 +636,9 @@ impl Problem {
 /// The step of [`prepare`] or [`build`] that a [`PrepareError`] comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrepareErrorKind {
-    /// The input cannot be read, or its content cannot be assembled into a document.
+    /// The input cannot be read, its content cannot be assembled into a document, or the
+    /// request's [`root_state`](Request::root_state) fails to give the state the content is
+    /// parsed from.
     Input,
     /// The front matter is not closed, not valid YAML, not a map, holds an unknown key or a
     /// value of the wrong type, or holds metadata the library refuses.
@@ -1881,11 +1947,13 @@ impl Built {
 }
 
 /// Builds the document once with what `prepared` made: reads the input again, parses its
-/// content with [`Inclusion`] as the input resolver, makes the document and executes one run
-/// of the plan. When the request gives a sink, the run's last stage hands the output's named
-/// files to it. While the run executes, the registry's services read through this build's
-/// file reader ([`ServiceFiles`]), and the sessions of the caches they open are kept for the
-/// run and closed when it ends ([`ServiceCaches`]).
+/// content with [`Inclusion`] as the input resolver, from the state that the request's
+/// [`root_state`](Request::root_state) gives for the registry's language (by default the
+/// language's initial state), makes the document and executes one run of the plan. When the
+/// request gives a sink, the run's last stage hands the output's named files to it. While
+/// the run executes, the registry's services read through this build's file reader
+/// ([`ServiceFiles`]), and the sessions of the caches they open are kept for the run and
+/// closed when it ends ([`ServiceCaches`]).
 ///
 /// It reports under `progress` in two rows, declared when it begins: [`PARSE_KIND`], for
 /// reading the input and parsing it, then [`RUN_KIND`], under which the run reports
@@ -1896,8 +1964,10 @@ impl Built {
 /// # Errors
 ///
 /// A [`PrepareError`] when the input can no longer be read or its front matter is no longer
-/// closed, one of kind [`PrepareErrorKind::Run`] when the run cannot be made or fails as
-/// a program (never for a document with errors, whose problems are in
+/// closed, one of kind [`PrepareErrorKind::Input`] with one problem when the request's
+/// [`root_state`](Request::root_state) fails or the content cannot be assembled, one of
+/// kind [`PrepareErrorKind::Run`] when the run cannot be made or fails as a program (never
+/// for a document with errors, whose problems are in
 /// [`Built::diagnostics`]), and one of kind [`PrepareErrorKind::Cancelled`], with no
 /// problem, when the build was cancelled; each carries *prepare*'s diagnostics
 /// ([`Prepared::diagnostics`]), then, for a cancelled run, those of the steps it completed,
@@ -1937,7 +2007,14 @@ fn build_reading(prepared: &Prepared, reads: BuildFiles, progress: &Scope) -> Re
     let lang = prepared.registry.lang();
     let answerer = Arc::new(Inclusion::new(reads.clone()));
     let options = ParseOptions { input_resolver: Some(Arc::clone(&answerer) as _), ..ParseOptions::default() };
-    let content = assemble(lang, Arc::new(source), prepared.layout, &options)
+    let state = match &prepared.request.root_state {
+        Some(root_state) => root_state(lang).map_err(|error| {
+            let detail = format!("Failed to obtain the root parsing state: {error}");
+            PrepareError::one(PrepareErrorKind::Input, Problem::new(detail))
+        })?,
+        None => Arc::clone(lang.initial_state()),
+    };
+    let content = assemble_with_state(lang, Arc::new(source), prepared.layout, &options, state)
         .map_err(|error| PrepareError::one(PrepareErrorKind::Input, Problem::new(error.to_string())))?;
     let doc = Arc::new(Doc::with_options(content, prepared.document_options.clone()));
     parse.finish();

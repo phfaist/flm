@@ -115,7 +115,8 @@ fn a_backtick_inside_mathematics_is_an_ordinary_character() {
 
 /// One documentation item with its signature, its summary, a paragraph, two lists of
 /// parameters (the default title and a title given; a parameter with a name, with a role,
-/// with neither, with no text and with paragraphs) and three labeled facts.
+/// with neither, with no text and with paragraphs; one state event, and two) and three
+/// labeled facts.
 #[test]
 fn a_documentation_item_renders_its_signature_summary_parameters_and_facts() {
     let dir = folder("item", "item.flm");
@@ -124,6 +125,8 @@ fn a_documentation_item_renders_its_signature_summary_parameters_and_facts() {
         "macro \\section\n\n\\section*[short]{title}\n\nStarts a section",
         "Arguments\n\n* star: The section is not numbered.",
         "{title} title (flm.headings.title): The title.",
+        "<label>: (read under the state event standard-scope)",
+        "Its second paragraph, with code.\n\n(read under the state events standard-state, exit-math-context)",
         "{body}\n\nThe first paragraph",
         "Fields\n\n\\label{…} label (flm.refs.defined-label): The label",
         "Declared by: the feature headings <flm info features/headings>",

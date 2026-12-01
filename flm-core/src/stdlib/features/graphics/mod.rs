@@ -116,7 +116,10 @@
 //!   the strategy `content`, the stage also writes the content of each image
 //!   file into the table `flm.graphics.content.<backend>` ([`content_table`]),
 //!   for an output that renders images itself. See the modules
-//!   [`strategy`](mod@strategy) and [`publish`](mod@publish).
+//!   [`strategy`](mod@strategy) and [`publish`](mod@publish). A stage of the
+//!   program that embeds FLM can write the published table in place of this
+//!   stage ([a publish stage of your
+//!   own](publish#a-publish-stage-of-your-own)).
 //!
 //! On the progress sheet of a build ([`crate::progress`]), the inspect stage
 //! declares no row of its own: the run counts its trees. A call of a publish

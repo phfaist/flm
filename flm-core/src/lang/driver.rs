@@ -21,6 +21,13 @@
 //! - When a lone `%` is a forbidden character, each lone `%` in the source is
 //!   reported with the condition [`PercentForbidden`]. The message of this
 //!   condition gives the syntax for a percent sign and for a comment.
+//! - The driver resolves FLM's state events ([`FlmEvent`]). It holds the
+//!   *standard state of the parse*, which [`FlmEvent::StandardScope`] and
+//!   [`FlmEvent::StandardState`] restore: the initial state of the built
+//!   language, or the state that
+//!   [`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state)
+//!   sets for one parse. [`FlmEvent::ExitMathContext`] is resolved as techy's
+//!   preset resolves it.
 //! - The driver stores the input resolver ([`InputResolver`]) that the
 //!   embedding program provides. The parser of the `\input` command uses the
 //!   input resolver to read the included file; see [`crate::lang::input`].
@@ -29,19 +36,20 @@ use std::fmt;
 use std::sync::Arc;
 
 use techy::core::node::NodeKind;
-use techy::core::specs::{resolve_command_in_scopes, CommandResolution};
+use techy::core::specs::{resolve_command_in_scopes, CommandResolution, ScopeOp};
 use techy::core::token::{ForbiddenChar, GroupRule, Token, TokenReader};
 use techy::core::{ParseDriver, ParsingState, ParsingStateDelta, ParsingStateStack};
 use techy::error::{DiagnosticData, DiagnosticInfo, Diagnostics, ParseError, Recovery};
 use techy::latexlike::{
-    exit_math_context_delta, make_paragraph_break_node, math_group_interior_delta, Event,
-    LatexlikeEvent, LatexlikeLang, LatexlikeParseDriver, ParagraphBreakStyle,
+    exit_math_context_delta, make_paragraph_break_node, math_group_interior_delta, LatexlikeLang,
+    LatexlikeParseDriver, ParagraphBreakStyle,
 };
 use techy::source::{Source, SourceSpan};
 
-use crate::lang::flm::{Flm, FlmCallableType};
+use crate::lang::flm::{Flm, FlmCallableType, FlmEvent};
 use crate::lang::input::{InputResolver, Placements};
 use crate::lang::origin::FlmOrigin;
+use crate::lang::rules::{restoring_overrides, FlmParsing};
 
 /// The error that is reported when a `$` appears in the source while `$` is not
 /// a math delimiter (id `flm.lang.dollar-math-disabled`).
@@ -128,16 +136,16 @@ impl PercentForbidden {
 
 /// An `FlmDriver` is the parse driver of the FLM language. It stores the
 /// settings of a parse: the error recovery policy, the cap on the number of
-/// stored diagnostics, and the input resolver that reads the files included
-/// with `\input`. The [module documentation](crate::lang::driver) explains what
-/// a parse driver is.
+/// stored diagnostics, the standard state of the parse, and the input resolver
+/// that reads the files included with `\input`. The [module
+/// documentation](crate::lang::driver) explains what a parse driver is.
 ///
 /// You do not usually create a driver yourself. [`build_language`] creates the
 /// driver of a [`BuiltLang`] from the settings in its
 /// [`LangInputs`](crate::lang::LangInputs), and
 /// [`BuiltLang::driver`](crate::lang::BuiltLang::driver) returns this driver.
-/// To parse with a different cap on diagnostics or a different input resolver,
-/// pass [`ParseOptions`](crate::lang::ParseOptions) to
+/// To parse with a different cap on diagnostics, a different standard state or
+/// a different input resolver, pass [`ParseOptions`](crate::lang::ParseOptions) to
 /// [`parse_fragment`](crate::lang::parse_fragment).
 ///
 /// [`build_language`]: crate::lang::build_language
@@ -145,14 +153,15 @@ impl PercentForbidden {
 pub struct FlmDriver {
     recovery: Recovery,
     diagnostics_limit: Option<usize>,
+    standard_state: Arc<ParsingState<Flm>>,
     input_resolver: Option<Arc<dyn InputResolver>>,
     placements: Option<Arc<Placements>>,
 }
 
 impl FlmDriver {
     /// Returns a driver with the error recovery policy `recovery`, the cap
-    /// `diagnostics_limit` on the number of stored diagnostics, and no input
-    /// resolver.
+    /// `diagnostics_limit` on the number of stored diagnostics, the standard
+    /// state `standard_state`, and no input resolver.
     ///
     /// With [`Recovery::Tolerant`], the parser reports a problem in the source
     /// as a diagnostic and continues the parse. With [`Recovery::Strict`], the
@@ -163,8 +172,24 @@ impl FlmDriver {
     /// stores. With `None`, techy's default cap applies
     /// ([`Diagnostics::DEFAULT_LIMIT`]). Diagnostics beyond the cap are not
     /// stored, but they are counted ([`Diagnostics::suppressed`]).
-    pub fn new(recovery: Recovery, diagnostics_limit: Option<usize>) -> FlmDriver {
-        FlmDriver { recovery, diagnostics_limit, input_resolver: None, placements: None }
+    ///
+    /// `standard_state` is the standard state of the parses that use this
+    /// driver: the state that [`FlmEvent::StandardScope`] and
+    /// [`FlmEvent::StandardState`] restore. [`build_language`](crate::lang::build_language)
+    /// passes the initial state of the built language
+    /// ([`BuiltLang::initial_state`](crate::lang::BuiltLang::initial_state)).
+    pub fn new(
+        recovery: Recovery,
+        diagnostics_limit: Option<usize>,
+        standard_state: Arc<ParsingState<Flm>>,
+    ) -> FlmDriver {
+        FlmDriver {
+            recovery,
+            diagnostics_limit,
+            standard_state,
+            input_resolver: None,
+            placements: None,
+        }
     }
 
     /// Sets the cap on the number of diagnostics that a parse stores, and
@@ -172,6 +197,16 @@ impl FlmDriver {
     /// ([`Diagnostics::DEFAULT_LIMIT`]).
     pub fn with_diagnostics_limit(mut self, limit: Option<usize>) -> FlmDriver {
         self.diagnostics_limit = limit;
+        self
+    }
+
+    /// Sets the standard state of the parse, and returns the driver: the state
+    /// that [`FlmEvent::StandardScope`] and [`FlmEvent::StandardState`]
+    /// restore. A parse with
+    /// [`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state)
+    /// set runs with a copy of the built language's driver that carries it.
+    pub fn with_standard_state(mut self, state: Arc<ParsingState<Flm>>) -> FlmDriver {
+        self.standard_state = state;
         self
     }
 
@@ -223,6 +258,7 @@ impl Clone for FlmDriver {
         FlmDriver {
             recovery: self.recovery,
             diagnostics_limit: self.diagnostics_limit,
+            standard_state: Arc::clone(&self.standard_state),
             input_resolver: self.input_resolver.clone(),
             placements: self.placements.clone(),
         }
@@ -234,6 +270,10 @@ impl fmt::Debug for FlmDriver {
         f.debug_struct("FlmDriver")
             .field("recovery", &self.recovery)
             .field("diagnostics_limit", &self.diagnostics_limit)
+            .field(
+                "standard_state",
+                &self.standard_state.scopes().provider_names().collect::<Vec<_>>(),
+            )
             .field("input_resolver", &self.input_resolver.as_ref().map(|_| "…"))
             .field("placements", &self.placements.is_some())
             .finish()
@@ -329,22 +369,45 @@ impl ParseDriver<Flm> for FlmDriver {
         Flm::check_parse_start(source, initial_state, diagnostics);
     }
 
-    /// Returns the change of parsing state for an event that depends on the
-    /// enclosing parsing states in `stack`.
+    /// Returns the change of parsing state that replaces `event`, from the
+    /// enclosing parsing states in `stack` (the current state first) and from
+    /// the standard state of the parse ([`FlmDriver::new`]).
     ///
-    /// For the event that leaves a math context, for instance at the argument
-    /// of `\text`, the change restores the innermost enclosing parsing state
-    /// that is not in math mode. For every other event, returns `None`.
+    /// - [`FlmEvent::ExitMathContext`]: the change that restores the innermost
+    ///   enclosing parsing state that is not in math mode, for instance at the
+    ///   argument of `\text`, as techy's preset computes it.
+    /// - [`FlmEvent::StandardScope`]: one scope operation, which replaces the
+    ///   scope stack by that of the standard state.
+    /// - [`FlmEvent::StandardState`]: the change that gives the state the
+    ///   scope stack, the tokenizer rules, the mode and the data
+    ///   ([`FlmStateExt`](crate::lang::FlmStateExt)) of the standard state
+    ///   under the parsing settings of the file being read. These settings
+    ///   are those that the current state records
+    ///   ([`FlmStateExt::parsing`](crate::lang::FlmStateExt::parsing)). When
+    ///   they are those of the standard state, the change restores the
+    ///   standard state. When the file being read has settings of its own, the
+    ///   change restores the standard state with these settings applied, as
+    ///   the parser of `\input` applies them
+    ///   ([`FlmParsing::state_delta`](crate::lang::FlmParsing::state_delta)).
+    ///   The temporary group rules and the expected group close of the
+    ///   current state are kept.
     ///
     /// # Errors
     ///
     /// Never returns an error.
     fn resolve_state_event(
         &self,
-        event: &Event,
+        event: &FlmEvent,
         stack: &ParsingStateStack<Flm>,
     ) -> Result<Option<ParsingStateDelta<Flm>>, ParseError<FlmOrigin>> {
-        Ok(event.is_exit_math_context().then(|| exit_math_context_delta(stack)))
+        let standard = &self.standard_state;
+        let delta = match event {
+            FlmEvent::ExitMathContext => exit_math_context_delta(stack),
+            FlmEvent::StandardScope => ParsingStateDelta::new()
+                .scope_op(ScopeOp::ReplaceStack(standard.scopes().providers().to_vec())),
+            FlmEvent::StandardState => standard_state_delta(standard, stack),
+        };
+        Ok(Some(delta))
     }
 
     /// Returns the change of parsing state that the parser applies inside a
@@ -361,6 +424,32 @@ impl ParseDriver<Flm> for FlmDriver {
     ) -> Option<ParsingStateDelta<Flm>> {
         math_group_interior_delta(base, rule)
     }
+}
+
+/// Returns the change that [`FlmEvent::StandardState`] resolves to: the change
+/// that makes a state equal to the standard state `standard` under the parsing
+/// settings of the file being read, which the current state, the first of
+/// `stack`, records. See [`FlmDriver::resolve_state_event`].
+fn standard_state_delta(
+    standard: &ParsingState<Flm>,
+    stack: &ParsingStateStack<Flm>,
+) -> ParsingStateDelta<Flm> {
+    let mut rules = standard.rules().clone();
+    let mut ext = standard.ext().clone();
+    if let Some(current) = stack.iter().next() {
+        let parsing = &current.ext().parsing;
+        if **parsing != *standard.ext().parsing {
+            // The derivation of `\input` for a file with settings of its own
+            // (`crate::lang::input`), applied to the standard state.
+            parsing.state_delta().rules.apply(&mut rules);
+            ext = ext.with_parsing(FlmParsing::clone(parsing));
+        }
+    }
+    ParsingStateDelta::new()
+        .mode(standard.mode())
+        .rules(restoring_overrides(&rules))
+        .ext(ext)
+        .scope_op(ScopeOp::ReplaceStack(standard.scopes().providers().to_vec()))
 }
 
 /// Uses the default implementation of every function of techy's

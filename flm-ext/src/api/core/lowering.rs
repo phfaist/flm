@@ -527,9 +527,11 @@ pub trait Lowerer: Sealed + LowererCore {
     /// data, the projection of the element's payload type, read back through
     /// that type's `from_projection`; the elements whose payload can be read
     /// so are those of the standard presentation vocabulary
-    /// ([`pres::names::ALL`](flm_core::stdlib::backends::pres::names::ALL))
-    /// and the HTML construct `flm.pres.html.tag` with children (its markup
-    /// body is not offered).
+    /// ([`pres::names::ALL`](flm_core::stdlib::backends::pres::names::ALL)),
+    /// the HTML construct `flm.pres.html.tag` with children (its markup
+    /// body is not offered), the construct elements of the LaTeX family
+    /// ([`latex`](crate::api::stdlib::backends::latex)) and the two of the
+    /// text backend ([`text`](crate::api::stdlib::backends::text)).
     ///
     /// # Errors
     ///

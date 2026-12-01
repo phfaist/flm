@@ -879,7 +879,7 @@
           },
           {
             "element": "flm.metadata.author.entry",
-            "rule": "flm.metadata.author.entry.lower.default"
+            "rule": "flm.metadata.author.entry.lower.text"
           },
           {
             "element": "flm.metadata.author.name",
@@ -895,7 +895,7 @@
           },
           {
             "element": "flm.metadata.title",
-            "rule": "flm.metadata.title.lower.default"
+            "rule": "flm.metadata.title.lower.text"
           },
           {
             "element": "flm.paragraph",

@@ -119,9 +119,9 @@ pub fn settings() -> Value {
 /// worded as the host reports the refusal of the feature's configuration
 /// reader ([`settings::read`]), which reads the configuration the same way
 /// before `register` runs; any refusal of the host. A declared macro with the
-/// name of a command that another feature defines in the same parsing mode
-/// makes the registry build fail with the registry's own error for two
-/// declarations of one command.
+/// name of a command that another feature defines ordinarily in the same
+/// parsing mode makes the registry build fail with the registry's own error
+/// for two declarations of one command.
 pub fn register(b: &mut FeatureBuilder, settings: &Value) -> Result<(), ExtError> {
     let data = PhfqitData::from_settings(settings).map_err(settings::refused)?;
     let digest = data.digest_bytes();

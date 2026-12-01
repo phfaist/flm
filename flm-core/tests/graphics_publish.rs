@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use flm_core::core::artifact::{
     Artifact, ArtifactId, ArtifactNamer, ArtifactRef, ArtifactSet, NamingScope, RelPath, ScopedOutput,
 };
-use flm_core::core::plan::Overrides;
+use flm_core::core::plan::{Overrides, PlanError};
 use flm_core::core::registry::{
     CapabilityDef, FeatureChain, FlmFeature, FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs,
     UnresolvedPeer,
@@ -31,8 +31,11 @@ use flm_core::stdlib::features::graphics::{
     self, CONVERTERS_SLOT, ConversionOptions, ConversionRequest, ConversionRule,
     CONVERT_KIND, GraphicsContent, GraphicsConvertError, GraphicsConverter, GraphicsConfig,
     GraphicsRenderOptions, IMAGES_KIND, GraphicsResolveError, GraphicsResolveRequest, GraphicsResolver, INFO,
-    ImageFile, ImageFormat, RESOLVER_SLOT, Strategy, content_table, published_table,
+    GraphicsImage, GraphicsPublished, ImageFile, ImageFormat, PublishedImage, RESOLVER_SLOT, Strategy,
+    content_table, published_table,
 };
+use flm_core::stdlib::backends::pres::SrcsetCandidate;
+use flm_core::stdlib::features::index::ELEMENT_INDEX;
 use flm_core::stdlib::{StdlibConfig, add_features};
 use techy::error::Severity;
 
@@ -1063,4 +1066,86 @@ fn the_publish_stage_reports_a_row_for_its_trees_conversions_and_one_for_each() 
             (under, Some(String::from("c.svg")), RowState::Finished),
         ]
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// a publish stage of the host
+// ---------------------------------------------------------------------------------------------
+
+/// The name of the host's publish stage for the `html` output.
+const HOST_PUBLISH: &str = "t.graphics.publish.html";
+
+/// A feature whose per-tree stage writes the published table of `html` in
+/// place of the standard publish stage: for each image, a `src` of its own
+/// under `cdn/` and two candidates, `1x` and `2x`.
+fn host_publish_feature() -> Arc<dyn FlmFeature> {
+    common::pipeline::feature("t", |b| {
+        b.stage(common::pipeline::stage(
+            StageDecl::new(HOST_PUBLISH, Effect::Compute, Scope::PerTree).writes(published_table("html")),
+            Needs::new().reads(ELEMENT_INDEX).reads(INFO),
+            |cx, out| {
+                let (Some(id), Some(tree)) = (cx.tree_id(), cx.my_tree()) else { return };
+                let index = cx.get(ELEMENT_INDEX).expect("declared").expect("written");
+                let info = cx.get(INFO).expect("declared").expect("written");
+                let mut published = GraphicsPublished::default();
+                for (addr, _, _) in index.values_of::<GraphicsImage>(id, &tree) {
+                    let path = &info.get(addr).expect("a record").path;
+                    let stem = path.trim_end_matches(".png");
+                    let candidate = |src: String, descriptor: &str| SrcsetCandidate {
+                        src,
+                        descriptor: descriptor.to_string(),
+                    };
+                    published.insert(
+                        addr,
+                        PublishedImage {
+                            src: format!("cdn/{path}"),
+                            srcset: vec![
+                                candidate(format!("cdn/{path}"), "1x"),
+                                candidate(format!("cdn/{stem}-2x.png"), "2x"),
+                            ],
+                        },
+                    );
+                }
+                *out.table(&published_table("html")).expect("declared") = published;
+            },
+        ))
+    })
+}
+
+/// The standard package, `\includegraphics` an ordinary command, and the
+/// host's publish stage.
+fn registry_with_host_publish() -> Arc<FlmRegistry> {
+    let mut features: Vec<Arc<dyn FlmFeature>> = add_features(
+        PackageEntry::new("std"),
+        StdlibConfig::new().graphics(GraphicsConfig::new().global(true)),
+    )
+    .features
+    .into_iter()
+    .chain([flm_core::math_passthrough::feature()])
+    .collect();
+    features.push(host_publish_feature());
+    common::pipeline::registry(features)
+}
+
+/// A publish stage of the host that the plan prefers writes the published
+/// table: the page names its address and its alternative sources. Without
+/// the preference, it and the standard publish stage are both candidates,
+/// and the plan is refused.
+#[test]
+fn a_preferred_publish_stage_of_the_host_writes_the_published_table() {
+    let registry = registry_with_host_publish();
+    let overrides = Overrides { prefer: vec![HOST_PUBLISH.into()], ..Overrides::none() };
+    let texts = ["\\includegraphics{figures/plot.png}"];
+    let run = render(&registry, "html", &texts, &overrides, &RunOptions::sequential());
+    assert!(errors(&run).is_empty(), "{:?}", errors(&run));
+    let page = entry_text(&output(&run, html::DOCUMENT));
+    assert_eq!(sources(&page), ["cdn/figures/plot.png"]);
+    assert!(page.contains("srcset=\"cdn/figures/plot.png 1x, cdn/figures/plot-2x.png 2x\""), "{page}");
+
+    match common::stdlib::try_plan(&registry, "html", &Overrides::none()) {
+        Err(PlanError::Contested { capability, .. }) => {
+            assert_eq!(capability.as_str(), published_table("html").name().as_str());
+        }
+        other => panic!("expected a contested capability, got {other:?}"),
+    }
 }

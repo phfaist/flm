@@ -24,7 +24,7 @@ use flm_core::progress::Scope;
 use rquickjs::{Ctx, Function, Object};
 
 use super::engine::{self, Engine};
-use super::host::{JsHost, JsSettings};
+use super::host::{JsHost, JsSettings, Timer};
 use super::ENGINE_VERSION;
 use crate::binding::natives::parse_reply;
 use crate::binding::{Binding, EntryArg, Instance, Registered, Reply};
@@ -48,6 +48,10 @@ pub(crate) struct JsExtension {
     /// the host's, with the limits of the extension's manifest
     /// ([`JsSettings::with_limits`]).
     pub settings: JsSettings,
+    /// What measures the time budget of each handler call: the host's clock
+    /// and the budget of [`settings`](JsExtension::settings); `None` without
+    /// a budget.
+    pub timer: Option<Timer>,
     /// The identity and the stem, for the messages.
     pub extension: ExtensionIdentity,
     /// The main module's path inside the extension, the path the manifest

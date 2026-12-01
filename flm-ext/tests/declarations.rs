@@ -442,7 +442,10 @@ fn a_definition_reads_back_with_its_codes_modes_scoped_packages_and_extra_placeh
     use flm_ext::api::lang::mint::Mode;
     let data = json!({
         "kind": "macro", "name": "stamped",
-        "args": ["[", { "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math", "scoped": ["ex.hints"], "role": null }],
+        "args": ["[", {
+            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math",
+            "scoped": ["ex.hints"], "events": [], "role": null,
+        }],
         "content": "#{stamp} #{formula}", "modes": "text", "defaults": {}, "argument_number_offset": 0,
         "block_role": { "inline": { "absorb_before": false, "absorb_after": false } }, "expand": "per-plan",
         "overrides": false, "docs": "", "extra_placeholders": [{ "name": "stamp", "substitution": false }],
@@ -455,7 +458,13 @@ fn a_definition_reads_back_with_its_codes_modes_scoped_packages_and_extra_placeh
     assert_eq!(definition.extra_placeholders.len(), 1);
     assert_eq!((definition.extra_placeholders[0].name.as_str(), definition.extra_placeholders[0].substitution), ("stamp", false));
     let written = definition_to_value(&definition);
-    assert_eq!(written["args"][0], json!({ "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [], "role": null }));
+    assert_eq!(
+        written["args"][0],
+        json!({
+            "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [],
+            "events": [], "role": null,
+        })
+    );
     assert_eq!(written["args"][1], data["args"][1]);
     assert_eq!(written["extra_placeholders"], data["extra_placeholders"]);
     let again = definition_from_value(&written).expect("it reads back");
@@ -491,7 +500,10 @@ fn the_dispatcher_reads_a_definition_and_writes_it_back_with_its_codes() {
     let userdefs = common::json_double::module("lang/rewrites/userdefs");
     let data = json!({
         "kind": "macro", "name": "stamped",
-        "args": [{ "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math", "scoped": [], "role": null }],
+        "args": [{
+            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math",
+            "scoped": [], "events": [], "role": null,
+        }],
         "content": "#{stamp} #1", "extra_placeholders": [{ "name": "stamp", "substitution": true }],
     });
     let ud = dispatch::call(&mut table, handle_from_value(&userdefs).expect("a handle"), "UserDefinition::new", &json!([data]))
@@ -513,4 +525,49 @@ fn an_argument_s_mode_and_a_body_s_scoped_package_are_read_from_data() {
         .expect("a syntax");
     let SyntaxDef::Macro { args } = syntax else { panic!("a macro") };
     assert_eq!(args[0].mode, Some(Mode::Math));
+}
+
+// --- weak declarations ---------------------------------------------------------------------
+
+/// Whether the one declaration of the macro `name` in `registry` is weak.
+fn declared_weak(registry: &FlmRegistry, name: &str) -> bool {
+    let declared = registry.declarations().named(flm_core::lang::mint::CallableKind::Macro, name);
+    let [declaration] = declared.as_slice() else { panic!("one declaration of `{name}`: {declared:?}") };
+    declaration.weak
+}
+
+#[test]
+fn a_declaration_made_weak_crosses_the_facade_and_the_dispatcher() {
+    use flm_ext::api::lang::rewrites::userdefs::{Definition, UserDefinition};
+    use flm_ext::api::stdlib::features::userdefs::{element_name_under, expand_in_tree_rule_for};
+    // The façade: a declaration given as data, and one a helper made.
+    let package = Double::new("lw")
+        .feature("boxes", |b| {
+            b.element(ElementDef::new(b.feature(), ["lwbox"], SyntaxDef::Macro { args: Vec::new() }, ElementSpec::new("lw.box")).weak())?;
+            b.element(ElementDef::new(b.feature(), ["lwplain"], SyntaxDef::Macro { args: Vec::new() }, ElementSpec::new("lw.plain")))?;
+            let definition = Definition::macro_("lwhi", vec![]).content("Hello");
+            let name = element_name_under("lw", &definition);
+            let definition = UserDefinition::new(definition);
+            b.lowering_rule(expand_in_tree_rule_for(&name, definition.definition()))?;
+            b.element(definition.element_def(&b.feature(), &name).weak())
+        })
+        .package();
+    let registry = registry_with([package]);
+    assert!(declared_weak(&registry, "lwbox"));
+    assert!(declared_weak(&registry, "lwhi"));
+    assert!(!declared_weak(&registry, "lwplain"));
+
+    // The dispatcher: the key `weak` of the data form, off when absent.
+    let package = JsonDouble::new("lw")
+        .feature("boxes", |js, b| {
+            let weak = json!({ "names": ["lwbox"], "syntax": { "macro": { "args": [] } }, "element": { "name": "lw.box" }, "weak": true });
+            let plain = json!({ "names": ["lwplain"], "syntax": { "macro": { "args": [] } }, "element": { "name": "lw.plain" } });
+            js.call(b, "element", json!([weak]))?;
+            js.call(b, "element", json!([plain]))?;
+            Ok(())
+        })
+        .package();
+    let registry = registry_with([package]);
+    assert!(declared_weak(&registry, "lwbox"));
+    assert!(!declared_weak(&registry, "lwplain"));
 }

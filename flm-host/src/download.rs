@@ -29,7 +29,8 @@
 //! While the program runs, an address whose request failed is not requested again for five
 //! minutes ([`RETRY_AFTER`]): the kept value is answered, or the failure again. The live
 //! preview builds at each save, and each build would otherwise wait for the network. The
-//! time is measured with the system's monotonic clock ([`Instant`]).
+//! time is measured with the clock of the [`Downloads`] value ([`Downloads::with_clock`]);
+//! a value without a clock records nothing, and requests again at each call.
 //!
 //! A request under way runs to its end: a cancelled build does not interrupt it.
 //!
@@ -40,7 +41,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -51,7 +52,8 @@ use crate::cache::{Instance, ServiceCaches, ValuesDeclaration, ValuesEngine};
 /// words of the citations' fetch in the same case.
 pub const NO_NETWORK: &str = "this program was given no access to the network";
 
-/// The time during which an address whose request failed is not requested again.
+/// The time during which an address whose request failed is not requested again, measured
+/// with the clock of the [`Downloads`] value.
 pub const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// The name of the blob that holds a downloaded file's bytes.
@@ -130,18 +132,78 @@ impl std::error::Error for DownloadError {}
 /// The default gives no downloader. The clones of a value share the record of the failed
 /// requests, so every preparation made from one request, and every build of the live
 /// preview, sees the same record.
-#[derive(Clone, Default)]
+///
+/// The record measures time with the value's clock. The clock of [`Downloads::new`] and
+/// of the default is the standard library's monotonic clock, except on
+/// `wasm32-unknown-unknown`, whose standard library has no clock: there a value has no
+/// clock until the program gives one with [`Downloads::with_clock`], and without one it
+/// records no failed request.
+#[derive(Clone)]
 pub struct Downloads {
     /// The downloader; `None` for a program given no network.
     downloader: Option<Arc<dyn Downloader>>,
-    /// The failed requests: for each address, when the request failed and why.
-    failed: Arc<Mutex<HashMap<String, (Instant, String)>>>,
+    /// The clock of the record; `None` keeps no record.
+    clock: Option<Clock>,
+    /// The failed requests: for each address, the time on `clock` when the request failed,
+    /// and why.
+    failed: Arc<Mutex<HashMap<String, (Duration, String)>>>,
+}
+
+/// A clock of the record of failed requests: the time elapsed since an origin of the
+/// clock's choosing.
+type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// The standard library's monotonic clock, from an origin taken now; none on a target whose
+/// standard library has no clock.
+fn default_clock() -> Option<Clock> {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    {
+        let origin = std::time::Instant::now();
+        Some(Arc::new(move || origin.elapsed()))
+    }
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    {
+        None
+    }
+}
+
+impl Default for Downloads {
+    fn default() -> Downloads {
+        Downloads { downloader: None, clock: default_clock(), failed: Arc::default() }
+    }
 }
 
 impl Downloads {
-    /// Returns the downloads through `downloader`, with no failed request.
+    /// Returns the downloads through `downloader`, with no failed request. Its clock is the
+    /// standard library's monotonic clock, whose origin is taken here; on
+    /// `wasm32-unknown-unknown`, whose standard library has no clock, the value has none
+    /// ([`Downloads::with_clock`] gives one).
     pub fn new(downloader: Arc<dyn Downloader>) -> Downloads {
-        Downloads { downloader: Some(downloader), failed: Arc::default() }
+        Downloads { downloader: Some(downloader), clock: default_clock(), failed: Arc::default() }
+    }
+
+    /// These downloads with `clock`, which answers the time elapsed since an origin of its
+    /// choosing, and measures the time during which an address whose request failed is not
+    /// requested again ([`RETRY_AFTER`]). The clock must never go backward, and must be
+    /// cheap: it is read when a request fails and at each later call for that address.
+    ///
+    /// The value answered has an empty record of its own, which its clones share: a program
+    /// calls this when it makes the value, before it clones it or gives it in its request.
+    ///
+    /// A program for `wasm32-unknown-unknown` gives a clock for the record to be kept. A
+    /// program built with `wasm-bindgen` meets `Send + Sync` with a closure that calls an
+    /// imported free function, such as a binding of `performance.now()` converted to a
+    /// [`Duration`], and captures no JavaScript value; it can give the same function to
+    /// the JavaScript host.
+    pub fn with_clock(self, clock: impl Fn() -> Duration + Send + Sync + 'static) -> Downloads {
+        Downloads { downloader: self.downloader, clock: Some(Arc::new(clock)), failed: Arc::default() }
+    }
+
+    /// These downloads without a clock, as on a target whose standard library has none,
+    /// with an empty record of their own. For the tests. Not part of the interface.
+    #[doc(hidden)]
+    pub fn without_clock(self) -> Downloads {
+        Downloads { downloader: self.downloader, clock: None, failed: Arc::default() }
     }
 
     /// Whether the program gave a downloader: the host then offers the host service
@@ -183,7 +245,9 @@ impl Downloads {
                     return Ok(Downloaded { bytes, media_type, warning: None });
                 }
                 Err(error) => {
-                    lock(&self.failed).insert(url.to_string(), (Instant::now(), error.clone()));
+                    if let Some(clock) = &self.clock {
+                        lock(&self.failed).insert(url.to_string(), (clock(), error.clone()));
+                    }
                     error
                 }
             },
@@ -199,17 +263,21 @@ impl Downloads {
     }
 
     /// The text of the failure of the request of `url`, when it failed less than
-    /// [`RETRY_AFTER`] ago.
+    /// [`RETRY_AFTER`] ago on the clock; `None` without a clock, which records nothing.
     fn failed_lately(&self, url: &str) -> Option<String> {
+        let clock = self.clock.as_ref()?;
         let failed = lock(&self.failed);
         let (at, error) = failed.get(url)?;
-        (at.elapsed() < RETRY_AFTER).then(|| error.clone())
+        (clock().saturating_sub(*at) < RETRY_AFTER).then(|| error.clone())
     }
 }
 
 impl fmt::Debug for Downloads {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Downloads").field("downloader", &self.downloader.as_ref().map(|_| "…")).finish_non_exhaustive()
+        f.debug_struct("Downloads")
+            .field("downloader", &self.downloader.as_ref().map(|_| "…"))
+            .field("clock", &self.clock.is_some())
+            .finish_non_exhaustive()
     }
 }
 

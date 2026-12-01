@@ -5,7 +5,7 @@
 // | `math-mathjax.formula.lower.html`, `math-mathjax.environment.lower.html` | `flm.math`, `flm.math.environment` | `html` | by mode: in `load-in-browser`, the formula's TeX in a span for MathJax to typeset in the browser, with the anchors of its lines inside the TeX, or before it under the setting `lazy` (`register_browser_rules`); in `mathml`, the formula's MathML, read from the render stage's table (`render.js`) and converted to HTML constructs (`register_mathml_rules`, `mathml_construct`), with the stylesheet `math-mathjax.style`; in both modes, the formula's outermost element (the span, the `math` element) carries the mark of a formula (`formula_attributes`) |
 // | `math-mathjax.formula.lower.latex-recomposed`, `math-mathjax.environment.lower.latex-recomposed` | the two | `latex-recomposed` | the formula recomposed as written, through the `math` library and the mathematics writer |
 // | `math-mathjax.formula.lower.latex-rendered`, `math-mathjax.environment.lower.latex-rendered` | the two | `latex-rendered` | the formula staged as `flm.pres.math-passthrough` over its source, each text command lowered through the rules, an environment's lines with their anchors and tags in `flm.pres.math-text` nodes |
-// | `math-mathjax.formula.lower.text`, `math-mathjax.environment.lower.text` | the two | `text` | the formula staged as `flm.pres.math-passthrough` over its TeX, each text command lowered through the rules, each line's tag after the line in a `flm.pres.math-text` node (the backend sets a displayed formula on lines of its own) |
+// | `math-mathjax.formula.lower.text`, `math-mathjax.environment.lower.text` | the two | `text` | the formula staged as `flm.pres.math-passthrough` over its TeX, each text command lowered through the rules, each line's tag at the end of the line's TeX as `\tag*{…}` around a `flm.pres.math-text` node (the backend sets a displayed formula on lines of its own) |
 // | `math-mathjax.macro.lower.source`, `math-mathjax.environment-command.lower.source` | `math-mathjax.macro`, `math-mathjax.environment` | every backend | the node's source as text (a command of MathJax's is written by the rule of the formula around it; this rule makes the element writable on its own) |
 import { LoweringRule, LoweringDecl, DefaultMark, Lowering } from "flm:core/lowering";
 import {
@@ -500,14 +500,26 @@ function passthrough_payload(tex) {
     : { display: "display", env: tex.environment };
 }
 
+// Pushes onto `children`, the children of a `flm.pres.math-passthrough` tree,
+// a line's tag of staged content `content`: `\tag*{`, a `flm.pres.math-text`
+// node marked `at_tag` holding the content, and `}`; nothing when the content
+// is empty (the line shows nothing at its tag).
+function push_tag(children, content) {
+  if (content.is_empty()) return;
+  children.push({ text: "\\tag*{" });
+  children.push({ element: MATH_TEXT, payload: { at_tag: true }, children: [{ build: content }] });
+  children.push({ text: "}" });
+}
+
 // The rules of the `text` backend: the formula staged as a
 // `flm.pres.math-passthrough` node over its TeX (displayed or inline, by its
 // form; an environment's node carries its name), so that the backend sets a
 // displayed formula on lines of its own inside its paragraph and an inline one
 // in the line. Each text command is lowered through the rules (its own rule
 // stages a `flm.pres.math-text` node carrying the command), and each line's
-// tag content stands after the line in a `flm.pres.math-text` node without a
-// command (without `\tag*{…}`, which is MathJax's input, not the source).
+// tag is written as the `math-passthrough` feature writes it on this backend
+// (`push_tag`): `\tag*{…}` around a `flm.pres.math-text` marked `at_tag`
+// holding the line's number or tag.
 function register_text_rules(b) {
   const body = {
     lower(node, cx, lw) {
@@ -523,8 +535,7 @@ function register_text_rules(b) {
         if (hole.kind === "text") {
           children.push({ build: lw.lower_nodes(cx, [hole.node]) });
         } else if (hole.kind === "tag") {
-          const content = stage_tag_content(cx, lw, hole.frame);
-          if (!content.is_empty()) children.push({ element: MATH_TEXT, payload: {}, children: [{ build: content }] });
+          push_tag(children, stage_tag_content(cx, lw, hole.frame));
         }
       }
       return Lowering.Emit([lw.pres_tree(cx, { element: MATH_PASSTHROUGH, payload: passthrough_payload(tex), children })]);
@@ -540,8 +551,8 @@ function register_text_rules(b) {
     new LoweringDecl().produces(MATH_PASSTHROUGH).produces(MATH_TEXT).reads_opt(ANCHORS).reads_opt(COUNTERS),
     body, DefaultMark.OnBackends([TEXT]),
   ).docs("A display-math environment lowers to a displayed `flm.pres.math-passthrough` that carries its "
-    + "name, over its TeX rebuilt from its equation lines; each line's number or tag stands after the line "
-    + "in a `flm.pres.math-text`."));
+    + "name, over its TeX rebuilt from its equation lines; each line's number or tag is written after the "
+    + "line as `\\tag*{…}` around a `flm.pres.math-text`."));
 }
 
 // The rules of the recomposed LaTeX: the formula as written, through the
@@ -607,12 +618,7 @@ function register_rendered_rules(b) {
         } else if (hole.kind === "anchor") {
           children.push({ element: MATH_TEXT, payload: { anchor: hole.anchor }, children: [] });
         } else if (hole.kind === "tag") {
-          const content = stage_tag_content(cx, lw, hole.frame);
-          if (!content.is_empty()) {
-            children.push({ text: "\\tag*{" });
-            children.push({ element: MATH_TEXT, payload: { at_tag: true }, children: [{ build: content }] });
-            children.push({ text: "}" });
-          }
+          push_tag(children, stage_tag_content(cx, lw, hole.frame));
         }
       }
       return Lowering.Emit([lw.pres_tree(cx, { element: MATH_PASSTHROUGH, payload: passthrough_payload(tex), children })]);

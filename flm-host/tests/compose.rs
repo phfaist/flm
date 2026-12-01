@@ -172,7 +172,8 @@ fn the_none_template_of_the_recomposed_latex_is_the_body_the_library_makes() {
 fn simple_and_none_on_plain_text_are_the_backend_s_text() {
     let (_, simple) = render(PAPER, "text", &[]);
     let (_, none) = render(PAPER, "text", &["compose.template=none"]);
-    assert!(simple.starts_with("A fine paper\n\nAnn\n\nBob\n\nToday\n\nHello world"), "{simple}");
+    let title = "============\nA fine paper\n============\n\n";
+    assert!(simple.starts_with(&format!("{title}Ann\n\nBob\n\nToday\n\nHello world")), "{simple}");
     assert_eq!(simple, none);
 }
 

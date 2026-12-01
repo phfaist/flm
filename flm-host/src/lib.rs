@@ -47,7 +47,7 @@
 //! let prepared = prepare(request, Arc::new(files), &[], &Scope::none()).map_err(|error| format!("{error:?}"))?;
 //! let built = build(&prepared, &Scope::none()).map_err(|error| format!("{error:?}"))?;
 //! assert!(!built.has_errors());
-//! assert_eq!(sink.files()["paper.txt"].bytes, b"Notes\n\nHello world.\n");
+//! assert_eq!(sink.files()["paper.txt"].bytes, b"=====\nNotes\n=====\n\nHello world.\n");
 //! # Ok::<(), String>(())
 //! ```
 //!
@@ -108,6 +108,14 @@
 //! on disk reads and writes that folder itself, and a manager in memory or over a file
 //! system of the program's own reads and writes no file.
 //!
+//! Outside the cargo features `fs`, `watch` and `citations`, the crate reads a clock in
+//! three places. The record of failed downloads and the JavaScript host (cargo feature
+//! `js`) read the clock that their values carry: the standard library's monotonic clock,
+//! unless the program gives another ([`download::Downloads::with_clock`],
+//! `JsHost::with_clock`). The image converter reads the standard library's clock once its
+//! program has started. A program for a target whose standard library has no clock, such
+//! as `wasm32-unknown-unknown`, gives its own clock to the first two.
+//!
 //! # The extensions a program offers
 //!
 //! A document lists the extensions it uses by name, under `use` in its front matter. The
@@ -133,6 +141,8 @@
 //! | Feature | What it adds |
 //! |---|---|
 //! | `fs` (default) | reading files from the disk and writing outputs to it ([`files::DiskFiles`], [`output::DiskSink`]), and the host service `programs`; without it, the crate performs no input or output and compiles for WebAssembly |
+//! | `parallel` (default) | the thread pool of `flm-core` (its feature `parallel`), on which the builds run their per-tree work |
+//! | `docs` (default) | the documentation texts of declarations (the feature `docs` of `flm-core`), which the documentation views show |
 //! | `graphics` | image files: the module `graphics` and the feature `graphics-files` of the package `std` |
 //! | `citations` | the details of cited works: the module `citations` and the feature `citations-standard` of the package `std` |
 //! | `watch` | the live preview's loop, file watcher and server (the module [`watch`]); turns on `fs` |
@@ -142,10 +152,21 @@
 //! | `sqlite` | the SQLite engine of the caches, on a cache manager over a folder on disk |
 //! | `download` | the downloader that connects to the internet (`download::network_downloader`) |
 //!
-//! The engines `js`, `wasm` and `native` are off by default, so that the crate without its
-//! default features compiles for WebAssembly. A program that offers extensions written in
-//! Rust from its tables turns `native` on. The `flm` program, with its default features,
-//! turns on every feature of this crate.
+//! The engines `js`, `wasm` and `native` are off by default: a program chooses the
+//! engines it runs. Each compiles for WebAssembly (`wasm32-unknown-unknown`); `js`
+//! compiles the C sources of QuickJS, so it needs a C compiler for the target, a `clang`
+//! that has the target `wasm32` and `llvm-ar`. A program that offers extensions written
+//! in Rust from its tables turns `native` on. The `flm` program, with its default
+//! features, turns on every feature of this crate.
+//!
+//! A program with one thread, such as a WebAssembly module, which cannot create a thread,
+//! builds this crate without its default features, adding those it needs (`docs`, the
+//! engines), and marks its thread as a worker thread, with the size of its stack and the
+//! reserved share that its extensions need on it, before its first call into the library
+//! ([`mark_worker_thread`](flm_core::lang::guard::mark_worker_thread)): each step of a
+//! build then runs in place on that thread. The section "Threads, the `parallel` feature,
+//! and WebAssembly" of the guide chapter "Embedding flm-core", in the documentation of
+//! `flm_core`, describes such a program.
 //!
 //! # The front matter and the settings
 //!
