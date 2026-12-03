@@ -25,23 +25,23 @@
     --flm-theorems-prooflike-name-style: italic;
   }
 
-  /* The heading: the run-in decoration at the start of the block's first
-     paragraph, which flm.html.style.core sets in bold as a whole; these rules
-     set only the name in bold.  Only the first child of the first paragraph
-     is the heading: a run-in decoration elsewhere in the block, such as a
-     run-in section heading, keeps its own look. */
-  .flm-theorems-theorem > .flm-pres-par:first-child > .flm-pres-deco-runin:first-child {
+  /* The heading: the run-in decoration of role flm.theorems.theorem.heading,
+     which flm.html.style.core sets in bold as every run-in decoration; these
+     rules set only the name in bold.  Another run-in decoration in the
+     block, such as a run-in section heading, has another role and keeps its
+     own look. */
+  .flm-pres-deco-runin.flm-theorems-theorem-heading {
     font-weight: var(--flm-theorems-heading-weight);
   }
-  .flm-theorems-theorem > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name {
+  .flm-theorems-theorem-heading > .flm-theorems-name {
     font-weight: var(--flm-theorems-name-weight);
   }
 
   /* The name of a theorem kind of the proof-like class, which the block
-     carries as its kind token `prooflike`.  Each selector steps down from the
-     block one level at a time, so that a theorem inside a proof keeps its
-     own look. */
-  .flm-theorems-theorem[data-flm-kind~="prooflike"] > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name {
+     carries as its kind token `prooflike`.  The selector steps down from the
+     block to its paragraph and to the heading, so that a theorem inside a
+     proof keeps its own look. */
+  .flm-theorems-theorem[data-flm-kind~="prooflike"] > .flm-pres-par > .flm-theorems-theorem-heading > .flm-theorems-name {
     font-weight: var(--flm-theorems-prooflike-name-weight);
     font-style: var(--flm-theorems-prooflike-name-style);
   }
@@ -376,13 +376,13 @@
   <body>
     <main class="flm-content" id="flm-content">
       <div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span>.</span>A theorem no proof refers back to.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span>.</span>A theorem no proof refers back to.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title">*nolabel</span>).</span>A back-reference whose text is no label: its title is shown as written.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title">*nolabel</span>).</span>A back-reference whose text is no label: its title is shown as written.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><span class="flm-pres-span" data-flm-style="unresolved-reference">thm:missing</span></span>).</span>A back-reference naming nothing.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><span class="flm-pres-span" data-flm-style="unresolved-reference">thm:missing</span></span>).</span>A back-reference naming nothing.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
     </main>
   </body>

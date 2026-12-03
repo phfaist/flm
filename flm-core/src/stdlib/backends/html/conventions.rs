@@ -883,19 +883,19 @@ pub static CONVENTIONS: &[Convention] = &[
     Convention {
         element: pres::DECO_RUNIN,
         tag: TagRule::Fixed("span"),
-        fields: &[],
+        fields: &[role("role")],
         style: Some(STYLE_CORE),
     },
     Convention {
         element: pres::DECO_FINAL,
         tag: TagRule::Fixed("span"),
-        fields: &[],
+        fields: &[role("role")],
         style: Some(STYLE_CORE),
     },
     Convention {
         element: pres::DECO_MARGIN,
         tag: TagRule::Fixed("span"),
-        fields: &[],
+        fields: &[role("role")],
         style: Some(STYLE_CORE),
     },
     Convention {

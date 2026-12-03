@@ -11,29 +11,90 @@
 {% if regions.styles %}
 {{ regions.styles }}
 {% endif %}
+{# The width of the text, in rem (the page's font size), of each name of the setting
+   text_width; another value is a CSS length. In the condition of the column of notes, the
+   width is written as a multiple of the font size, because a rem in a media condition is
+   the browser's font size, not the page's. #}
+{% set widths = {"narrow": 34, "medium": 40, "wide": 48, "xwide": 58} %}
+{% if config.text_width in widths %}
+{% set text_width = widths[config.text_width] ~ "rem" %}
+{% set condition_width = widths[config.text_width] ~ " * " ~ config.font_size %}
+{% else %}
+{% set text_width = config.text_width %}
+{% set condition_width = config.text_width %}
+{% endif %}
+{% set sans = config.sansfont or "sans-serif" %}
     <style>
       /* The header and the table of contents are inside the element
          .flm-content, so they take the width, the side padding and the room
-         for the margin-note column that flm.html.style.page gives the text:
-         the line under the header is exactly as wide as the text, and on a
-         narrow screen the header keeps the same space from the edge as the
-         text. */
+         for the margin-note column that the text has: the line under the
+         header is exactly as wide as the text, and on a narrow screen the
+         header keeps the same space from the edge as the text. */
       @layer flm {
-        /* The text is 16px whatever the browser's text size, and the space on
-           each side of the content is narrower than flm.html.style.page's;
-           the space above and below the content keeps that stylesheet's
-           value. */
+        /* The text's font size, whatever the browser's text size, its line
+           spacing, and its width; the space on each side of the content is
+           narrower than flm.html.style.page's, and the space above and below
+           the content keeps that stylesheet's value. */
         :root {
-          --flm-page-size: 16px;
+          --flm-page-size: {{ config.font_size | escape_for("html-style") }};
+          --flm-page-line-height: {{ config.line_spacing | escape_for("html-style") }};
           --flm-page-padding: .75rem;
           --flm-page-padding-vertical: 1.5rem;
+          --flm-page-measure: calc({{ text_width | escape_for("html-style") }} + 2 * var(--flm-page-padding));
+{% if config.default_sans_font %}
+          --flm-page-family: {{ sans | escape_for("html-style") }};
+{% elif config.mainfont %}
+          --flm-page-family: {{ config.mainfont | escape_for("html-style") }};
+{% endif %}
+{% if config.sansfont %}
+          --flm-annotation-family: {{ config.sansfont | escape_for("html-style") }};
+{% endif %}
+{% if config.monofont %}
+          --flm-verbatim-family: {{ config.monofont | escape_for("html-style") }};
+{% endif %}
         }
+{% if config.monofont %}
+        .flm-pres-span[data-flm-style="monospace"] {
+          font-family: {{ config.monofont | escape_for("html-style") }};
+        }
+{% endif %}
+{% if config.headings_use_sans_font %}
+        .flm-content > header,
+        .flm-pres-block--heading,
+        .flm-quote > .flm-quote-attributed,
+        .flm-floats-float > .flm-floats-float-caption {
+          font-family: {{ sans | escape_for("html-style") }};
+        }
+{% endif %}
         /* The header holding the title, the authors and the date, with a line
-           under it. */
+           above it and a line under it as the settings ask. */
         .flm-content > header {
           margin-bottom: 2em;
+{% if config.titleblock_top_rule %}
+          padding-top: 1em;
+          border-top: 1px solid currentColor;
+{% endif %}
+{% if config.titleblock_bottom_rule %}
           padding-bottom: 1em;
           border-bottom: 1px solid currentColor;
+{% endif %}
+        }
+        /* The column of notes beside the text, in place of
+           flm.html.style.page's, whose condition holds for its own width of
+           the text only: the notes stay at their marks, and stand in the
+           column once the window is as wide as the text, the side padding,
+           the column (8rem), the gap before it (1rem) and 1rem more. */
+        .flm-content {
+          --flm-margin-note-column: initial;
+          max-width: var(--flm-page-measure);
+          padding-right: var(--flm-page-padding);
+        }
+        @media (min-width: calc({{ condition_width | escape_for("html-style") }} + 11.5 * {{ config.font_size | escape_for("html-style") }})) {
+          .flm-content {
+            --flm-margin-note-column: ;
+            max-width: calc(var(--flm-page-measure) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+            padding-right: calc(var(--flm-page-padding) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+          }
         }
       }
     </style>

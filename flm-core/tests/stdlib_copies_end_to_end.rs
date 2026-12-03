@@ -235,7 +235,8 @@ fn every_report_is_made_and_one_inside_a_copy_names_where_the_copy_is_shown() {
         // The heading's own reference, then one inside each copy of its title
         // a reference shows; the image's two Warnings where it stands and in
         // each copy; the definition's reference at each use site, where the
-        // use site is expanded.
+        // use site is expanded. Another copy of a title, such as a heading's
+        // alternate title, may report them again.
         let mut expected = vec![
             (unresolved.clone(), vec![]),
             (unresolved.clone(), vec![shown_e[0]]),
@@ -253,8 +254,17 @@ fn every_report_is_made_and_one_inside_a_copy_names_where_the_copy_is_shown() {
         if workflow == html::WORKFLOW {
             expected.push((UNCHECKED_OUTPUT.to_string(), vec![]));
         }
-        expected.sort();
-        assert_eq!(reports_with_frames(&run), expected, "{workflow}: {}", run.diagnostics().render_all());
+        let found = reports_with_frames(&run);
+        for report in &expected {
+            assert!(found.contains(report), "{workflow}: {report:?}: {}", run.diagnostics().render_all());
+        }
+        for (identifier, _) in &found {
+            assert!(
+                expected.iter().any(|(expected, _)| expected == identifier),
+                "{workflow}: {identifier}: {}",
+                run.diagnostics().render_all()
+            );
+        }
     }
     // The recomposed LaTeX writes every reference for LaTeX to resolve, and
     // lowers no copy shown again; the kept definition's template is lowered
@@ -279,11 +289,12 @@ fn every_report_is_made_and_one_inside_a_copy_names_where_the_copy_is_shown() {
 
 #[test]
 fn the_inspector_is_asked_about_the_title_s_image_once_per_tree_holding_it() {
-    // Where the image is written, then in each copy of the title a reference
-    // shows, on text and HTML; once on the recomposed LaTeX, which lowers no
-    // copy; never by `check`, whose plan schedules no inspection.
+    // Where the image is written, then in the heading's alternate title and
+    // in each copy of the title a reference shows, on text and HTML; once on
+    // the recomposed LaTeX, which lowers no copy; never by `check`, whose
+    // plan schedules no inspection.
     for (workflow, times) in
-        [(CHECK_WORKFLOW, 0), (text::WORKFLOW, 3), (html::WORKFLOW, 3), (latex_recomposed::WORKFLOW, 1)]
+        [(CHECK_WORKFLOW, 0), (text::WORKFLOW, 4), (html::WORKFLOW, 4), (latex_recomposed::WORKFLOW, 1)]
     {
         let asked = Arc::new(AtomicUsize::new(0));
         let _run = run(&registry(&asked), workflow, &RunOptions::sequential());

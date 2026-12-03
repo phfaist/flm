@@ -38,13 +38,14 @@
 //! declaration holds a parser object of the feature's own
 //! ([`FlmArgumentParser`], in [`ArgDef::kind`]), or the body declaration does
 //! ([`FlmBodyParser`], in [`BodyDef::parser`]). The name, layout, parsing mode,
-//! scoped packages, state events and documentation are declared beside the
-//! parser, and this module builds the specification around it: the mode, the
-//! scoped packages and the state events ([`ArgDef::events`],
+//! movable mark, scoped packages, state events and documentation are declared
+//! beside the parser, and this module builds the specification around it: the
+//! mode, the scoped packages and the state events ([`ArgDef::events`],
 //! [`BodyDef::events`]) become the parsing state the parser reads under, the
-//! specification
-//! carries the layout for the [block-structure
-//! pass](crate::lang::rewrites::blocks), and an argument or a body declared
+//! specification carries, for the [block-structure
+//! pass](crate::lang::rewrites::blocks), each argument's layout and whether its
+//! content must be [movable](ArgDef::movable()) ([`ArgRecord`]), and an
+//! argument or a body declared
 //! with an opaque wrapper ([`ArgDef::opaque_wrapper`],
 //! [`BodyDef::opaque_wrapper`]) has what the parser read placed under a group
 //! of the class [`FlmGroupType::OpaqueWrapper`](crate::lang::FlmGroupType::OpaqueWrapper),
@@ -129,8 +130,8 @@ pub use packages::{
     FALLBACK_PACKAGE_NAME, FALLBACK_PROVIDER_NAME, FIELDS_PACKAGE_NAME, LANGUAGE_OWNER,
 };
 pub use specs::{
-    arg_layout_of, body_def_of, is_math_text_command, reads_text_in_math, resolve_element, FlmCallable,
-    FlmEnvironment,
+    arg_is_movable, arg_layout_of, body_def_of, is_math_text_command, reads_text_in_math,
+    resolve_element, ArgRecord, FlmCallable, FlmEnvironment,
     FlmPresentationSpec,
     FlmSynthesizedSpec, FlmUnknownEnvironmentBehavior, FlmUnknownMacroSpec, UnmintedSpec,
 };

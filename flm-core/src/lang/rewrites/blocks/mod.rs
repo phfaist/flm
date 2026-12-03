@@ -70,6 +70,33 @@
 //!
 //! [`pass`] gives the full rules for which content region gets which layout.
 //!
+//! # Arguments declared movable
+//!
+//! An argument's declaration also says whether its content must be [movable
+//! content](crate::guide::concepts_overview#movable-content)
+//! ([`ArgDef::movable`](crate::lang::mint::ArgDef::movable()), read with
+//! [`arg_is_movable`](crate::lang::mint::arg_is_movable)): content shown only
+//! away from where it is written, which may hold nothing tied to its place,
+//! such as a footnote. Before its two walks, the pass checks the content of
+//! every argument declared movable, as its input tree holds it, with
+//! [`tied_nodes`](crate::lang::movable::tied_nodes), whatever the argument's
+//! layout and wherever the command stands (inside mathematics or an opaque
+//! wrapper included). It reports each node the check returns as the Error
+//! [`TiedToPlace`](crate::lang::movable::TiedToPlace), at the node, naming the
+//! command as written and the argument (by its name, or by its position where
+//! it has none). The node is laid out as any other.
+//!
+//! The check reads the tree the plan holds. A use site of a [user
+//! definition](crate::stdlib::features::userdefs) that the plan expands is
+//! checked through its expansion: the pass runs after the rewrite that expands
+//! it, so a use site in such an argument that expands into a footnote is
+//! reported. A use site that
+//! the plan keeps (a plan for the recomposed LaTeX keeps the use sites of the
+//! `per-plan` definitions) is a command of that tree, which the pass lays out
+//! by its declared block role and argument layouts: the check reads the content
+//! the author wrote in its arguments declared movable, and does not look into
+//! the definition's template.
+//!
 //! # How the pass works: the cut step and the layout step
 //!
 //! The pass makes two walks over the tree. Each walk is a *restage*: techy's
@@ -162,8 +189,9 @@
 //!   layout step.
 //! - [`check`]: the tree-contract checker.
 //!
-//! Four private submodules hold the rest: `cut`, the cut step, which
-//! implements [`BlockCutter`]; `predicates`, the layout questions the pass and
+//! Five private submodules hold the rest: `cut`, the cut step, which
+//! implements [`BlockCutter`]; `movable`, the check of the arguments declared
+//! movable; `predicates`, the layout questions the pass and
 //! the checker share, including the four public functions above; `text`, the
 //! merge of adjacent text and its source map; `typography`, the typographic
 //! substitutions.
@@ -173,6 +201,7 @@ pub mod config;
 mod cut;
 pub mod error;
 pub mod hook;
+mod movable;
 pub mod pass;
 mod predicates;
 mod text;

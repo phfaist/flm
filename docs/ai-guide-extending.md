@@ -271,7 +271,7 @@ end](crate::guide::extending#a-rust-extension-end-to-end); the crate root
 | host services for a feature in JavaScript: the package object's `host` list, `cx.host(name)` on a stage's, a citation provider's and a template module's context, the service `files` (`read_text(path)`, a qualified path: `self:` the extension's folder, `ext+NAME:` an extension the document uses, `std:`, `doc:`, `cwd:`; a bare path and `https:` refused; `path(import.meta, "./x")` of `flm:host` gives `self:` and the module's folder joined with `x`), the service `download` (`call("get", { url })` → `{ content: {text}\|{base64}, media_type, warning? }`, `https` only, kept seven days in `flm.host.download.files`, offered when the host gives a downloader; `flm_ext::host::download`), the `flm` program's services `cache` (`get`, `put`, `remove`) and `programs` (`find`, `run`, with its argument `cache`), the package object's `caches` (the declared caches, `flm_ext::host::CacheDeclaration`, Rust guest `Package::caches`), the refusal at load of an undeclared or unoffered service, the trust rule (an extension may run any program through `programs`, and a build may contact any server that the document or its packages name); for a host, `ExtensionLoader::with_host_service` and the trait `flm_ext::host::HostService` | [Host services](crate::guide::extending#host-services); [Host services for extensions](crate::guide::embedding#host-services-for-extensions); [Caches of an extension](crate::guide::extending#caches-of-an-extension); the module pages of `flm_ext::host`, `flm_ext::paths`, `flm_host::host_files`, `flm_host::host_download`, `flm_host::host_cache` and `flm_host::host_programs`; the module page of `flm_ext::quickjs` ("Host services") |
 | a citation provider written in JavaScript: the object (`name`, `answer_all` or `answer`) contributed to `PROVIDERS_SLOT` (`flm.citations.providers`), the request and answer shapes, `cx.build_entry`, `cx.parse_entry`, what a failure gives; service slots of a script's own (`service_slot`, `contribute_to`, `peer_slot`, `cx.service`, `cx.services`) | [A citation provider from a script](crate::guide::extending#a-citation-provider-from-a-script); [Services and service slots](crate::guide::extending#services-and-service-slots) ("In JavaScript"); the module page of `flm_ext::quickjs` ("A citation provider"); the extension `flm-ext/tests/js/bibfile/` as the worked example |
 | a compose template written as a JavaScript module: the object (`name`, `describe(settings)` → `{ accepts, requires?, config }`, `config` the default of every declared setting and no other key, `files(data, cx)` → `{ name, extension, media_type, text }` or `{ name, file, media_type? }` with `file` a qualified path (an `https` file through the service `download`), `render(data, cx)`) contributed to `TEMPLATES_SLOT` (`flm.compose.templates`); its declaration under the key `templates` of the feature object, `{ NAME: { output, settings } }`, `settings` a JSON Schema of an object with marks and no `default` (declared as the entry `template_config.OUTPUT.NAME` of `compose`, `compose::declare_template_settings`; an undeclared key is left out with a warning); `path(import.meta, "./head.html")` for a file beside the module; the shapes of `data`; the composer's hook `TemplateEngine::artifacts` through which an engine chooses a template's files when it is applied | [A compose template written as a module](crate::guide::extending#a-compose-template-written-as-a-module); [`TemplateEngine::artifacts`](crate::stdlib::features::compose::TemplateEngine::artifacts); the module page of `flm_ext::quickjs` ("A compose template written as a module"); the extension `flm-ext/tests/js/tinytpl/` as the worked example |
-| a feature in JavaScript with numbered and referenceable constructs: handler aspects `Aspect.Referenceable({ points })` and `Aspect.Sectioning({ level, in_toc?, toc_title? })` (in `ElementSpec.with` or `b.attach`; a failing handler is silent: no point, level 0, not listed), `flm:model/aspects` (`RefPoint`, `NumberSource`, `AnchorPolicy`, `ContentRef`, `AcceptedRefTypes`), `flm:stdlib/features/refs` (label helpers, `lw.get(ANCHORS)` → `{ anchors }`), `flm:stdlib/features/numbering` (`lw.get(COUNTERS)` → `{ counters }`: `record`, `format`), the standard data-valued slots through `contribute_to`/`contribute_first_to`/`peer_slot` (counters, styles, parent sets, `latex.preamble.SLOT`, `latex.packages.SLOT`: the data read as the slot's type, its own name under the extension's stem), `flm:stdlib/backends/latex` (payload classes, `lw.pres_slots`, `lw.require(piece_id)`), `scoped_package`, `collection_member` (case: `wordcount.counted` in `flm.validated`), `late_init`/`finalizer` objects, templates: `compile_template_with(new TemplateSpec({…}), lang, new TemplateLanguage(lang))`, `instantiate(node, template, new ValueBindings().with(name, tree))`, durable objects (`{"@durable": …}`, valid for the registry's life, stale under another, deduplicated by specification) | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); the JavaScript twin in [Number a construct of your own](crate::guide::extending#number-a-construct-of-your-own); the module page of `flm_ext::quickjs` (mapping rules 4 and 7, the forms of `lw.get`, the rehearsal, Failures); the test extensions `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` |
+| a feature in JavaScript with numbered and referenceable constructs: handler aspects `Aspect.Referenceable({ points })` and `Aspect.Sectioning({ level, in_toc?, toc_title? })` (in `ElementSpec.with` or `b.attach`; a failing handler is silent: no point, level 0, not listed), `flm:model/aspects` (`RefPoint`, `NumberSource`, `AnchorPolicy`, `ContentRef`, `AcceptedRefTypes`), `flm:stdlib/features/refs` (label helpers, `lw.get(ANCHORS)` → `{ anchors }`), `flm:stdlib/features/numbering` (`lw.get(COUNTERS)` → `{ counters }`: `record`, `format`; in content copied to be shown again they give the number of the construct the node copies), the standard data-valued slots through `contribute_to`/`contribute_first_to`/`peer_slot` (counters, styles, parent sets, `latex.preamble.SLOT`, `latex.packages.SLOT`: the data read as the slot's type, its own name under the extension's stem), `flm:stdlib/backends/latex` (payload classes, `lw.pres_slots`, `lw.require(piece_id)`), `scoped_package`, `collection_member` (case: `wordcount.counted` in `flm.validated`), `late_init`/`finalizer` objects, templates: `compile_template_with(new TemplateSpec({…}), lang, new TemplateLanguage(lang))`, `instantiate(node, template, new ValueBindings().with(name, tree))`, durable objects (`{"@durable": …}`, valid for the registry's life, stale under another, deduplicated by specification) | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); the JavaScript twin in [Number a construct of your own](crate::guide::extending#number-a-construct-of-your-own); the module page of `flm_ext::quickjs` (mapping rules 4 and 7, the forms of `lw.get`, the rehearsal, Failures); the test extensions `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` |
 | a feature that processes mathematics: what to declare (a fallback or `[Mode::Math]` elements), the check providing `flm.math.content` and added to `flm.validated`, the rules of `flm.math` and `flm.math.environment` built with the `math` library | [A feature that processes mathematics](crate::guide::extending#a-feature-that-processes-mathematics); [`crate::math_passthrough`] (Rust); `extensions/js/math-mathjax/` (JavaScript) |
 | a feature in JavaScript that adds an output format or rewrites trees: `BackendDef`, `OutputDef`, `LoweringStage`, `lowered_table_name`, `StandardTable` with `table_named`, `Artifact`/`ArtifactId`, the lowered trees read by a stage (`.lowered`), `node.payload()` and the slots by index, `flm:lang/structural`, `presentation_element` with a data payload, `rewrite_stage` with `RewriteDecl`, `Restage` and the restager `rs` | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); [Adding an output format](crate::guide::extending#adding-an-output-format); the module page of `flm_ext::quickjs` ("A backend of your own", "A rewrite stage"); the test extensions `flm-ext/tests/js/typst/` and `flm-ext/tests/js/smartdash/` |
 | a Rust extension compiled to WebAssembly: the manifest (`engine: wasm`, `extension.wasm.module`, `extension.wasm.limits` with `memory_mib` and `fuel`), the guest client `flm_ext::guest` (cargo feature `guest`: the API's modules under `flm_ext::guest::…`, façades as structs forwarding to the host and answering `Result<_, ExtError>`, the handler traits taken as `Arc<dyn Trait>`, plain data re-exported), the macro `flm_ext::guest::extension!(f)` and the builders `Extension`, `Package`, `Feature`, the crate (`cdylib`, `flm-ext` with `default-features = false, features = ["guest"]`, `panic = "abort"`), the build (`cargo build --target wasm32-unknown-unknown --release`), the move from a crate written against `flm_ext::api`, what a module reaches (the host's imports and its declared host services), the limits (fuel per handler call, memory per instance) | [An extension in WebAssembly](crate::guide::extending#an-extension-in-webassembly); [A Rust extension compiled to WebAssembly](crate::guide::extending#a-rust-extension-compiled-to-webassembly); the module pages of `flm_ext::guest` (the mapping rules, the rehearsal, the places where the move is not mechanical) and `flm_ext::wasm` (the interface between the host and the module, the limits, the failures); the test crate `flm-ext/tests/wasm/wordcount/` as the worked example |
@@ -587,8 +587,8 @@ An argument's syntax in data is read by one reader only:
 [`ArgCodeError`](crate::lang::mint::ArgCodeError) otherwise),
 [`ArgData`](crate::lang::mint::ArgData) (one argument: a code, or a map
 [`ArgDataFields`](crate::lang::mint::ArgDataFields) holding exactly one of `syntax` (with
-the kind's parameters) and `code`, beside `name, layout, opaque_wrapper, docs, mode,
-scoped, events, role`; an [`ArgDataError`](crate::lang::mint::ArgDataError) otherwise) and
+the kind's parameters) and `code`, beside `name, layout, opaque_wrapper, movable, docs,
+mode, scoped, events, role`; an [`ArgDataError`](crate::lang::mint::ArgDataError) otherwise) and
 [`ArgListData`](crate::lang::mint::ArgListData) (a list in its three shapes: `"[{"`,
 `["[", "r()"]`, or entries, each a code or a map; an
 [`ArgListError`](crate::lang::mint::ArgListError) names the entry). The key `events` of
@@ -612,7 +612,8 @@ in `flm.d.ts`); `arg_def_from_code(code)` asks FLM. Rust guests: `ArgDef::new(ki
 holds `TackOnField`s of guest `ArgDef`s; `ArgDef::from_code(code)` and
 `ArgDef::named_from_code(name, code)` read a code locally with flm-core's reader (in
 `define` too; a text that is no code is `ExtError::Core` of kind `arg-code`, flm-core's
-message); the guest has no `arg_def_from_code`. An argument crosses as data both ways:
+message); the guest has no `arg_def_from_code`. Both guests set the movable mark with
+`.movable()` on their `ArgDef` (data: `movable`). An argument crosses as data both ways:
 `label_fields_arg()` (and, in JavaScript, `arg_def_from_code`) answers one written with its
 code or its structured syntax, its events under `events`.
 
@@ -661,6 +662,36 @@ element whose block role or rendering depends on whether an argument holds block
 slot, [`slot_holds_blocks`](crate::lang::rewrites::blocks::slot_holds_blocks)), which
 returns the same result before and after block structuring; never write your own check
 of whether an argument holds blocks.
+
+**A movable argument.** [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()) (data:
+`movable: true`) declares that the argument's whole content must be [movable
+content](crate::guide::concepts_overview#movable-content): shown only away from where it
+is written, it may hold no node tied to its place (a footnote, a numbered or a labeled
+node; [the rule](crate::lang::movable#the-rule)). The block-structure pass checks the
+content of every argument declared movable on its input tree, whatever the layout, the
+opaque wrapper or where the command stands, and reports each node
+[`tied_nodes`](crate::lang::movable::tied_nodes) returns as the Error
+`flm.movable.tied-to-place`
+([`TiedToPlace`](crate::lang::movable::TiedToPlace)) at the node, the argument named by its
+name or its position; the node is left as written. The mark is independent of the layout
+and the opaque wrapper; [`arg_is_movable`](crate::lang::mint::arg_is_movable) reads it
+back. On a user definition's argument, the mark is read on the use sites a plan keeps (a
+use site a plan expands is checked through its expansion). For a value that is only part
+of an argument (the value of one key), the element checks it itself:
+[`tied_nodes`](crate::lang::movable::tied_nodes) over the value's nodes
+([`WrittenPiece::node`](crate::lang::copy::WrittenPiece::node) of each piece), each result
+reported with [`TiedNode::condition`](crate::lang::movable::TiedNode::condition) and
+[`CommandPart::Key`](crate::lang::movable::CommandPart::Key), where the element reports
+its other problems (as the headings feature does for `alt`). No standard declaration sets
+the mark. Extensions: `tied_nodes(nodes)` of `flm:lang/movable` (Rust guests:
+`flm_ext::guest::lang::movable`) takes nodes as `chars_text` does and answers a list of
+`{ node, reason }` (`TiedReason`: `"replaced"`, `"numbered"`, `"labeled"`), holding nodes
+of the content given only; the nodes of a key's value are the `node` pieces of the entry's
+`value_pieces()`. The interface has no `TiedNode::condition`: the element reports each
+node with a diagnostic of its own, `at` the node, its message worded as `TiedToPlace`'s
+(the node and the holding command as written, a command with its backslash, an
+environment by its name, told apart by `body()`, `null` for all but an environment;
+`Numbered` or `Labeled` in front for those reasons).
 
 **Environment bodies.** A [`BodyDef`](crate::lang::mint::BodyDef) gives the body's
 [`BodyLayout`](crate::lang::mint::BodyLayout) (`Inline`, `Blocks`, or `FromRole`, the
@@ -785,8 +816,8 @@ syntax, the argument carries a parser object: a type implementing techy's
 [`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser) (what FLM needs beyond it:
 the bytes of its identity for the registry digest, its tack-on fields, its shape for a
 definition written back, a short description of its syntax for the settings' schema). The
-name, mode, layout, scoped packages, state events, opaque wrapper and documentation stay
-on the `ArgDef`; minting applies the mode, the packages and the events around the parser,
+name, mode, layout, scoped packages, state events, opaque wrapper, movable mark and
+documentation stay on the `ArgDef`; minting applies the mode, the packages and the events around the parser,
 which finds their effect in `cx.state`, and places what the parser read under the opaque
 wrapper when the declaration asks for one. The parser never panics or
 loops: reading nothing and meeting the end of the input are ordinary outcomes. Whether a
@@ -973,9 +1004,12 @@ for inline content), [`Referenceable`](crate::model::aspects::Referenceable),
 contents entry), [`ApartFromText`](crate::model::aspects::ApartFromText) (the content of
 an occurrence that is not part of the text around it),
 [`InCopy`](crate::model::aspects::InCopy) (what replaces an occurrence in a copy of
-content shown a second time), [`Whitespace`](crate::model::aspects::Whitespace) (each
-occurrence is whitespace to the layout of paragraphs, as `~` and `\ ` are: removed where
-the block-structure pass removes whitespace, and at the edges of a paragraph a rule writes
+content shown a second time, a [`CopiedAs`](crate::model::aspects::CopiedAs):
+`Verbatim`, `VerbatimWithout` the listed nodes inside it, as a display-math environment
+answers with the `\label` fields of its lines, `Nothing`, or `StandIn`),
+[`Whitespace`](crate::model::aspects::Whitespace) (each occurrence is whitespace to the
+layout of paragraphs, as `~` and `\ ` are: removed where the block-structure pass removes
+whitespace, and at the edges of a paragraph a rule writes
 itself, which [`stage_trimmed`](crate::stdlib::backends::lowering::stage_trimmed) trims as
 the pass does; whitespace to the standard features' tests for blank content, except those
 of text read as typed or with its markup (a citation key, a term: `\term{~}` is not empty);
@@ -2205,13 +2239,14 @@ feature that takes settings implements
   before `register` runs: `register` does not declare them again, and a package factory
   learns the declaration from the feature;
 - the marks ([`Mark`](crate::core::settings::Mark): `merge-object-key-values`,
-  `remove-key-when-value-is-false`, `set-to-default-with-null`, `path`, `markup`) belong
+  `remove-key-when-value-is-false`, `sort-object-keys`, `set-to-default-with-null`, `path`,
+  `markup`) belong
   to the schema's nodes: `json_schema` writes each node's marks under `x-flm-marks`
   ([`MARKS_KEYWORD`](crate::core::settings::MARKS_KEYWORD)), and a part declared from data
   (`config_data`, `options_data`, a feature in JavaScript's `settings`) writes them there
   itself, the default entries of a map combined key by key being its node's `default`
   (`additionalProperties` and `items` add the segment `*`, a `$ref` into `$defs` is
-  followed). In Rust, the five mark calls take a path at any depth (form in
+  followed). In Rust, the six mark calls take a path at any depth (form in
   [`KeyMark`](crate::core::settings::KeyMark)) and panic when it reaches no node of the
   declaration's schema;
 - [`merge_entries(path, default_entries)`](crate::core::settings::SettingsDecl::merge_entries)
@@ -2224,7 +2259,9 @@ feature that takes settings implements
   several settings sources then combines the entries one at a time;
 - [`remove_false(path)`](crate::core::settings::SettingsDecl::remove_false) marks an
   object in which a key whose value is `false` is removed (a collection of named things
-  carries it beside `merge_entries`), and
+  carries it beside `merge_entries`),
+  [`sort_keys(path)`](crate::core::settings::SettingsDecl::sort_keys) an object whose keys
+  are taken, in each source, in the order of their names, and
   [`default_on_null(path)`](crate::core::settings::SettingsDecl::default_on_null) a
   setting that `null` gives its default;
 - [`markup(path)`](crate::core::settings::SettingsDecl::markup) marks FLM text, and
@@ -2815,8 +2852,11 @@ own](crate::guide::extending#number-a-construct-of-your-own); the four steps:
 3. **Show the number in the rule**: declare the counter table a peer table
    (`b.peer_table::<Counters>(COUNTERS.name(), …)`) read optionally
    (`LoweringDecl::reads_opt(COUNTERS)`); in the rule,
-   [`Counters::format`](crate::stdlib::features::numbering::Counters::format)`(PointId {
-   addr: lw.addr(), index }, &FormatOptions::new())` returns the point's number as
+   [`Counters::format`](crate::stdlib::features::numbering::Counters::format)`(counters.`[`own_point`](crate::stdlib::features::numbering::Counters::own_point)`(PointId
+   { addr: lw.addr(), index }, node.span()), &FormatOptions::new())` (the point asked
+   for by the node's place too, so that a copy shown again shows the number of what it
+   copies: [the number of a copied
+   node](crate::guide::numbering#the-number-of-a-copied-node)) returns the point's number as
    [`NumberSegment`](crate::stdlib::features::numbering::NumberSegment)s
    (`Some(Ok(segments))`), `None` for a point the document did not number, and
    `Some(Err(`[`FormatError`](crate::stdlib::features::numbering::FormatError)`))` only
@@ -2899,7 +2939,8 @@ default), `skip_toc`, `run_in`, and the reference point's `ref_kind`, `label_typ
 writes a heading of one kind, with default key-values (`numbered`, `toc`) read before the
 occurrence's star and bracket. The occurrence's bracket also takes `alt={…}`, the
 alternative title its entry in the table of contents shows; `alt` is not a command
-default.
+default, and its value must be [movable
+content](crate::guide::concepts_overview#movable-content).
 [`HeadingsConfig::headings`](crate::stdlib::features::headings::HeadingsConfig::headings)
 replaces the kinds and gives each a command of its own name; `.command(…)` adds one;
 `.commands(…)` replaces them. Which kinds are numbered is the numbering depth

@@ -1,6 +1,92 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage{index-flmx.1a9c22f4}
-\usepackage[hmargin=24mm,top=19mm,bottom=20mm,includeheadfoot,headheight=24pt,headsep=7mm,footskip=10mm,marginparwidth=15mm,marginparsep=3mm]{geometry}
+\documentclass{article}
+\usepackage{index-flmx.f97bc842}
+
+% Sizes. The body is set at the font size font_size, its baselines
+% line_spacing times the font size apart; \simpleLine, that distance, is the
+% unit of every vertical space of this template (em is the unit of the
+% horizontal ones). Each size command is a step on a scale of ratio 2^(1/5),
+% five steps doubling a size: \small is one step below the body and \tiny
+% four, \large one step above and \Huge five. Every size has the body's
+% ratio of baselines to font size.
+\makeatletter
+\ExplSyntaxOn
+\newdimen\simpleLine
+\fp_const:Nn \c_simple_size_fp { \dim_to_fp:n { 11pt } }
+\fp_const:Nn \c_simple_spacing_fp { 1.55 }
+\dim_gset:Nn \simpleLine { \fp_to_dim:n { \c_simple_size_fp * \c_simple_spacing_fp } }
+% #1 the size command, #2 its step from the body's size.
+\cs_new_protected:Npn \simple_define_size:Nn #1#2
+  {
+    \use:e
+      {
+        \cs_gset_protected:Npn \exp_not:N #1
+          {
+            \exp_not:N \@setfontsize \exp_not:N #1
+              { \fp_eval:n { round( \c_simple_size_fp * 2 ^ ( (#2) / 5 ), 2 ) } }
+              { \fp_eval:n { round( \c_simple_size_fp * 2 ^ ( (#2) / 5 ) * \c_simple_spacing_fp, 2 ) } }
+          }
+      }
+  }
+\simple_define_size:Nn \tiny { -4 }
+\simple_define_size:Nn \scriptsize { -3 }
+\simple_define_size:Nn \footnotesize { -2 }
+\simple_define_size:Nn \small { -1 }
+\simple_define_size:Nn \normalsize { 0 }
+\simple_define_size:Nn \large { 1 }
+\simple_define_size:Nn \Large { 2 }
+\simple_define_size:Nn \LARGE { 3 }
+\simple_define_size:Nn \huge { 4 }
+\simple_define_size:Nn \Huge { 5 }
+\ExplSyntaxOff
+\normalsize
+% The spaces that LaTeX's class sets for its own font size.
+\setlength{\topskip}{11pt}
+\setlength{\maxdepth}{.5\topskip}
+\setlength{\footnotesep}{.45\simpleLine}
+\setlength{\skip\footins}{.6\simpleLine plus .25\simpleLine minus .1\simpleLine}
+\setlength{\abovedisplayskip}{.65\simpleLine plus .2\simpleLine minus .35\simpleLine}
+\setlength{\belowdisplayskip}{\abovedisplayskip}
+\setlength{\abovedisplayshortskip}{0pt plus .2\simpleLine}
+\setlength{\belowdisplayshortskip}{.4\simpleLine plus .2\simpleLine minus .2\simpleLine}
+\setlength{\leftmargini}{2.5em}
+\setlength{\leftmarginii}{2.2em}
+\setlength{\leftmarginiii}{1.87em}
+\setlength{\leftmarginiv}{1.7em}
+\setlength{\labelsep}{.5em}
+\setlength{\partopsep}{.12\simpleLine plus .06\simpleLine minus .06\simpleLine}
+\def\@listI{\leftmargin\leftmargini
+  \parsep .26\simpleLine plus .12\simpleLine minus .06\simpleLine
+  \topsep .53\simpleLine plus .18\simpleLine minus .3\simpleLine
+  \itemsep\parsep}
+\let\@listi\@listI
+\@listi
+\def\@listii{\leftmargin\leftmarginii
+  \labelwidth\leftmarginii \advance\labelwidth-\labelsep
+  \topsep .26\simpleLine plus .12\simpleLine minus .06\simpleLine
+  \parsep .12\simpleLine plus .06\simpleLine minus .06\simpleLine
+  \itemsep\parsep}
+\def\@listiii{\leftmargin\leftmarginiii
+  \labelwidth\leftmarginiii \advance\labelwidth-\labelsep
+  \topsep .12\simpleLine plus .06\simpleLine minus .06\simpleLine
+  \parsep\z@ \partopsep .06\simpleLine plus\z@ minus .06\simpleLine
+  \itemsep\topsep}
+\makeatother
+
+% The page. The text block is the paper less the margins. The page layout
+% (page_layout) gives the four margins, in millimeters on A4 paper in the
+% table layouts; on another paper, the side margins are scaled by the
+% paper's width over A4's and the top and bottom margins by its height over
+% A4's, as are the space and the gap around the margin notes. A margin_*
+% setting replaces one margin. The top margin is the space above the text,
+% as the page has no header; the bottom margin is the space below the
+% footer.
+\usepackage[paper=a4paper,
+  left=24.0mm, right=24.0mm,
+  top=19.0mm,
+  bottom=20.0mm,
+  includefoot, footskip=1.7\simpleLine,
+  marginparsep=3.0mm,
+  marginparwidth=\dimexpr 24.0mm - 9.0mm\relax]{geometry}
 \usepackage{fontspec}
 % Load the font files and weight/italic mappings supplied by TeX Live.
 \usepackage[oldstyle,proportional]{sourceserifpro}
@@ -21,27 +107,34 @@
 \usepackage{truncate}
 \usepackage{framed}
 
-\definecolor{memoAccent}{HTML}{000000}
-\definecolor{memoInk}{HTML}{000000}
-\definecolor{memoMuted}{HTML}{000000}
-\colorlet{memoRule}{memoAccent!25!white}
-\colorlet{shadecolor}{memoAccent!5!white}
-\colorlet{flmxLinkColor}{memoAccent}
-\colorlet{flmxUrlColor}{memoAccent}
-\colorlet{flmxCiteColor}{memoAccent}
+\definecolor{simpleAccent}{HTML}{000000}
+\definecolor{simpleInk}{HTML}{000000}
+\definecolor{simpleMuted}{HTML}{000000}
+\colorlet{simpleRule}{simpleAccent!25!white}
+\colorlet{shadecolor}{simpleAccent!5!white}
+% The color of each element that may take the accent color: the accent
+% where its *_use_accent_color setting is true, the ink otherwise.
+\colorlet{simpleTitleblock}{simpleInk}
+\colorlet{simpleTitleblockRule}{simpleAccent}
+\colorlet{simpleHeading}{simpleAccent}
+\colorlet{flmxLinkColor}{simpleAccent}
+\colorlet{flmxUrlColor}{flmxLinkColor}
+\colorlet{flmxCiteColor}{flmxLinkColor}
+% The text color. Given in the preamble, it is the document's default color,
+% which LaTeX restores with \normalcolor in floats, notes and page headers.
+\color{simpleInk}
 
 
 \def\headingsfontfamily{}
 
-% Smaller text with more leading relative to its size, and modest paragraph gaps.
-\linespread{1.25}
+% No paragraph indentation, and modest paragraph gaps.
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{0.48em plus 0.12em minus 0.08em}
+\setlength{\parskip}{.3\simpleLine plus .07\simpleLine minus .05\simpleLine}
 \setlength{\emergencystretch}{1.5em}
-\setlength{\textfloatsep}{14pt plus 3pt minus 2pt}
-\setlength{\intextsep}{12pt plus 3pt minus 2pt}
-\setlength{\abovecaptionskip}{6pt}
-\setlength{\FrameSep}{9pt}
+\setlength{\textfloatsep}{.8\simpleLine plus .2\simpleLine minus .1\simpleLine}
+\setlength{\intextsep}{.7\simpleLine plus .2\simpleLine minus .1\simpleLine}
+\setlength{\abovecaptionskip}{.35\simpleLine}
+\setlength{\FrameSep}{.55\simpleLine}
 \raggedbottom
 \clubpenalty=3000
 \widowpenalty=3000
@@ -50,92 +143,63 @@
 % Abbreviate unusually long running heads to keep the header on one line.
 \pagestyle{fancy}
 \fancyhf{}
-%\fancyhead[L]{\sffamily\fontsize{8}{10}\selectfont\color{memoMuted}\truncate{\textwidth}{\nouppercase{\rightmark}}}
-%\fancyfoot[R]{\sffamily\fontsize{9}{11}\selectfont\color{memoAccent}\thepage}
-\fancyfoot[C]{\headingsfontfamily\fontsize{9}{11}\selectfont\color{memoAccent}\thepage}
+%\fancyhead[L]{\sffamily\footnotesize\color{simpleMuted}\truncate{\textwidth}{\nouppercase{\rightmark}}}
+\fancyfoot[C]{\headingsfontfamily\small\color{simpleMuted}\thepage}
 \renewcommand{\headrulewidth}{0pt}%.3pt}
 \renewcommand{\footrulewidth}{0pt}
-%\renewcommand{\headrule}{\hbox to\headwidth{\color{memoRule}\leaders\hrule height\headrulewidth\hfill}}
-\fancypagestyle{memoFirst}{\fancyhead{}\renewcommand{\headrulewidth}{0pt}}
-
-% Keep anchors in every block whose default look is replaced.
-\newcommand{\memoAnchor}{\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}
+%\renewcommand{\headrule}{\hbox to\headwidth{\color{simpleRule}\leaders\hrule height\headrulewidth\hfill}}
+\fancypagestyle{simpleFirst}{\fancyhead{}\renewcommand{\headrulewidth}{0pt}}
 
 % Metadata stays in FLM's rendered form, so emphasis, mathematics and links
 % in titles and author names retain their original meaning.
-\newcommand{\memoMetadataFont}{\headingsfontfamily\mdseries\upshape\fontsize{9.5}{12}\selectfont\color{memoInk}}
+\newcommand{\simpleMetadataFont}{\headingsfontfamily\mdseries\upshape\small\color{simpleTitleblock}}
 \flmxDefineBlock{flm.metadata.title}
-  {\par\memoAnchor\raggedright\headingsfontfamily\bfseries\fontsize{20}{25}\selectfont\color{memoInk}}
-  {\par\vspace{10pt}}
+  {\par\raggedright\headingsfontfamily\bfseries\huge\color{simpleTitleblock}}
+  {\par\vspace{.6\simpleLine}}
 % Each author's lines keep the block's indentation, with a small space between
 % two authors; the affiliations, the email address and the notes are a size
 % smaller than the name.
 \flmxDefineBlock{flm.metadata.author}
-  {\par\memoAnchor\raggedright\memoMetadataFont
+  {\par\raggedright\simpleMetadataFont
     \leftskip=2em\relax
-    \flmxDefineLinesDefault{\par\addvspace{4pt}}{\par}%
+    \flmxDefineLinesDefault{\par\addvspace{.25\simpleLine}}{\par}%
     \flmxDefineLineDefault{##1\par}}
-  {\par\vspace{5pt}}
-\newcommand{\memoAuthorDetailFont}{\fontsize{8.5}{11}\selectfont}
-\flmxDefineSpan{flm.metadata.author.affiliation}{\memoAnchor\memoAuthorDetailFont #1}
-\flmxDefineSpan{flm.metadata.author.email}{\memoAnchor\memoAuthorDetailFont #1}
-\flmxDefineSpan{flm.metadata.author.note}{\memoAnchor\memoAuthorDetailFont #1}
+  {\par\vspace{.3\simpleLine}}
+\newcommand{\simpleAuthorDetailFont}{\footnotesize}
+\flmxDefineSpan{flm.metadata.author.affiliation}{\simpleAuthorDetailFont #1}
+\flmxDefineSpan{flm.metadata.author.email}{\simpleAuthorDetailFont #1}
+\flmxDefineSpan{flm.metadata.author.note}{\simpleAuthorDetailFont #1}
 \flmxDefineBlock{flm.metadata.date}
-  {\par\memoAnchor\raggedright\memoMetadataFont
+  {\par\raggedright\simpleMetadataFont
     \leftskip=2em\relax}
   {\par}
 
-% Delegate placement to FLM: numbering, targets, PDF bookmarks and running
-% heads remain intact. Change only the type within each heading level.
-\flmxDefineHeading{0}{\flmxHeadingLevel{0}{{\headingsfontfamily\fontsize{19}{23}\selectfont\color{memoAccent}#1}}}
-\flmxDefineHeading{1}{\flmxHeadingLevel{1}{{\headingsfontfamily\fontsize{14}{18}\selectfont\color{memoAccent}#1}}}
-\flmxDefineHeading{2}{\flmxHeadingLevel{2}{{\headingsfontfamily\fontsize{11.5}{15}\selectfont\color{memoInk}#1}}}
-\flmxDefineHeading{3}{\flmxHeadingLevel{3}{{\headingsfontfamily\normalsize\color{memoInk}#1}}}
-\flmxDefineHeading{4}{\flmxHeadingLevel{4}{{\headingsfontfamily\normalsize\color{memoInk}#1}}}
-\flmxDefineHeading{5}{\flmxHeadingLevel{5}{{\headingsfontfamily\normalsize\color{memoInk}#1}}}
-\flmxDefineHeading{xnotes}{\flmxHeadingLevel{2}{{\headingsfontfamily\small\color{memoMuted}#1}}}
-\flmxDefineHeading{citations}{\flmxHeadingLevel{2}{{\headingsfontfamily\small\color{memoMuted}#1}}}
+% The look of each heading level, the titles of the lists of notes and of
+% the bibliography included. FLM attaches the heading's anchor, PDF
+% bookmark and running head to #1, the title.
+\flmxDefineHeading{0}{\flmxTypesetHeading[above=1.4\simpleLine plus .6\simpleLine minus .12\simpleLine,
+  below=.55\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\huge\color{simpleHeading}]{#1}}
+\flmxDefineHeading{1}{\flmxTypesetHeading[above=1.05\simpleLine plus .6\simpleLine minus .12\simpleLine,
+  below=.55\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\Large\color{simpleHeading}]{#1}}
+\flmxDefineHeading{2}{\flmxTypesetHeading[above=\simpleLine plus .3\simpleLine minus .06\simpleLine,
+  below=.4\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\large\color{simpleHeading}]{#1}}
+\flmxDefineHeading{3}{\flmxTypesetHeading[above=\simpleLine plus .3\simpleLine minus .06\simpleLine,
+  below=.35\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\normalsize\color{simpleHeading}]{#1}}
+\flmxDefineHeading{4}{\flmxTypesetHeading[above=.9\simpleLine plus .25\simpleLine minus .06\simpleLine,
+  font=\bfseries\headingsfontfamily\normalsize\color{simpleHeading}]{#1}}
+\flmxDefineHeading{5+}{\flmxTypesetHeading[above=\simpleLine plus .3\simpleLine minus .06\simpleLine,
+  font=\bfseries\headingsfontfamily\normalsize\color{simpleHeading}]{#1}}
 
-\makeatletter
-\def\flmxHeadingLevel#1#2{%
-  \ifcase#1\relax % case #1 = 0
-    \par\addpenalty{-\@highpenalty}%
-    \@startsection{flmxheading}{0}{\z@}%
-      {-4.5ex \@plus -2ex \@minus -.4ex}{1.8ex \@plus .2ex}%
-      {\normalfont\huge\bfseries}*{\flmx@headingplace #2}%
-  \or % case #1 = 1
-    \@startsection{flmxheading}{1}{\z@}%
-      {-3.5ex \@plus -2ex \@minus -.4ex}{1.8ex \@plus .2ex}%
-      {\normalfont\Large\bfseries}*{\flmx@headingplace #2}%
-  \or % case #1 = 2
-    \@startsection{flmxheading}{2}{\z@}%
-      {-3.25ex \@plus -1ex \@minus -.2ex}{1.3ex \@plus .2ex}%
-      {\normalfont\large\bfseries}*{\flmx@headingplace #2}%
-  \or % case #1 = 3
-    \@startsection{flmxheading}{3}{\z@}%
-      {-3.25ex \@plus -1ex \@minus -.2ex}{1.1ex \@plus .2ex}%
-      {\normalfont\normalsize\bfseries}*{\flmx@headingplace #2}%
-  \or % case #1 = 4
-    \@startsection{flmxheading}{4}{\z@}%
-      {3.0ex \@plus .8ex \@minus .2ex}{-1em}%
-      {\normalfont\normalsize\bfseries}*{\flmx@headingplace #2}%
-  \or % case #1 = 5
-    \@startsection{flmxheading}{5}{\parindent}%
-      {3.25ex \@plus 1ex \@minus .2ex}{-1em}%
-      {\normalfont\normalsize\bfseries}*{\flmx@headingplace #2}%
-  \else
-    [UNKNOWN HEADING LEVEL]
-  \fi
-}
-\makeatother
-
+% The entries of a table of contents are links in the ink color, whatever
+% the color of the other links.
+\flmxDefineItem{toc}{\par\colorlet{flmxLinkColor}{simpleInk}}
 
 % End-note and bibliography entries, including displays, use the smaller size.
 \flmxDefineBlock{xnotes}
-  {\par\memoAnchor\small}
+  {\par\small}
   {\par}
 \flmxDefineBlock{flm.citations.bibliography}
-  {\par\memoAnchor\small}
+  {\par\small}
   {\par}
 
 % Plain, symmetric quotation indents; native lists can break across pages.
@@ -143,14 +207,13 @@
   {\begin{list}{}{\setlength{\leftmargin}{1.75em}\setlength{\rightmargin}{1.75em}%
      \setlength{\listparindent}{0pt}\setlength{\parsep}{\parskip}%
      \setlength{\topsep}{0.4\baselineskip}}%
-   \item\relax\memoAnchor\color{memoMuted}}
+   \item\relax\color{simpleMuted}}
   {\end{list}}
 \flmxDefineBlock{flm.quote.attributed}
-  {\par\memoAnchor\raggedleft\headingsfontfamily\footnotesize\color{memoMuted}}
+  {\par\raggedleft\headingsfontfamily\footnotesize\color{simpleMuted}}
   {\par}
 \flmxDefineBlock{flm.floats.float.caption}
-  {\par\vspace{\abovecaptionskip}\memoAnchor
-    \headingsfontfamily\small\color{memoMuted}}
+  {\par\vspace{\abovecaptionskip}\small}
   {\par}
 
 % Only override verbatim hooks when the generated package provides them:
@@ -162,11 +225,12 @@
 \fi
 
 \begin{document}
-\color{memoInk}
-\thispagestyle{memoFirst}
-% The first page has no running head; give its space back to the title.
-\vspace*{\dimexpr-\headheight-\headsep\relax}
-\noindent\begin{minipage}{\linewidth}
+\thispagestyle{simpleFirst}
+% The title block starts at the top margin: the space \topskip that TeX
+% leaves above the first line of a page is taken back, and no \parskip
+% comes before the block.
+\vspace*{-\topskip}
+{\setlength{\parskip}{0pt}\noindent\begin{minipage}{\linewidth}
 \setlength{\parskip}{0pt}
 \begin{flmxBlock}[role=flm.metadata.title, kinds={metadata}]
 On \flmxSpan[style=emph]{codes} and \(x^2\)
@@ -194,34 +258,34 @@ Writer}}
 30 September 2026
 \end{flmxBlock}
 
-\vspace{10pt}
-{\color{memoAccent}\hrule height 0.8pt\relax}\par
-\end{minipage}\par
-\vspace{4pt}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, plain={Introduction}]{Introduction}
+\vspace{.6\simpleLine}
+{\color{simpleTitleblockRule}\hrule height 0.8pt\relax}\par
+\end{minipage}\par}
+\vspace{.25\simpleLine}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, plain={Introduction}, alternate={Introduction}]{Introduction}
 
 A paragraph with \flmxSpan[style=emph]{emphasis}, \flmxSpan[style=bold]{bold text}, a literal dash –
 and a tie here, a footnote\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote a}]{a}},
 a user macro \(\mathcal{H}\) and (a, b). Some \flmxVerbatim[kind=text]{verbatim\ \textbackslash{}text}
 and a link \flmxLink[kind=url, href={https://example.com}]{to a page}, see \flmxLink[kind=ref, href={\#sec-intro}, target=sec-intro]{Introduction}
-and \flmxLink[kind=ref, href={\#eq-sum}, target=eq-sum]{(1)}, with \(x = y\) in dollars. A remark \flmxSpan[role=flm.annotations.highlight, kinds={phf annotator-0}]{\flmxDecoMargin{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}marked}\flmxSpan[role=flm.annotations.comment, kinds={phf annotator-0}]{\flmxDecoMargin{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}check
+and \flmxLink[kind=ref, href={\#eq-sum}, target=eq-sum]{(1)}, with \(x = y\) in dollars. A remark \flmxSpan[role=flm.annotations.highlight, kinds={phf annotator-0}]{\flmxDecoMargin[role=flm.annotations.annotation.margin]{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}marked}\flmxSpan[role=flm.annotations.comment, kinds={phf annotator-0}]{\flmxDecoMargin[role=flm.annotations.annotation.margin]{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}check
 this}.
 
 \begin{equation*}\flmxTarget{eq-sum}
   a + b = c\tag*{(1)}
 \end{equation*}
 
-\flmxHeading[kind=subsection, level=2, toc=true, anchor=sec--Definitions_and_results, plain={Definitions and results}]{Definitions
+\flmxHeading[kind=subsection, level=2, toc=true, anchor=sec--Definitions_and_results, plain={Definitions and results}, alternate={Definitions and results}]{Definitions
 and results}
 \begin{flmxBlock}[role=flm.defterm, anchor=defterm-Entropy]
-\flmxDecoRunin{\flmxSpan[role=flm.defterm.leadin]{Entropy: }}A measure of uncertainty.
+\flmxDecoRunin[role=flm.defterm.heading]{\flmxSpan[role=flm.defterm.leadin]{Entropy: }}A measure of uncertainty.
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=theorem-1]
-\flmxDecoRunin[stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1} (\flmxSpan[role=flm.theorems.title]{Main})}Every
-code is a code.
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1}
+(\flmxSpan[role=flm.theorems.title]{Main})}Every code is a code.
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={prooflike proof}]
-\flmxDecoRunin[stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}Obvious.\flmxDecoFinal{□}
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}Obvious.\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}
 \end{flmxBlock}
 \begin{flmxList}[kinds={unnumbered itemize labeled}, depth=1]
 \flmxItem[label={•}, anchor=item-one]
@@ -272,7 +336,7 @@ See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. I}, \flmxLink[ki
 \flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1} and item \flmxLink[kind=ref, href={\#item-one}, target=item-one]{•}.
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=1, toc=false, plain={Footnotes}]{Footnotes}
+\flmxHeading[kind=xnotes, level=1, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{a}}, anchor=fn-1]
 A note with \(a+b\).

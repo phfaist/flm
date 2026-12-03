@@ -443,8 +443,8 @@ fn a_definition_reads_back_with_its_codes_modes_scoped_packages_and_extra_placeh
     let data = json!({
         "kind": "macro", "name": "stamped",
         "args": ["[", {
-            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math",
-            "scoped": ["ex.hints"], "events": [], "role": null,
+            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
+            "mode": "math", "scoped": ["ex.hints"], "events": [], "role": null,
         }],
         "content": "#{stamp} #{formula}", "modes": "text", "defaults": {}, "argument_number_offset": 0,
         "block_role": { "inline": { "absorb_before": false, "absorb_after": false } }, "expand": "per-plan",
@@ -461,8 +461,8 @@ fn a_definition_reads_back_with_its_codes_modes_scoped_packages_and_extra_placeh
     assert_eq!(
         written["args"][0],
         json!({
-            "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [],
-            "events": [], "role": null,
+            "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
+            "mode": null, "scoped": [], "events": [], "role": null,
         })
     );
     assert_eq!(written["args"][1], data["args"][1]);
@@ -501,8 +501,8 @@ fn the_dispatcher_reads_a_definition_and_writes_it_back_with_its_codes() {
     let data = json!({
         "kind": "macro", "name": "stamped",
         "args": [{
-            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": "math",
-            "scoped": [], "events": [], "role": null,
+            "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
+            "mode": "math", "scoped": [], "events": [], "role": null,
         }],
         "content": "#{stamp} #1", "extra_placeholders": [{ "name": "stamp", "substitution": true }],
     });

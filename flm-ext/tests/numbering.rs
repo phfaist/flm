@@ -1,7 +1,8 @@
 //! The numbering of an extension's construct: a
 //! counter and a counter style contributed as data, the number a rule reads
 //! back through the `Counters` façade, the `\ref` that prints the style's
-//! word, and a point read back from data. The rules act through the
+//! word, the number a copy of the construct shows, and a point read back
+//! from data. The rules act through the
 //! dispatcher alone (the JSON double), as a script's do; one test reads the
 //! table through the Rust façade.
 
@@ -229,6 +230,18 @@ fn a_parent_set_resolves_a_within_parent_set() {
         "\\expart{One} \\exbox{A} \\expart{Two} \\exbox{B}",
     );
     assert_eq!(out, "1: One 1.1: A 2: Two 2.1: B");
+}
+
+#[test]
+fn a_construct_in_a_copied_title_shows_the_number_of_the_construct_it_copies() {
+    // Headings are unnumbered by default, so a reference to the heading shows its title.
+    let out = text(
+        exercises(Value::Null, words(), Vec::new(), Shows::Number(json!({ "with_word": false }))),
+        "\\section{Title \\exbox{A}}\\label{sec:a}\nSee \\ref{sec:a}.\n\n\\exbox{B}",
+    );
+    // The heading and the reference; the next construct takes the next number.
+    assert_eq!(out.matches("1: A").count(), 2, "{out}");
+    assert_eq!(out.matches("2: B").count(), 1, "{out}");
 }
 
 #[test]

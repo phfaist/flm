@@ -70,11 +70,11 @@ fn title(inner: &str) -> String {
 /// The opening of a paragraph and of its run-in decoration, followed by
 /// `start`, the heading's first part.
 fn runin(start: &str) -> String {
-    format!("<p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin\">{start}")
+    format!("<p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin flm-theorems-theorem-heading\">{start}")
 }
 
 /// The closing mark, as the final decoration.
-const MARK: &str = "<span class=\"flm-pres-deco-final\">□</span>";
+const MARK: &str = "<span class=\"flm-pres-deco-final flm-theorems-theorem-closing--mark\">□</span>";
 
 // ---------------------------------------------------------------------------------------------
 // the page of every shipped kind (test 13)
@@ -254,20 +254,16 @@ fn a_page_holding_theorems_carries_the_stylesheet_once() {
 #[test]
 fn the_stylesheet_sets_the_name_by_its_role_and_the_class_by_its_token() {
     let DefContent::Inline(css) = &theorems::html::stylesheet().content[0] else { panic!("inline") };
-    // The name, reached from the block through the heading; a proof's, through
-    // the class's kind token; every value a custom property.
-    let heading = ".flm-theorems-theorem > .flm-pres-par > .flm-pres-deco-runin";
-    assert!(css.contains(&format!("{heading} > .flm-theorems-name {{")), "{css}");
+    // The heading and its name, reached by the heading's role; a proof's
+    // name, through the class's kind token; every value a custom property.
+    assert!(css.contains(".flm-pres-deco-runin.flm-theorems-theorem-heading {"), "{css}");
+    assert!(css.contains(".flm-theorems-theorem-heading > .flm-theorems-name {"), "{css}");
     assert!(
         css.contains(
-            ".flm-theorems-theorem[data-flm-kind~=\"prooflike\"] > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name {"
+            ".flm-theorems-theorem[data-flm-kind~=\"prooflike\"] > .flm-pres-par > .flm-theorems-theorem-heading > .flm-theorems-name {"
         ),
         "{css}"
     );
-    // The weight of the rest of the heading is reset on the heading alone:
-    // the first child of the block's first paragraph.
-    let first = ".flm-theorems-theorem > .flm-pres-par:first-child > .flm-pres-deco-runin:first-child {";
-    assert!(css.contains(first), "{css}");
     for line in css.lines().map(str::trim) {
         let is_declaration = line.ends_with(';') && !line.starts_with("--");
         if is_declaration {
@@ -292,6 +288,6 @@ fn a_run_in_section_heading_inside_a_theorem_is_not_the_theorem_s_heading() {
     );
     let opening = format!("{}\n  {}.</span>First.</p>", block(Some("theorem-1"), "theoremlike theorem"), runin(&name("Theorem&#xA0;1")));
     assert!(html.contains(&opening), "{html}");
-    let second = "</p>\n  <p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin\"><span class=\"flm-pres-runin--heading\"";
+    let second = "</p>\n  <p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin flm-heading-runin\"><span class=\"flm-pres-runin--heading\"";
     assert!(html.contains(second), "{html}");
 }

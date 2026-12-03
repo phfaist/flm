@@ -181,7 +181,7 @@ pub use elements::{
     LABEL_TYPES, REF_ARG, SHOWN_ARG, TARGET_ARG_ROLE, TERM, TERM_ARG, TermElement, defterm_args, defterm_element, in_own_definition,
     term_args, term_element, term_target,
 };
-pub use lead_in::{LEAD_IN_ROLE, POINTER_RULE, PointerRule, TERM_PLACEHOLDER, TERM_POINTER};
+pub use lead_in::{HEADING_ROLE, LEAD_IN_ROLE, POINTER_RULE, PointerRule, TERM_PLACEHOLDER, TERM_POINTER};
 pub use rules::{
     DEFINITION_RULE, DefinitionRule, TERM_LINK_KIND, TERM_ROLE, TERM_RULE, TermRule,
 };

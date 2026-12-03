@@ -27,8 +27,8 @@
 % (likewise flm.quote.text, flm.quote.lines and flm.quote.block).
 
 \flmxDefineBlock{flm.quote}%
-  {\quote\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}%
+  {\quote}%
   {\endquote}
 \flmxDefineBlock{flm.quote.attributed}%
-  {\par\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}\raggedleft}%
+  {\par\raggedleft}%
   {\par}

@@ -1,10 +1,11 @@
 //! Image files on the host (cargo feature `graphics`): where an image's file is looked for
 //! and that the reads are listed, what the inspector reads of each format, the in-process
-//! converter, and the settings of the feature `graphics-files` and of the program's
-//! defaults for images. No test touches the disk: the files are held in memory, the images
-//! made by the tests.
+//! converter, the converters `svg2pdf` and `resvg` (cargo features of the same names), and
+//! the settings of the feature `graphics-files` and of the program's defaults for images.
+//! No test touches the disk: the files are held in memory, the images made by the tests.
 
 use std::io::Cursor;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use flm_core::lang::FlmOrigin;
@@ -228,12 +229,22 @@ fn each_build_of_one_prepared_work_lists_its_own_reads() {
 
 // --- what the inspector reads of each format -------------------------------------------------
 
-/// What the inspector answers about `content`, a file of the media type `media_type`.
-fn inspect(content: Vec<u8>, media_type: &str) -> Result<GraphicsInspectedInformation, String> {
+/// What `inspector` answers about `content`, a file of the media type `media_type`.
+fn inspect_with(
+    inspector: FileInspector,
+    content: Vec<u8>,
+    media_type: &str,
+) -> Result<GraphicsInspectedInformation, String> {
     let file = ImageFile::new("the-file", media_type, "the-file");
     let resolved = ResolvedImage { file, content: content.into() };
     let request = GraphicsInspectRequest::new("the-file", FlmOrigin::new("paper.flm")).resolved(resolved);
-    FileInspector.inspect(&request).map_err(|error| error.detail)
+    inspector.inspect(&request).map_err(|error| error.detail)
+}
+
+/// What the default inspector answers about `content`, a file of the media type
+/// `media_type`.
+fn inspect(content: Vec<u8>, media_type: &str) -> Result<GraphicsInspectedInformation, String> {
+    inspect_with(FileInspector::default(), content, media_type)
 }
 
 fn raster(width: u32, height: u32, dpi: Option<f64>) -> GraphicsInspectedInformation {
@@ -260,18 +271,52 @@ fn a_resolution_differing_between_the_two_directions_is_refused() {
     assert!(inspect(png(3, 2, Some((5000, 2500))), "image/png").is_err());
 }
 
+/// An SVG drawing with no content whose root element has the attributes `attributes`.
+fn svg(attributes: &str) -> Vec<u8> {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {attributes}/>"#).into_bytes()
+}
+
+/// An SVG drawing and its size: the attributes of the root element, the number of SVG
+/// pixels in an inch, and the width and the height that the inspector reads, `None` where
+/// it reads no size.
+type SvgSize = (&'static str, u32, Option<(Length, Length)>);
+
+/// The sizes of SVG drawings. With 96 pixels in an inch, a pixel is 3/4 point.
+fn svg_sizes() -> Vec<SvgSize> {
+    let length = |amount: f64, unit| Length::new(I48F16::from_num(amount), unit);
+    let pt = |amount| length(amount, LengthUnit::Points);
+    let mm = |amount| length(amount, LengthUnit::Millimeters);
+    vec![
+        // Units, each kept where the library has it; a number with no unit is pixels.
+        (r#"width="4in" height="96px""#, 96, Some((length(4.0, LengthUnit::Inches), pt(72.0)))),
+        (r#"width="200" height="100""#, 96, Some((pt(150.0), pt(75.0)))),
+        (r#"width="1.5cm" height="2pc""#, 96, Some((length(1.5, LengthUnit::Centimeters), pt(24.0)))),
+        // The `viewBox` alone, in pixels.
+        (r#"viewBox="0 0 200 100""#, 96, Some((pt(150.0), pt(75.0)))),
+        // One dimension: the other is the `viewBox`'s.
+        (r#"width="80mm" viewBox="0,0,80,40""#, 96, Some((mm(80.0), pt(30.0)))),
+        // A percentage of the `viewBox`, and `auto`, all of it.
+        (r#"width="50%" height="auto" viewBox="0 0 200 100""#, 96, Some((pt(75.0), pt(75.0)))),
+        // 72 pixels in an inch: a pixel is a point, in a length and in the `viewBox`.
+        (r#"width="144px" viewBox="0 0 50 72""#, 72, Some((pt(144.0), pt(72.0)))),
+        // No size: a `viewBox` needed and absent; a unit that is not read (`em`, `Q`), even
+        // where a `viewBox` is given.
+        (r#"width="100%" height="100%""#, 96, None),
+        (r#"width="10em" height="5em" viewBox="0 0 80 40""#, 96, None),
+        (r#"width="40Q" height="10mm" viewBox="0 0 80 40""#, 96, None),
+    ]
+}
+
 #[test]
-fn the_inspector_reads_the_size_an_svg_drawing_states() {
-    let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="4in" height="96px"/>"#;
-    let expected = GraphicsInspectedInformation::Vector {
-        physical_dimensions: Dimensions {
-            width: Length::new(I48F16::from_num(4), LengthUnit::Inches),
-            height: Length::new(I48F16::from_num(72), LengthUnit::Points),
-        },
-    };
-    assert_eq!(inspect(svg.to_vec(), "image/svg+xml"), Ok(expected));
-    let no_size = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>"#;
-    assert!(inspect(no_size.to_vec(), "image/svg+xml").is_err());
+fn the_inspector_reads_the_size_of_an_svg_drawing_by_the_web_s_rules() {
+    for (attributes, pixels_per_inch, expected) in svg_sizes() {
+        let inspector = FileInspector::new(NonZeroU32::new(pixels_per_inch).unwrap());
+        let read = inspect_with(inspector, svg(attributes), "image/svg+xml");
+        let expected = expected.map(|(width, height)| GraphicsInspectedInformation::Vector {
+            physical_dimensions: Dimensions { width, height },
+        });
+        assert_eq!(read.ok(), expected, "{attributes} at {pixels_per_inch} pixels per inch");
+    }
 }
 
 #[test]
@@ -317,6 +362,95 @@ fn a_gif_made_a_png_has_the_same_size_in_pixels() {
     assert_eq!(image::guess_format(&converted).unwrap(), image::ImageFormat::Png);
     let picture = image::load_from_memory(&converted).unwrap();
     assert_eq!((picture.width(), picture.height()), (5, 3));
+}
+
+// --- the converter `svg2pdf` ---------------------------------------------------------------
+
+/// The width and the height of `information`, the size of a drawing, in points.
+#[cfg(feature = "svg2pdf")]
+fn in_points(information: GraphicsInspectedInformation) -> (f64, f64) {
+    let GraphicsInspectedInformation::Vector { physical_dimensions } = information else {
+        panic!("not the size of a drawing: {information:?}");
+    };
+    let points = |length: Length| length.convert_to(LengthUnit::Points).unwrap().amount.to_num::<f64>();
+    (points(physical_dimensions.width), points(physical_dimensions.height))
+}
+
+/// The page of the PDF file that `svg2pdf` makes of each drawing of the table that has a
+/// size is the size that the inspector reads, both with 96 and with 72 SVG pixels in an
+/// inch: the LaTeX outputs write the size read, and so show the page unstretched.
+#[cfg(feature = "svg2pdf")]
+#[test]
+fn the_page_that_svg2pdf_makes_has_the_size_the_inspector_reads() {
+    use flm_host::graphics::Svg2PdfConverter;
+
+    let options = ConversionOptions::new();
+    for (attributes, _, expected) in svg_sizes() {
+        if expected.is_none() {
+            continue;
+        }
+        for pixels_per_inch in [96, 72] {
+            let pixels_per_inch = NonZeroU32::new(pixels_per_inch).unwrap();
+            let drawing = svg(attributes);
+            let read = inspect_with(FileInspector::new(pixels_per_inch), drawing.clone(), "image/svg+xml").unwrap();
+            let request = ConversionRequest::new(&drawing, ImageFormat::Svg, ImageFormat::Pdf, &options);
+            let pdf = Svg2PdfConverter::new(pixels_per_inch).convert(&request, &Scope::none()).unwrap();
+            let page = inspect(pdf, "application/pdf").unwrap();
+            let ((read_width, read_height), (page_width, page_height)) = (in_points(read), in_points(page));
+            assert!(
+                (read_width - page_width).abs() < 0.01 && (read_height - page_height).abs() < 0.01,
+                "{attributes} at {pixels_per_inch} pixels per inch: read {read_width} × {read_height} pt, \
+                 page {page_width} × {page_height} pt"
+            );
+        }
+    }
+}
+
+/// A drawing that refers to an image file is not converted: the converter reads no file.
+#[cfg(feature = "svg2pdf")]
+#[test]
+fn a_drawing_that_refers_to_an_image_file_is_not_converted() {
+    use flm_host::graphics::Svg2PdfConverter;
+
+    let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">
+        <image href="plot.png" width="20" height="10"/></svg>"#;
+    let options = ConversionOptions::new();
+    let request = ConversionRequest::new(drawing, ImageFormat::Svg, ImageFormat::Pdf, &options);
+    assert!(Svg2PdfConverter::default().convert(&request, &Scope::none()).is_err());
+}
+
+// --- the converter `resvg` -----------------------------------------------------------------
+
+/// The PNG image that `resvg` makes of a drawing of 200 by 100.5 SVG pixels, black on its
+/// left half: one pixel per SVG pixel where the rule gives no `dpi`, the rule's `dpi`
+/// pixels per inch where it gives one, the size rounded up; a transparent background, white
+/// where the rule's `transparent_bg` is `false`.
+#[cfg(feature = "resvg")]
+#[test]
+fn the_png_image_that_resvg_makes_has_the_rule_s_resolution_and_background() {
+    use flm_host::graphics::ResvgConverter;
+
+    let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100.5">
+        <rect width="100" height="100.5" fill="black"/></svg>"#;
+    let png = |options: &ConversionOptions| {
+        let request = ConversionRequest::new(drawing, ImageFormat::Svg, ImageFormat::Png, options);
+        let converted = ResvgConverter::default().convert(&request, &Scope::none()).unwrap();
+        assert_eq!(image::guess_format(&converted).unwrap(), image::ImageFormat::Png);
+        image::load_from_memory(&converted).unwrap().to_rgba8()
+    };
+    let (black, transparent, white) = (image::Rgba([0, 0, 0, 255]), image::Rgba([0, 0, 0, 0]), image::Rgba([255; 4]));
+
+    let plain = png(&ConversionOptions::new());
+    assert_eq!(plain.dimensions(), (200, 101));
+    assert_eq!((*plain.get_pixel(50, 50), *plain.get_pixel(150, 50)), (black, transparent));
+
+    // 144 dots per inch, with 96 SVG pixels in an inch: 1.5 pixels per SVG pixel.
+    let fine = png(&ConversionOptions::new().dpi(144));
+    assert_eq!(fine.dimensions(), (300, 151));
+    assert_eq!((*fine.get_pixel(75, 75), *fine.get_pixel(225, 75)), (black, transparent));
+
+    let filled = png(&ConversionOptions::new().transparent_bg(false));
+    assert_eq!((*filled.get_pixel(50, 50), *filled.get_pixel(150, 50)), (black, white));
 }
 
 // --- the settings ----------------------------------------------------------------------------
@@ -365,4 +499,3 @@ fn a_strategy_given_on_the_command_line_sets_one_output_s() {
     assert!(copy.starts_with("paper-plot-"), "{copy}");
     assert!(page.contains(&format!("src=\"{copy}\"")), "{page}");
 }
-

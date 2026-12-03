@@ -419,6 +419,68 @@ fn a_marked_key_whose_value_is_no_map_is_a_problem() {
     assert_eq!(problems[0].origin, Some(Document(3)), "{problems:?}");
 }
 
+/// A feature `sorted` whose settings are declared from data, each key's map taken in the
+/// order of the names of its keys: `merged`, combined key by key over its default entries
+/// `d` and `b`, and `whole`, decided whole.
+struct Sorted;
+
+impl FlmFeature for Sorted {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("sorted", "Sorted")
+    }
+
+    fn register(&self, _b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        Ok(())
+    }
+
+    fn settings(&self) -> Option<SettingsDecl> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "merged": {
+                    "x-flm-marks": ["merge-object-key-values", "sort-object-keys"],
+                    "default": { "d": 1, "b": 2 },
+                },
+                "whole": { "x-flm-marks": ["sort-object-keys"] },
+            },
+        });
+        Some(SettingsDecl::new("sorted").config_data(schema, "Sorted.").unwrap())
+    }
+}
+
+/// The names of the keys of the key `key` of the feature `sorted`, as `settings` give it,
+/// and its value.
+fn sorted_keys(settings: &Settings, key: &str) -> (Vec<String>, Value) {
+    let factory = PackageFactory::new("sorted", |_| Ok(PackageEntry::new("sorted").feature(Arc::new(Sorted)))).unwrap();
+    let read = settings.read(&[&factory]).unwrap_or_else(|failure| panic!("{:?}", failure.errors));
+    let config = read.packages[factory.name()].config::<DataValue>("sorted").unwrap();
+    let value = config.0[key].clone();
+    (value.as_object().unwrap().keys().cloned().collect(), value)
+}
+
+#[test]
+fn a_key_combined_key_by_key_and_sorted_takes_each_source_s_keys_in_the_order_of_their_names() {
+    let mut settings = Settings::new();
+    // The front matter, written first, still comes after the package it outranks.
+    let document = serde_json::json!({ "y": 3, "d": 6, "c": 4, "a": 5 });
+    settings.set("sorted", "merged", document, Document(3));
+    settings.set("sorted", "merged", serde_json::json!({ "z": 1, "c": 2 }), Package("a.yaml", 2));
+    let (names, value) = sorted_keys(&settings, "merged");
+    // The default entries, then the package's, then the front matter's, each in the order
+    // of their names; a key replaced keeps its place.
+    assert_eq!(names, ["b", "d", "c", "z", "a", "y"]);
+    assert_eq!(value, serde_json::json!({ "b": 2, "d": 6, "c": 4, "z": 1, "a": 5, "y": 3 }));
+}
+
+#[test]
+fn a_key_decided_whole_and_sorted_has_its_keys_in_the_order_of_their_names() {
+    let mut settings = Settings::new();
+    settings.set("sorted", "whole", serde_json::json!({ "b": 1, "a": 2 }), Package("a.yaml", 2));
+    let document = serde_json::json!({ "z": 1, "m": 2, "Z": 3, "9": 4, "10": 5 });
+    settings.set("sorted", "whole", document, Document(3));
+    assert_eq!(sorted_keys(&settings, "whole").0, ["10", "9", "Z", "m", "z"]);
+}
+
 /// The relation of packages each reaching the ones listed: `("a.yaml", &["b.yaml"])`.
 fn reach(pairs: &[(&str, &[&str])]) -> Reach {
     pairs.iter().map(|(from, to)| (Name::from(*from), to.iter().map(|to| Name::from(*to)).collect())).collect()

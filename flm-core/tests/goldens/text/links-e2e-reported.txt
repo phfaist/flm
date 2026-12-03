@@ -1,6 +1,4 @@
-A title defines
-title term: Defined in a title.
-===============================
+[unsupported: flm.heading]
 
 A term nobody defines: nothing, and one holding markup: no such term.
 

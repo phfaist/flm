@@ -4178,7 +4178,7 @@
         "properties": {
           "args": {
             "$ref": "#/$defs/ArgListData",
-            "description": "The arguments, in the order they are written at a use site. Each\nargument gives its syntax as a structured syntax: a map whose key\n`syntax` holds the name of a standard kind of argument and whose other\nkeys hold the kind's parameters, beside the argument's own keys\n(`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `events`, `docs`,\n`role`),\nas in `{syntax: delimited-group, delimiters: [\"(\", \")\"], name: size}`\nfor a group in parentheses named `size`. An argument code is a\nshorthand for a structured syntax: in a map, the key `code` holds it in\nplace of `syntax`, so `{code: \"r()\", name: size}` declares the same\nargument; a code alone (`\"{\"`) declares an argument with no other key.\nThe list is written in one of three shapes: one text in which each\ncharacter is one code (`\"[{\"`); a list of codes (`[\"[\", \"r()\"]`); or a\nlist whose entries are each a code or a map. The kinds and their\nparameters are listed in the documentation of the standard\nkinds, and the codes\nin the table of argument codes."
+            "description": "The arguments, in the order they are written at a use site. Each\nargument gives its syntax as a structured syntax: a map whose key\n`syntax` holds the name of a standard kind of argument and whose other\nkeys hold the kind's parameters, beside the argument's own keys\n(`name`, `mode`, `layout`, `opaque_wrapper`, `movable`, `scoped`,\n`events`, `docs`, `role`),\nas in `{syntax: delimited-group, delimiters: [\"(\", \")\"], name: size}`\nfor a group in parentheses named `size`. An argument code is a\nshorthand for a structured syntax: in a map, the key `code` holds it in\nplace of `syntax`, so `{code: \"r()\", name: size}` declares the same\nargument; a code alone (`\"{\"`) declares an argument with no other key.\nThe list is written in one of three shapes: one text in which each\ncharacter is one code (`\"[{\"`); a list of codes (`[\"[\", \"r()\"]`); or a\nlist whose entries are each a code or a map. The kinds and their\nparameters are listed in the documentation of the standard\nkinds, and the codes\nin the table of argument codes."
           },
           "content": {
             "anyOf": [
@@ -4344,13 +4344,13 @@
           },
           {
             "$ref": "#/$defs/ArgDataFields",
-            "description": "The argument's syntax with the argument's name, parsing mode, layout,\nopaque wrapper, scoped packages, state events, documentation and role."
+            "description": "The argument's syntax with the argument's name, parsing mode, layout,\nopaque wrapper, movable mark, scoped packages, state events,\ndocumentation and role."
           }
         ],
-        "description": "One argument of a macro or environment declared in settings given as data:\neither its argument code alone (`\"{\"`), or an argument's map, which gives\nits syntax (a structured syntax or a code) with the argument's name,\nparsing mode, layout, opaque wrapper, scoped packages, state events,\ndocumentation and role.\n\nIt converts into an argument declaration (`ArgDef`) through `TryFrom`,\nwhich reads a code with `arg_def_from_code`; the module\ndocumentation describes both forms of a syntax."
+        "description": "One argument of a macro or environment declared in settings given as data:\neither its argument code alone (`\"{\"`), or an argument's map, which gives\nits syntax (a structured syntax or a code) with the argument's name,\nparsing mode, layout, opaque wrapper, movable mark, scoped packages, state\nevents, documentation and role.\n\nIt converts into an argument declaration (`ArgDef`) through `TryFrom`,\nwhich reads a code with `arg_def_from_code`; the module\ndocumentation describes both forms of a syntax."
       },
       "ArgDataFields": {
-        "description": "An argument written as a map in settings given as data: its syntax, given\nas a code or as a structured syntax, exactly one of the two, and its name,\nparsing mode, layout, opaque wrapper, scoped packages, state events,\ndocumentation and role (see `ArgData`).",
+        "description": "An argument written as a map in settings given as data: its syntax, given\nas a code or as a structured syntax, exactly one of the two, and its name,\nparsing mode, layout, opaque wrapper, movable mark, scoped packages, state\nevents, documentation and role (see `ArgData`).",
         "oneOf": [
           {
             "type": "object",
@@ -4463,6 +4463,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -4531,6 +4536,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -4603,6 +4613,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -4671,6 +4686,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -4746,6 +4766,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -4829,6 +4854,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -4910,6 +4940,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -4979,6 +5014,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -5051,6 +5091,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -5119,6 +5164,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -5200,6 +5250,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -5271,6 +5326,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -5339,6 +5399,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -5424,6 +5489,11 @@
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
                 "default": false
               },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
               "docs": {
                 "type": "string",
                 "description": "Documentation of the argument. Empty by default.",
@@ -5499,6 +5569,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {
@@ -5597,6 +5672,11 @@
               "opaque_wrapper": {
                 "type": "boolean",
                 "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
                 "default": false
               },
               "docs": {

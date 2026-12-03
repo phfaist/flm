@@ -41,7 +41,7 @@ use techy::core::node::{BuildId, NodeRef};
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
-use crate::lang::Flm;
+use crate::lang::{Flm, FlmSpan};
 use crate::model::aspects::PointId;
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name};
@@ -53,7 +53,7 @@ use crate::stdlib::features::refs::ANCHORS;
 use super::elements::{
     THEOREM, TheoremElement, TitleReading, relation_site, theorem_point, title_reading,
 };
-use super::heading::{Headings, TitleShown, heading_instance};
+use super::heading::{CLOSING_MARK_ROLE, HEADING_ROLE, Headings, TitleShown, heading_instance};
 use super::html::STYLE;
 
 /// The name of the theorem's general lowering rule,
@@ -91,12 +91,19 @@ impl TheoremRule {
         TheoremRule { headings }
     }
 
-    /// The number of the theorem at `point`, as the numbering feature wrote
-    /// it with the kind's word; `None` where this document did not number it,
-    /// or the registry holds no numbering feature.
-    fn number(lw: &dyn Lowerer, point: PointId) -> Result<Option<Vec<NumberSegment>>, LowerError> {
+    /// The number of the theorem at `point`, written at `written_at`, as the
+    /// numbering feature wrote it with the kind's word; `None` where this
+    /// document did not number it, or the registry holds no numbering
+    /// feature. A theorem of content copied to be shown again shows the
+    /// number of the theorem it copies
+    /// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+    fn number(
+        lw: &dyn Lowerer,
+        point: PointId,
+        written_at: &FlmSpan,
+    ) -> Result<Option<Vec<NumberSegment>>, LowerError> {
         let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
-        match counters.format(point, &FormatOptions::new()) {
+        match counters.format(counters.own_point(point, written_at), &FormatOptions::new()) {
             None => Ok(None),
             Some(written) => written.map(Some).map_err(|error| LowerError::structure(error.to_string())),
         }
@@ -107,9 +114,11 @@ impl TheoremRule {
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
         element: &str,
+        role: &str,
         content: Vec<BuildId>,
     ) -> Result<Vec<BuildId>, LowerError> {
-        Ok(vec![lw.pres_with(cx, &ElementName::from(element), DecorationPayload, content)?])
+        let payload = DecorationPayload { role: Some(Name::from(role)) };
+        Ok(vec![lw.pres_with(cx, &ElementName::from(element), payload, content)?])
     }
 }
 
@@ -143,14 +152,14 @@ impl Lower for TheoremRule {
         // The anchors table is absent in a registry holding no references
         // feature: the theorem is written with no anchor.
         let anchor = lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from);
-        let number = TheoremRule::number(lw, point)?;
+        let number = TheoremRule::number(lw, point, node.span())?;
         let instance = heading_instance(&self.headings, &node, lw, value, number.as_deref(), title)?;
         let heading = lw.splice(cx, &instance)?;
-        let leading = TheoremRule::decoration(cx, lw, pres::DECO_RUNIN, heading)?;
+        let leading = TheoremRule::decoration(cx, lw, pres::DECO_RUNIN, HEADING_ROLE, heading)?;
         let trailing = match self.headings.mark(&value.class_name)? {
             Some(mark) => {
                 let mark = lw.splice(cx, &mark)?;
-                TheoremRule::decoration(cx, lw, pres::DECO_FINAL, mark)?
+                TheoremRule::decoration(cx, lw, pres::DECO_FINAL, CLOSING_MARK_ROLE, mark)?
             }
             None => Vec::new(),
         };

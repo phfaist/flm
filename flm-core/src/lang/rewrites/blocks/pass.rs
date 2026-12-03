@@ -2,7 +2,9 @@
 //! the rules by which the layout step lays out each content region and
 //! resolves its text.
 //!
-//! The pass makes two walks over a tree (see the [module documentation](super)).
+//! The pass makes two walks over a tree (see the [module documentation](super)),
+//! after checking the content of every argument declared movable ([arguments
+//! declared movable](super#arguments-declared-movable)).
 //! The first, the **cut step**, replaces every node of a
 //! [block-transparent](super::transparent) element whose content crosses a
 //! paragraph break or holds a block by the cut parts its element builds. The
@@ -258,6 +260,7 @@ use super::error::{BlockInInline, DecoratorWithoutHome, ParbreakInInline, Struct
 use super::hook::{
     BlockStructure, BlockStructurer, RegionLayout, StructureCx, Structuring, SynthesizedNode,
 };
+use super::movable;
 use super::predicates::{
     Opacity, Region, argument_layout, group_opacity, is_content, is_math_run, is_opaque_group,
     is_parbreak, run_holds_blocks, run_opacity, slot_layout,
@@ -284,8 +287,10 @@ use crate::lang::text::is_blank_text;
 /// ([`Fragment::layout`](crate::model::doc::Fragment::layout)). `config` holds
 /// the options of text resolution. The conditions the pass reports and
 /// recovers from ([`BlockInInline`], [`ParbreakInInline`],
-/// [`DecoratorWithoutHome`], and those the elements' aspects report) are
-/// pushed onto `diags`, and the tree is still returned.
+/// [`DecoratorWithoutHome`], a node tied to its place in an argument declared
+/// movable ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), and those the
+/// elements' aspects report) are pushed onto `diags`, and the tree is still
+/// returned.
 ///
 /// The pass is a plain function over a tree, so it can be called on any tree:
 /// a fragment's parsed or expanded tree, a snippet, a synthesized value, or a
@@ -383,6 +388,7 @@ fn structure_on_worker_thread(
     policy: GuardPolicy,
     diags: &mut FlmDiagnostics,
 ) -> Result<Arc<NodeTree<Flm>>, StructureError> {
+    movable::report_tied_in_movable_arguments(tree, diags);
     let cut = cut::cut(tree, policy, diags)?;
     let mut pass = Pass::new(layout, config, diags);
     match guard::restager(&mut pass, policy).restage(&cut) {

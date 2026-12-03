@@ -887,14 +887,14 @@ mod tests {
         let text = "---\ntitle: T\n---\n\\section*{See \\ref{nowhere}}\\label{sec:e}\n\nSee \\ref{sec:e}.\n";
         let built = built(text);
         let found = reported(&built);
-        let framed: Vec<_> = built
+        // The report raised inside the copy of the title that the reference
+        // shows, whose frame names that reference.
+        let (diagnostic, entry) = built
             .diagnostics
             .iter()
             .zip(&found)
-            .filter(|(_, entry)| entry["frames"].as_array().is_some_and(|frames| !frames.is_empty()))
-            .collect();
-        assert_eq!(framed.len(), 1, "{found:?}");
-        let (diagnostic, entry) = framed[0];
+            .find(|(_, entry)| entry["frames"][0]["place"]["line"] == 6)
+            .unwrap_or_else(|| panic!("a report framed by the reference: {found:?}"));
         let record = serde_json::to_value(super::Record::of_diagnostic(diagnostic, &built.content_offsets)).unwrap();
         // The record's own keys, as `--json-messages` writes them.
         for key in ["kind", "severity", "id", "data", "message", "place", "frames"] {

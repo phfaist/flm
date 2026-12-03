@@ -228,7 +228,8 @@ impl LateInit for CompileTitle {
 /// ```text
 /// flm.pres.block { role: flm.xnotes.<kind>.list, kinds: [xnotes, <kind>], doc_role: Endnotes }
 ///   ├ flm.pres.block-heading { name: xnotes, level: <the kind's title level>, in_toc: false }
-///   │   └ the kind's title
+///   │   ├ body ⇒ the kind's title
+///   │   └ alternate ⇒ the kind's title
 ///   └ flm.pres.list { kinds: [numbered | unnumbered, xnotes, <kind>, labeled],
 ///                     entry_anchors: [<each xnote's anchor>] }
 ///       per entry:  label ⇒ flm.pres.span { style: Superscript, role: flm.xnotes.entry.mark }
@@ -388,6 +389,9 @@ impl ListRule {
         let mut children = Vec::with_capacity(2);
         if let Some(title) = self.title.compiled.get().cloned().flatten() {
             let body = lw.splice(cx, &title)?;
+            // The title is shown away from the heading as it is at the
+            // heading: its alternate title is the same value, spliced again.
+            let alternate = lw.splice(cx, &title)?;
             let heading = HeadingPayload {
                 name: Name::from(TITLE_HEADING),
                 level: kind.title_level,
@@ -395,7 +399,12 @@ impl ListRule {
                 anchor: None,
                 number: None,
             };
-            children.push(lw.pres_with(cx, &ElementName::from(pres::BLOCK_HEADING), heading, body)?);
+            children.push(lw.pres_slots_with(
+                cx,
+                &ElementName::from(pres::BLOCK_HEADING),
+                heading,
+                vec![(pres::BODY_SLOT.to_string(), body), (pres::ALTERNATE_SLOT.to_string(), alternate)],
+            )?);
         }
         children.push(list);
         let block = BlockPayload {

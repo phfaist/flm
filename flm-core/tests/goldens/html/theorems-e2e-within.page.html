@@ -68,23 +68,23 @@
     --flm-theorems-prooflike-name-style: italic;
   }
 
-  /* The heading: the run-in decoration at the start of the block's first
-     paragraph, which flm.html.style.core sets in bold as a whole; these rules
-     set only the name in bold.  Only the first child of the first paragraph
-     is the heading: a run-in decoration elsewhere in the block, such as a
-     run-in section heading, keeps its own look. */
-  .flm-theorems-theorem > .flm-pres-par:first-child > .flm-pres-deco-runin:first-child {
+  /* The heading: the run-in decoration of role flm.theorems.theorem.heading,
+     which flm.html.style.core sets in bold as every run-in decoration; these
+     rules set only the name in bold.  Another run-in decoration in the
+     block, such as a run-in section heading, has another role and keeps its
+     own look. */
+  .flm-pres-deco-runin.flm-theorems-theorem-heading {
     font-weight: var(--flm-theorems-heading-weight);
   }
-  .flm-theorems-theorem > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name {
+  .flm-theorems-theorem-heading > .flm-theorems-name {
     font-weight: var(--flm-theorems-name-weight);
   }
 
   /* The name of a theorem kind of the proof-like class, which the block
-     carries as its kind token `prooflike`.  Each selector steps down from the
-     block one level at a time, so that a theorem inside a proof keeps its
-     own look. */
-  .flm-theorems-theorem[data-flm-kind~="prooflike"] > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name {
+     carries as its kind token `prooflike`.  The selector steps down from the
+     block to its paragraph and to the heading, so that a theorem inside a
+     proof keeps its own look. */
+  .flm-theorems-theorem[data-flm-kind~="prooflike"] > .flm-pres-par > .flm-theorems-theorem-heading > .flm-theorems-name {
     font-weight: var(--flm-theorems-prooflike-name-weight);
     font-style: var(--flm-theorems-prooflike-name-style);
   }
@@ -629,38 +629,38 @@
     <main class="flm-content" id="flm-content">
       <h1 class="flm-pres-block--heading" id="sec--Statements" data-flm-heading="section" data-flm-level="1" data-flm-toc="true"><span class="flm-pres-span flm-heading-number">1</span>. Statements</h1>
 <div class="flm-pres-block flm-theorems-theorem" id="theorem-1-1" data-flm-kind="theoremlike theorem">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1.1</span> (<span class="flm-pres-span flm-theorems-title">Main result</span>).</span>Every shipped kind is written in this document.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1.1</span> (<span class="flm-pres-span flm-theorems-title">Main result</span>).</span>Every shipped kind is written in this document.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1-1" data-flm-kind="ref">Theorem&#xA0;1.1</a></span>).</span>By <a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a> and <a class="flm-pres-link" href="#lemma-1-3" data-flm-kind="ref">Lemma&#xA0;1.3</a>; together, <a class="flm-pres-link" href="#theorem-1-1" data-flm-kind="ref">Theorem&#xA0;1.1</a> and <a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a>.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1-1" data-flm-kind="ref">Theorem&#xA0;1.1</a></span>).</span>By <a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a> and <a class="flm-pres-link" href="#lemma-1-3" data-flm-kind="ref">Lemma&#xA0;1.3</a>; together, <a class="flm-pres-link" href="#theorem-1-1" data-flm-kind="ref">Theorem&#xA0;1.1</a> and <a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a>.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="lemma-1-2" data-flm-kind="theoremlike lemma">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;1.2</span> (<span class="flm-pres-span flm-theorems-title">Key lemma</span>).</span>A lemma proved below, its proof naming it.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;1.2</span> (<span class="flm-pres-span flm-theorems-title">Key lemma</span>).</span>A lemma proved below, its proof naming it.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a></span>).</span>One star shows the statement proved.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#lemma-1-2" data-flm-kind="ref">Lemma&#xA0;1.2</a></span>).</span>One star shows the statement proved.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="lemma-1-3" data-flm-kind="theoremlike lemma">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;1.3</span>.</span>A lemma whose proof records the relation without showing it.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;1.3</span>.</span>A lemma whose proof records the relation without showing it.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span>.</span>Two stars record the relation only.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span>.</span>Two stars record the relation only.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="proposition-1-4" data-flm-kind="theoremlike proposition">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proposition&#xA0;1.4</span>.</span>A proposition whose proof is not coming.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proposition&#xA0;1.4</span>.</span>A proposition whose proof is not coming.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="corollary-1-5" data-flm-kind="theoremlike corollary">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Corollary&#xA0;1.5</span>.</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Corollary&#xA0;1.5</span>.</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#corollary-1-5" data-flm-kind="ref">Corollary&#xA0;1.5</a></span>).</span>The corollary above has an empty body.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#corollary-1-5" data-flm-kind="ref">Corollary&#xA0;1.5</a></span>).</span>The corollary above has an empty body.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="conjecture-1-6" data-flm-kind="theoremlike conjecture">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Conjecture&#xA0;1.6</span>.</span>A conjecture expects no proof.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Conjecture&#xA0;1.6</span>.</span>A conjecture expects no proof.</p>
 </div>
 <h1 class="flm-pres-block--heading" id="sec--Definitions_and_the_other_kinds" data-flm-heading="section" data-flm-level="1" data-flm-toc="true"><span class="flm-pres-span flm-heading-number">2</span>. Definitions and the other kinds</h1>
 <div class="flm-pres-block flm-theorems-theorem" id="definition-2-1" data-flm-kind="definitionlike definition">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Definition&#xA0;2.1</span> (<span class="flm-pres-span flm-theorems-title">Opening with a list</span>).</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Definition&#xA0;2.1</span> (<span class="flm-pres-span flm-theorems-title">Opening with a list</span>).</span></p>
   <ul class="flm-pres-list" data-flm-kind="unnumbered itemize labeled">
     <li id="item--1otnn"><span class="flm-pres-list-label">•</span>
       <p class="flm-pres-par">a body opening with a list gives the heading a paragraph of its own;</p>
@@ -671,49 +671,49 @@
   </ul>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="remark-2-2" data-flm-kind="definitionlike remark">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Remark&#xA0;2.2</span>.</span>A remark.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Remark&#xA0;2.2</span>.</span>A remark.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="idea-2-3" data-flm-kind="definitionlike idea">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Idea&#xA0;2.3</span>.</span>An idea.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Idea&#xA0;2.3</span>.</span>An idea.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="question-2-4" data-flm-kind="definitionlike question">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Question&#xA0;2.4</span>.</span>A question?</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Question&#xA0;2.4</span>.</span>A question?</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="claim-2-5" data-flm-kind="definitionlike claim">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Claim&#xA0;2.5</span>.</span>A claim.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Claim&#xA0;2.5</span>.</span>A claim.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="observation-2-6" data-flm-kind="definitionlike observation">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Observation&#xA0;2.6</span>.</span>An observation.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Observation&#xA0;2.6</span>.</span>An observation.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="problem-2-7" data-flm-kind="definitionlike problem">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Problem&#xA0;2.7</span>.</span>A problem.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Problem&#xA0;2.7</span>.</span>A problem.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" id="exercise-2-8" data-flm-kind="definitionlike exercise">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Exercise&#xA0;2.8</span> (<span class="flm-pres-span flm-theorems-title">Host’s kind</span>).</span>An exercise, a kind the host configures.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Exercise&#xA0;2.8</span> (<span class="flm-pres-span flm-theorems-title">Host’s kind</span>).</span>An exercise, a kind the host configures.</p>
 </div>
 <p class="flm-pres-par">See <a class="flm-pres-link" href="#exercise-2-8" data-flm-kind="ref">Exercise&#xA0;2.8</a>, <a class="flm-pres-link" href="#definition-2-1" data-flm-kind="ref">Definition&#xA0;2.1</a> and <a class="flm-pres-link" href="#remark-2-2" data-flm-kind="ref">Remark&#xA0;2.2</a>.</p>
 <ul class="flm-pres-list" data-flm-kind="unnumbered itemize labeled">
   <li id="item--3ouhf"><span class="flm-pres-list-label">•</span>
     <div class="flm-pres-block flm-theorems-theorem" id="lemma-2-9" data-flm-kind="theoremlike lemma">
-      <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;2.9</span>.</span>A lemma in a list item.</p>
+      <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Lemma&#xA0;2.9</span>.</span>A lemma in a list item.</p>
     </div>
   </li>
   <li id="item--4orqh"><span class="flm-pres-list-label">•</span>
     <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-      <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#lemma-2-9" data-flm-kind="ref">Lemma&#xA0;2.9</a></span>).</span>Its proof in the next item.<span class="flm-pres-deco-final">□</span></p>
+      <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#lemma-2-9" data-flm-kind="ref">Lemma&#xA0;2.9</a></span>).</span>Its proof in the next item.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
     </div>
   </li>
 </ul>
 <p class="flm-pres-par">A note holds a remark.<sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript"><a class="flm-pres-link" href="#fn-1" role="doc-noteref" aria-label="Footnote 1" data-flm-kind="xnote">1</a></sup> See <a class="flm-pres-link" href="#remark-2-10" data-flm-kind="ref">Remark&#xA0;2.10</a> and <a class="flm-pres-link" href="#lemma-2-9" data-flm-kind="ref">Lemma&#xA0;2.9</a>.</p>
 <div class="flm-pres-block flm-theorems-theorem" id="theorem-2-11" data-flm-kind="theoremlike theorem">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;2.11</span> (<span class="flm-pres-span flm-theorems-title">Kept</span>).</span>A theorem inside a user definition’s template.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;2.11</span> (<span class="flm-pres-span flm-theorems-title">Kept</span>).</span>A theorem inside a user definition’s template.</p>
 </div>
       <div class="flm-pres-block flm-xnotes-footnote-list" role="doc-endnotes" data-flm-kind="xnotes footnote">
   <h2 class="flm-pres-block--heading" data-flm-heading="xnotes" data-flm-level="2" data-flm-toc="false">Footnotes</h2>
   <ol class="flm-pres-list" data-flm-kind="numbered xnotes footnote labeled">
     <li id="fn-1"><span class="flm-pres-list-label"><sup class="flm-pres-span flm-xnotes-entry-mark" data-flm-style="superscript">1</sup></span>
       <div class="flm-pres-block flm-theorems-theorem" id="remark-2-10" data-flm-kind="definitionlike remark">
-        <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Remark&#xA0;2.10</span>.</span>A remark in a footnote.</p>
+        <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Remark&#xA0;2.10</span>.</span>A remark in a footnote.</p>
       </div>
       <p class="flm-pres-par"> <a class="flm-pres-link" href="#fnref--1yuhk" role="doc-backlink" aria-label="Back to Footnote 1" data-flm-kind="xnote-back">↩</a></p>
     </li>

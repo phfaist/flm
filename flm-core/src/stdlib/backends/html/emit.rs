@@ -192,7 +192,7 @@ use crate::model::addr::TreeId;
 use crate::model::element::element_of;
 use crate::model::names::Name;
 use crate::stdlib::backends::pres::{
-    self, BlockPayload, CellHeader, CellSpec, DroppedPayload, GridPosition, HeadingPayload,
+    self, BlockPayload, CellHeader, CellSpec, DecorationPayload, DroppedPayload, GridPosition, HeadingPayload,
     ImageDisplay, ImagePayload, Length, LinePayload, LinkPayload, ListPayload, MathDisplay,
     MathPassthroughPayload, MathTextPayload, ParPayload, SpanPayload, SpanStyle, SubtreePayload,
     UnknownKind, UnknownPayload, UnsupportedPayload, VerbatimDisplay, VerbatimKind,
@@ -2596,7 +2596,8 @@ impl<'o> Emitter<'o> {
         convention: &Convention,
     ) {
         self.require_style(convention);
-        let classes = self.classes(node, convention, None);
+        let role = payload_of::<DecorationPayload>(node).and_then(|payload| payload.role.clone());
+        let classes = self.classes(node, convention, role.as_ref());
         self.open(Some(node), "span", false, &classes, Vec::new(), false);
         let content = body(node);
         self.run(Some(node), &content);

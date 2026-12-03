@@ -29,10 +29,10 @@ The workflow `pdf-latex` is the workflow `latex-rendered` with the extension's o
 `pdf-latex`, the PDF file, in place of `latex-rendered`, and one setting more: each image
 is copied into the LaTeX files (the strategy `copy` of the feature `graphics` for
 `latex-rendered`), since LaTeX runs where the files that the document refers to by their
-paths cannot be read. As under
-`copy` for `latex-rendered`, an SVG drawing is converted into a PDF file by ImageMagick,
-which must then be installed. The workflow's settings rank above the front matter, so `-O
-graphics.strategy.latex-rendered=reference` changes this strategy and the front matter
+paths cannot be read. As under `copy` for `latex-rendered`, an SVG drawing is converted
+into a PDF file by the program itself (the converter `svg2pdf`), the drawing staying
+vector graphics. The workflow's settings rank above the front matter, so
+`-O graphics.strategy.latex-rendered=reference` changes this strategy and the front matter
 cannot.
 
 ## How LaTeX runs

@@ -12,10 +12,14 @@
 //! - the host's graphics resolver, [`FileResolver`], to the service slot
 //!   `flm.graphics.resolver`;
 //! - the host's inspector, [`FileInspector`], to the service slot `flm.graphics.inspector`;
-//! - two converters, to the service slot `flm.graphics.converters`, in this order:
-//!   [`RasterConverter`], which converts in the program's own code, and
+//! - the converters, to the service slot `flm.graphics.converters`, in this order:
+//!   [`RasterConverter`], which converts a raster image in the program's own code;
+//!   [`Svg2PdfConverter`](crate::graphics::Svg2PdfConverter) (cargo feature `svg2pdf`),
+//!   which converts an SVG drawing into a PDF file in the program's own code;
+//!   [`ResvgConverter`](crate::graphics::ResvgConverter) (cargo feature `resvg`), which
+//!   converts an SVG drawing into a PNG image in the program's own code; and
 //!   [`MagickConverter`], which runs ImageMagick's program `magick` and so converts every
-//!   pair of formats that the first one does not offer.
+//!   pair of formats that the converters before it do not offer.
 //!
 //! The three service slots belong to the `graphics` feature, so these are peer
 //! contributions ([`FeatureBuilder::peer_slot`]): where the `graphics` feature is switched
@@ -26,9 +30,11 @@
 //! # Settings
 //!
 //! The feature's configuration is [`GraphicsFilesConfig`]: `search_path`, the folders in
-//! which an image file is looked for. A feature's configuration is the plain Rust value
-//! the feature is constructed from; it is fixed when the registry is built and cannot vary
-//! per document or per render ([`flm_core::core::settings`]).
+//! which an image file is looked for, and `svg_pixels_per_inch`, the number of SVG pixels
+//! in an inch with which the inspector and the converters `svg2pdf` and `resvg` read an SVG
+//! drawing. A feature's configuration is the plain Rust value the feature is constructed
+//! from; it is fixed when the registry is built and cannot vary per document or per render
+//! ([`flm_core::core::settings`]).
 //!
 //! How each output publishes its images and which conversions it applies are settings of
 //! the library's `graphics` feature (`strategy` and `convert`,
@@ -37,6 +43,7 @@
 //! that the converter `magick` runs is not a setting: the program embedding the host gives
 //! it ([`GraphicsFilesFeature::new`]).
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use flm_core::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
@@ -47,16 +54,17 @@ use flm_core::stdlib::features::graphics::{
 
 use crate::cache::ServiceCaches;
 use crate::files::ServiceFiles;
-use crate::graphics::{FileInspector, FileResolver, MagickConverter, RasterConverter};
+use crate::graphics::{CSS_PIXELS_PER_INCH, FileInspector, FileResolver, MagickConverter, RasterConverter};
 use crate::output::OutputFolder;
 
 /// The name under which the feature is registered, `graphics-files`.
 pub const FEATURE: &str = "graphics-files";
 
-/// The configuration of the feature `graphics-files`: where image files are looked for.
-/// It is fixed when the registry is built and cannot vary per document or per render that
-/// one registry serves. The `flm` program builds the registry of each document from that
-/// document's settings, so a document writes it under the feature's name, for instance
+/// The configuration of the feature `graphics-files`: where image files are looked for,
+/// and the number of SVG pixels in an inch. It is fixed when the registry is built and
+/// cannot vary per document or per render that one registry serves. The `flm` program
+/// builds the registry of each document from that document's settings, so a document
+/// writes it under the feature's name, for instance
 /// `flm: {features: {graphics-files: {search_path: [figures, .]}}}` in the front matter.
 /// The program that the converter `magick` runs is not part of it: it is a fact of the
 /// machine, which the program embedding the host gives ([`GraphicsFilesFeature::new`]),
@@ -69,6 +77,7 @@ pub const FEATURE: &str = "graphics-files";
 ///
 /// let config = GraphicsFilesConfig::default();
 /// assert_eq!(config.search_path, ["."]);
+/// assert_eq!(config.svg_pixels_per_inch.get(), 96);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -78,11 +87,18 @@ pub struct GraphicsFilesConfig {
     /// relative to the folder of the file in which the image is written, or absolute. The
     /// default is that folder alone, `.`.
     pub search_path: Vec<String>,
+    /// The number of SVG pixels in an inch, a whole number greater than zero: the size of
+    /// the unit `px` of an SVG drawing, of a number written in it with no unit and of the
+    /// numbers of its `viewBox`, wherever the host reads an SVG drawing: in the inspector
+    /// and in the converters `svg2pdf` and `resvg`; the converter `magick` does not read it.
+    /// The default, 96, is the pixel of the web's standards (CSS); 72 suits a drawing made by
+    /// a program that counts 72 pixels to the inch.
+    pub svg_pixels_per_inch: NonZeroU32,
 }
 
 impl Default for GraphicsFilesConfig {
     fn default() -> GraphicsFilesConfig {
-        GraphicsFilesConfig { search_path: vec![String::from(".")] }
+        GraphicsFilesConfig { search_path: vec![String::from(".")], svg_pixels_per_inch: CSS_PIXELS_PER_INCH }
     }
 }
 
@@ -91,8 +107,10 @@ impl Default for GraphicsFilesConfig {
 fn settings() -> SettingsDecl {
     SettingsDecl::new(FEATURE).config::<GraphicsFilesConfig>(
         "The folders in which image files are looked for, in order (`search_path`), each \
-         relative to the folder of the file in which the image is written, or absolute. \
-         Fixed when the registry is built: it cannot vary per document or per render.",
+         relative to the folder of the file in which the image is written, or absolute; and \
+         the number of SVG pixels in an inch with which an SVG drawing is read \
+         (`svg_pixels_per_inch`, 96 by default). Fixed when the registry is built: it cannot \
+         vary per document or per render.",
     )
 }
 
@@ -139,8 +157,10 @@ impl FlmFeature for GraphicsFilesFeature {
         FeatureInfo::new(FEATURE, "Image files").docs(
             "the host's services for image files: finding the file of an image in the folders \
              of a search path and reading it; reading the image's size from its content; \
-             converting a raster image into a PNG image in the program itself; and converting \
-             between any two formats by running ImageMagick's program `magick`",
+             converting a raster image into a PNG image, an SVG drawing into a PDF file where \
+             the program is built with the converter `svg2pdf`, and an SVG drawing into a PNG \
+             image where it is built with the converter `resvg`, in the program itself; and \
+             converting between any two formats by running ImageMagick's program `magick`",
         )
     }
 
@@ -151,8 +171,19 @@ impl FlmFeature for GraphicsFilesFeature {
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         let resolver = FileResolver::new(self.files.clone(), self.config.search_path.clone(), self.output.clone());
         b.peer_slot::<dyn GraphicsResolver>(RESOLVER_SLOT, Arc::new(resolver))?;
-        b.peer_slot::<dyn GraphicsInspector>(INSPECTOR_SLOT, Arc::new(FileInspector))?;
+        let inspector = FileInspector::new(self.config.svg_pixels_per_inch);
+        b.peer_slot::<dyn GraphicsInspector>(INSPECTOR_SLOT, Arc::new(inspector))?;
         b.peer_slot::<dyn GraphicsConverter>(CONVERTERS_SLOT, Arc::new(RasterConverter))?;
+        #[cfg(feature = "svg2pdf")]
+        {
+            let svg2pdf = crate::graphics::Svg2PdfConverter::new(self.config.svg_pixels_per_inch);
+            b.peer_slot::<dyn GraphicsConverter>(CONVERTERS_SLOT, Arc::new(svg2pdf))?;
+        }
+        #[cfg(feature = "resvg")]
+        {
+            let resvg = crate::graphics::ResvgConverter::new(self.config.svg_pixels_per_inch);
+            b.peer_slot::<dyn GraphicsConverter>(CONVERTERS_SLOT, Arc::new(resvg))?;
+        }
         let magick = MagickConverter::new(self.magick_program.clone(), self.caches.clone());
         b.peer_slot::<dyn GraphicsConverter>(CONVERTERS_SLOT, Arc::new(magick))
     }

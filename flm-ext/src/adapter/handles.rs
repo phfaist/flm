@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(module_handle("core/lowering").map(|h| h.index), Some(1));
         assert_eq!(module_handle("host").map(|h| h.index), Some(2));
         assert_eq!(module_handle("lang/mint").map(|h| h.index), Some(3));
-        assert_eq!(module_handle("stdlib/features/math").map(|h| h.index), Some(19));
+        assert_eq!(module_handle("stdlib/features/math").map(|h| h.index), Some(20));
         assert_eq!(module_handle("lang/unknown"), None);
     }
 

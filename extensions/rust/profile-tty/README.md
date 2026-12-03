@@ -90,13 +90,15 @@ The extension reads no file itself: the graphics feature of the FLM library find
 converts the images, and the workflow `tty` sets two of its settings for the text output. The
 strategy `content` (`graphics.strategy.text`) keeps each image's content for the extension,
 and a conversion rule (`graphics.convert.text`) turns a vector image (`svg`, `pdf`) into a
-PNG image, by a converter that offers the pair: `magick`, which needs ImageMagick installed.
-A PNG, JPEG, GIF or WebP image needs no conversion. Like any setting of the graphics
-feature, the rules can be changed for a render, for instance to convert SVG drawings only:
-`-O 'graphics.convert.text=[{from: svg, to: png}]'`. `-O graphics.strategy.text=reference`
-keeps no content, so only the labels are printed.
+PNG image, by the first converter that offers the pair: an SVG drawing by `resvg`, in the
+program itself, where the program has that converter (the `flm` program does), else by
+`magick`; a PDF drawing by `magick`, which needs ImageMagick installed. A PNG, JPEG, GIF or
+WebP image needs no conversion. Like any setting of the graphics feature, the rules can be
+changed for a render, for instance to convert SVG drawings only: `-O
+'graphics.convert.text=[{from: svg, to: png}]'`. `-O graphics.strategy.text=reference` keeps
+no content, so only the labels are printed.
 
-The drawing reads PNG, JPEG, GIF and WebP images. An image of another format (an SVG
+The drawing reads PNG, JPEG, GIF and WebP images. An image of another format (a PDF
 drawing that could not be converted, because ImageMagick is not installed, for instance), or
 a file that is not a valid image, prints its label alone, with the error
 `tty.graphics-not-shown`; a failed conversion is also reported by the graphics feature.

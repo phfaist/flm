@@ -1036,7 +1036,10 @@ counter values, the counter style, and the scoped instance it was counted in, if
 or nothing for a point that this document does not number. A point the table does not
 hold at all is a point the stage never read, such as a point inside a synthesized value;
 [`Counters::lookup`](crate::stdlib::features::numbering::Counters::lookup) tells the
-two cases apart.
+two cases apart. The table also holds each point's place: the span of its node, which
+the table `flm.refpoints` carries, and the point's index among its node's points; a copy
+of the node finds its number through it ([The number of a copied
+node](#the-number-of-a-copied-node)).
 
 A counter's count is kept separately for **each list of ancestors it is advanced
 under, each ancestor identified by its name and its counter value**, and for each
@@ -1215,6 +1218,42 @@ reads it as an optional read
 ([`LoweringDecl::reads_opt`](crate::core::lowering::LoweringDecl::reads_opt)), so that
 the same rule still works in a registry that holds no numbering feature. Where the
 numbering feature is registered, the plan schedules the numbering stage for the rule.
+
+## The number of a copied node
+
+Content of the document is shown a second time, away from where it is written, as a
+copy: a heading's title in an entry of the table of contents or in the text of a
+reference to the heading ([synthesized
+values](crate::guide::concepts_overview#synthesized-values)). A numbered node in such a
+copy, such as an `equation` written in the title, shows the number of the node it
+copies: the same number, not a number of its own. The copy is not counted, so the
+equations that follow keep their numbers.
+
+A node of a copy has an address of its own, which the numbering stage never read, and
+it keeps the span of the node it copies. The counter table holds each point with the
+place where it is written: the span of its node and the point's index among its node's
+points. A lowering rule that shows the number of its own node asks for it in one way,
+through
+[`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point),
+with the node's point and the node's span: for a node of the document the answer is
+its own point; for a node of a synthesized value, which the table does not hold, it is
+the point of the document written at the same place with the same index
+([`Counters::point_written_at`](crate::stdlib::features::numbering::Counters::point_written_at)).
+The rule then writes the number of that point as it writes any number. The rules of the
+standard features that show the number of their own node all ask this way: the
+equation lines of a display-math environment (through
+[`line_frames`](crate::stdlib::features::math::frame::line_frames), which every
+processing feature of mathematics calls), headings, floats, theorems and the items of
+lists. The mark of an xnote in a copy finds its xnote by the same span
+([`MarkOf`](crate::stdlib::features::xnotes::MarkOf)). A rule that shows the number of
+another node, such as a reference or an entry of the table of contents, asks by that
+node's point alone.
+
+Where two points of the document share a place and an index, the place does not say
+which of them a copy copies, and the table answers no point for it: the copy shows no
+number, since a wrong number is worse than none. The copy writes no anchor either: the
+anchor of a point is where the point is written, and a rule reads it for its own node's
+point, which the anchors table does not hold.
 
 ## Replacing a declared counter style
 

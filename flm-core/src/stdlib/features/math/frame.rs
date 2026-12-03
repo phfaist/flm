@@ -63,7 +63,8 @@ pub struct LineFrame<'t> {
     pub line: EquationLine<'t>,
     /// The line's anchor from the anchors table; `None` where no references
     /// feature is registered (the table is absent), or where the table holds
-    /// no anchor for the line.
+    /// no anchor for the line, as for a line of content copied to be shown
+    /// again, which is not where the line is written.
     pub anchor: Option<String>,
     /// What the line shows at its tag's place.
     pub shows: LineShows<'t>,
@@ -81,7 +82,9 @@ pub enum LineShows<'t> {
     /// counter style's delimiters (`(3)`) and without the words a reference
     /// writes before it; empty where no numbering feature is registered (the
     /// counter table is absent), or where the table holds no number for the
-    /// line.
+    /// line. A line of content copied to be shown again shows the number of
+    /// the line it copies
+    /// ([`Counters::own_point`]).
     Number(Vec<NumberSegment>),
     /// The author's `\tag`: its content nodes, and whether the star was
     /// written (`\tag*{…}`). A line shows the tag written on it even where it
@@ -117,6 +120,11 @@ pub enum LineShows<'t> {
 /// node that carries no [`MathEnvironment`] value is read as an environment
 /// whose lines cannot be numbered.
 ///
+/// The number of a line is asked for by the line's point and by the place of
+/// `node` ([`Counters::own_point`]): an environment of content copied to be
+/// shown again (in a heading's title shown in a table of contents, for
+/// instance) shows the numbers of the environment it copies, and no anchor.
+///
 /// # Errors
 ///
 /// Returns [`FormatError`] when a number could not be written: a counter
@@ -141,7 +149,9 @@ pub fn line_frames<'t>(
         let shows = match &line.tag {
             Some(tag) => LineShows::Tag { starred: tag.star, content: tag.content.clone() },
             None if numbered && !line.nonumber => {
-                let number = match counters.and_then(|counters| counters.format(point, &options)) {
+                let written = counters
+                    .and_then(|counters| counters.format(counters.own_point(point, node.span()), &options));
+                let number = match written {
                     None => Vec::new(),
                     Some(written) => written?,
                 };

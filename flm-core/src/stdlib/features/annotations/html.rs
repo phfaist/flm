@@ -16,11 +16,12 @@
 //!
 //! - a **highlight** is a span of role `flm.annotations.highlight` in the flow
 //!   of the text, whose kind tokens are the annotator's command and number;
-//!   the annotator's initials are at its start, in a margin decoration
-//!   written where its decoration mark is:
+//!   the annotator's initials are at its start, in a margin decoration of
+//!   role `flm.annotations.annotation.margin`, written where its decoration
+//!   mark is:
 //!
 //!   ```html
-//!   <span class="flm-pres-span flm-annotations-highlight" data-flm-kind="phf annotator-0"><span class="flm-pres-deco-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>a passage</span>
+//!   <span class="flm-pres-span flm-annotations-highlight" data-flm-kind="phf annotator-0"><span class="flm-pres-deco-margin flm-annotations-annotation-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>a passage</span>
 //!   ```
 //!
 //! - a **comment** is the same under the role `flm.annotations.comment`;
@@ -34,7 +35,7 @@
 //!   was not cut carries neither:
 //!
 //!   ```html
-//!   <p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continues"><span class="flm-pres-deco-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>A comment.</span></p>
+//!   <p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continues"><span class="flm-pres-deco-margin flm-annotations-annotation-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>A comment.</span></p>
 //!   <p class="flm-pres-par"><span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continued">With a second paragraph.</span> More text.</p>
 //!   ```
 //!

@@ -17,8 +17,8 @@
 | `flm.pres.unsupported` | `<span>` | `flm-pres-unsupported` | `data-flm-element` ← `element` | `message` (the reason is reported as a diagnostic, not shown in the page) | `flm.html.style.errors` |
 | `flm.pres.dropped` | `<span>` | `flm-pres-dropped` | `data-flm-condition` ← `condition` | `detail` (written as the element's content, after `dropped: `, so that it shows without a stylesheet) | `flm.html.style.errors` |
 | `flm.pres.unknown` | `<span>` inline, `<div>` as a block | `flm-pres-unknown` | `data-flm-kind` ← `kind`, `data-flm-name` ← `name` | `spelling` (what the author typed, written as the element's content: a macro's spelling, an environment's `\begin` and `\end` lines) | `flm.html.style.errors` |
-| `flm.pres.deco.runin` | `<span>` | `flm-pres-deco-runin` | — | — | `flm.html.style.core` |
-| `flm.pres.deco.final` | `<span>` | `flm-pres-deco-final` | — | — | `flm.html.style.core` |
-| `flm.pres.deco.margin` | `<span>` | `flm-pres-deco-margin` | — | — | `flm.html.style.core` |
+| `flm.pres.deco.runin` | `<span>` | `flm-pres-deco-runin`, the role's own class | — | — | `flm.html.style.core` |
+| `flm.pres.deco.final` | `<span>` | `flm-pres-deco-final`, the role's own class | — | — | `flm.html.style.core` |
+| `flm.pres.deco.margin` | `<span>` | `flm-pres-deco-margin`, the role's own class | — | — | `flm.html.style.core` |
 | `flm.pres.deco-mark` | none of its own | — | — | `slot` (identifies the decoration written in the mark's place) | — |
 | `flm.pres.subtree` | none of its own | — | — | `tree` (identifies the document tree written in the node's place) | — |

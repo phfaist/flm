@@ -56,13 +56,14 @@ pub fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         names::BLOCK_HEADING,
         "a heading placed on its own between blocks, with its heading kind's name, a level and \
          whether it is listed in a table of contents: a `body` content slot holding the title \
-         (inline content) and an optional `alt` content slot holding the alternative title",
+         (inline content) and an `alternate` content slot holding the alternate title, the title \
+         as it is shown away from the heading",
     )?;
     b.presentation_element::<HeadingPayload>(
         names::RUNIN_HEADING,
         "the title of a run-in heading, inside its run-in decoration, with the same payload and \
          content slots as a block heading: a `body` slot holding the title (inline content) and \
-         an optional `alt` slot holding the alternative title",
+         an `alternate` slot holding the alternate title",
     )?;
     b.presentation_element::<SpanPayload>(
         names::SPAN,

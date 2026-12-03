@@ -3303,9 +3303,21 @@ services](#image-services-resolver-inspector-and-converters)):
 - a graphics resolver that looks for a file in the folders of a search path and
   reads it through the build's reading of files;
 - an inspector that measures PNG, JPEG, GIF, WebP, SVG and PDF files;
-- two converters: `raster`, which turns a PNG, JPEG, GIF or WebP image into a PNG
-  image in the program's own code, and `magick`, which converts between any two
-  formats by running ImageMagick's program `magick`.
+- the converters, in this order: `raster`, which turns a PNG, JPEG, GIF or WebP image
+  into a PNG image in the program's own code; `svg2pdf`, under the host's cargo feature
+  `svg2pdf` (which turns on `graphics`), which turns an SVG drawing into a PDF file in
+  the program's own code, the drawing staying vector graphics and the page having the
+  size that the inspector reads; `resvg`, under the host's cargo feature `resvg` (which
+  turns on `graphics`), which turns an SVG drawing into a PNG image in the program's own
+  code, with one pixel per SVG pixel or the conversion rule's `dpi` pixels per inch; and
+  `magick`, which converts between any two formats by running ImageMagick's program
+  `magick`, and so performs every conversion that the converters before it do not offer.
+
+The inspector, `svg2pdf` and `resvg` read an SVG drawing with the number of SVG pixels in
+an inch of the feature's setting `svg_pixels_per_inch` (96 by default). `svg2pdf` and
+`resvg` lay out a drawing's text with the machine's fonts, loaded once per process at the
+first drawing that has a text, and read no image file: a drawing that refers to an image
+by a path or an address fails to convert, with an error that names the reference.
 
 The program that `magick` runs is given in the session request (the value that
 the operations of the module `session` take, with the document's path and the

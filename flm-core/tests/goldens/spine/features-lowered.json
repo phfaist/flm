@@ -6,6 +6,13 @@
         "chars": "Introduction"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Introduction"
+        }
+      ]
+    },
     "payload": {
       "name": "section",
       "level": 1,
@@ -29,6 +36,13 @@
         "chars": "Formatting"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Formatting"
+        }
+      ]
+    },
     "payload": {
       "name": "subsection",
       "level": 2,
@@ -112,6 +126,13 @@
         "chars": "Math"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Math"
+        }
+      ]
+    },
     "payload": {
       "name": "subsubsection",
       "level": 3,
@@ -272,6 +293,13 @@
         "chars": "Verbatim"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Verbatim"
+        }
+      ]
+    },
     "payload": {
       "name": "subsubsection",
       "level": 3,
@@ -370,6 +398,13 @@
         "chars": "Definitions"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Definitions"
+        }
+      ]
+    },
     "payload": {
       "name": "paragraph",
       "level": 4,
@@ -393,6 +428,13 @@
         "chars": "References"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "References"
+        }
+      ]
+    },
     "payload": {
       "name": "subparagraph",
       "level": 5,
@@ -460,6 +502,13 @@
         "chars": "Unnumbered"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Unnumbered"
+        }
+      ]
+    },
     "payload": {
       "name": "section",
       "level": 1,

@@ -484,9 +484,9 @@ fn an_argument_crosses_both_ways_as_data_a_helper_s_included() {
     let args = host::arg_defs_from_value(&json!([written])).expect("the host reads the helper's argument back");
     assert_eq!(args, [helper]);
     // A setter called on it changes the argument the host reads.
-    let changed = host::arg_defs_from_value(&json!([read.mode(api::lang::mint::Mode::Math).scoped("x.pkg").to_value()]))
+    let changed = host::arg_defs_from_value(&json!([read.mode(api::lang::mint::Mode::Math).scoped("x.pkg").movable().to_value()]))
         .expect("the host reads the changed argument");
-    assert_eq!((changed[0].mode, changed[0].scoped.len()), (Some(api::lang::mint::Mode::Math), 1));
+    assert_eq!((changed[0].mode, changed[0].scoped.len(), changed[0].movable), (Some(api::lang::mint::Mode::Math), 1, true));
 }
 
 #[test]

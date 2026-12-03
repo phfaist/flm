@@ -2,8 +2,11 @@
 //! output, and to a file in another folder than the document's under the strategies `copy`
 //! and `reference`; the images read and looked for, listed by `-v`; a PDF figure made into a
 //! PNG image by the converter `magick`, whose program is a stand-in of the test's own, named
-//! by the environment variable `MAGICK`. Every file is written under the build folder, and
-//! no test starts ImageMagick's real program.
+//! by the environment variable `MAGICK`; an SVG drawing made into a PDF file for LaTeX by the
+//! converter `svg2pdf`, with no ImageMagick. Every file is written under the build folder,
+//! and no test starts ImageMagick's real program.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -94,28 +97,6 @@ fn verbose_lists_the_images_read_and_looked_for() {
     assert!(lines.contains(&"flm: read doc/figures/absent.png (not found)"), "{reported}");
 }
 
-/// A PDF file of one page of 200 × 100 points.
-fn pdf() -> Vec<u8> {
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
-    ];
-    let mut text = String::from("%PDF-1.6\n");
-    let mut offsets = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        offsets.push(text.len());
-        text.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
-    }
-    let xref = text.len();
-    text.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
-    for offset in offsets {
-        text.push_str(&format!("{offset:010} 00000 n \n"));
-    }
-    text.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
-    text.into_bytes()
-}
-
 #[cfg(unix)]
 #[test]
 fn a_page_holds_a_pdf_figure_as_the_png_image_the_converter_program_wrote() {
@@ -127,7 +108,7 @@ fn a_page_holds_a_pdf_figure_as_the_png_image_the_converter_program_wrote() {
         "---\nflm:\n  features:\n    graphics: {global: true}\n---\nA figure: \\includegraphics{figures/figure.pdf}.\n",
     )
     .unwrap();
-    std::fs::write(dir.join("doc/figures/figure.pdf"), pdf()).unwrap();
+    std::fs::write(dir.join("doc/figures/figure.pdf"), common::pdf()).unwrap();
     // The stand-in for `magick` writes the PNG image kept with the tests, whatever it is given.
     let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/documents/figures/plot.png");
     let program = dir.join("magick");
@@ -143,3 +124,32 @@ fn a_page_holds_a_pdf_figure_as_the_png_image_the_converter_program_wrote() {
     assert_eq!(source(&page), format!("data:image/png;base64,{expected}"));
 }
 
+/// An SVG drawing of 200 × 100 pixels with no text: one rectangle.
+const DRAWING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect x="10" y="10" width="180" height="80" fill="teal"/></svg>"#;
+
+#[test]
+fn for_latex_an_svg_drawing_becomes_a_pdf_file_in_the_program_itself() {
+    let dir = folder("svg2pdf");
+    std::fs::write(
+        dir.join("doc/paper.flm"),
+        "---\nflm:\n  features:\n    graphics: {global: true}\n---\nA drawing: \\includegraphics{figures/drawing.svg}.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("doc/figures/drawing.svg"), DRAWING).unwrap();
+    // `MAGICK` names a program that does not exist: a conversion by ImageMagick would fail.
+    let args = ["render", "-p", "latex-rendered", "doc/paper.flm", "-O", "graphics.strategy.latex-rendered=copy", "-o", "out/"];
+    flm_run(
+        Command::new(env!("CARGO_BIN_EXE_flm")).args(args).current_dir(&dir).env("MAGICK", dir.join("no-magick")),
+        &args,
+    );
+    let out = dir.join("out");
+    let copies: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".pdf"))
+        .collect();
+    let [copy] = &copies[..] else { panic!("one PDF file in the output's folder: {copies:?}") };
+    assert!(std::fs::read(out.join(copy)).unwrap().starts_with(b"%PDF-"));
+    let document = std::fs::read_to_string(out.join("index.tex")).unwrap();
+    assert!(document.contains(&format!("{{{copy}}}")), "{document}");
+}

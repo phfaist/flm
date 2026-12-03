@@ -79,6 +79,10 @@ pub const POINTER_RULE: &str = "flm.defterm.term-pointer.lower.default";
 /// run-in decoration, `flm.defterm.leadin`.
 pub const LEAD_IN_ROLE: &str = "flm.defterm.leadin";
 
+/// The role of the run-in decoration that holds a term definition's lead-in
+/// at the start of its first paragraph, `flm.defterm.heading`.
+pub const HEADING_ROLE: &str = "flm.defterm.heading";
+
 /// The name of the body slot of a pointer node, which holds nothing.
 const BODY_SLOT: &str = "body";
 
@@ -251,7 +255,7 @@ pub(super) fn lead_in_instance(
 /// instance ([`lead_in_instance`]) lowered where the lead-in is placed, in a
 /// span of role [`LEAD_IN_ROLE`] inside a
 /// [`flm.pres.deco.runin`](crate::stdlib::backends::pres::DECO_RUNIN)
-/// decoration; nothing where no lead-in is configured.
+/// decoration of role [`HEADING_ROLE`]; nothing where no lead-in is configured.
 ///
 /// The calling rule places the decoration at the start of the term
 /// definition's first paragraph, and must declare that it produces
@@ -273,7 +277,8 @@ pub(super) fn stage_lead_in(
     let content = lw.splice(cx, &instance)?;
     let payload = SpanPayload { role: Some(Name::from(LEAD_IN_ROLE)), ..SpanPayload::default() };
     let span = lw.pres_with(cx, &ElementName::from(pres::SPAN), payload, content)?;
-    let deco = lw.pres_with(cx, &ElementName::from(pres::DECO_RUNIN), DecorationPayload, vec![span])?;
+    let deco_payload = DecorationPayload { role: Some(Name::from(HEADING_ROLE)) };
+    let deco = lw.pres_with(cx, &ElementName::from(pres::DECO_RUNIN), deco_payload, vec![span])?;
     Ok(vec![deco])
 }
 

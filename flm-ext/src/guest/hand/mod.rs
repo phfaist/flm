@@ -51,6 +51,7 @@ pub mod host;
 pub(crate) mod joined;
 pub mod lang_copy;
 pub mod lang_mint;
+pub mod lang_movable;
 pub mod lang_rewrites_userdefs;
 pub mod model_aspects;
 pub mod model_element;

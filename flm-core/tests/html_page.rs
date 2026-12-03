@@ -1063,7 +1063,7 @@ const STYLED: [(&str, &str); 16] = [
     (defterm::html::STYLE, ".flm-pres-span.flm-defterm-term"),
     (
         theorems::html::STYLE,
-        ".flm-theorems-theorem > .flm-pres-par > .flm-pres-deco-runin > .flm-theorems-name",
+        ".flm-theorems-theorem-heading > .flm-theorems-name",
     ),
     (quote::html::STYLE, ".flm-quote > .flm-quote-attributed"),
     (floats::html::STYLE, ".flm-pres-block.flm-floats-float"),
@@ -1116,6 +1116,7 @@ fn contract_classes() -> BTreeSet<String> {
         xnotes::MARK_ROLE,
         xnotes::INPLACE_ROLE,
         xnotes::ENTRY_MARK_ROLE,
+        theorems::HEADING_ROLE,
         quote::TEXT_ROLE,
         quote::LINES_ROLE,
         quote::ATTRIBUTED_ROLE,

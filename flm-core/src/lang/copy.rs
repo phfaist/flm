@@ -60,11 +60,14 @@
 //!   every depth, what to put in its place: the element's
 //!   [`InCopy`](crate::model::aspects::InCopy) aspect, read through
 //!   [`copied_as`]. The aspect returns the node itself over the copies of its
-//!   children (the default, for every element without the aspect), nothing, or
+//!   children (the default, for every element without the aspect), the node
+//!   itself without some nodes inside it, which the answer lists, nothing, or
 //!   one new node of the element's own, at the node's span and without
 //!   children. An xnote, for example, is replaced by such a node, which the
 //!   xnote's lowering rules write as the xnote's mark: a note shown again is
-//!   not a second note.
+//!   not a second note. A display-math environment is copied without the
+//!   `\label` fields of its lines: an equation shown again shows the number
+//!   of the equation it copies, and holds no label of it.
 //!
 //! # Copies must run on a worker thread
 //!
@@ -72,11 +75,12 @@
 //! its thread: call these functions on a worker thread, for example inside
 //! [`on_worker_thread`](crate::lang::guard::on_worker_thread).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use techy::core::node::{
-    BodySlotExt, BuildId, CallableData, ChildRegion, ContentNodes, NodeKind, NodeRef, NodeSlice,
-    NodeTree, ParsedArgument, ParsedArguments, ParsedSlot, ParsedSlots, SlotRole,
+    BodySlotExt, BuildId, CallableData, ChildRegion, ContentNodes, NodeId, NodeKind, NodeRef,
+    NodeSlice, NodeTree, ParsedArgument, ParsedArguments, ParsedSlot, ParsedSlots, SlotRole,
 };
 use techy::core::specs::{CallableQuery, CallableSpec, CallableSyntax};
 use techy::core::{Lang, ParsingState};
@@ -153,10 +157,20 @@ impl RestageVisitor<Flm, (), ()> for Verbatim {
 
 /// A visitor for a copy shown again ([`ValueContent::Shown`]): it asks each
 /// node's element what to put in the node's place ([`copied_as`]) and adds
-/// that to the copy: the node over the copies of its children, nothing, or one
-/// new node of the element's own, at the node's span and under its parsing
-/// state, without children.
-struct AskEach;
+/// that to the copy: the node over the copies of its children, the same
+/// without the nodes the answer lists, nothing, or one new node of the
+/// element's own, at the node's span and under its parsing state, without
+/// children.
+///
+/// One visitor copies one node with its subtree, which it visits in document
+/// order, so a node an answer lists is visited after the node that answered.
+#[derive(Default)]
+struct AskEach {
+    /// The nodes that an answer listed ([`CopiedAs::VerbatimWithout`]) and the
+    /// visitor has not met yet; each is left out of the copy, with its
+    /// descendants, when the visitor meets it.
+    left_out: HashSet<NodeId>,
+}
 
 impl RestageVisitor<Flm, (), ()> for AskEach {
     type Error = CopyError;
@@ -166,8 +180,15 @@ impl RestageVisitor<Flm, (), ()> for AskEach {
         node: NodeRef<'_, Flm>,
         cx: &mut RestageContext<'_, Flm, (), ()>,
     ) -> Result<Restage<()>, CopyError> {
+        if self.left_out.remove(&node.id()) {
+            return Ok(Restage::Emit(Vec::new()));
+        }
         match copied_as(&node, ValueContent::Shown) {
             CopiedAs::Verbatim => Ok(Restage::Descend(())),
+            CopiedAs::VerbatimWithout(nodes) => {
+                self.left_out.extend(nodes);
+                Ok(Restage::Descend(()))
+            }
             CopiedAs::Nothing => Ok(Restage::Emit(Vec::new())),
             CopiedAs::StandIn(stand_in) => {
                 let kind = NodeKind::callable(stand_in.spec.callable_data());
@@ -378,6 +399,21 @@ impl<'t> WrittenPiece<'t> {
             WrittenPiece::Text(text) => ValuePiece::Text(text),
         }
     }
+
+    /// Returns the node of the piece, or `None` for a piece that is
+    /// characters.
+    ///
+    /// A reader that needs the nodes of a value keeps the pieces that have
+    /// one (`pieces.iter().filter_map(WrittenPiece::node)`). An element does
+    /// so to check that the value of a key is [movable
+    /// content](crate::lang::movable): characters are never tied to a place,
+    /// so the check takes the nodes alone.
+    pub fn node(&self) -> Option<NodeRef<'t, Flm>> {
+        match self {
+            WrittenPiece::Node(node) => Some(*node),
+            WrittenPiece::Text(_) => None,
+        }
+    }
 }
 
 /// Returns the value of a key-value entry as value pieces ([`ValuePiece`]) of
@@ -510,7 +546,7 @@ fn stage_pieces(
             ValuePiece::Node(node) => {
                 let copied = match purpose {
                     ValueContent::Own => cx.restage_subtree(*node, &mut Verbatim)?,
-                    ValueContent::Shown => cx.restage_subtree(*node, &mut AskEach)?,
+                    ValueContent::Shown => cx.restage_subtree(*node, &mut AskEach::default())?,
                 };
                 children.extend(copied);
             }
@@ -727,10 +763,11 @@ pub fn copy_run_into_value(
 /// value's own, every node is copied unchanged. For a copy shown again, each
 /// node (including the nodes inside the pieces of a synthesized or command
 /// piece) is copied as its element says ([`copied_as`]): itself over the copies
-/// of its children, nothing, or one new node in its place, at its span and
-/// under its parsing state. The node of a synthesized or command piece itself
-/// is added as given: the elements are asked only about nodes copied out of a
-/// tree, not about the nodes the caller creates.
+/// of its children, itself without some nodes inside it, nothing, or one new
+/// node in its place, at its span and under its parsing state. The node of a
+/// synthesized or command piece itself is added as given: the elements are
+/// asked only about nodes copied out of a tree, not about the nodes the caller
+/// creates.
 ///
 /// Call this function on a worker thread, as for [`copy_run_into_value`].
 ///

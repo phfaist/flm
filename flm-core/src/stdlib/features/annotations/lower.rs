@@ -80,7 +80,7 @@ use super::cut::AnnotationPiece;
 use super::html::STYLE;
 use super::parser::{form_of, Form};
 use super::{
-    annotator_kind, AnnotationElement, COMMENT_ROLE, MARK_CONTINUED_KIND, MARK_CONTINUES_KIND, HIGHLIGHT_ROLE, INITIALS_ROLE,
+    annotator_kind, AnnotationElement, COMMENT_ROLE, MARK_CONTINUED_KIND, MARK_CONTINUES_KIND, HIGHLIGHT_ROLE, INITIALS_ROLE, MARGIN_ROLE,
     TEXT_ARG,
 };
 
@@ -265,7 +265,7 @@ fn lower_annotation(
 }
 
 /// Stages the margin decoration that holds `initials`: a
-/// `flm.pres.deco.margin` holding one `flm.pres.span` of role
+/// `flm.pres.deco.margin` of role [`MARGIN_ROLE`] holding one `flm.pres.span` of role
 /// [`INITIALS_ROLE`] with the annotation's kind tokens `kinds`, which holds
 /// the initials as text.
 fn stage_initials(
@@ -277,5 +277,6 @@ fn stage_initials(
     let text = lw.text(cx, initials)?;
     let payload = SpanPayload { role: Some(Name::from(INITIALS_ROLE)), kinds: kinds.to_vec(), ..SpanPayload::default() };
     let span = lw.pres_with(cx, &ElementName::from(pres::SPAN), payload, vec![text])?;
-    lw.pres_with(cx, &ElementName::from(pres::DECO_MARGIN), DecorationPayload, vec![span])
+    let deco = DecorationPayload { role: Some(Name::from(MARGIN_ROLE)) };
+    lw.pres_with(cx, &ElementName::from(pres::DECO_MARGIN), deco, vec![span])
 }

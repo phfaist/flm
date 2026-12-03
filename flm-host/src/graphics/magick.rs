@@ -40,10 +40,12 @@ pub const MAGICK_CONVERTER: &str = "magick";
 /// needs the program.
 ///
 /// **What it offers.** Every pair of formats, since ImageMagick reads and writes all six.
-/// Contributed after the converter that works in the program's own code, it is therefore
-/// the one used for every pair that the first converter does not offer: a PDF or SVG
-/// drawing made into a PNG image for a web page, an SVG drawing made into a PDF file for
-/// LaTeX.
+/// Contributed after the converters that work in the program's own code, it is therefore
+/// the one used for every pair that they do not offer: a PDF drawing made into a PNG image,
+/// an SVG drawing made into a PDF file where the host is built without the converter
+/// [`Svg2PdfConverter`](super::Svg2PdfConverter) (cargo feature `svg2pdf`), and an SVG
+/// drawing made into a PNG image where it is built without the converter
+/// [`ResvgConverter`](super::ResvgConverter) (cargo feature `resvg`).
 ///
 /// **How it runs the program.** The converter writes the image's content to the program's
 /// standard input and reads the converted image from its standard output; no file is

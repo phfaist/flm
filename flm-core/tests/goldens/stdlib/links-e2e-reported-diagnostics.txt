@@ -8,6 +8,8 @@ Error flm.blocks.block-in-inline {"element":"flm.defterm"} — at `\begin{defter
 Error flm.refs.unresolved {"label":"defterm:nothing"} — at `\term{nothing}`
 Error flm.refs.unresolved {"label":"defterm:\\emph{no} such term"} — at `\term{\emph{no} such term}`
 Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}`
+Error flm.lowering.rule-failed {"backend":"text","rule":"flm.heading.lower.default","element":"flm.heading","detail":"content generated during processing must not state a fact about the whole document, such as a label, but stage `flm.refpoints.scan` stated one in `flm.refpoints` when it ran over that content"} — at `\section{A title defines \begin{defterm}{title term}Defined `
+Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}` — in a frame at `\section*{See \ref{sec:nowhere}}\label{sec:shown}`
 Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}` — in a frame at `\ref{sec:shown}`
 ===== html =====
 Warning flm.run.unchecked-output {"feature":"math-passthrough","backend":"html","written":"each formula's LaTeX source","reader":"the formula renderer in the reader's browser","workflow":"html"} — at ``
@@ -15,6 +17,8 @@ Error flm.blocks.block-in-inline {"element":"flm.defterm"} — at `\begin{defter
 Error flm.refs.unresolved {"label":"defterm:nothing"} — at `\term{nothing}`
 Error flm.refs.unresolved {"label":"defterm:\\emph{no} such term"} — at `\term{\emph{no} such term}`
 Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}`
+Error flm.lowering.rule-failed {"backend":"html","rule":"flm.heading.lower.default","element":"flm.heading","detail":"content generated during processing must not state a fact about the whole document, such as a label, but stage `flm.refpoints.scan` stated one in `flm.refpoints` when it ran over that content"} — at `\section{A title defines \begin{defterm}{title term}Defined `
+Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}` — in a frame at `\section*{See \ref{sec:nowhere}}\label{sec:shown}`
 Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}` — in a frame at `\ref{sec:shown}`
 ===== latex-recomposed =====
 Warning flm.run.unchecked-output {"feature":"math-passthrough","backend":"latex-recomposed","written":"each formula's recomposed LaTeX","reader":"LaTeX","workflow":"latex-recomposed"} — at ``

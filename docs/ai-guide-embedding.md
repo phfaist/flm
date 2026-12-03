@@ -1595,7 +1595,7 @@ over a file system of the program's own reads and writes no file.
   [`cascade`](crate::core::settings::cascade). The highest-ranked source that writes a
   key gives its value, whole, unless the marks of the feature's declaration (on the
   schema's nodes, `x-flm-marks`: `merge-object-key-values`, `remove-key-when-value-is-false`,
-  `set-to-default-with-null`, `path`, `markup`) say otherwise; a map marked
+  `sort-object-keys`, `set-to-default-with-null`, `path`, `markup`) say otherwise; a map marked
   `merge-object-key-values` (every collection of named things, and
   `compose.template_config` at its three levels) is combined key by key over its default
   entries; a value marked `path` receives the root of its origin
@@ -1687,8 +1687,19 @@ it off. The host's features of `std`:
   setting `output_names` (a name of its own for one output's main file).
 - `preview`: the live preview's page script and stylesheet.
 - `graphics-files` (cargo feature `graphics`): a resolver over a search path, an
-  inspector for PNG, JPEG, GIF, WebP, SVG and PDF, and the converters `raster` and
-  `magick`.
+  inspector for PNG, JPEG, GIF, WebP, SVG and PDF, and the converters, in this order,
+  `raster` (raster image to PNG, in the program), `svg2pdf` (cargo feature `svg2pdf`,
+  which turns on `graphics`: SVG to PDF in the program, vector graphics and text kept,
+  page of the size the inspector reads; the machine's fonts, loaded once per process at
+  the first drawing with text; an image the drawing refers to by a path or an address is
+  an error, a `data:` one is drawn; a rule's `dpi` is the resolution of the effects drawn
+  into pixels, the whole drawing at that `dpi` more than 100 million pixels an error),
+  `resvg` (cargo feature `resvg`, which turns on `graphics`: SVG to PNG in
+  the program, one pixel per SVG pixel or the rule's `dpi` pixels per inch, rounded up,
+  more than 100 million pixels an error; background transparent, white under
+  `transparent_bg: false`; fonts and images as `svg2pdf`) and `magick` (any pair, by
+  running ImageMagick). The inspector, `svg2pdf` and `resvg` read an SVG pixel as
+  1/`svg_pixels_per_inch` inch (setting of `graphics-files`, 96 by default).
 - `citations-standard` (cargo feature `citations`): a citation provider that fetches from
   the arXiv and doi.org through the crate `autocitefetch`, reads bibliography files, or
   takes a `manual:` key's own text, and formats entries with a citation style (a CSL
@@ -1704,8 +1715,8 @@ one rendered with the library's defaults: footnotes marked a, b, c with their li
 heading at level 1; figures captioned `Fig.` and tables `Tab.`, both numbered I, II, III;
 the list of cited works at level 1; under the cargo feature `graphics`, `html` images
 written into the page (`data-uri`, PDF converted to PNG at 192 dots per inch) and
-`latex-rendered` and `latex-recomposed` conversions under `copy` (SVG to PDF, GIF to
-PNG). [The program's defaults](crate::guide::command_line#the-programs-defaults).
+`latex-rendered` and `latex-recomposed` conversions under `copy` (SVG to PDF, by
+`svg2pdf` where the host has it; GIF to PNG). [The program's defaults](crate::guide::command_line#the-programs-defaults).
 
 ### Reporting
 

@@ -156,7 +156,7 @@ use techy::core::constructs::{
     ArgumentParser, ConstructParser, ConstructParserResult, EnvironmentBody, EnvironmentBodyParser,
     OptionalGroupArgumentParser, ParseContext, ParsedArgumentNodes,
 };
-use techy::core::node::{BodySlotExt, BuildId, NodeKind, NodeRef, NodeSlice, StagedNodes};
+use techy::core::node::{BodySlotExt, BuildId, NodeId, NodeKind, NodeRef, NodeSlice, StagedNodes};
 use techy::core::specs::ArgumentSpec;
 use techy::core::token::GroupRule;
 use techy::core::ParsingStateDelta;
@@ -603,6 +603,25 @@ pub(crate) fn empty_lines(node: &NodeRef<'_, Flm>) -> Vec<(usize, FlmSpan)> {
         empty.push((line, span));
     }
     empty
+}
+
+/// The `\label` fields of the equation lines of a display-math environment,
+/// in order: every direct child of the body that [`equation_lines`] reads as
+/// a label, on a line that can be numbered or not, whatever its text. A node
+/// with no body has none.
+///
+/// The environment's [`InCopy`](crate::model::aspects::InCopy) aspect lists
+/// them, so that a copy shown again holds no label of the environment.
+pub(crate) fn label_fields(node: &NodeRef<'_, Flm>) -> Vec<NodeId> {
+    let Some(body) = node.body() else {
+        return Vec::new();
+    };
+    body.iter()
+        .filter(|child| {
+            piece_of(child.kind(), &child.ext().element, child.span().source()) == Piece::Label
+        })
+        .map(|child| child.id())
+        .collect()
 }
 
 /// The span of a node's body: the span of the node that wraps the body's

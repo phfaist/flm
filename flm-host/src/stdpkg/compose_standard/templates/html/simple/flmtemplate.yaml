@@ -8,3 +8,50 @@ output: html
 engine: minijinja
 main: simple.html
 accepts: all
+
+# Override with, for example:
+# -O 'compose.template_config={html: {simple: {font_size: 18px, text_width: wide}}}'
+# Font families are passed to CSS as written.
+settings:
+  type: object
+  properties:
+    font_size:
+      type: string
+      default: "16px"
+      description: "The font size of the body, as a CSS length (16px); the other sizes, the width of the text and the column of notes beside it follow it."
+    line_spacing:
+      type: ["string", "number"]
+      default: "1.5"
+      description: "The distance of the body's baselines divided by the font size (1.5: 24px apart at 16px)."
+    text_width:
+      type: string
+      default: "medium"
+      description: "The width of the text: ‘narrow’ (34 times the font size), ‘medium’ (40), ‘wide’ (48), ‘xwide’ (58), or a CSS length (720px). The notes beside the text stand in a column to its right when the window is wide enough for both; in that condition, an em or a rem of a length given here is the browser's font size, not the page's."
+    mainfont:
+      type: string
+      default: ""
+      description: "The font family of the text, as a CSS font-family list (\"Source Serif 4\", Georgia, serif); empty for the HTML backend's."
+    sansfont:
+      type: string
+      default: ""
+      description: "The font family of the sans font, as a CSS font-family list (\"Source Sans 3\", sans-serif); empty for the browser's sans-serif font. The annotations are set in it."
+    monofont:
+      type: string
+      default: ""
+      description: "The font family of the mono font, as a CSS font-family list (\"Source Code Pro\", monospace); empty for the HTML backend's. The code and the monospace text are set in it."
+    default_sans_font:
+      type: boolean
+      default: false
+      description: "Whether the text is set in the sans font."
+    headings_use_sans_font:
+      type: boolean
+      default: false
+      description: "Whether the headings, the header holding the title, the authors and the date, the captions and the attributions of quotations are set in the sans font."
+    titleblock_top_rule:
+      type: boolean
+      default: false
+      description: "Whether a rule is drawn above the header holding the title, the authors and the date."
+    titleblock_bottom_rule:
+      type: boolean
+      default: true
+      description: "Whether a rule is drawn below the header holding the title, the authors and the date."

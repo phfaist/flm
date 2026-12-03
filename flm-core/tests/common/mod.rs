@@ -2109,7 +2109,7 @@ pub mod lowering {
                     Ok(Lowering::Emit(vec![lw.pres_with(
                         cx,
                         &name(target),
-                        DecorationPayload,
+                        DecorationPayload::default(),
                         body,
                     )?]))
                 },

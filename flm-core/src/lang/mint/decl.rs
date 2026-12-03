@@ -28,8 +28,8 @@
 //! written, and [`ArgDef`], which declares one argument: the parser that reads
 //! it ([`FlmArgumentParser`], most often one of the standard kinds of
 //! [`ArgStdKind`]) and what the declaration says around the parser (name,
-//! parsing mode, layout, opaque wrapper, scoped packages, state events,
-//! documentation).
+//! parsing mode, layout, opaque wrapper, movable mark, scoped packages, state
+//! events, documentation).
 //! [`BodyDef`] does the
 //! same for an environment's body. Settings given as data write an argument
 //! declaration as a map, whose syntax is a standard kind written as data or a
@@ -206,15 +206,18 @@ pub enum ArgLayout {
 /// The declaration of one argument of a macro, an environment or a special
 /// character sequence: the parser that reads it, the name it can be read by,
 /// the parsing mode it is read in, how its content is laid out, whether its
-/// content is kept as written under an opaque wrapper, the scoped packages
-/// available inside it, the state events it is read under, documentation, and
-/// what it holds (its role).
+/// content is kept as written under an opaque wrapper, whether its content
+/// must be movable, the scoped packages available inside it, the state events
+/// it is read under, documentation, and what it holds (its role).
 ///
 /// The parser is one field among the others ([`ArgDef::kind`]): one of the
 /// standard argument kinds ([`ArgStdKind`]) for the forms FLM provides, or a
 /// parser of a feature's own ([`FlmArgumentParser`]) for a syntax they cannot
 /// express. Either way, minting applies the name, mode, layout, opaque
-/// wrapper, scoped packages and events declared here around the parser.
+/// wrapper, scoped packages and events declared here around the parser, and
+/// the command's specification records the layout and whether the content
+/// must be movable for the [block-structure
+/// pass](crate::lang::rewrites::blocks).
 ///
 /// Give an argument a name whenever anything reads it: reading by name keeps
 /// working when the argument list changes later, reading by position does not.
@@ -229,13 +232,14 @@ pub enum ArgLayout {
 /// [`ArgDef::optional`] create a declaration; the builder methods
 /// [`mode`](ArgDef::mode), [`layout`](ArgDef::layout),
 /// [`blocks`](ArgDef::blocks), [`with_opaque_wrapper`](ArgDef::with_opaque_wrapper),
-/// [`scoped`](ArgDef::scoped), [`event`](ArgDef::event),
-/// [`docs`](ArgDef::docs) and [`role`](ArgDef::role) each change one thing.
-/// Settings given as data write an argument as its argument code, or as a map
-/// of its syntax (a structured syntax, the standard kind written as data, or a
-/// code) with the argument's name, parsing mode, layout, opaque wrapper,
-/// scoped packages, state events, documentation and role ([`ArgData`], which
-/// converts into an `ArgDef` through `TryFrom`; see [`super::codes`]).
+/// [`movable`](ArgDef::movable()), [`scoped`](ArgDef::scoped),
+/// [`event`](ArgDef::event), [`docs`](ArgDef::docs) and [`role`](ArgDef::role)
+/// each change one thing. Settings given as data write an argument as its
+/// argument code, or as a map of its syntax (a structured syntax, the standard
+/// kind written as data, or a code) with the argument's name, parsing mode,
+/// layout, opaque wrapper, movable mark, scoped packages, state events,
+/// documentation and role ([`ArgData`], which converts into an `ArgDef`
+/// through `TryFrom`; see [`super::codes`]).
 ///
 /// Two declarations are equal (`PartialEq`) when every field is equal, the
 /// code they were read from included ([`ArgDef::code`]). Their parsers are
@@ -285,6 +289,22 @@ pub struct ArgDef {
     /// A scoped package declared on it is attached as on any argument
     /// ([`ArgDef::scoped`]).
     pub opaque_wrapper: bool,
+    /// Whether the argument's content must be [movable
+    /// content](crate::guide::concepts_overview#movable-content): content
+    /// shown only away from where it is written, which may hold nothing tied
+    /// to its place, such as a footnote or a numbered equation ([the
+    /// rule](crate::lang::movable#the-rule)). `false` by default; set it with
+    /// [`ArgDef::movable`](ArgDef::movable()).
+    ///
+    /// The [block-structure pass](crate::lang::rewrites::blocks) checks the
+    /// content of an argument declared movable with
+    /// [`tied_nodes`](crate::lang::movable::tied_nodes), as its input tree
+    /// holds it, whatever the argument's layout and whether it stands under
+    /// an opaque wrapper, and reports each node it returns as the Error
+    /// [`TiedToPlace`](crate::lang::movable::TiedToPlace), at the node. The
+    /// node is left as written. The mark is independent of the layout and of
+    /// the opaque wrapper: minting accepts it with either.
+    pub movable: bool,
     /// The names of the [scoped packages](ScopedPackageDef) whose
     /// declarations are available inside this argument. See
     /// [`ArgDef::scoped`].
@@ -310,9 +330,10 @@ pub struct ArgDef {
 impl ArgDef {
     /// Creates the declaration of an argument read by `kind`, with no name, so
     /// that it can be read only by position. Its content is inline
-    /// ([`ArgLayout::Inline`]) and not placed under an opaque wrapper by the
-    /// declaration, it is read in the mode the command is written in, no
-    /// scoped package is available inside it, and it declares no event.
+    /// ([`ArgLayout::Inline`]), not placed under an opaque wrapper by the
+    /// declaration and not required to be movable, it is read in the mode the
+    /// command is written in, no scoped package is available inside it, and
+    /// it declares no event.
     ///
     /// `kind` is a standard kind (`ArgDef::new(ArgStdKind::Star)`), a parser
     /// of one's own passed by value, or a parser already shared as
@@ -325,6 +346,7 @@ impl ArgDef {
             mode: None,
             layout: ArgLayout::Inline,
             opaque_wrapper: false,
+            movable: false,
             scoped: Vec::new(),
             events: Vec::new(),
             docs: String::new(),
@@ -455,6 +477,31 @@ impl ArgDef {
         self
     }
 
+    /// Builder: the argument's content must be [movable
+    /// content](crate::guide::concepts_overview#movable-content), for an
+    /// argument whose content the element shows only away from where it is
+    /// written, such as a short title shown in a table of contents. The
+    /// block-structure pass reports each node of the content that is tied to
+    /// its place (see the field [`ArgDef::movable`](ArgDef#structfield.movable)).
+    ///
+    /// The value of one key of an argument that holds several, such as `alt`
+    /// in `[alt={…}, label=…]`, is not an argument of its own: the element
+    /// that reads the value checks it with
+    /// [`tied_nodes`](crate::lang::movable::tied_nodes) and reports what the
+    /// check returns, naming the key.
+    ///
+    /// ```
+    /// use flm_core::lang::mint::ArgDef;
+    ///
+    /// let short = ArgDef::optional("short").movable();
+    /// assert!(short.movable);
+    /// assert!(!ArgDef::mandatory("text").movable);
+    /// ```
+    pub fn movable(mut self) -> ArgDef {
+        self.movable = true;
+        self
+    }
+
     /// Builder: makes the declarations of one more [scoped
     /// package](ScopedPackageDef), given by name, available inside this
     /// argument, as [`BodyDef::scoped`] does for an environment's body.
@@ -576,6 +623,7 @@ impl PartialEq for ArgDef {
             && self.mode == other.mode
             && self.layout == other.layout
             && self.opaque_wrapper == other.opaque_wrapper
+            && self.movable == other.movable
             && self.scoped == other.scoped
             && self.events == other.events
             && self.docs == other.docs

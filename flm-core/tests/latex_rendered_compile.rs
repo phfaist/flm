@@ -238,7 +238,7 @@ fn headings_preserve_spacing_and_paragraph_state() {
 \newcount\TitleCalls
 \protected\def\CountTitle{\global\advance\TitleCalls by 1 }
 \begin{document}
-\flmxHeading[kind=plain]{A heading without sectioning machinery}
+\flmxHeading[kind=plain,level=1]{A heading without sectioning machinery}
 \Compare{\section*}{\FLMSection}
 \Compare{\paragraph*}{\FLMParagraph}
 \Compare{\subparagraph*}{\FLMSubparagraph}

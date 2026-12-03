@@ -183,7 +183,7 @@ fn a_paragraph_holding_flow_content_is_a_div_carrying_the_role_of_a_paragraph() 
     };
     let decorated = {
         let note = par(&mut site, "A note.");
-        let margin = site.pres(pres::DECO_MARGIN, DecorationPayload, vec![note]);
+        let margin = site.pres(pres::DECO_MARGIN, DecorationPayload::default(), vec![note]);
         let text = site.text("Annotated.");
         let mark = site.pres(pres::DECO_MARK, DecoMarkPayload { slot: 1 }, Vec::new());
         site.pres_attached(
@@ -419,15 +419,15 @@ fn a_decoration_of_every_kind_is_written_at_its_mark() {
     let mut site = site();
     let runin = {
         let text = site.text("Theorem 1.");
-        site.pres(pres::DECO_RUNIN, DecorationPayload, vec![text])
+        site.pres(pres::DECO_RUNIN, DecorationPayload::default(), vec![text])
     };
     let closing = {
         let text = site.text("□");
-        site.pres(pres::DECO_FINAL, DecorationPayload, vec![text])
+        site.pres(pres::DECO_FINAL, DecorationPayload::default(), vec![text])
     };
     let margin = {
         let text = site.text("a note");
-        site.pres(pres::DECO_MARGIN, DecorationPayload, vec![text])
+        site.pres(pres::DECO_MARGIN, DecorationPayload::default(), vec![text])
     };
     let lead = site.pres(pres::DECO_MARK, DecoMarkPayload { slot: 1 }, Vec::new());
     let middle = site.text("The statement.");
@@ -447,7 +447,7 @@ fn a_decoration_of_every_kind_is_written_at_its_mark() {
     // the block's body, before its first paragraph.
     let block_note = {
         let text = site.text("a block note");
-        site.pres(pres::DECO_MARGIN, DecorationPayload, vec![text])
+        site.pres(pres::DECO_MARGIN, DecorationPayload::default(), vec![text])
     };
     let block_mark = site.pres(pres::DECO_MARK, DecoMarkPayload { slot: 1 }, Vec::new());
     let inner = {
@@ -483,7 +483,7 @@ fn a_decoration_met_with_no_mark_standing_for_it_is_written_where_it_stands() {
     // decoration to, so the decoration stands in the run itself.
     let mut site = site();
     let text = site.text("Note.");
-    let runin = site.pres(pres::DECO_RUNIN, DecorationPayload, vec![text]);
+    let runin = site.pres(pres::DECO_RUNIN, DecorationPayload::default(), vec![text]);
     let rest = site.text(" The statement.");
     let tree = site.finish(vec![runin, rest]);
     assert_eq!(
@@ -2027,9 +2027,9 @@ fn populated_payloads() -> Vec<(&'static str, Arc<dyn PresPayload>)> {
                 spelling: String::from("\\foo"),
             }),
         ),
-        (pres::DECO_RUNIN, Arc::new(DecorationPayload)),
-        (pres::DECO_FINAL, Arc::new(DecorationPayload)),
-        (pres::DECO_MARGIN, Arc::new(DecorationPayload)),
+        (pres::DECO_RUNIN, Arc::new(DecorationPayload { role: Some(Name::from("x.lead")) })),
+        (pres::DECO_FINAL, Arc::new(DecorationPayload { role: Some(Name::from("x.end")) })),
+        (pres::DECO_MARGIN, Arc::new(DecorationPayload { role: Some(Name::from("x.side")) })),
         (pres::DECO_MARK, Arc::new(DecoMarkPayload { slot: 1 })),
         (pres::SUBTREE, Arc::new(SubtreePayload { tree: TreeId::tree(1) })),
     ]

@@ -1,8 +1,10 @@
 //! The table of contents (`flm_core::stdlib::features::toc`): the table
 //! `flm.toc.entries` (which headings, in which order, at which level, with
 //! which point; the setting `depth`), the piece `flm.toc` on the text and HTML
-//! outputs (the nesting, the numbers, the links, the stylesheet), the entries
-//! of headings written with `alt=`, and the recomposed LaTeX unchanged.
+//! outputs (the nesting, the numbers, the links, the stylesheet), the content
+//! of a title shown in an entry (a footnote's mark, an equation's number), the
+//! entries of headings written with `alt=`, and the recomposed LaTeX
+//! unchanged.
 //!
 //! The tests build their registries from the standard features, as
 //! `tests/metadata.rs` and `tests/html_pieces.rs` do.
@@ -336,6 +338,45 @@ fn the_depth_is_read_from_the_render_request() {
     assert!(nav.contains("One") && nav.contains("Five") && !nav.contains("Two"), "{nav}");
 }
 
+#[test]
+fn a_footnote_in_the_title_shows_its_mark_in_the_entry_and_its_note_once() {
+    let registry = numbered();
+    let text = "\\section{Long\\footnote{The note.}}\nText.";
+    let page = page(&registry, &[text]);
+    let nav = nav(&page);
+    assert!(nav.contains("flm-xnotes-xnote-mark"), "{nav}");
+    assert!(!nav.contains("The note."), "{nav}");
+    assert_eq!(page.matches("The note.").count(), 1, "{page}");
+    // The text output too: the note is listed once.
+    let out = printed(&registry, &[text], &with_toc());
+    assert_eq!(out.matches("The note.").count(), 1, "{out}");
+}
+
+#[test]
+fn a_numbered_equation_in_the_title_shows_its_number_in_the_entry_and_in_a_reference() {
+    // Unnumbered headings, so that a reference to the heading shows its title.
+    let registry = unnumbered();
+    let text = "\\section{Mass \\begin{equation} E = mc^2 \\end{equation}}\\label{sec:a}\n\
+                See \\ref{sec:a}.\n\n\\begin{equation} a = b \\end{equation}\n";
+    let out = printed(&registry, &[text], &with_toc());
+    // The heading, its entry in the table of contents, and the reference.
+    assert_eq!(out.matches("\\tag*{(1)}").count(), 3, "{out}");
+    assert_eq!(out.matches("\\tag*{(2)}").count(), 1, "{out}");
+}
+
+#[test]
+fn a_labeled_equation_in_the_title_renders_with_the_contents_and_its_label_resolves() {
+    // Unnumbered headings, so that a reference to the heading shows its title.
+    let registry = unnumbered();
+    let text = "\\section{Mass \\begin{equation} E = mc^2 \\label{eq:mass} \\end{equation}}\\label{sec:a}\n\
+                See \\ref{sec:a} and \\eqref{eq:mass}.\n";
+    // `printed` asserts that the run reports nothing.
+    let out = printed(&registry, &[text], &with_toc());
+    // The heading, its entry in the table of contents, and the reference.
+    assert_eq!(out.matches("\\tag*{(1)}").count(), 3, "{out}");
+    assert!(out.contains("and (1)."), "{out}");
+}
+
 // --- alt= ----------------------------------------------------------------------------------
 
 #[test]
@@ -358,20 +399,6 @@ fn an_empty_alternative_title_gives_an_entry_with_its_number_alone() {
     let nav = nav_of("\\section[alt={}]{Long}");
     assert!(nav.contains("<span class=\"flm-pres-span flm-toc-entry-number\">1</span> </a>"), "{nav}");
     assert!(!nav.contains(">Long"), "{nav}");
-}
-
-#[test]
-fn a_footnote_in_the_alternative_title_shows_its_mark_in_the_entry_and_its_note_once() {
-    let registry = numbered();
-    let text = "\\section[alt={Short\\footnote{The note.}}]{Long}\nText.";
-    let page = page(&registry, &[text]);
-    let nav = nav(&page);
-    assert!(nav.contains("flm-xnotes-xnote-mark"), "{nav}");
-    assert!(!nav.contains("The note."), "{nav}");
-    assert_eq!(page.matches("The note.").count(), 1, "{page}");
-    // The text output too: the note is listed once.
-    let out = printed(&registry, &[text], &with_toc());
-    assert_eq!(out.matches("The note.").count(), 1, "{out}");
 }
 
 // --- the recomposed LaTeX ------------------------------------------------------------------

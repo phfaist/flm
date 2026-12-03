@@ -47,8 +47,8 @@
 //!   title; read with [`apart_from_text_of`].
 //! - [`InCopy`] — what replaces an occurrence in a copy of content shown a
 //!   second time, away from where it is written ([`CopiedAs`]): the occurrence
-//!   as written, nothing, or a new node of the element's own; read with
-//!   [`copied_as`].
+//!   as written, the occurrence as written without some nodes inside it,
+//!   nothing, or a new node of the element's own; read with [`copied_as`].
 //! - [`Whitespace`] — that every occurrence is whitespace, such as the
 //!   non-breaking space `~`: a marker with no method and no data, which the
 //!   block-structure pass, the trimming of paragraphs at lowering and the
@@ -520,6 +520,15 @@ pub enum CopiedAs {
     /// children are copied as their own elements say. This is the result for
     /// an element that does not declare the [`InCopy`] aspect.
     Verbatim,
+    /// The node itself, copied as written, without the nodes listed. Each
+    /// listed node is a descendant of the node, at any depth, and the copy
+    /// holds nothing of it nor of its descendants. The node's other
+    /// descendants are copied as their own elements say.
+    ///
+    /// A display-math environment answers so with the `\label` fields of its
+    /// lines ([`math`](crate::stdlib::features::math)): a copy of a labeled
+    /// equation shows the equation, and holds no label of it.
+    VerbatimWithout(Vec<NodeId>),
     /// Nothing: the copy holds nothing in the node's place, and nothing of the
     /// node's descendants.
     Nothing,
@@ -563,8 +572,9 @@ impl fmt::Debug for StandIn {
 }
 
 /// The aspect that says what replaces an occurrence in a copy of content
-/// shown a second time ([`CopiedAs`]): the node as written, nothing, or a new
-/// node of the element's own.
+/// shown a second time ([`CopiedAs`]): the node as written, the node as
+/// written without some nodes inside it, nothing, or a new node of the
+/// element's own.
 ///
 /// Content of the document is copied into a synthesized value
 /// ([`crate::lang::copy`]) to be shown a second time, away from where it is
@@ -575,12 +585,16 @@ impl fmt::Debug for StandIn {
 /// something else. For example, an xnote shown again would be a second note
 /// with the same number and the same labels, so the xnotes feature returns a
 /// new node of its own in the xnote's place, which its lowering rules write as
-/// the xnote's mark.
+/// the xnote's mark. An element whose occurrence may be shown again but holds
+/// a label lists the nodes that write the label, so that the copy leaves them
+/// out: a display-math environment lists the `\label` fields of its lines
+/// ([`CopiedAs::VerbatimWithout`]).
 ///
 /// The copy operation reads the aspect when the copy is made, once per node
 /// and per copy, for every node it copies at every depth: the children of a
-/// node that gives [`CopiedAs::Verbatim`] are read in turn, and the copy does
-/// not descend into a node that gives anything else. Like every aspect, it is
+/// node that gives [`CopiedAs::Verbatim`] or [`CopiedAs::VerbatimWithout`]
+/// are read in turn, except the nodes the answer lists, and the copy does not
+/// descend into a node that gives anything else. Like every aspect, it is
 /// evaluated per occurrence, from the element's data and the node.
 ///
 /// Only a copy shown again ([`ValueContent::Shown`]) reads the aspect. A copy
@@ -1273,6 +1287,7 @@ mod tests {
                 .map(|node| {
                     let answer = match copied_as(&node, purpose) {
                         CopiedAs::Verbatim => "verbatim",
+                        CopiedAs::VerbatimWithout(_) => "verbatim without",
                         CopiedAs::Nothing => "nothing",
                         CopiedAs::StandIn(stand_in) => {
                             assert_eq!(stand_in.spec.element().name.as_str(), "t.stand-in");

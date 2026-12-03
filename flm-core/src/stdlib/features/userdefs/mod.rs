@@ -214,7 +214,12 @@
 //!   requires `flm.userdefs` and is ordered after `flm.userdefs.always-expanded`,
 //!   because a use site that is not yet expanded can hide a paragraph break;
 //!   its contract check reports a use site that remains in a tree the plan
-//!   expanded.
+//!   expanded. A use site that the plan keeps is a command like any other for
+//!   the pass, which reads the definition's block role and the declared layout
+//!   and movable mark of each argument
+//!   ([`ArgDef::movable`](crate::lang::mint::ArgDef::movable())): it checks
+//!   what the author wrote in an argument declared movable, and does not look
+//!   into the definition's template.
 //! - The [`math-passthrough`](crate::math_passthrough) feature's rules for the
 //!   `latex-recomposed` backend write mathematics from its nodes rather than
 //!   through the lowering rules, and write a use site of a user definition

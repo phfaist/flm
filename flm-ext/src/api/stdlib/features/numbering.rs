@@ -41,6 +41,11 @@
 //! - `Counters::style`, `lookup`, `points`, `len`, `is_empty`, `insert`,
 //!   `number_within`, `number_nested`: the stage's own writing interface,
 //!   and readers no construct needs.
+//! - `Counters::own_point`, `point_written_at`: each returns a point of the
+//!   document, which cannot serve an extension's rule, since the rule names
+//!   only points of the tree it lowers; and an extension's span carries no
+//!   source. The two readers of [`Counters`] ask `own_point` themselves, with
+//!   the span of the point's node.
 //! - `WithinJoinerDecl`, `NumberWriterDecl` and their traits: each wraps a
 //!   trait object, behavior rather than data; their slot names are
 //!   mirrored, so that a value given for them meets the slot table's
@@ -153,11 +158,31 @@ pub struct NumberSegment {
 /// binding a point is read back from its data form against the trees the
 /// reader can see: in a rule, the tree being lowered; in a stage, the trees
 /// of the document. The trait is sealed: the adapter alone implements it.
+///
+/// Each reader answers for the point whose number the point's node shows as
+/// its own, as `flm-core`'s
+/// [`Counters::own_point`](flm_core::stdlib::features::numbering::Counters::own_point)
+/// gives it, with the span of that node taken from the tree the reader sees:
+/// for a point of a document tree, what the table holds for that point; for
+/// a point of a synthesized value, which the table never read, what it holds
+/// for the one point of the document written at the place of that point's
+/// node, and nothing where no point or more than one is written there. In a
+/// stage, which names points of the document's trees, the answer is the
+/// table's own for the point. In a rule
+/// that lowers content copied to be shown again (a heading's title in a
+/// table of contents, for instance), each reader answers with the number of
+/// the node the point's node copies, as `flm-core`'s rules show it. Neither
+/// `own_point` nor the lookup by place is an item of its own: each returns a
+/// point of the document, which a rule cannot name, and an extension's span
+/// carries no source.
 pub trait Counters: Sealed + PointsCore {
     /// Mirrors [`Counters::record`](flm_core::stdlib::features::numbering::Counters::record):
     /// what the table holds for `point`, or `None` for a point the table
     /// holds no number for (an unnumbered point). What differs: the record
-    /// is [`CounterRecord`], its projection.
+    /// is [`CounterRecord`], its projection; for a point of a synthesized
+    /// value, which the table never read, it is the record of the point of
+    /// the document written at the place of the point's node (see
+    /// [`Counters`]).
     fn record(&self, point: PointId) -> Option<CounterRecord>;
 
     /// Mirrors [`Counters::format`](flm_core::stdlib::features::numbering::Counters::format):
@@ -166,7 +191,10 @@ pub trait Counters: Sealed + PointsCore {
     /// `options` says which variant of the prefix words to use, and whether
     /// the word and the delimiters are written. What differs: the segments
     /// are [`NumberSegment`]s, whose content each shares its tree, and the
-    /// result's order is `Result<Option<…>>`.
+    /// result's order is `Result<Option<…>>`; for a point of a synthesized
+    /// value, which the table never read, the number is that of the point of
+    /// the document written at the place of the point's node, and its
+    /// segments link to that point (see [`Counters`]).
     ///
     /// # Errors
     ///

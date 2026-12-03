@@ -122,7 +122,8 @@
 //! kind's parameters) or a code (the key `code`). A map that gives both, and
 //! one that gives neither, is refused. Beside the syntax, the map may give
 //! the argument's own keys, each optional: `name`, `mode` (`text` or
-//! `math`), `layout`, `opaque_wrapper`, `scoped` (scoped packages), `events`
+//! `math`), `layout`, `opaque_wrapper`, `movable` (`true` or `false`, whether
+//! the content must be movable), `scoped` (scoped packages), `events`
 //! (state events, by their written names, such as `standard-state`), `docs`
 //! and `role`. For example, `{syntax: delimited-group, delimiters: ["(",
 //! ")"], name: size}` and `{code: "r()", name: size}` declare the same
@@ -152,8 +153,8 @@ use crate::model::names::Name;
 /// One argument of a macro or environment declared in settings given as data:
 /// either its argument code alone (`"{"`), or an argument's map, which gives
 /// its syntax (a structured syntax or a code) with the argument's name,
-/// parsing mode, layout, opaque wrapper, scoped packages, state events,
-/// documentation and role.
+/// parsing mode, layout, opaque wrapper, movable mark, scoped packages, state
+/// events, documentation and role.
 ///
 /// It converts into an argument declaration ([`ArgDef`]) through `TryFrom`,
 /// which reads a code with [`arg_def_from_code`]; the [module
@@ -169,7 +170,8 @@ pub enum ArgData {
     /// laid out inline.
     Code(#[schemars(schema_with = "arg_code_schema")] String),
     /// The argument's syntax with the argument's name, parsing mode, layout,
-    /// opaque wrapper, scoped packages, state events, documentation and role.
+    /// opaque wrapper, movable mark, scoped packages, state events,
+    /// documentation and role.
     Declared(ArgDataFields),
 }
 
@@ -202,8 +204,8 @@ impl<'de> Deserialize<'de> for ArgData {
 
 /// An argument written as a map in settings given as data: its syntax, given
 /// as a code or as a structured syntax, exactly one of the two, and its name,
-/// parsing mode, layout, opaque wrapper, scoped packages, state events,
-/// documentation and role (see [`ArgData`]).
+/// parsing mode, layout, opaque wrapper, movable mark, scoped packages, state
+/// events, documentation and role (see [`ArgData`]).
 //
 // It is also written to data (`Serialize`), with every field present except
 // the form of the syntax it does not give, and reads back as the same value:
@@ -244,6 +246,12 @@ pub struct ArgDataFields {
     /// [`ArgDef::with_opaque_wrapper`](ArgDef::with_opaque_wrapper()).
     #[serde(default)]
     pub opaque_wrapper: bool,
+    /// Whether the argument's content must be movable content: content shown
+    /// only away from where it is written, which may hold no footnote, no
+    /// numbered content and no labeled content. `false` by default; see
+    /// [`ArgDef::movable`](ArgDef::movable()).
+    #[serde(default)]
+    pub movable: bool,
     /// Documentation of the argument. Empty by default.
     #[serde(default)]
     pub docs: String,
@@ -291,6 +299,7 @@ impl From<&ArgDef> for ArgDataFields {
             name: arg.name.clone(),
             layout: arg.layout,
             opaque_wrapper: arg.opaque_wrapper,
+            movable: arg.movable,
             docs: arg.docs.clone(),
             mode: arg.mode,
             scoped: arg.scoped.clone(),
@@ -316,6 +325,7 @@ impl TryFrom<ArgData> for ArgDef {
                 let mut arg = arg.layout(fields.layout).docs(fields.docs);
                 arg.name = fields.name;
                 arg.opaque_wrapper = fields.opaque_wrapper;
+                arg.movable = fields.movable;
                 arg.mode = fields.mode;
                 arg.scoped = fields.scoped;
                 arg.events = fields.events;
@@ -1600,6 +1610,21 @@ mod tests {
     }
 
     #[test]
+    fn the_data_form_reads_and_writes_the_movable_mark() {
+        let arg = |data| ArgDef::try_from(serde_json::from_value::<ArgData>(data).unwrap()).unwrap();
+        let movable = arg(serde_json::json!({ "code": "{", "name": "short", "movable": true }));
+        assert!(movable.movable);
+        let written = serde_json::to_value(ArgDataFields::from(&movable)).unwrap();
+        assert_eq!(written["movable"], true);
+        assert_eq!(arg(written), movable);
+        // Without the key, the content need not be movable, and the key is
+        // written `false`.
+        let plain = arg(serde_json::json!({ "code": "{" }));
+        assert!(!plain.movable);
+        assert_eq!(serde_json::to_value(ArgDataFields::from(&plain)).unwrap()["movable"], false);
+    }
+
+    #[test]
     fn a_structured_syntax_declares_what_its_code_does_and_a_map_gives_exactly_one() {
         let arg = |data| ArgDef::try_from(serde_json::from_value::<ArgData>(data).unwrap());
         let structured = arg(serde_json::json!({
@@ -1627,8 +1652,8 @@ mod tests {
         assert_eq!(
             written,
             serde_json::json!({
-                "code": "{", "name": "path", "layout": "inline", "opaque_wrapper": false, "docs": "",
-                "mode": "text", "scoped": ["my.package"], "events": [], "role": "my.path",
+                "code": "{", "name": "path", "layout": "inline", "opaque_wrapper": false, "movable": false,
+                "docs": "", "mode": "text", "scoped": ["my.package"], "events": [], "role": "my.path",
             })
         );
         let read: ArgDataFields = serde_json::from_value(written).unwrap();
@@ -1638,8 +1663,8 @@ mod tests {
     #[test]
     fn the_events_of_an_argument_s_map_read_into_its_declaration_and_write_back_the_same() {
         let map = serde_json::json!({
-            "code": "{", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "",
-            "mode": null, "scoped": [], "events": ["standard-scope", "standard-state"], "role": null,
+            "code": "{", "name": null, "layout": "inline", "opaque_wrapper": false, "movable": false,
+            "docs": "", "mode": null, "scoped": [], "events": ["standard-scope", "standard-state"], "role": null,
         });
         let arg = ArgDef::try_from(serde_json::from_value::<ArgData>(map.clone()).unwrap()).unwrap();
         assert_eq!(arg.events, [FlmEvent::StandardScope, FlmEvent::StandardState]);

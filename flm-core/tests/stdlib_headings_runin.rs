@@ -250,7 +250,7 @@ fn the_html_backend_writes_a_run_in_heading_with_the_attributes_of_a_block_headi
     let html = common::html::fragment(&run);
     assert!(
         html.contains(
-            "<span class=\"flm-pres-deco-runin\"><span class=\"flm-pres-runin--heading\" \
+            "<span class=\"flm-pres-deco-runin flm-heading-runin\"><span class=\"flm-pres-runin--heading\" \
              id=\"sec-note\" data-flm-heading=\"paragraph\" data-flm-level=\"4\" \
              data-flm-toc=\"false\">Note</span>.</span>"
         ),

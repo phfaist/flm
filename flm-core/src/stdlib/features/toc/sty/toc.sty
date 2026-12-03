@@ -43,25 +43,21 @@
 \flmxDefineBlock { flm.toc }
   {
     \par
-    \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
-    \flmxHeading [ level = 0 , toc = false , plain = { \contentsname } ] { \contentsname }
+    \flmxHeading
+      [ level = 0 , toc = false , plain = { \contentsname } , alternate = { \contentsname } ]
+      { \contentsname }
   }
   { \par }
 
 \flmxDefineList { toc }
   {
     \par
-    \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
     \dim_set:Nn \leftskip
       { \flmxTocIndent * \int_max:nn { 0 } { 0 \flmxKey { depth } - 1 } }
     \dim_zero:N \parindent
   }
   { \par }
-\flmxDefineItem { toc }
-  {
-    \par
-    \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
-  }
+\flmxDefineItem { toc } { \par }
 
 \flmxDefineLink { toc }
   {
@@ -76,7 +72,6 @@
 
 \flmxDefineSpan { flm.toc.entry.number }
   {
-    \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
     #1 \enspace
     \group_insert_after:N \ignorespaces
   }

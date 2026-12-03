@@ -117,6 +117,7 @@ use crate::api::stdlib::features::math::{equation_lines, EquationLine, LineFrame
 use crate::api::core::stage::{Effect, Needs, RewriteDecl, RewriteStage, Scope, Stage, StageDecl};
 use crate::api::techy::transform::{Restage, RestagedArgument, RestagedSlot};
 use crate::api::lang::copy::WrittenPiece;
+use crate::api::lang::movable::{TiedNode, TiedReason};
 use crate::api::lang::mint::{ElementDef, ElementDefForm, FallbackDef, Mode, ScopedPackageDef, SyntaxDef};
 use crate::api::core::lowering::LoweringRule;
 use crate::api::lang::rewrites::userdefs::{
@@ -381,6 +382,11 @@ string_form!(StandardTable, "a standard table type", {
 });
 string_form!(Arity, "an arity", { Arity::Single => "single", Arity::OrderedMany => "ordered-many" });
 string_form!(Unit, "a unit of a count", { Unit::Items => "items", Unit::Bytes => "bytes" });
+string_form!(TiedReason, "a reason a node is tied to its place", {
+    TiedReason::Replaced => "replaced",
+    TiedReason::Numbered => "numbered",
+    TiedReason::Labeled => "labeled",
+});
 
 /// `"text"` or `"math"`: the mode's own serde form.
 impl JsonForm for Mode {
@@ -786,8 +792,8 @@ fn names_field(what: &str, map: &BTreeMap<String, &Value>, key: &str) -> Result<
 /// `null` is the empty list. An argument's map ([`ArgDataFields`]) gives the
 /// argument's syntax as `{"code"}` or as `{"syntax", ...}` with the
 /// parameters of the syntax, exactly one of the two, beside `"name"`,
-/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"`,
-/// `"events"` and `"role"`.
+/// `"layout"`, `"opaque_wrapper"`, `"movable"`, `"docs"`, `"mode"`,
+/// `"scoped"`, `"events"` and `"role"`.
 ///
 /// # Errors
 ///
@@ -2140,9 +2146,10 @@ pub fn not_characters(error: NotCharacters) -> ExtError {
 /// `{"syntax": "tack-on", "fields": [...]}` for a tack-on argument);
 /// otherwise neither, for a parser of a feature's own, which then does not
 /// read back. Beside the syntax stand `"name"`,
-/// `"layout"`, `"opaque_wrapper"`, `"docs"`, `"mode"`, `"scoped"`,
+/// `"layout"`, `"opaque_wrapper"`, `"movable"`, `"docs"`, `"mode"`, `"scoped"`,
 /// `"events"` and `"role"`: `opaque_wrapper` is whether the declaration places the
-/// argument's content under an opaque wrapper; `mode` is `null` when the
+/// argument's content under an opaque wrapper; `movable` is whether the
+/// argument's content must be movable content; `mode` is `null` when the
 /// argument keeps the mode of its surroundings; `events` lists the state
 /// events the argument is read under, by their written names; `role` is
 /// `null` for an argument that states no role.
@@ -2684,6 +2691,13 @@ pub fn written_piece_to_value<'c>(table: &mut CallTable<'c>, piece: WrittenPiece
     }
 }
 
+/// A node tied to its place as data: `{"node": node, "reason": reason}`, the
+/// node lent into `table`, the reason by its token (`"replaced"`,
+/// `"numbered"` or `"labeled"`).
+pub fn tied_node_to_value<'c>(table: &mut CallTable<'c>, tied: TiedNode<'c>) -> Value {
+    json!({ "node": lend_node(table, Some(tied.node)), "reason": tied.reason.to_value() })
+}
+
 /// A part of a formula's TeX as data: `{"tex": text}`, or `{"hole":
 /// {"command", "node": node}}`, the node lent into `table`.
 pub fn tex_part_to_value<'c>(table: &mut CallTable<'c>, part: TexPart<'c>) -> Value {
@@ -2931,6 +2945,9 @@ impl ByItem for crate::api::stdlib::features::math::TexPart<'_> {}
 impl<'t> ByItem for Box<dyn crate::api::techy::extract::KeyValEntry<'t> + 't> {}
 /// The pieces of the value of one entry of a key-value argument.
 impl ByItem for crate::api::lang::copy::WrittenPiece<'_> {}
+/// The nodes tied to their place in the content given to the check of
+/// movable content, none inside another.
+impl ByItem for TiedNode<'_> {}
 /// The number of one line or of one point, one tree or one segment per level
 /// of its counter.
 impl ByItem for Box<dyn crate::api::techy::node::Tree> {}
@@ -3363,6 +3380,13 @@ impl<'c> IntoReply<'c> for LineFrame<'c> {
 impl<'c> IntoReply<'c> for WrittenPiece<'c> {
     fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
         Ok(written_piece_to_value(table, self))
+    }
+}
+
+/// [`tied_node_to_value`].
+impl<'c> IntoReply<'c> for TiedNode<'c> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(tied_node_to_value(table, self))
     }
 }
 
@@ -4598,8 +4622,8 @@ mod tests {
         assert_eq!(
             arg_def_to_value(&arg),
             json!({
-                "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null,
-                "scoped": [], "events": [], "role": null,
+                "code": "[", "name": null, "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
+                "mode": null, "scoped": [], "events": [], "role": null,
             })
         );
     }
@@ -4607,8 +4631,8 @@ mod tests {
     #[test]
     fn an_argument_s_role_is_read_and_written_back() {
         let written = json!({
-            "code": "{", "name": "key", "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [],
-            "events": [], "role": "wc.key",
+            "code": "{", "name": "key", "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
+            "mode": null, "scoped": [], "events": [], "role": "wc.key",
         });
         let data: ArgData = serde_json::from_value(written.clone()).expect("the argument map");
         let arg = ArgDef::try_from(data).expect("a code");

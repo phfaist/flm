@@ -28,8 +28,12 @@
 //! - `\caption[alt=…]{…}`: the float's **caption**, inline content shown
 //!   under the float's content. Its optional argument holds key-value pairs
 //!   with the only key `alt`, the caption's **alternative text**, which a
-//!   reference to an unnumbered float shows in place of the full caption. A
-//!   float holds at most one caption.
+//!   reference to an unnumbered float shows in place of the full caption. The
+//!   alternative text is shown only away from the caption, so it must be
+//!   [movable content](crate::guide::concepts_overview#movable-content): it
+//!   may hold markup, references and citations, and no footnote, no numbered
+//!   content (such as an `equation`) and no labeled content ([the
+//!   rule](crate::lang::movable#the-rule)). A float holds at most one caption.
 //! - `\label{type:label}`: a
 //!   [label](crate::guide::concepts_overview#reference-points-labels-and-anchors),
 //!   the text an author writes to refer to the float from elsewhere. Its

@@ -48,6 +48,7 @@ use crate::lang::text::collapse_whitespace;
 use crate::lang::{Flm, FlmCallableType, PresPayload};
 use crate::layout::is_breakable_space;
 
+use super::names::ALTERNATE_SLOT;
 use super::payload::{CellsPayload, DecoMarkPayload};
 
 /// Whether `node` is a presentation node: a callable node of the presentation
@@ -178,26 +179,43 @@ pub fn cells_of<'t>(
     Some((payload, contents))
 }
 
-/// The plain text of a run: the characters of every text node among the given
-/// nodes and their descendants, concatenated in document order.
+/// The plain text of a run: the characters of every text node among the
+/// nodes the run shows where it stands ([`shown_nodes`]), concatenated in
+/// document order.
 ///
 /// Everything that is not text is left out, with nothing put in its place, so
 /// the result measures the run's characters; it is not a rendering of the
 /// run. An emitter uses it where it needs a width: a heading's underline, the
 /// column at which a list's items start.
 pub fn plain_text<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>) -> String {
-    let mut out = String::new();
-    for node in nodes {
-        if let Some(text) = node.chars() {
-            out.push_str(text);
-        }
-        for child in node.descendants() {
-            if let Some(text) = child.chars() {
-                out.push_str(text);
-            }
-        }
+    shown_nodes(nodes).iter().filter_map(|node| node.chars()).collect()
+}
+
+/// The nodes a run shows where it stands: the given nodes and their
+/// descendants, in document order, without the content of a heading's
+/// [`ALTERNATE_SLOT`], which is shown away from the heading.
+pub fn shown_nodes<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>) -> Vec<NodeRef<'t, Flm>> {
+    let mut shown = Vec::new();
+    let mut pending: Vec<NodeRef<'t, Flm>> = nodes.into_iter().collect();
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        let children: Vec<NodeRef<'t, Flm>> = match alternate_slot(&node) {
+            None => node.children().iter().collect(),
+            Some(alternate) => (0..slot_count(&node))
+                .filter(|&index| index != alternate)
+                .filter_map(|index| node.slot_content_nodes(index))
+                .flat_map(|slice| slice.iter())
+                .collect(),
+        };
+        pending.extend(children.into_iter().rev());
+        shown.push(node);
     }
-    out
+    shown
+}
+
+/// The index of the [`ALTERNATE_SLOT`] of `node`, if it has one.
+fn alternate_slot(node: &NodeRef<'_, Flm>) -> Option<usize> {
+    node.slots()?.iter().position(|slot| slot.name() == Some(ALTERNATE_SLOT))
 }
 
 /// The characters a run-in heading's title may already end in, in which case a

@@ -302,7 +302,8 @@ impl Stage for BuildBibliography {
 /// flm.pres.block { role: flm.citations.bibliography, kinds: [citations],
 ///                  doc_role: Bibliography }
 ///   ├ flm.pres.block-heading { name: citations, level: <heading_level>, in_toc: false }
-///   │   └ the configured title (`References`), at the configured level (2)
+///   │   ├ body ⇒ the configured title (`References`), at the configured level (2)
+///   │   └ alternate ⇒ the configured title
 ///   └ flm.pres.list { kinds: [numbered, citations, labeled],
 ///                     entry_anchors: [<each work's identifier>] }
 ///       per list entry:  label ⇒ flm.pres.span { role: flm.citations.entry.number }
@@ -394,11 +395,19 @@ impl Lower for BibliographyRule {
         let list = lw.pres_slots_with(cx, &ElementName::from(pres::LIST), list, slots)?;
         let mut body = Vec::with_capacity(2);
         if let Some(title) = self.settings.heading_title()? {
+            // The title is shown away from the heading as it is at the
+            // heading: its alternate title is the same value, spliced again.
+            let alternate = lw.splice(cx, title)?;
             let title = lw.splice(cx, title)?;
             let level = self.settings.config().heading_level;
             let heading =
                 HeadingPayload { name: Name::from(KIND_CITATIONS), level, in_toc: false, anchor: None, number: None };
-            body.push(lw.pres_with(cx, &ElementName::from(pres::BLOCK_HEADING), heading, title)?);
+            body.push(lw.pres_slots_with(
+                cx,
+                &ElementName::from(pres::BLOCK_HEADING),
+                heading,
+                vec![(pres::BODY_SLOT.to_string(), title), (pres::ALTERNATE_SLOT.to_string(), alternate)],
+            )?);
         }
         body.push(list);
         let block = BlockPayload {

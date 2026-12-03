@@ -127,6 +127,7 @@
 //! | `scoped` | content: one package, or an inline list | “with the scoped package X available inside”, “packages” for several |
 //! | `events` | content: one event, or an inline list | “read under the state event X”, “events” for several |
 //! | `kept` | flag | “content kept as written” |
+//! | `movable` | flag | “movable content” |
 //! | `field` | content | “an argument of the field X” |
 //! | `default` | content | “default: X” |
 //! | `reader` | content | “read as X” |
@@ -1269,6 +1270,7 @@ const PARAM_FACTS: Vocabulary = Vocabulary {
         key("scoped", Accepts::Content),
         key("events", Accepts::Content),
         key("kept", Accepts::Nothing),
+        key("movable", Accepts::Nothing),
         key("field", Accepts::Content),
         key("default", Accepts::Content),
         key("reader", Accepts::Content),

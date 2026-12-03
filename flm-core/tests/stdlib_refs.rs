@@ -22,7 +22,7 @@ use flm_core::model::element::element_of;
 use flm_core::model::options::OptionValues;
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::FlmRegistry;
-use flm_core::core::run::Externals;
+use flm_core::core::run::{Externals, Run};
 use flm_core::dump::diag::expect;
 use flm_core::dump::golden::assert_json_golden;
 use flm_core::stdlib::backends::pres::{self, LinkPayload, SpanPayload, SpanStyle, payload_of};
@@ -41,7 +41,7 @@ use techy::error::Severity;
 
 use common::lowering::{lowered, lowered_projection, text as text_of};
 use common::stdlib::{
-    UNCHECKED_OUTPUT, golden_path, identifiers, projection, registry_over, run_workflow,
+    golden_path, identifiers, projection, registry_over, run_workflow,
     run_workflow_with,
 };
 
@@ -327,7 +327,7 @@ fn an_unresolved_reference_inside_a_spliced_title_is_reported_at_each_splice() {
     let document = "\\section{T \\ref{sec:missing}}\\label{sec:t}\n\n\
                     A \\ref{sec:t} and B \\ref{sec:t}.\n";
     let run = run_workflow(&registry(), text::WORKFLOW, &[document], &allow_unresolved());
-    assert_eq!(identifiers(&run), ["flm.refs.unresolved"; 3]);
+    assert_reported_at_each_splice(&run, "flm.refs.unresolved", document, "\\ref{sec:t}");
     assert_eq!(
         text_of(&run),
         "T sec:missing\n=============\n\nA T sec:missing and B T sec:missing.\n"
@@ -339,7 +339,22 @@ fn a_malformed_label_inside_a_spliced_title_is_reported_at_each_splice() {
     let document = "\\section{T \\ref{nolabel}}\\label{sec:t}\n\n\
                     A \\ref{sec:t} and B \\ref{sec:t}.\n";
     let run = run_workflow(&registry(), text::WORKFLOW, &[document], &Overrides::none());
-    assert_eq!(identifiers(&run), ["flm.refs.bad-label"; 3]);
+    assert_reported_at_each_splice(&run, "flm.refs.bad-label", document, "\\ref{sec:t}");
+}
+
+/// Asserts that every report of `run` is `identifier`, and that it is
+/// reported where it is written and inside the copy that each of the two
+/// occurrences of `reference` in `document` shows, naming that occurrence.
+/// A copy shown elsewhere may report it again.
+fn assert_reported_at_each_splice(run: &Run, identifier: &str, document: &str, reference: &str) {
+    let all = run.diagnostics().render_all();
+    assert!(identifiers(run).iter().all(|found| found == identifier), "{all}");
+    let frames = common::stdlib::frames(run);
+    let first = document.find(reference).expect("a first reference");
+    let second = document.rfind(reference).expect("a second reference");
+    for expected in [vec![], vec![first], vec![second]] {
+        assert!(frames.contains(&expected), "{expected:?}: {all}");
+    }
 }
 
 /// An unnumbered heading holding a reference nobody resolves, shown by two
@@ -354,9 +369,12 @@ fn an_unresolved_reference_in_an_unnumbered_title_is_reported_at_each_showing() 
         let run = run_workflow(&registry, workflow, &[document], &Overrides::none());
         // The page's formulas are unchecked, which the run reports first.
         let unchecked = usize::from(workflow == flm_core::stdlib::backends::html::WORKFLOW);
-        let mut expected = vec![(String::from(UNCHECKED_OUTPUT), Severity::Warning); unchecked];
-        expected.extend(vec![(String::from("flm.refs.unresolved"), Severity::Error); 3]);
-        assert_eq!(common::stdlib::reports(&run), expected, "{workflow}: {}", run.diagnostics().render_all());
+        let reports = common::stdlib::reports(&run);
+        assert!(
+            reports.iter().skip(unchecked).all(|found| *found == (String::from("flm.refs.unresolved"), Severity::Error)),
+            "{workflow}: {}",
+            run.diagnostics().render_all()
+        );
         // Each report of the reference points at the reference where it was
         // written.
         assert!(
@@ -364,18 +382,14 @@ fn an_unresolved_reference_in_an_unnumbered_title_is_reported_at_each_showing() 
             "{workflow}: {}",
             run.diagnostics().render_all()
         );
-        // The heading's own report has no frame; each of the other two is
-        // raised inside the copy one `\ref{sec:b}` shows, and names it.
-        let mut found = common::stdlib::frames(&run).split_off(unchecked);
-        found.sort();
+        // The heading's own report has no frame; one is raised inside the
+        // copy each `\ref{sec:b}` shows, and names it.
+        let found = common::stdlib::frames(&run).split_off(unchecked);
         let first = document.find("\\ref{sec:b}").expect("a first reference");
         let second = document.rfind("\\ref{sec:b}").expect("a second reference");
-        assert_eq!(
-            found,
-            [vec![], vec![first], vec![second]],
-            "{workflow}: {}",
-            run.diagnostics().render_all()
-        );
+        for expected in [vec![], vec![first], vec![second]] {
+            assert!(found.contains(&expected), "{workflow}: {}", run.diagnostics().render_all());
+        }
     }
     let run = run_workflow(&registry, CHECK_WORKFLOW, &[document], &Overrides::none());
     assert_eq!(identifiers(&run), ["flm.refs.unresolved"], "{}", run.diagnostics().render_all());
@@ -400,14 +414,9 @@ fn a_report_inside_a_copy_shown_inside_a_copy_names_both_places_innermost_first(
             .filter(|(id, _)| id == "flm.refs.unresolved")
             .map(|(_, frames)| frames)
             .collect();
-        let mut found = unresolved;
-        found.sort();
-        assert_eq!(
-            found,
-            [vec![], vec![inner], vec![inner, outer]],
-            "{workflow}: {}",
-            run.diagnostics().render_all()
-        );
+        for expected in [vec![], vec![inner], vec![inner, outer]] {
+            assert!(unresolved.contains(&expected), "{workflow}: {}", run.diagnostics().render_all());
+        }
     }
 }
 

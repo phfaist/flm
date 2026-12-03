@@ -118,10 +118,11 @@ impl UserdefsConfig {
     /// same definitions in the same order under the same expansion depth
     /// limit. A definition is written as its name, its kind, its arguments
     /// (each one's name, the identity of its parser, its parsing mode, its
-    /// layout, whether it is declared with an opaque wrapper, its scoped
-    /// packages and its state events), its template text, the parsing modes it applies in, its
-    /// default values, its argument number offset, its block role, its
-    /// expansion policy, whether it overrides another feature's command, and
+    /// layout, whether it is declared with an opaque wrapper, whether its
+    /// content must be movable, its scoped packages and its state events), its
+    /// template text, the parsing modes it applies in, its default values, its
+    /// argument number offset, its block role, its expansion policy, whether it
+    /// overrides another feature's command, and
     /// its extra placeholders (each one's name and whether it accepts a
     /// substitution argument; [`Definition::extra_placeholder`]).
     /// Documentation strings change nothing in a parse and are left out.
@@ -239,8 +240,10 @@ fn put_role(out: &mut Vec<u8>, role: BlockRole) {
 /// Writes one argument: its name; the identity of its parser
 /// ([`FlmArgumentParser::identity`](crate::lang::mint::FlmArgumentParser::identity)),
 /// its length first; its parsing mode; its layout; whether it is declared with
-/// an opaque wrapper; its scoped packages, their count first; and its state
-/// events, their count first.
+/// an opaque wrapper; whether its content must be movable
+/// ([`ArgDef::movable`](ArgDef::movable())), which the block-structure pass
+/// reads on the use sites a plan keeps; its scoped packages, their count
+/// first; and its state events, their count first.
 ///
 /// The identity of a standard parser gives its kind with every parameter it
 /// holds, whether the argument was read from a code or from a structured
@@ -265,6 +268,7 @@ fn put_arg(out: &mut Vec<u8>, arg: &ArgDef) {
         },
     );
     put_count(out, usize::from(arg.opaque_wrapper));
+    put_count(out, usize::from(arg.movable));
     put_count(out, arg.scoped.len());
     for package in &arg.scoped {
         put(out, package.as_str());
@@ -394,8 +398,8 @@ pub struct DefinitionData {
     /// argument gives its syntax as a structured syntax: a map whose key
     /// `syntax` holds the name of a standard kind of argument and whose other
     /// keys hold the kind's parameters, beside the argument's own keys
-    /// (`name`, `mode`, `layout`, `opaque_wrapper`, `scoped`, `events`, `docs`,
-    /// `role`),
+    /// (`name`, `mode`, `layout`, `opaque_wrapper`, `movable`, `scoped`,
+    /// `events`, `docs`, `role`),
     /// as in `{syntax: delimited-group, delimiters: ["(", ")"], name: size}`
     /// for a group in parentheses named `size`. An argument code is a
     /// shorthand for a structured syntax: in a map, the key `code` holds it in
@@ -633,16 +637,18 @@ mod tests {
     }
 
     #[test]
-    fn the_rendering_sees_an_arguments_mode_layout_scoped_packages_and_events() {
+    fn the_rendering_sees_an_arguments_mode_layout_movable_mark_scoped_packages_and_events() {
         let with = |arg: ArgDef| {
             UserdefsConfig::new().definition(Definition::macro_("foo", vec![arg]).text("#1"))
         };
         let plain = with(ArgDef::mandatory("x")).digest_bytes();
         let in_math = with(ArgDef::mandatory("x").mode(techy::latexlike::Mode::Math));
         let as_blocks = with(ArgDef::mandatory("x").layout(ArgLayout::Blocks));
+        let movable = with(ArgDef::mandatory("x").movable());
         let scoped = with(ArgDef::mandatory("x").scoped(crate::model::names::Name::new("some.package")));
         assert_ne!(plain, in_math.digest_bytes());
         assert_ne!(plain, as_blocks.digest_bytes());
+        assert_ne!(plain, movable.digest_bytes());
         assert_ne!(plain, scoped.digest_bytes());
         let with_event = with(ArgDef::mandatory("x").event(crate::lang::FlmEvent::StandardState));
         assert_ne!(plain, with_event.digest_bytes());

@@ -43,11 +43,12 @@ doc = false
 # default features: the program chooses the thread pool and the documentation texts
 # through the features `parallel` and `docs` of the host library, below.
 flm-core = { workspace = true }
-# The host library, with the features the program uses: the disk, images, citations, the
-# live preview, the SQLite caches and downloads, and the thread pool (`parallel`) and the
-# documentation texts that `flm info` shows (`docs`). The engines are the program's own
-# features.
-flm-host = { workspace = true, default-features = false, features = ["fs", "graphics", "citations", "watch", "sqlite", "download", "parallel", "docs"] }
+# The host library, with the features the program uses: the disk, images and the conversion
+# of SVG drawings into PDF files and PNG images in the program itself (`svg2pdf`, `resvg`),
+# citations, the live preview, the SQLite caches and downloads, and the thread pool
+# (`parallel`) and the documentation texts that `flm info` shows (`docs`). The engines are
+# the program's own features.
+flm-host = { workspace = true, default-features = false, features = ["fs", "graphics", "svg2pdf", "resvg", "citations", "watch", "sqlite", "download", "parallel", "docs"] }
 # The extensions shipped with FLM, whose tables the executable gives to `run` (cargo feature
 # `bundled-extensions`).
 flm-extensions = { workspace = true, optional = true }

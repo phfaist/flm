@@ -156,6 +156,7 @@ import {{ Definition, UserDefinition, DefinitionBindings, Expansion, ExpandPolic
 import {{ ElementSpec }} from "flm:model/element";
 import {{ BlockRole }} from "flm:model/aspects";
 import {{ parse_keyval_drop_annotations }} from "flm:techy/extract";
+import {{ tied_nodes }} from "flm:lang/movable";
 import {{ element_name_under, expand_in_tree_rule_for }} from "flm:stdlib/features/userdefs";
 
 export default function (ext) {{ ext.package("_", {{ features: {{ defs: {{ register }} }} }}); }}
@@ -486,6 +487,37 @@ fn key_values_are_read_from_javascript() {
             "len": 4, "empty": false, "keys": ["numbered", "toc", "toc", "bare"],
             "numbered": "false", "toc": "c", "bare": null, "missing": null,
         })]
+    );
+}
+
+/// The check of movable content called from JavaScript over the value of a
+/// key returns the footnote of the value, with its reason, and nothing for
+/// the emphasis beside it.
+#[test]
+fn the_value_of_a_key_is_checked_for_movable_content_from_javascript() {
+    let main = wc_main(
+        r##"
+  b.table("wc.tied", "the nodes tied to their place in the value of `alt` of each section");
+  b.stage({
+    decl: () => new StageDecl("wc.tied", Effect.Compute, Scope.PerTree).writes("wc.tied"),
+    run(cx, out) {
+      for (const node of cx.my_tree().root().descendants()) {
+        if (!node.is_callable() || node.name() !== "section") continue;
+        const alt = parse_keyval_drop_annotations(node.argument_content_nodes_named("options")).get("alt");
+        const nodes = alt.value_pieces().filter(piece => piece.node).map(piece => piece.node);
+        for (const tied of tied_nodes(nodes)) out.table("wc.tied").push({ name: tied.node.name(), reason: tied.reason });
+      }
+    },
+  });
+"##,
+    );
+    let registry = registry_with([package(&main)]);
+    let run = run_demanding(&registry, &["wc.tied"], &["\\section[alt={Short \\emph{title}\\footnote{A note.}}]{Title}"]);
+    assert_eq!(
+        items(&run, "wc.tied"),
+        [json!({ "name": "footnote", "reason": "replaced" })],
+        "{:?}",
+        common::diagnostics(&run)
     );
 }
 

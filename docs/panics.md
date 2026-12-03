@@ -188,6 +188,7 @@ itself is a mistake in that code, and the methods below panic on it.
   — `path` reaches no node of the declaration's schema, or `default_entries`
   fails or returns something other than a map.
 - [`SettingsDecl::remove_false`](crate::core::settings::SettingsDecl::remove_false),
+  [`SettingsDecl::sort_keys`](crate::core::settings::SettingsDecl::sort_keys),
   [`SettingsDecl::default_on_null`](crate::core::settings::SettingsDecl::default_on_null),
   [`SettingsDecl::markup`](crate::core::settings::SettingsDecl::markup) and
   [`SettingsDecl::path`](crate::core::settings::SettingsDecl::path) — `path`

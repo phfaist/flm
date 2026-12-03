@@ -54,6 +54,7 @@ use crate::lang::copy::{
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
 use crate::lang::mint::field_name;
+use crate::lang::movable::{CommandPart, tied_nodes};
 use crate::lang::{Flm, FlmGroupType};
 use crate::model::aspects::ContentRef;
 use crate::lang::structural::PARBREAK;
@@ -341,6 +342,13 @@ pub struct FloatReading<'t> {
 ///   the caption: a key other than `alt` ([`CaptionUnknownKey`]), `alt` with
 ///   no value ([`CaptionMissingValue`]), a second `alt=`
 ///   ([`CaptionRepeatedKey`]);
+/// - each node of the first caption's alternative text that is tied to its
+///   place ([`tied_nodes`]), such as a footnote or a numbered equation, an
+///   Error ([`TiedToPlace`](crate::lang::movable::TiedToPlace)) at that node,
+///   for the command `\caption` as written and the key `alt`. The alternative
+///   text is shown only away from the caption, so it must be [movable
+///   content](crate::guide::concepts_overview#movable-content). The node is
+///   left as written;
 /// - each `\nonumber` that changes nothing, a Note
 ///   ([`NonumberWithoutEffect`]) at it: in a float of a type that is never
 ///   numbered, in a float without `\label` of a type numbered only when
@@ -389,6 +397,10 @@ pub fn read_float<'t>(
                 CaptionProblem::MissingValue => lw.error(CaptionMissingValue, span.clone()),
                 CaptionProblem::RepeatedKey => lw.error(CaptionRepeatedKey, span.clone()),
             }
+        }
+        for tied in tied_nodes(caption.alt.iter().flatten().filter_map(WrittenPiece::node)) {
+            let condition = tied.condition(&caption.node, CommandPart::Key(ALT_KEY.to_string()));
+            lw.error(condition, tied.node.span().clone());
         }
     }
     let labeled = !fields.body.labels.is_empty();

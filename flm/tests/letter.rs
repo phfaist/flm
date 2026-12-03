@@ -163,6 +163,32 @@ Second attachment
 }
 
 #[test]
+fn comments_and_fields_may_stand_between_body_parts() {
+    let content = r"\begin{letter}
+%% A comment before the fields
+\letterdate{Date marker}
+%% A comment between fields
+\salutation{Salutation marker}
+
+First body marker.
+
+\closing{Closing marker}
+%% A comment after a field
+
+Second body marker.
+%% A comment at the end
+\end{letter}";
+    for profile in ["html", "latex-rendered", "text"] {
+        let dir = folder(&format!("comments-{profile}"));
+        clean(&write_and_render(&dir, profile, json!({}), content));
+        let result = entry(&dir, profile);
+        let at = |marker| result.find(marker).unwrap_or_else(|| panic!("{profile}: missing {marker}"));
+        assert!(at("First body marker") < at("Second body marker"), "{profile}");
+        assert!(at("Second body marker") < at("Closing marker"), "{profile}");
+    }
+}
+
+#[test]
 fn letter_structure_reports_duplicate_misplaced_and_nested_fields() {
     let duplicate_enclosed = "\\begin{letter}\\enclosed{One}\\begin{enclosed}Two\\end{enclosed}\\end{letter}";
     let cases = [

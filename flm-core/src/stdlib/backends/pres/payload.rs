@@ -1926,14 +1926,24 @@ impl UnknownPayload {
 }
 
 /// The payload of the three decoration elements (`flm.pres.deco.runin`,
-/// `flm.pres.deco.final`, `flm.pres.deco.margin`): it holds no data, since
-/// the element states which decoration it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DecorationPayload;
+/// `flm.pres.deco.final`, `flm.pres.deco.margin`). The element states where
+/// the decoration is set; the role states what the decoration is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DecorationPayload {
+    /// The role (see [`BlockPayload::role`]): what the decoration is, as a
+    /// dotted, feature-owned name, `<element>.<part>` by convention
+    /// (`flm.theorems.theorem.heading` for a theorem's heading). Several
+    /// features make decorations of one element, so that a backend or a
+    /// stylesheet tells them apart by their role: a theorem's heading and a
+    /// run-in section heading are both `flm.pres.deco.runin`.
+    pub role: Option<Name>,
+}
 
 impl PresPayload for DecorationPayload {
     fn project(&self) -> SerialValue {
-        map(Vec::new())
+        let mut entries = Vec::new();
+        push_opt(&mut entries, "role", self.role.as_ref().map(|r| text(r.as_str())));
+        map(entries)
     }
 }
 
@@ -1946,13 +1956,13 @@ impl DecorationPayload {
     /// # Errors
     ///
     /// Returns a [`DeserializeError`] mentioning `element` when the projection is
-    /// not a map.
+    /// not a map, or when `role` is present and is not a string.
     pub fn from_projection(
         element: &str,
         value: &SerialValue,
     ) -> Result<DecorationPayload, DeserializeError> {
-        entries(element, value)?;
-        Ok(DecorationPayload)
+        let e = entries(element, value)?;
+        Ok(DecorationPayload { role: name_opt(element, e, "role")? })
     }
 }
 

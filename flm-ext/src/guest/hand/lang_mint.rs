@@ -334,6 +334,8 @@ pub struct ArgDef {
     layout: ArgLayout,
     /// Whether its content is placed under an opaque wrapper.
     opaque_wrapper: bool,
+    /// Whether its content must be movable content.
+    movable: bool,
     /// Its documentation.
     docs: String,
     /// Its mode, when it is not that of its surroundings.
@@ -367,14 +369,16 @@ impl ArgDef {
     }
 
     /// The argument declared by `syntax`, with no name, inline layout, no
-    /// opaque wrapper, no documentation, the mode of its surroundings, no
-    /// scoped package, no state event and no role.
+    /// opaque wrapper, content that need not be movable, no documentation,
+    /// the mode of its surroundings, no scoped package, no state event and no
+    /// role.
     fn declared(syntax: Syntax) -> ArgDef {
         ArgDef {
             syntax,
             name: None,
             layout: ArgLayout::default(),
             opaque_wrapper: false,
+            movable: false,
             docs: String::new(),
             mode: None,
             scoped: Vec::new(),
@@ -453,6 +457,15 @@ impl ArgDef {
         self
     }
 
+    /// Mirrors `ArgDef::movable`: the argument's content must be movable
+    /// content, which holds nothing tied to its place, such as a footnote or a
+    /// numbered equation; the block-structure pass reports each node of the
+    /// content that is.
+    pub fn movable(mut self) -> ArgDef {
+        self.movable = true;
+        self
+    }
+
     /// Mirrors `ArgDef::scoped`: the commands of the scoped package `package`
     /// are legal in the argument.
     pub fn scoped(mut self, package: impl Into<String>) -> ArgDef {
@@ -495,8 +508,8 @@ impl ArgDef {
     /// The guest's argument of `flm-core`'s `arg`: read from its code where
     /// it was read from one, the code taken as `flm-core` keeps it read
     /// (`ArgDef::arg_code`), else declared by its parser's standard kind;
-    /// with its name, layout, wrapper, documentation, mode, scoped packages,
-    /// state events and role. The JSON form, `serde` and the typed route each read
+    /// with its name, layout, wrapper, movable mark, documentation, mode,
+    /// scoped packages, state events and role. The JSON form, `serde` and the typed route each read
     /// `flm-core`'s argument, then this.
     ///
     /// # Errors
@@ -515,6 +528,7 @@ impl ArgDef {
             name: arg.name.clone(),
             layout: arg.layout,
             opaque_wrapper: arg.opaque_wrapper,
+            movable: arg.movable,
             docs: arg.docs.clone(),
             mode: arg.mode,
             scoped: arg.scoped.iter().map(ToString::to_string).collect(),
@@ -524,8 +538,8 @@ impl ArgDef {
     }
 }
 
-/// `{"code", "name", "layout", "opaque_wrapper", "docs", "mode", "scoped",
-/// "events", "role"}`, with the keys of the structured syntax (`"syntax"` and its
+/// `{"code", "name", "layout", "opaque_wrapper", "movable", "docs", "mode",
+/// "scoped", "events", "role"}`, with the keys of the structured syntax (`"syntax"` and its
 /// parameters, [`ArgStdKind`]) in place of `"code"` for an argument declared
 /// by one; the host's `arg_def_to_value` and `arg_defs_from_value`.
 impl JsonForm for ArgDef {
@@ -545,6 +559,7 @@ impl JsonForm for ArgDef {
             ("name".to_string(), json!(self.name)),
             ("layout".to_string(), self.layout.to_value()),
             ("opaque_wrapper".to_string(), Value::Bool(self.opaque_wrapper)),
+            ("movable".to_string(), Value::Bool(self.movable)),
             ("docs".to_string(), Value::String(self.docs.clone())),
             ("mode".to_string(), self.mode.as_ref().map_or(Value::Null, JsonForm::to_value)),
             ("scoped".to_string(), json!(self.scoped)),
@@ -568,7 +583,7 @@ impl JsonForm for ArgDef {
 /// argument's map, which gives the argument's syntax as a code (`code: "{"`)
 /// or as a structured syntax (`syntax: delimited-group` with the kind's
 /// parameters) beside the argument's own keys (`name`, `mode`, `layout`,
-/// `opaque_wrapper`, `scoped`, `events`, `docs` and `role`). What differs: the argument
+/// `opaque_wrapper`, `movable`, `scoped`, `events`, `docs` and `role`). What differs: the argument
 /// read is the guest's, read from that code as [`ArgDef::from_code`] reads it
 /// or declared by that standard kind as [`ArgDef::new`] declares it, with
 /// those keys as the setters set them.
@@ -590,7 +605,7 @@ impl<'de> serde::Deserialize<'de> for ArgDef {
 /// Writes the argument in the data form of `flm-core`'s `ArgData`, as an
 /// argument's map: its code, or the structured syntax of its standard kind,
 /// beside every one of its own keys (`name`, `layout`, `opaque_wrapper`,
-/// `docs`, `mode`, `scoped`, `events` and `role`; `null` for a name, a mode or a role it
+/// `movable`, `docs`, `mode`, `scoped`, `events` and `role`; `null` for a name, a mode or a role it
 /// does not have). It is the map that `flm-core` writes for the same argument
 /// in a declaration written as data, and it reads back as the same argument.
 impl serde::Serialize for ArgDef {
@@ -627,8 +642,9 @@ impl schemars::JsonSchema for ArgDef {
 impl ArgDef {
     /// `flm-core`'s argument, made from this one's code as read already
     /// (`flm-core`'s `From<ArgCode>`) or declared by its kind, with its name,
-    /// layout, wrapper, documentation, mode, scoped packages, state events and
-    /// role, as the host reads the argument's map (`arg_defs_from_value`).
+    /// layout, wrapper, movable mark, documentation, mode, scoped packages,
+    /// state events and role, as the host reads the argument's map
+    /// (`arg_defs_from_value`).
     fn to_core(&self) -> CoreArgDef {
         let arg = match &self.syntax {
             Syntax::Code(code) => CoreArgDef::from(code.clone()),
@@ -637,6 +653,7 @@ impl ArgDef {
         let mut arg = arg.layout(self.layout).docs(self.docs.clone());
         arg.name = self.name.clone();
         arg.opaque_wrapper = self.opaque_wrapper;
+        arg.movable = self.movable;
         arg.mode = self.mode;
         arg.scoped = self.scoped.iter().map(|package| Name::from(package.as_str())).collect();
         arg.events = self.events.clone();

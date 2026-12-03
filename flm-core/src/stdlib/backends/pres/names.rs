@@ -4,9 +4,9 @@
 //! `flm.pres.<name>`; the list [`ALL`] of every element, in the order
 //! [`register`](super::register()) declares them; three groups of elements;
 //! the names of the content slots ([`BODY_SLOT`], [`LABEL_SLOT`],
-//! [`ITEM_SLOT`], [`CELL_SLOT`], [`ALT_SLOT`]); and the four kind tokens (classifying names
-//! on a payload) with which a list states its shape and its labels
-//! ([`LIST_RESERVED_KINDS`]).
+//! [`ITEM_SLOT`], [`CELL_SLOT`], [`ALTERNATE_SLOT`]); and the four kind
+//! tokens (classifying names on a payload) with which a list states its shape
+//! and its labels ([`LIST_RESERVED_KINDS`]).
 //!
 //! The three groups are [`DECORATIONS`], the elements whose nodes the
 //! lowering driver moves out of a presentation node's content into an
@@ -170,13 +170,19 @@ pub const ITEM_SLOT: &str = "item";
 /// [`CELLS`] node holds one per entry of its payload, in the same order, each
 /// holding that cell's content as a run of blocks.
 pub const CELL_SLOT: &str = "cell";
-/// The name of the optional content slot of a heading ([`BLOCK_HEADING`],
-/// [`RUNIN_HEADING`]) holding its alternative title, the lowered value of the
-/// heading's `alt=` option, beside the [`BODY_SLOT`] holding the title. A
-/// heading written without `alt=` has no such slot. A backend that sets a
-/// running head or a short title reads it; the HTML and text backends read the
-/// body alone.
-pub const ALT_SLOT: &str = "alt";
+/// The name of the content slot of a heading ([`BLOCK_HEADING`],
+/// [`RUNIN_HEADING`]) holding its *alternate title*, beside the [`BODY_SLOT`]
+/// holding the title: the heading's title as it is shown away from the
+/// heading, in a running head for instance.
+///
+/// The alternate title is composed as the title is, the number included, but
+/// from the heading's `alt=` text where the author wrote one. It is a copy of
+/// that content, made to be shown again: a note in it is its mark only, and
+/// it is the target of no link. It can therefore be shown any number of
+/// times. The rules of the standard features give every heading node this
+/// slot. A backend that shows a heading away from the heading reads it; the
+/// HTML and text backends read the body alone.
+pub const ALTERNATE_SLOT: &str = "alternate";
 
 /// The kind token of a [`LIST`] whose entries are numbered items: `numbered`.
 ///

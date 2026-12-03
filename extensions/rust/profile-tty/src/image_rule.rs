@@ -16,7 +16,7 @@
 //!   the cell size of the option type `tty.render`.
 //! - The image is drawn when its content decodes. Without content (another strategy, or the
 //!   publish stage reported why it read none) the block holds the label alone; with content
-//!   of another format than PNG, JPEG, GIF and WebP (an SVG image that no conversion made
+//!   of another format than PNG, JPEG, GIF and WebP (a PDF drawing that no conversion made
 //!   into PNG), or content that does not decode, the label alone and the Error
 //!   [`NOT_SHOWN`].
 //! - An image shown inline becomes its label alone, in the line.

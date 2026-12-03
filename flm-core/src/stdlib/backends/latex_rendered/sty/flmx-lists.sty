@@ -28,8 +28,9 @@
 %            \textasteriskcentered, then \textperiodcentered;
 %   terms    the label in bold, run into the item (\labelwidth zero), the
 %            item's lines hanging at the list's indentation.
-% A list without a structural token is written as unnumbered. The list's
-% target stands before the list, an item's at the start of its content.
+% A list without a structural token is written as unnumbered. The list
+% places its target before the list look's begin code, and an item its
+% target after the item's code, at the start of its content.
 %
 % Registering a look. A list and its items are written with the code
 % registered under the first of the list's kind tokens that has one, else
@@ -80,6 +81,7 @@
   {
     \__flmx_set_keys:n {#1}
     \__flmx_list_save:
+    \__flmx_anchor:
     \__flmx_env_begin:nnn { list } { kinds } {#1}
   }
   { \__flmx_env_end:n { list } }
@@ -100,7 +102,6 @@
 
 \flmxDefineListDefault
   {
-    \__flmx_anchor:
     \str_case:VnF \l__flmx_list_shape_tl
       {
         { terms }
@@ -133,13 +134,13 @@
     \__flmx_set_keys:n {#1}
     \__flmx_item_find:
     \use:c { \l__flmx_found_tl }
+    \__flmx_anchor:
   }
 \flmxDefineItemDefault
   {
     \flmxIfKey { label }
       { \item [ \flmxKey { label } ] }
       { \bool_if:NTF \l__flmx_list_labeled_bool { \item [ ] } { \item } }
-    \__flmx_anchor:
   }
 
 \ExplSyntaxOff

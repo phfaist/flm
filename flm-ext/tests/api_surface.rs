@@ -189,6 +189,7 @@ fn the_surface_has_the_pinned_counts() {
             "core/lowering",
             "host",
             "lang/mint",
+            "lang/movable",
             "lang/rewrites/blocks",
             "lang/rewrites/userdefs",
             "lang/structural",
@@ -214,7 +215,7 @@ fn the_surface_has_the_pinned_counts() {
     );
     // The guest client's surface: its structs, the methods of its impl
     // blocks and its module functions (including workflow lowering preferences).
-    assert_eq!(guest_out::counts(&guest_out::emit(&inventory)), (43, 179, 43), "the structs, methods and functions of `src/guest/generated.rs`");
+    assert_eq!(guest_out::counts(&guest_out::emit(&inventory)), (43, 179, 44), "the structs, methods and functions of `src/guest/generated.rs`");
 }
 
 /// Whether `module` is reached through a module handle: it has a free

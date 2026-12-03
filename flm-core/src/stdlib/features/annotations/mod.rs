@@ -249,6 +249,11 @@ pub const COMMENT_ROLE: &str = "flm.annotations.comment";
 /// `flm.annotations.initials`.
 pub const INITIALS_ROLE: &str = "flm.annotations.initials";
 
+/// The role of the margin decoration at the start of a highlight or a
+/// comment, which holds the annotator's initials,
+/// `flm.annotations.annotation.margin`.
+pub const MARGIN_ROLE: &str = "flm.annotations.annotation.margin";
+
 /// The name of the general lowering rule of the element [`ANNOTATION`],
 /// `flm.annotations.annotation.lower.default` ([`AnnotationRule`]), the
 /// default on every backend.

@@ -119,7 +119,8 @@ pub struct SettingKeyView {
     /// The names of the marks on the key
     /// ([`Mark`](flm_core::core::settings::Mark)): how sources of settings combine its value
     /// (`merge-object-key-values`, `remove-key-when-value-is-false`,
-    /// `set-to-default-with-null`), and what its value means (`path`, `markup`).
+    /// `sort-object-keys`, `set-to-default-with-null`), and what its value means
+    /// (`path`, `markup`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<String>,
     /// Its default value, as data, when the schema states one.

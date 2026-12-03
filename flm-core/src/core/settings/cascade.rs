@@ -56,12 +56,21 @@
 //!   [`default_entries`](SettingsDecl::default_entries), or the entry of the
 //!   default above it) is the lowest source, so that a source adds a key and
 //!   leaves the others. The keys are ordered by source, lowest rank first,
-//!   the default's first, each source's keys in the order written, and a
+//!   the default's first, each source's keys in the order written (in the
+//!   order of their names where [`Mark::SortObjectKeys`] stands too), and a
 //!   replaced key keeps its position. A value that is not an object where the
 //!   mark stands is a problem at its origin.
 //! - **[`Mark::RemoveKeyWhenValueIsFalse`]**: in an object that carries the
 //!   mark, a key whose combined value is `false` is left out, a key of the
 //!   feature's own default included.
+//! - **[`Mark::SortObjectKeys`]**: in an object that carries the mark, the
+//!   keys that each source writes are taken in the order of their names,
+//!   compared by Unicode code point (`Z` before `a`, `10` before `9`). Where
+//!   the object is combined key by key, the sources keep their order: the
+//!   default's keys in name order, then each source's. An object decided
+//!   whole, which comes from one source, and an object in a default entry
+//!   that no source writes have their keys in name order. A value that is not
+//!   an object is left as it is.
 //! - **[`Mark::SetToDefaultWithNull`]**: a setting that carries the mark and
 //!   whose combined value is `null` is left out of the combined settings, so
 //!   that whatever reads them applies the setting's default.
@@ -170,7 +179,7 @@ use std::fmt;
 use serde_json::{Map, Value};
 
 use crate::core::registry::{PackageFactory, WorkflowDef};
-use crate::core::settings::{EntryDecl, Mark, PackageSettings, SettingsDecl, texts_at};
+use crate::core::settings::{EntryDecl, Mark, PackageSettings, SettingsDecl, sort_keys, texts_at};
 use crate::lang::FlmParsing;
 use crate::model::names::Name;
 use crate::model::options::{Bind, OptionValues};
@@ -653,10 +662,12 @@ impl Combiner<'_> {
     /// [`Mark::MergeObjectKeyValues`], the values are combined key by key, each
     /// key by this rule one level down, over `default` (or the default entries
     /// of the place's node) as the lowest source; elsewhere the value is
-    /// decided whole. Under an entry in force, a key that the entry does not
-    /// declare is left out, with a warning at the origin of each write of it.
-    /// The problems found (a value that is not an object where it is combined
-    /// key by key, peers that disagree) and the warnings are added to `found`.
+    /// decided whole. Where `path` carries [`Mark::SortObjectKeys`], the keys
+    /// of the default and of each source are taken in the order of their
+    /// names. Under an entry in force, a key that the entry does not declare
+    /// is left out, with a warning at the origin of each write of it. The
+    /// problems found (a value that is not an object where it is combined key
+    /// by key, peers that disagree) and the warnings are added to `found`.
     // A value decided whole is never merged below, so that it comes from one
     // source, which a problem can name.
     fn combine<O: CascadeOrigin>(
@@ -686,12 +697,13 @@ impl Combiner<'_> {
                     declared
                 });
             }
-            self.leave_out(path, &mut value);
+            self.apply_marks(path, &mut value);
             return Some(Combined { value, origin: written.origin, below: EntryOrigins::default() });
         }
-        let mut sorted = writes;
-        sorted.sort_by_key(|(_, origin)| origin.rank());
-        let origin = sorted.last()?.1.clone();
+        let mut ranked = writes;
+        ranked.sort_by_key(|(_, origin)| origin.rank());
+        let origin = ranked.last()?.1.clone();
+        let by_name = self.decl.is_marked(path, Mark::SortObjectKeys);
         let defaults = match default {
             Some(Value::Object(entries)) => Some(entries),
             _ => self
@@ -707,7 +719,10 @@ impl Combiner<'_> {
             .flatten()
             .map(|(name, value)| (name.clone(), Some(value), Vec::new()))
             .collect();
-        for (value, origin) in &sorted {
+        if by_name {
+            entries.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+        }
+        for (value, origin) in &ranked {
             let Value::Object(map) = value else {
                 found.problems.push(Problem {
                     origin: Some((*origin).clone()),
@@ -718,7 +733,11 @@ impl Combiner<'_> {
                 });
                 continue;
             };
-            for (name, value) in map {
+            let mut written: Vec<(&String, &Value)> = map.iter().collect();
+            if by_name {
+                written.sort_by_key(|(name, _)| *name);
+            }
+            for (name, value) in written {
                 if entry.is_some_and(|entry| !entry.keys().contains(name)) {
                     found.warnings.push(self.undeclared(path, name, origin));
                     continue;
@@ -748,7 +767,7 @@ impl Combiner<'_> {
                 }
                 None => {
                     let mut value = default.cloned().unwrap_or(Value::Null);
-                    self.leave_out(path, &mut value);
+                    self.apply_marks(path, &mut value);
                     value
                 }
             };
@@ -768,26 +787,30 @@ impl Combiner<'_> {
         Warning { kind: WarningKind::UndeclaredKey, problem: Problem { origin: Some(origin.clone()), detail } }
     }
 
-    /// Leaves out, inside `value` (the value at the place `path`, decided
-    /// whole), each key whose value is `false` in an object marked
-    /// [`Mark::RemoveKeyWhenValueIsFalse`], and each value `null` marked
-    /// [`Mark::SetToDefaultWithNull`].
-    fn leave_out(&self, path: &mut Vec<String>, value: &mut Value) {
+    /// Applies, inside `value` (the value at the place `path`, decided whole),
+    /// the marks that change a value: leaves out each key whose value is
+    /// `false` in an object marked [`Mark::RemoveKeyWhenValueIsFalse`] and each
+    /// value `null` marked [`Mark::SetToDefaultWithNull`], and puts the keys of
+    /// each object marked [`Mark::SortObjectKeys`] in the order of their names.
+    fn apply_marks(&self, path: &mut Vec<String>, value: &mut Value) {
         match value {
             Value::Object(map) => {
                 let remove_false = self.decl.is_marked(path, Mark::RemoveKeyWhenValueIsFalse);
                 map.retain(|name, item| {
                     path.push(name.clone());
-                    self.leave_out(path, item);
+                    self.apply_marks(path, item);
                     let to_default = item.is_null() && self.decl.is_marked(path, Mark::SetToDefaultWithNull);
                     path.pop();
                     !to_default && !(remove_false && *item == Value::Bool(false))
                 });
+                if self.decl.is_marked(path, Mark::SortObjectKeys) {
+                    sort_keys(map);
+                }
             }
             Value::Array(items) => {
                 for (at, item) in items.iter_mut().enumerate() {
                     path.push(at.to_string());
-                    self.leave_out(path, item);
+                    self.apply_marks(path, item);
                     path.pop();
                 }
             }

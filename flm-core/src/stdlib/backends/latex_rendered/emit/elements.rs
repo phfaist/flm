@@ -5,10 +5,11 @@
 use super::*;
 
 impl Emitter<'_> {
-    /// The keys of a heading: kind, level, toc, anchor, number, the title's
-    /// plain text (its characters, every run of white space one space, as a
-    /// piece's words are computed), and the alternative title, the content of
-    /// the heading's `alt` slot, where it has one that is not empty.
+    /// The keys of a heading: kind, level, toc, anchor, number, the plain
+    /// text of the alternate title (its characters, every run of white space
+    /// one space, as a piece's words are computed), and the alternate title,
+    /// the content of the heading's `alternate` slot, where it has one that is
+    /// not empty.
     pub(super) fn heading_values<'t>(node: &NodeRef<'t, Flm>) -> Vec<(&'static str, KeyValue<'t>)> {
         let mut values = Vec::new();
         if let Some(payload) = payload_of::<HeadingPayload>(node) {
@@ -22,12 +23,12 @@ impl Emitter<'_> {
                 values.push(("number", KeyValue::Text(number.clone())));
             }
         }
-        let plain = plain_text(body(node)).split_whitespace().collect::<Vec<_>>().join(" ");
+        let alternate: Vec<NodeRef<'t, Flm>> =
+            slot_named(node, pres::ALTERNATE_SLOT).map(|slice| slice.iter().collect()).unwrap_or_default();
+        let plain = plain_text(alternate.iter().copied()).split_whitespace().collect::<Vec<_>>().join(" ");
         values.push(("plain", KeyValue::Text(plain)));
-        let alt: Vec<NodeRef<'t, Flm>> =
-            slot_named(node, pres::ALT_SLOT).map(|slice| slice.iter().collect()).unwrap_or_default();
-        if !alt.is_empty() {
-            values.push(("alt", KeyValue::Content(alt)));
+        if !alternate.is_empty() {
+            values.push(("alternate", KeyValue::Content(alternate)));
         }
         values
     }
@@ -404,11 +405,14 @@ impl Emitter<'_> {
     // --- decorations, placed trees --------------------------------------------------------------
 
     /// A decoration, at its mark (or where it stands in a tree no lowering
-    /// driver built): `\flmxDecoRunin[stop={.}]{…}`, `\flmxDecoFinal{…}`,
-    /// `\flmxDecoMargin{…}`.
+    /// driver built): `\flmxDecoRunin[role=…, stop={.}]{…}`,
+    /// `\flmxDecoFinal[role=…]{…}`, `\flmxDecoMargin[role=…]{…}`.
     pub(super) fn decoration(&mut self, node: &NodeRef<'_, Flm>, row: &Row) {
         let content = body(node);
         let mut values = Vec::new();
+        if let Some(role) = payload_of::<DecorationPayload>(node).and_then(|payload| payload.role.as_ref()) {
+            values.push(("role", KeyValue::Name(role.to_string())));
+        }
         if is_element(node, pres::DECO_RUNIN) {
             if let Some(stop) = self.stop(&content) {
                 values.push(("stop", KeyValue::Text(stop)));

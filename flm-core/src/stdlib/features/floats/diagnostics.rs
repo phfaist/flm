@@ -20,6 +20,12 @@
 //!   ([`NoNumbering`]);
 //! - content that the float type does not accept ([`ContentRefused`]).
 //!
+//! The lowering rule also reports each node of the caption's alternative text
+//! that is tied to its place, such as a footnote, as the error
+//! `flm.movable.tied-to-place`
+//! ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), a condition of the
+//! check of [movable content](crate::lang::movable).
+//!
 //! The check stage [`CHECK_HANDLERS`](super::CHECK_HANDLERS) reports
 //! [`MissingHandler`], also under the `check` workflow. The check stage
 //! reports [`StageFailed`] when it fails to read a table. A document cannot

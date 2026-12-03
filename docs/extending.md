@@ -351,7 +351,8 @@ reads it (one of the standard kinds of [`ArgStdKind`](crate::lang::mint::ArgStdK
 a parser of the feature's own,
 [`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser)), an optional name, the
 parsing mode it is read in, its layout, whether its content is kept as typed under an
-opaque wrapper, its scoped packages (the last three described below), the state events
+opaque wrapper, whether its content must be movable, its scoped packages (the last four
+described below), the state events
 it is read under (see [Reading an argument or a body in the standard
 state](#reading-an-argument-or-a-body-in-the-standard-state)), and documentation. Give an argument a name whenever anything reads it: a reader that
 finds an argument by name keeps working when the argument list changes later, and one
@@ -431,7 +432,8 @@ of entries, each a code or an argument's map. An argument's map
 ([`ArgDataFields`](crate::lang::mint::ArgDataFields)) gives the syntax in exactly one of
 the two forms, the key `syntax` with the kind's parameters or the key `code`, beside the
 argument's own keys: its name, layout, opaque wrapper (`opaque_wrapper`: `true` or
-`false`), documentation, parsing mode (`mode`: `text` or `math`), scoped packages
+`false`), movable mark (`movable`: `true` or `false`, whether its content must be
+movable), documentation, parsing mode (`mode`: `text` or `math`), scoped packages
 (`scoped`: a list of names), state events (`events`: a list of event names) and role. So
 `{syntax: delimited-group, delimiters: ["(", ")"], name: size}` and
 `{code: "r()", name: size}` declare the same argument.
@@ -478,7 +480,9 @@ name: "label", args: [new ArgDef({ syntax: "chars-group" })], repeatable: true }
 JavaScript, and `ArgStdKind::TackOn { fields }` in Rust, each field a
 `TackOnField::new("label", args)` with its own `ArgDef`s. Both declare the state events of
 an argument with its method `event`, one call per event (see [What a feature in JavaScript
-adds to the output](#what-a-feature-in-javascript-adds-to-the-output)). When FLM gives an
+adds to the output](#what-a-feature-in-javascript-adds-to-the-output)), and an argument
+whose content must be movable with its method `movable()` (see [A movable
+argument](#a-movable-argument)). When FLM gives an
 argument to an extension, in a declaration or as the answer of a function such as `label_fields_arg()`,
 it writes the argument in the form it was read from: with its code, with its structured
 syntax, or, for a parser of a feature's own, with neither; its events are written beside
@@ -528,8 +532,9 @@ settings written as data, an argument entry gives its role under the key `role`
 (`{syntax: chars-group, name: target, role: flm.refs.target}`); an extension in
 JavaScript or in Rust declares a role with `b.argument_role(name, docs)` and sets it with
 `.role(name)` on its `ArgDef`. The same map gives the argument's name, layout,
-documentation, mode, scoped packages, state events (`events`) and opaque wrapper
-(`opaque_wrapper: true` keeps the argument's text as typed).
+documentation, mode, scoped packages, state events (`events`), opaque wrapper
+(`opaque_wrapper: true` keeps the argument's text as typed) and movable mark
+(`movable: true` requires its content to be movable).
 
 A feature may set a role that another feature declares. When that other feature may be
 absent from the registry, the feature setting the role declares it as a peer with
@@ -637,6 +642,79 @@ running text or inside the note's content is an unknown command. The scoped pack
 feature makes a peer declaration of it (see [Scoped packages](#scoped-packages)), so a
 registry without the `refs` feature still builds, and the optional argument then
 accepts nothing.
+
+### A movable argument
+
+Some content is shown only away from where it is written, possibly several times, such as
+a short title that only a table of contents shows. Such content is [movable
+content](crate::guide::concepts_overview#movable-content): it may hold nothing tied to its
+place, that is, no footnote, no numbered content (such as an `equation`) and no labeled
+content.
+
+An argument whose whole content is movable is declared with
+[`ArgDef::movable`](crate::lang::mint::ArgDef::movable()); in settings given as data, the
+argument's map gives `movable: true`:
+
+```rust
+use flm_core::lang::mint::ArgDef;
+
+// A short title, shown only in a table of contents.
+let short = ArgDef::optional("short").movable();
+assert!(short.movable);
+```
+
+The block-structure pass checks the content of every argument declared movable, whatever
+its layout and whether it stands under an opaque wrapper, and reports each node tied to
+its place as the Error `flm.movable.tied-to-place`, at the node, naming the command and
+the argument (by its name, or by its position where it has none). The node is left as
+written. The mark is independent of the layout and of the opaque wrapper: minting
+accepts it with either. [`arg_is_movable`](crate::lang::mint::arg_is_movable) reads it
+back from a parsed node. On an argument of a user definition, the mark is read on the
+use sites that a plan keeps, as the argument's layout is; a use site that a plan expands
+is checked through its expansion.
+
+A value that is only part of an argument, such as the value of one key of a key-value
+argument (`[alt={…}, label=…]`), cannot be declared movable on its own. The element checks
+such a value itself, where it reports its other problems: it picks the value out of the
+argument, calls [`tied_nodes`](crate::lang::movable::tied_nodes) over the value's nodes,
+and reports each returned node with the error that
+[`TiedNode::condition`](crate::lang::movable::TiedNode::condition) builds, naming the key
+([`CommandPart::Key`](crate::lang::movable::CommandPart::Key)). The headings feature
+does so for the key `alt` of a heading, in its lowering rule, where `alt` holds the pieces
+of the value ([`key_value_pieces`](crate::lang::copy::key_value_pieces)) and
+[`WrittenPiece::node`](crate::lang::copy::WrittenPiece::node) gives the node of a piece:
+
+```text
+for tied in tied_nodes(alt.iter().filter_map(WrittenPiece::node)) {
+    lw.error(tied.condition(node, CommandPart::Key(String::from("alt"))), tied.node.span().clone());
+}
+```
+
+An element of an extension checks a value in the same way. The module `flm:lang/movable`
+(`flm_ext::guest::lang::movable` in a Rust extension) offers `tied_nodes(nodes)`. It takes
+nodes as `chars_text` does, and returns a list of `{ node, reason }`, where the reason is a
+value of `TiedReason`: `"replaced"`, `"numbered"` or `"labeled"`. The list holds nodes of
+the content given only, so an element gives it the value of one key or the content of one
+argument. The nodes of the value of a key are the nodes among the pieces that the entry's
+`value_pieces()` returns (from `flm:techy/extract`). The extension interface has no
+counterpart of `TiedNode::condition`: the element reports each node returned with a
+diagnostic of its own, placed at the node. Its message names the node and the command
+that holds the value as the author wrote them, a command with its backslash and an
+environment by its name (`body()` is `null` for anything but an environment), and says
+why the node is tied to its place, as the message of
+[`TiedToPlace`](crate::lang::movable::TiedToPlace) does:
+
+```js
+const alt = parse_keyval_drop_annotations(node.argument_content_nodes_named("options")).get("alt");
+const pieces = alt?.value_pieces() ?? [];
+const nodes = pieces.filter((piece) => piece.node).map((piece) => piece.node);
+const tied_as = { replaced: "", numbered: "Numbered ", labeled: "Labeled " };
+const written = (n) => (n.body() === null ? `\\${n.name()}` : n.name());
+for (const { node: tied, reason } of tied_nodes(nodes)) {
+  lw.diagnose({ id: "acme.note.tied-to-place", severity: "error", data: { reason }, at: tied,
+                message: `${tied_as[reason]}‘${written(tied)}’ may not be placed in the value of key ‘alt’ of ‘${written(node)}’` });
+}
+```
 
 ### Fields absorbed after a construct
 
@@ -1030,7 +1108,12 @@ are in [`model::aspects`](crate::model::aspects):
   that is not part of the text around it, such as the words of a footnote written in a
   heading's title;
 - [`InCopy`](crate::model::aspects::InCopy): what replaces an occurrence in a copy of
-  content shown a second time, away from where it is written;
+  content shown a second time, away from where it is written
+  ([`CopiedAs`](crate::model::aspects::CopiedAs)): the occurrence as written, the
+  occurrence as written without some nodes inside it that the element lists, nothing,
+  or a new node of the element's own. An xnote is replaced by a node that its rules
+  write as the note's mark; a display-math environment lists the `\label` fields of its
+  lines, so that a copy shows the equation and declares no label;
 - [`Whitespace`](crate::model::aspects::Whitespace): that each occurrence is whitespace,
   as `~` and `\ ` are. The block-structure pass removes such a node where it removes
   whitespace: beside an element whose block role removes the whitespace on that side
@@ -2309,10 +2392,10 @@ impl FlmFeature for Callout {
             docs: String::from("the callout box"),
         })?;
         // The rendered LaTeX's look for the same role: the block set in LaTeX's
-        // `quote` environment, the target of its anchor first.
+        // `quote` environment.
         let piece = LatexPreambleDef::new(
             "callout",
-            "\\flmxDefineBlock{callout.box}\n  {\\begin{quote}\\flmxIfKey{anchor}{\\flmxTarget{\\flmxKey{anchor}}}{}}\n  {\\end{quote}}\n",
+            "\\flmxDefineBlock{callout.box}{\\begin{quote}}{\\end{quote}}\n",
             "the callout box",
         )
         .requires([CORE_CHUNK])
@@ -2423,7 +2506,7 @@ declare them again. A package factory lists each feature with its settings decla
 (see [Bundling features as a package](#bundling-features-as-a-package)). Each key, each
 binding and the feature's name are therefore stated once, by the feature.
 
-Five settings marks (the [marks](crate::core::settings::Mark) a feature sets on a
+Six settings marks (the [marks](crate::core::settings::Mark) a feature sets on a
 setting or on a value below one;
 [`SettingsDecl::marks`](crate::core::settings::SettingsDecl::marks)) tell a host how to
 combine or read a value. A mark belongs to a node of the settings' JSON Schema: the schema
@@ -2451,6 +2534,10 @@ reaches no node of the declaration's schema:
   [`remove_false`](crate::core::settings::SettingsDecl::remove_false). A collection of
   named things carries both this mark and `merge_entries`, so that a source removes one
   entry by writing `false`.
+- An object whose keys are taken, in each source of settings, in the order of their names
+  is marked with [`sort_keys`](crate::core::settings::SettingsDecl::sort_keys). A default
+  that the feature builds itself, for a key that no source writes (the Rust `Default` of a
+  field), reaches the feature as the feature writes it.
 - A setting that a value of `null` gives its default is marked with
   [`default_on_null`](crate::core::settings::SettingsDecl::default_on_null).
 - Text in FLM markup is marked with
@@ -3210,7 +3297,7 @@ and where (`declared-by`, `declarer`, `within`, `switched-off`, `page`), where a
 available (`modes`, `places`), a package's origin (`origin`, `extension`), a stage's place
 in a plan (`plan`, `workflow`, `batch`, `by`, `over`), the notes of an entry (`owner`,
 `outputs`, `written`, `unwritten`, `aspects`, `rule`, …), of a parameter (`layout`,
-`mode`, `scoped`, `events`, `kept`, `field`, `default`, `reader`, `repeatable`) and of an
+`mode`, `scoped`, `events`, `kept`, `movable`, `field`, `default`, `reader`, `repeatable`) and of an
 item of an inline list (`package`, `body`, `argument`, `field`, `writer`, `optional`,
 `missing`).
 The extension's README (`extensions/rust/flmdoc/README.md` in the FLM repository) lists
@@ -5222,7 +5309,12 @@ declares the counter, states the number source and shows the number. It takes fo
    rule, [`Counters::format`](crate::stdlib::features::numbering::Counters::format)
    writes the number of the point ([`PointId`](crate::model::aspects::PointId): the
    node's address and the point's index among its points), and returns `None` for a
-   point the document did not number. Stage each segment
+   point the document did not number. Ask for the point through
+   [`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point),
+   with the node's span: a copy of the construct shown again (in a heading's title shown
+   in the table of contents, for instance) then shows the number of the occurrence it
+   copies ([the number of a copied
+   node](crate::guide::numbering#the-number-of-a-copied-node)). Stage each segment
    ([`Segment`](crate::stdlib::features::numbering::Segment)) it returns with
    [`Lowerer::splice`](crate::core::lowering::Lowerer::splice). Where the numbering
    feature is registered, the optional read becomes a required one, and the plan
@@ -5308,12 +5400,15 @@ impl Lower for StepRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let point = PointId { addr: lw.addr(), index: 0 };
-        // The number of this point, in the counter style its record carries.
+        // The number of this point, in the counter style its record carries;
+        // for a copy of a step shown again, the number of the step it copies.
         // The segments are taken out of the table before they are spliced,
         // because splicing needs the `Lowerer` mutably.
         let written = lw
             .get(COUNTERS)?
-            .and_then(|counters: &Counters| counters.format(point, &FormatOptions::new()))
+            .and_then(|counters: &Counters| {
+                counters.format(counters.own_point(point, node.span()), &FormatOptions::new())
+            })
             .transpose()
             .map_err(|error| LowerError::structure(error.to_string()))?
             .unwrap_or_default();
@@ -5525,10 +5620,12 @@ export default function (ext) {
 
 A reference to an exercise then writes the counter style's words before the number:
 `\ref{ex:first}` writes "Exercise 1" in the text output, and `\ref[noprefix]{ex:second}`
-writes "2". The extension's LaTeX rule writes an exercise into the recomposed LaTeX as
-the environment `exercise` that its definition piece `\newtheorem{exercise}{Exercise}`
-declares, with the labels and references written by the commands of the recomposed
-LaTeX's style file:
+writes "2". In content copied to be shown again, the counter table's readers `format`
+and `record` give the number of the construct the node copies ([the number of a copied
+node](crate::guide::numbering#the-number-of-a-copied-node)). The extension's LaTeX rule
+writes an exercise into the recomposed LaTeX as the environment `exercise` that its
+definition piece `\newtheorem{exercise}{Exercise}` declares, with the labels and
+references written by the commands of the recomposed LaTeX's style file:
 
 ```latex
 \begin{exercise}[A title]\flmLabels{\label{ref1}}
@@ -6043,8 +6140,10 @@ among its kind's records by the node's address and the node region its content p
 designates.
 
 To show the xnotes' content, a replacement points at it, as the standard builder does,
-and never copies it: a copy is a synthesized value, in which a labeled point is refused
-and a point has no number and no anchor. Each entry of the kind's list element
+and never copies it. A copy is a synthesized value: a labeled point in it is refused, and
+a numbered node in it shows the number of the node it copies and writes no anchor ([the
+number of a copied node](crate::guide::numbering#the-number-of-a-copied-node)). Each
+entry of the kind's list element
 ([`ENTRY`](crate::stdlib::features::xnotes::ENTRY)) holds one node of the content
 pointer element [`CONTENT_POINTER`](crate::stdlib::features::xnotes::CONTENT_POINTER),
 whose payload [`ContentPointer`](crate::stdlib::backends::lowering::ContentPointer)

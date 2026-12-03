@@ -42,8 +42,8 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("core/settings", &[]),
     ("core/stage", &["StageDecl", "Needs", "Effect", "Scope", "Severity", "TreesTable", "RewriteDecl"]),
     ("host", &["HostService", "Files", "path"]),
-    // The submodules `copy`, `mint`, `structural` and `text`, as namespaces.
-    ("lang", &["BuiltLang", "FlmDiagnostics", "copy", "mint", "structural", "text"]),
+    // The submodules `copy`, `mint`, `movable`, `structural` and `text`, as namespaces.
+    ("lang", &["BuiltLang", "FlmDiagnostics", "copy", "mint", "movable", "structural", "text"]),
     ("lang/copy", &[]),
     (
         "lang/mint",
@@ -52,6 +52,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "ElementDef", "FallbackDef", "ScopedPackageDef",
         ],
     ),
+    ("lang/movable", &["TiedReason", "tied_nodes"]),
     ("lang/rewrites/blocks", &["argument_holds_blocks"]),
     (
         "lang/rewrites/userdefs",

@@ -122,6 +122,15 @@ pub const RELATION: &str = "flm.theorems.relation";
 /// heading, `flm.theorems.name` (written by [`NameRule`]).
 pub const NAME_ROLE: &str = "flm.theorems.name";
 
+/// The role of the run-in decoration that holds a theorem's heading at the
+/// start of its first paragraph, `flm.theorems.theorem.heading`.
+pub const HEADING_ROLE: &str = "flm.theorems.theorem.heading";
+
+/// The role of the final decoration that holds a theorem's closing mark at
+/// the end of its last paragraph (the square that ends a proof),
+/// `flm.theorems.theorem.closing-mark`.
+pub const CLOSING_MARK_ROLE: &str = "flm.theorems.theorem.closing-mark";
+
 /// The role of the span around the title, or the back-reference, in a
 /// heading, `flm.theorems.title` (written by [`TitlePointerRule`] and
 /// [`RelationRule`]).

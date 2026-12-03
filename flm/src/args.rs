@@ -144,12 +144,14 @@ pub enum Command {
     Watch(WatchArgs),
     /// Render a document and write its outputs to standard output, a file or a folder.
     #[command(after_help = "Environment variables: `FLMPATH`, a list of folders in which \
-                            extensions are looked for, separated as in `PATH`; `MAGICK`, the program \
-                            that converts an image from one format into another (default: \
-                            ImageMagick's `magick`); `FLM_CACHE_DIR`, the folder of the cache \
-                            (see `--cache-dir`); `XDG_CACHE_HOME`, a folder of caches, whose \
-                            folder `flm` holds the cache when `FLM_CACHE_DIR` is not set and the \
-                            variable holds an absolute path.")]
+                            extensions are looked for, separated as in `PATH`; `MAGICK`, the \
+                            ImageMagick program that converts an image from one format into \
+                            another, except a raster image into PNG and an SVG drawing into PDF \
+                            or PNG, which `flm` converts itself (default: `magick`); \
+                            `FLM_CACHE_DIR`, the folder of the cache (see `--cache-dir`); \
+                            `XDG_CACHE_HOME`, a folder of caches, whose folder `flm` holds the \
+                            cache when `FLM_CACHE_DIR` is not set and the variable holds an \
+                            absolute path.")]
     Render(RenderArgs),
     /// Check a document and report its problems, without writing any output.
     Check(BuildArgs),
@@ -727,9 +729,12 @@ pub const DEFAULT_FOLDER: &str = "_flmextensions";
 pub const FLMPATH_VARIABLE: &str = "FLMPATH";
 
 /// The environment variable `MAGICK`: the ImageMagick program that the image conversions
-/// run to convert an image from one format into another. Its value is handed to the
-/// operating system as written: a program name, looked for in the folders of `PATH`, or a
-/// path. Where the variable is not set, the program is `magick`.
+/// run to convert an image from one format into another, except the conversions that the
+/// program makes in its own code, of a raster image into a PNG image (the converter
+/// `raster`), of an SVG drawing into a PDF file (the converter `svg2pdf`) and of an SVG
+/// drawing into a PNG image (the converter `resvg`). Its value is handed to the operating
+/// system as written: a program name, looked for in the folders of `PATH`, or a path. Where
+/// the variable is not set, the program is `magick`.
 pub const MAGICK_VARIABLE: &str = "MAGICK";
 
 /// The user's folder of extensions, relative to the user's home folder:

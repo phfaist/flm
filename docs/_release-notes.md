@@ -1,5 +1,18 @@
 # FLM Release Notes
 
+## flm 0.7.1
+
+This is FLM, the [Flexible Latex-like Markup
+language](https://github.com/phfaist/flm). You can install FLM as a command-line
+utility and as a Rust library. (FLM existed earlier as a [python
+project](https://github.com/phfaist/flm/tree/main-py).)
+
+- Improvements to the 'simple' templates for HTML and latex/pdf outputs.
+- Improved handling of SVG graphics
+- Improvements in some language machinery and interface ("movable" content,
+  latex rendering interface)
+- see [flm 0.7.0 release notes](https://github.com/phfaist/flm/releases/tag/v0.7.0)
+
 ## flm 0.7.0
 
 Welcome to the new rust version of FLM, the Flexible Latex-like Markup language!

@@ -891,9 +891,10 @@ fn put_count(out: &mut Vec<u8>, count: usize) {
 /// Writes one argument declaration's name (`-` when it has none, `+` and the
 /// name otherwise), its parser's identity, its length first, and what minting
 /// applies around the parser: its parsing mode, its layout, whether it is
-/// declared with an opaque wrapper, its scoped packages and its state events,
-/// each list preceded by its number of entries. Its documentation and its role
-/// change nothing that a parse or the processing produces, and are left out.
+/// declared with an opaque wrapper, whether its content must be movable, its
+/// scoped packages and its state events, each list preceded by its number of
+/// entries. Its documentation and its role change nothing that a parse or the
+/// processing produces, and are left out.
 fn put_arg_identity(out: &mut Vec<u8>, arg: &ArgDef) {
     match &arg.name {
         None => put(out, "-"),
@@ -905,6 +906,7 @@ fn put_arg_identity(out: &mut Vec<u8>, arg: &ArgDef) {
     put(out, &format!("{:?}", arg.mode));
     put(out, &format!("{:?}", arg.layout));
     put_count(out, usize::from(arg.opaque_wrapper));
+    put_count(out, usize::from(arg.movable));
     put_count(out, arg.scoped.len());
     for package in &arg.scoped {
         put(out, package.as_str());

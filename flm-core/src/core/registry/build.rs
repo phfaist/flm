@@ -1004,8 +1004,8 @@ fn attach_aspects(
 /// (owner, callable names, syntax, element type name, aspects, modes and
 /// whether the declaration is weak; the
 /// syntax covers the parser identity, mode, layout, opaque wrapper, scoped
-/// packages and state events of each argument and body, as [`digest_syntax`]
-/// lists), the
+/// packages and state events of each argument and body, and the movable mark
+/// of each argument, as [`digest_syntax`] lists), the
 /// fallbacks, the scoped packages, the overrides, the rewrite stages with their
 /// refinements, the ordering edges, the option declarations, and every
 /// feature's own digest input. What stages compute and what backends emit are
@@ -1114,8 +1114,8 @@ fn digest_of_roster(
 /// identity ([`FlmArgumentParser::identity`](crate::lang::mint::FlmArgumentParser::identity),
 /// which for a tack-on argument covers each field's name, arguments and
 /// repeatability), its mode, its layout, whether it is declared with an
-/// opaque wrapper, its scoped packages and its state events; and for a body
-/// its layout, whether
+/// opaque wrapper, whether its content must be movable, its scoped packages
+/// and its state events; and for a body its layout, whether
 /// it is declared with an opaque wrapper, its parser's identity
 /// ([`FlmBodyParser::identity`](crate::lang::mint::FlmBodyParser::identity)),
 /// its mode, its scoped packages and its state events. Documentation strings
@@ -1151,8 +1151,9 @@ fn digest_syntax(hasher: &mut Fnv1a64, syntax: &SyntaxDef) {
 
 /// Adds a list of arguments to the digest: for each argument, its name, its
 /// parser's identity (preceded by its length), its mode, its layout, whether
-/// it is declared with an opaque wrapper, its scoped packages and its state
-/// events, as [`digest_body`] does for a body; see [`digest_syntax`].
+/// it is declared with an opaque wrapper, whether its content must be movable,
+/// its scoped packages and its state events, as [`digest_body`] does for a
+/// body; see [`digest_syntax`].
 fn digest_args(hasher: &mut Fnv1a64, args: &[ArgDef]) {
     for arg in args {
         hasher.write_str(arg.name.as_deref().unwrap_or(""));
@@ -1162,6 +1163,7 @@ fn digest_args(hasher: &mut Fnv1a64, args: &[ArgDef]) {
         hasher.write_str(&format!("{:?}", arg.mode));
         hasher.write_str(&format!("{:?}", arg.layout));
         hasher.write_u64(u64::from(arg.opaque_wrapper));
+        hasher.write_u64(u64::from(arg.movable));
         for package in &arg.scoped {
             hasher.write_str(package.as_str());
         }

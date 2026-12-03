@@ -142,6 +142,14 @@
 //!   four letters, as in `eq--8kqzt`
 //!   ([`auto_anchor`](crate::stdlib::features::refs::auto_anchor)).
 //!
+//! A **copy shown again** of an environment, such as an equation in a
+//! heading's title shown in the table of contents or in the text of a
+//! reference ([`crate::lang::copy`]), shows the number or the tag of each line
+//! it copies ([`frame::line_frames`]), and no anchor. It holds no `\label` of
+//! the lines: the element's [`InCopy`] aspect leaves them out of the copy
+//! (see [`MathEnvironment`]), so the copy declares no label, and a reference to
+//! a label resolves to the line where the author wrote it.
+//!
 //! The counter and the counter style belong to the numbering feature
 //! ([`numbering`](crate::stdlib::features::numbering)): this feature contributes
 //! their declarations ([`counter_decl`], [`counter_style`]) to that feature's
@@ -279,9 +287,10 @@ use techy::core::node::NodeRef;
 use techy::latexlike::Mode;
 
 use crate::core::settings::SettingsDecl;
+use crate::lang::copy::ValueContent;
 use crate::model::aspects::{
-    AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, FixedBlockRole, NumberSource,
-    RefPoint, Referenceable,
+    AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, CopiedAs, FixedBlockRole, InCopy,
+    NumberSource, RefPoint, Referenceable,
 };
 use crate::model::element::ElementSpec;
 use crate::model::names::{FeatureName, Name, RefKind};
@@ -409,7 +418,8 @@ pub const ENVIRONMENTS: [(&str, bool); 6] = [
 /// The value is also the element's [`Referenceable`] aspect: it reads the
 /// environment's body as equation lines and declares one reference point per
 /// line (see the module documentation, *Equation lines, reference points and
-/// numbers*).
+/// numbers*). It is also the element's [`InCopy`] aspect: a copy shown again
+/// holds the environment without the `\label` fields of its lines.
 ///
 /// A lowering rule or a stage reads it from a node with
 /// [`element_value`](crate::model::element::element_value).
@@ -571,10 +581,40 @@ impl Referenceable for MathEnvironment {
     }
 }
 
+/// What a copy holds of a display-math environment
+/// ([`crate::lang::copy`]).
+///
+/// A copy shown again ([`ValueContent::Shown`]), such as a heading's title in
+/// the table of contents, holds the environment as written without the
+/// `\label` fields of its lines ([`CopiedAs::VerbatimWithout`]), and
+/// [`CopiedAs::Verbatim`] where it has none. Each line of the copy shows the
+/// number or the tag of the line it copies (see the module documentation,
+/// *Equation lines, reference points and numbers*), and declares no label: a
+/// reference to a label resolves to the line where the author wrote it.
+///
+/// Content that a value holds as its own ([`ValueContent::Own`]) is copied as
+/// written, labels included.
+impl InCopy for MathEnvironment {
+    fn in_copy(&self, node: &NodeRef<'_, Flm>, purpose: ValueContent) -> CopiedAs {
+        match purpose {
+            ValueContent::Own => CopiedAs::Verbatim,
+            ValueContent::Shown => {
+                let labels = lines::label_fields(node);
+                if labels.is_empty() {
+                    CopiedAs::Verbatim
+                } else {
+                    CopiedAs::VerbatimWithout(labels)
+                }
+            }
+        }
+    }
+}
+
 /// The element value of one display-math environment, `name`: a [displayed
 /// item](BlockRole::Displayed) whose [`MathEnvironment`] value records the
-/// name and declares the reference points of its lines, numbered where
-/// `numbered` and `numbered_equations` are both `true`.
+/// name, declares the reference points of its lines, numbered where
+/// `numbered` and `numbered_equations` are both `true`, and leaves the labels
+/// of its lines out of a copy shown again.
 fn environment_element(name: &str, numbered: bool, numbered_equations: bool) -> Arc<ElementSpec> {
     let value = Arc::new(MathEnvironment { name: Name::from(name), numbered, numbered_equations });
     Arc::new(
@@ -582,6 +622,7 @@ fn environment_element(name: &str, numbered: bool, numbered_equations: bool) -> 
             .docs(format!("The `{name}` display-math environment."))
             .with::<dyn BlockRoleAspect>(Arc::new(FixedBlockRole(BlockRole::Displayed)))
             .with::<dyn Referenceable>(Arc::clone(&value) as Arc<dyn Referenceable>)
+            .with::<dyn InCopy>(Arc::clone(&value) as Arc<dyn InCopy>)
             .with_value(value),
     )
 }

@@ -18,7 +18,7 @@
 %
 % Defaults, the float registered under its type's kind token:
 %   figure, table  LaTeX's figure or table environment, placed [htbp], its
-%                  content centered, the target of its anchor first;
+%                  content centered;
 %   the content    as it stands;
 %   the caption    a paragraph in \small, \abovecaptionskip below the
 %                  content;
@@ -39,19 +39,16 @@
 % {\end{figure}} for a configured type video.
 
 \flmxDefineBlock{figure}%
-  {\begin{figure}[htbp]\centering
-   \flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}%
+  {\begin{figure}[htbp]\centering}%
   {\end{figure}}
 \flmxDefineBlock{table}%
-  {\begin{table}[htbp]\centering
-   \flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}%
+  {\begin{table}[htbp]\centering}%
   {\end{table}}
 \flmxDefineBlock{flm.floats.float.content}%
-  {\par\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}%
+  {\par}%
   {\par}
 \flmxDefineBlock{flm.floats.float.caption}%
-  {\par\vspace{\abovecaptionskip}\small
-   \flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}%
+  {\par\vspace{\abovecaptionskip}\small}%
   {\par}
 \flmxDefineSpan{flm.floats.float.number}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}\textbf{#1}}
+  {\textbf{#1}}

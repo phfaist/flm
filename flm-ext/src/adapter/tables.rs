@@ -13,6 +13,13 @@
 //! `{ addr: { tree, node }, index }` is read back against those trees
 //! ([`PointsCore::point_from_value`]): the tree by its id's display text, the
 //! node by its index through `NodeTree::slice(index..index + 1)`.
+//!
+//! The counters façade answers its two readers for the point whose number
+//! the point's node shows as its own
+//! ([`Counters::own_point`](flm_core::stdlib::features::numbering::Counters::own_point)),
+//! with the span of that node read from the same trees: for a node of content
+//! copied to be shown again, in a synthesized value that the numbering stage
+//! never read, the number of the node it copies.
 
 use flm_core::lang::Flm;
 use flm_core::model::addr::{NodeAddr, TreeId};
@@ -83,7 +90,7 @@ pub(crate) enum Seen<'t> {
     Stage(&'t (dyn FrozenTrees + 't)),
 }
 
-impl Seen<'_> {
+impl<'t> Seen<'t> {
     /// The point of `value` (see [`PointsCore::point_from_value`]).
     fn point(&self, method: &str, value: &Value) -> Result<PointId, ExtError> {
         const WHAT: &str = "a point's identifier";
@@ -136,6 +143,15 @@ impl Seen<'_> {
         };
         Ok(PointId { addr: NodeAddr::new(id, found.id()), index })
     }
+
+    /// The tree `id`, if the reader can see it: for a rule, the tree being
+    /// lowered; for a stage, a frozen tree of the document.
+    fn tree(&self, id: TreeId) -> Option<&'t NodeTree<Flm>> {
+        match *self {
+            Seen::Rule { id: lowered, tree } => (lowered == id).then_some(tree),
+            Seen::Stage(trees) => trees.frozen(id),
+        }
+    }
 }
 
 /// A number field from 0 up, below 2³².
@@ -160,6 +176,20 @@ impl<'t> CountersFacade<'t> {
     pub(crate) fn new(table: &'t CoreCounters, seen: Seen<'t>) -> CountersFacade<'t> {
         CountersFacade { table, seen }
     }
+
+    /// The point whose number the node of `point` shows as its own, as
+    /// `flm-core`'s
+    /// [`Counters::own_point`](flm_core::stdlib::features::numbering::Counters::own_point)
+    /// answers it with the span of that node, read from the trees the reader
+    /// sees: `point` itself for a point of a document tree, and for a node of
+    /// content copied to be shown again, the point of the node it copies.
+    /// Where the reader does not see the node, `point`.
+    fn own_point(&self, point: PointId) -> PointId {
+        match self.seen.tree(point.addr.tree).and_then(|tree| tree.get(point.addr.node)) {
+            Some(node) => self.table.own_point(point, node.span()),
+            None => point,
+        }
+    }
 }
 
 impl Sealed for CountersFacade<'_> {}
@@ -176,7 +206,7 @@ impl PointsCore for CountersFacade<'_> {
 
 impl Counters for CountersFacade<'_> {
     fn record(&self, point: PointId) -> Option<CounterRecord> {
-        let record = self.table.record(point)?;
+        let record = self.table.record(self.own_point(point))?;
         Some(CounterRecord {
             counter: record.counter.to_string(),
             value: record.value.components().to_vec(),
@@ -186,7 +216,7 @@ impl Counters for CountersFacade<'_> {
     }
 
     fn format(&self, point: PointId, options: &FormatOptions) -> Result<Option<Vec<NumberSegment>>, ExtError> {
-        match self.table.format(point, options) {
+        match self.table.format(self.own_point(point), options) {
             None => Ok(None),
             Some(Err(error)) => {
                 Err(ExtError::Core { kind: "format".to_string(), detail: error.to_string(), data: Value::Null })

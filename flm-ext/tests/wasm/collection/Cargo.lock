@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "flm-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64",
  "fixed",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "flm-ext"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64",
  "flm-core",

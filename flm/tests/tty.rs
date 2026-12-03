@@ -26,10 +26,11 @@
 //! half-block glyphs of 6 columns by 2 lines; `width=1in` gives 12 columns by 4 lines and
 //! `width=1in, height=0.5in` 12 by 3; an inline image prints its label alone, as does a
 //! block image under `-p text` and under `-p tty -O graphics.strategy.text=reference`; a
-//! cell size that is not a positive number is an error, and the default applies; an SVG
-//! image without a `magick` program prints its label, with the publish stage's error and
-//! `tty.graphics-not-shown`. A gated test (`FLM_TESTS_MAGICK=1`) draws an SVG image through
-//! ImageMagick at its stated size; otherwise it writes one line beginning `skipped:`.
+//! cell size that is not a positive number is an error, and the default applies; a PDF
+//! image, which only ImageMagick converts, prints its label, with the publish stage's error
+//! and `tty.graphics-not-shown`; an SVG image, converted in the program itself (the
+//! converter `resvg`), is drawn at its stated size. No test runs ImageMagick: `MAGICK` names
+//! a program that does not exist.
 //!
 //! The drawing's colors: by default the drawing is colored with standard colors, under
 //! `tty.colors=rich` with colors given by their values, and not at all under `none`, the
@@ -109,7 +110,8 @@ fn golden(name: &str) -> PathBuf {
 }
 
 /// Runs `flm render paper.flm` with `args` in `dir`, with no extension installed on the
-/// search path (`HOME` is the folder, `FLMPATH` is unset).
+/// search path (`HOME` is the folder, `FLMPATH` is unset) and no ImageMagick (`MAGICK` names
+/// a program that does not exist).
 fn render(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_flm"))
         .arg("render")
@@ -117,6 +119,7 @@ fn render(dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
+        .env("MAGICK", dir.join("no-magick"))
         .env_remove("FLMPATH")
         .env_remove("USERPROFILE")
         .output()
@@ -518,47 +521,28 @@ fn an_invalid_cell_size_is_an_error_and_the_default_applies() {
     assert_grid(&drawing(&shown(&rendered(&dir, &args)), "[image: figures/disk.png]"), 12, 4);
 }
 
-/// An SVG image, with no `magick` program to convert it to PNG: the publish stage reports
-/// the failed conversion, the rule reports that the terminal output shows images of four
+/// A PDF image, with no ImageMagick to convert it to PNG: the publish stage reports the
+/// failed conversion, the rule reports that the terminal output shows images of four
 /// formats, and the label prints alone.
 #[test]
-fn an_svg_image_without_a_converter_is_reported_and_prints_its_label() {
-    let dir = image_folder("image-svg", &figure("figures/drawing.svg", ""));
-    std::fs::write(
-        dir.join("figures/drawing.svg"),
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"72pt\" height=\"48pt\"><rect width=\"72\" height=\"24\"/></svg>\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(dir.join("bin")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_flm"))
-        .args(["render", "paper.flm", "-p", "tty", "--continue-with-errors", "--json-messages", "-o", "-"])
-        .current_dir(&dir)
-        .env("HOME", &dir)
-        .env("PATH", dir.join("bin"))
-        .env_remove("MAGICK")
-        .env_remove("FLMPATH")
-        .env_remove("USERPROFILE")
-        .output()
-        .unwrap();
+fn a_pdf_image_without_a_converter_is_reported_and_prints_its_label() {
+    let dir = image_folder("image-pdf", &figure("figures/drawing.pdf", ""));
+    std::fs::write(dir.join("figures/drawing.pdf"), common::pdf()).unwrap();
+    let output = render(&dir, &["-p", "tty", "--continue-with-errors", "--json-messages", "-o", "-"]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let (reported, summary) = diagnostics(&output);
     let error = |id: &str| ("error".to_owned(), id.to_owned());
     assert_eq!(reported, [error("flm.graphics.conversion-failed"), error("tty.graphics-not-shown")]);
     assert_eq!((&summary["errors"], &summary["warnings"]), (&Value::from(2), &Value::from(0)), "{summary}");
     let shown = shown(&String::from_utf8(output.stdout).unwrap());
-    assert!(shown.contains("[image: figures/drawing.svg]") && !draws(&shown), "{shown}");
+    assert!(shown.contains("[image: figures/drawing.pdf]") && !draws(&shown), "{shown}");
 }
 
-/// With ImageMagick installed (gated: `FLM_TESTS_MAGICK=1`), an SVG image is converted to
-/// PNG and drawn at its stated size, 72 by 48 points: 12 columns by 4 lines. Otherwise the
-/// test writes one line beginning `skipped:`.
+/// An SVG image is converted to PNG in the program itself, by the converter `resvg`, with
+/// no ImageMagick, and drawn at its stated size, 72 by 48 points: 12 columns by 4 lines.
 #[test]
-fn with_imagemagick_an_svg_image_is_drawn_at_its_stated_size() {
-    if std::env::var_os("FLM_TESTS_MAGICK").is_none_or(|value| value != "1") {
-        println!("skipped: set FLM_TESTS_MAGICK=1 to run the test with ImageMagick's `magick` on PATH");
-        return;
-    }
-    let dir = image_folder("image-svg-magick", &figure("figures/drawing.svg", ""));
+fn an_svg_image_is_converted_in_the_program_and_drawn_at_its_stated_size() {
+    let dir = image_folder("image-svg", &figure("figures/drawing.svg", ""));
     std::fs::write(
         dir.join("figures/drawing.svg"),
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"72pt\" height=\"48pt\" viewBox=\"0 0 72 48\">\

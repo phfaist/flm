@@ -541,10 +541,13 @@ where the content was written. A copy also states its purpose
 - **Content shown a second time**, away from where it was written, such as what a
   reference shows of a heading. In such a copy, each element decides what represents
   its node, through the aspect [`InCopy`](crate::model::aspects::InCopy): the node as
-  written, which is the default; nothing; or a new node of the element's own. An xnote
+  written, which is the default; the node as written without some nodes inside it,
+  which the element lists; nothing; or a new node of the element's own. An xnote
   (a note set apart from the running text, such as a footnote) is represented by such
   a new node, which its rules write as the note's mark, so that a heading's title that
-  a reference shows holds the note's mark and never a second note.
+  a reference shows holds the note's mark and never a second note. A display-math
+  environment is copied without the `\label` fields of its lines, so that the copy shows
+  the equation with its number and declares no label.
 - **Content the value holds as its own.** Such a copy is verbatim.
 
 A diagnostic raised over content shown a second time is reported again at every place

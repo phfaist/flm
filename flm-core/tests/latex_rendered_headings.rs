@@ -141,22 +141,25 @@ fn headings_of_every_kind_write_their_keys_and_the_golden_holds_them() {
     let run = render_with(&registry_of(headings(&[])), HEADINGS, OptionValues::new());
     let headings = lines_starting(&run, "\\flmxHeading");
     assert_eq!(headings.len(), 10, "{headings:#?}");
-    // A numbered heading: its number as a key and in the title, its plain text
-    // holding the number.
+    // A numbered heading: its number as a key and in the title, and its
+    // alternate title and that title's plain text holding the number.
     assert!(
         headings[1].starts_with(
             "\\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, number={1}, \
-             plain={1. Introduction}]{\\flmxSpan[role=flm.heading.number]{1}."
+             plain={1. Introduction}, alternate={\\flmxSpan[role=flm.heading.number]{1}. Introduction}]\
+             {\\flmxSpan[role=flm.heading.number]{1}."
         ),
         "{}",
         headings[1]
     );
     // The level above the standard ones is written as it is.
     assert!(headings[0].starts_with("\\flmxHeading[kind=chapter, level=0, toc=true, "), "{}", headings[0]);
-    // The alternative title as lowered content; the plain text with its runs
-    // of white space collapsed.
+    // The alternate title composed from the alternative title, as lowered
+    // content; its plain text with its runs of white space collapsed.
     assert!(
-        headings[2].contains("plain={2. A long and fancy title}, alt={Short \\flmxSpan[style=emph]{title}}]"),
+        headings[2].contains(
+            "plain={2. Short title}, alternate={\\flmxSpan[role=flm.heading.number]{2}. Short \\flmxSpan[style=emph]{title}}]"
+        ),
         "{}",
         headings[2]
     );
@@ -207,15 +210,16 @@ fn a_run_in_heading_writes_the_stop_as_a_key_unless_the_title_ends_in_punctuatio
     let latex = document(&run);
     assert!(
         latex.contains(
-            "\\flmxDecoRunin[stop={.}]{\\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, \
-             number={a}, plain={a. A run-in title}, stop={.}]{"
+            "\\flmxDecoRunin[role=flm.heading.runin, stop={.}]{\\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, \
+             number={a}, plain={a. A run-in title}, \
+             alternate={\\flmxSpan[role=flm.heading.number]{a}. A run-in title}, stop={.}]{"
         ),
         "{latex}"
     );
-    assert!(latex.contains("plain={b. Ends in a question?}]{"), "{latex}");
+    assert!(latex.contains("{b}. Ends in a question?}]{"), "{latex}");
     assert!(!latex.contains("question?}, stop="), "{latex}");
     // A theorem's run-in decoration carries the stop too.
-    assert!(latex.contains("\\flmxDecoRunin[stop={.}]{\\flmxSpan[role=flm.theorems.name]{Theorem"), "{latex}");
+    assert!(latex.contains("\\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\\flmxSpan[role=flm.theorems.name]{Theorem"), "{latex}");
     assert_golden("headings-runin.tex", &run);
 }
 

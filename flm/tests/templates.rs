@@ -1,6 +1,7 @@
 //! The templates through the binary: `flm render` with nothing named, for each of the four
 //! outputs, as goldens; the table of contents that HTML's `simple` places between the header
-//! and the content, and its depth set on the command line; the recomposed LaTeX's
+//! and the content, and its depth set on the command line; the settings of HTML's `simple`;
+//! the recomposed LaTeX's
 //! `simple` compiled under both engines, with and without metadata, written in a folder and
 //! under a file's name; the LaTeX for LuaLaTeX's `none`, the settings of its `simple`, and
 //! its `simple` compiled under `lualatex`; and the files that the compose templates of an extension ship (the
@@ -166,6 +167,18 @@ fn an_option_s_depth_replaces_the_front_matter_s() {
     assert!(!nav.contains("Two") && !nav.contains("Three"), "the subsections are left out: {nav}");
 }
 
+#[test]
+fn the_simple_page_s_settings_set_the_fonts_and_the_width() {
+    let config = r#"{html: {simple: {font_size: 18px, text_width: wide, mainfont: '"Source Serif 4", serif'}}}"#;
+    let option = format!("compose.template_config={config}");
+    let page = printed("html-config", PAPER, &["paper.flm", "-O", option.as_str()]);
+    assert!(page.contains("--flm-page-measure: calc(48rem + 2 * var(--flm-page-padding));"), "{page}");
+    // The font family reaches the stylesheet with its quotes.
+    assert!(page.contains("--flm-page-family: \"Source Serif 4\", serif;"), "{page}");
+    // The condition of the column of notes reads the width at the page's font size.
+    assert!(page.contains("@media (min-width: calc(48 * 18px + 11.5 * 18px))"), "{page}");
+}
+
 // --- test 21 ---------------------------------------------------------------------------------
 
 const ENABLE_VARIABLE: &str = "FLM_TESTS_LATEX_COMPILE";
@@ -251,15 +264,60 @@ fn the_none_template_gives_the_latex_rendered_body() {
 }
 
 #[test]
-fn the_simple_template_s_settings_class_options() {
-    let class = |config: &str| {
-        let option = format!("compose.template_config={config}");
-        let args = ["-p", "latex-rendered", "paper.flm", "-t", "simple", "-O", option.as_str(), "-o", "out/"];
-        let dir = rendered("rendered-config", PAPER, &args);
-        let document = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
-        document.lines().next().unwrap_or_default().to_string()
-    };
-    assert_eq!(class("{latex-rendered: {simple: {classoptions: '12pt,letterpaper'}}}"), "\\documentclass[12pt,letterpaper]{article}");
+fn the_simple_template_s_settings_set_the_size_and_the_page() {
+    let config = "{latex-rendered: {simple: {font_size: 12pt, paper: letter, page_layout: wide, margin_left: 30mm}}}";
+    let option = format!("compose.template_config={config}");
+    let args = ["-p", "latex-rendered", "paper.flm", "-t", "simple", "-O", option.as_str(), "-o", "out/"];
+    let dir = rendered("rendered-config", PAPER, &args);
+    let document = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
+    assert!(document.contains("\\dim_to_fp:n { 12pt }"), "{document}");
+    // The layout's A4 margins, scaled to the letter paper's width and height.
+    assert!(document.contains("paper=letterpaper,\n  left=30mm, right=18.5mm,\n  top=14.1mm,\n  bottom=15.1mm,"), "{document}");
+}
+
+#[test]
+fn the_simple_template_s_switches_select_the_accent_color_and_the_page_numbers() {
+    let config = "{latex-rendered: {simple: {titleblock_use_accent_color: true, \
+                  headings_use_accent_color: false, page_numbers: false}}}";
+    let option = format!("compose.template_config={config}");
+    let args = ["-p", "latex-rendered", "paper.flm", "-t", "simple", "-O", option.as_str(), "-o", "out/"];
+    let dir = rendered("rendered-switches", PAPER, &args);
+    let document = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
+    assert!(document.contains("\\colorlet{simpleTitleblock}{simpleAccent}"), "{document}");
+    assert!(document.contains("\\colorlet{simpleHeading}{simpleInk}"), "{document}");
+    assert!(document.contains("\\colorlet{flmxLinkColor}{simpleAccent}"), "{document}");
+    assert!(!document.contains("\\thepage"), "{document}");
+}
+
+#[test]
+fn the_simple_template_writes_the_preamble_files_of_an_extension_and_of_the_document_in_order() {
+    let dir = folder("rendered-preamble-files");
+    let extension = dir.join("_flmextensions/footer");
+    std::fs::create_dir_all(&extension).unwrap();
+    std::fs::write(
+        extension.join("flmextension.yaml"),
+        "extension:\n  description: A footer.\nflm:\n  features:\n    compose:\n      template_config:\n        \
+         latex-rendered:\n          simple:\n            preamble_files: {footer: 'self:footer.tex'}\n",
+    )
+    .unwrap();
+    std::fs::write(extension.join("footer.tex"), "\\newcommand{\\fromextension}{}\n").unwrap();
+    std::fs::write(dir.join("first.tex"), "\\newcommand{\\firstfromdocument}{}\n").unwrap();
+    std::fs::write(dir.join("second.tex"), "\\newcommand{\\secondfromdocument}{}\n").unwrap();
+    // The document's files, written in the reverse of the order of their names.
+    let front_matter = "---\nflm:\n  use: [footer]\n  features:\n    compose:\n      template_config:\n        \
+                        latex-rendered:\n          simple:\n            \
+                        preamble_files: {20-second: second.tex, 10-first: first.tex}\n---\nHello.\n";
+    std::fs::write(dir.join("paper.flm"), front_matter).unwrap();
+    let output = flm(&dir, &["-p", "latex-rendered", "paper.flm", "-t", "simple", "-o", "out/"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let document = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
+    // The extension's file, then the document's in the order of their names, at the end of
+    // the preamble.
+    let from_extension = document.find("\\newcommand{\\fromextension}{}").expect("the extension's file");
+    let first = document.find("\\newcommand{\\firstfromdocument}{}").expect("the document's first file");
+    let second = document.find("\\newcommand{\\secondfromdocument}{}").expect("the document's second file");
+    let begin = document.find("\\begin{document}").expect("the document's body");
+    assert!(from_extension < first && first < second && second < begin, "{document}");
 }
 
 #[test]

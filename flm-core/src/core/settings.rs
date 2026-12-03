@@ -205,6 +205,12 @@ pub enum Mark {
     /// `remove-key-when-value-is-false`, on an object: a key whose value is
     /// `false` is removed.
     RemoveKeyWhenValueIsFalse,
+    /// `sort-object-keys`, on an object: the keys that each source of
+    /// settings writes are taken in the order of their names, compared by
+    /// Unicode code point (`Z` before `a`, `10` before `9`); where the sources
+    /// are combined key by key, they keep their order, the default entries
+    /// first.
+    SortObjectKeys,
     /// `set-to-default-with-null`, on one setting: a value of `null` gives the
     /// setting its default.
     SetToDefaultWithNull,
@@ -219,14 +225,21 @@ pub enum Mark {
 
 impl Mark {
     /// Every mark, in the order in which a node lists them.
-    pub const ALL: [Mark; 5] =
-        [Mark::MergeObjectKeyValues, Mark::RemoveKeyWhenValueIsFalse, Mark::SetToDefaultWithNull, Mark::Path, Mark::Markup];
+    pub const ALL: [Mark; 6] = [
+        Mark::MergeObjectKeyValues,
+        Mark::RemoveKeyWhenValueIsFalse,
+        Mark::SortObjectKeys,
+        Mark::SetToDefaultWithNull,
+        Mark::Path,
+        Mark::Markup,
+    ];
 
     /// The mark's name, as a schema writes it under [`MARKS_KEYWORD`].
     pub fn name(self) -> &'static str {
         match self {
             Mark::MergeObjectKeyValues => "merge-object-key-values",
             Mark::RemoveKeyWhenValueIsFalse => "remove-key-when-value-is-false",
+            Mark::SortObjectKeys => "sort-object-keys",
             Mark::SetToDefaultWithNull => "set-to-default-with-null",
             Mark::Path => "path",
             Mark::Markup => "markup",
@@ -250,11 +263,11 @@ impl fmt::Display for Mark {
 ///
 /// A declaration written in Rust sets marks with
 /// [`SettingsDecl::merge_entries`], [`SettingsDecl::remove_false`],
-/// [`SettingsDecl::default_on_null`], [`SettingsDecl::markup`] and
-/// [`SettingsDecl::path`]; a part declared from data writes them on the nodes
-/// of its schema. A host reads them with [`SettingsDecl::marks`] and
-/// [`SettingsDecl::mark_at`], and the JSON Schema writes each on its node
-/// ([`SettingsDecl::json_schema`]).
+/// [`SettingsDecl::sort_keys`], [`SettingsDecl::default_on_null`],
+/// [`SettingsDecl::markup`] and [`SettingsDecl::path`]; a part declared from
+/// data writes them on the nodes of its schema. A host reads them with
+/// [`SettingsDecl::marks`] and [`SettingsDecl::mark_at`], and the JSON Schema
+/// writes each on its node ([`SettingsDecl::json_schema`]).
 ///
 /// The marked value is identified by its path below the feature's name, its
 /// segments joined by `.`. The segment `*` means every entry of a map and every
@@ -291,12 +304,25 @@ impl KeyMark {
     }
 }
 
+/// Calls `visit` on every value in `data` (settings that `schema`, the object
+/// schema of a part declared from data, describes) at a node that the schema
+/// marks with `mark`. The paths of the marked nodes are read as [`KeyMark`]
+/// says. A schema whose marks cannot be read marks nothing here: its
+/// declaration reports the fault ([`SettingsDecl::entry_data`]).
+fn marked_values(schema: &Value, mark: Mark, data: &mut Map<String, Value>, visit: &mut dyn FnMut(&mut Value)) {
+    let Ok(read) = marks::read(schema) else { return };
+    for node in read.iter().filter(|node| node.marks.contains(&mark)) {
+        let mut segments = node.path.split('.');
+        let Some(value) = segments.next().and_then(|key| data.get_mut(key)) else { continue };
+        let below: Vec<&str> = segments.collect();
+        values_at(value, &below, visit);
+    }
+}
+
 /// Rewrites, in `data` (settings that `schema`, the object schema of a part
 /// declared from data, describes), every text at a node that the schema marks
 /// with `mark`, by `rewrite`; where the value at the node is a list or a map,
-/// every text inside it. The paths of the marked nodes are read as
-/// [`KeyMark`] says. A schema whose marks cannot be read marks nothing here:
-/// its declaration reports the fault ([`SettingsDecl::entry_data`]).
+/// every text inside it ([`marked_values`]).
 ///
 /// # Errors
 ///
@@ -307,13 +333,9 @@ pub(crate) fn rewrite_marked(
     data: &mut Map<String, Value>,
     rewrite: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Result<(), String> {
-    let Ok(read) = marks::read(schema) else { return Ok(()) };
     let mut failed = None;
-    for node in read.iter().filter(|node| node.marks.contains(&mark)) {
-        let mut segments = node.path.split('.');
-        let Some(value) = segments.next().and_then(|key| data.get_mut(key)) else { continue };
-        let below: Vec<&str> = segments.collect();
-        texts_at(value, &below, &mut |text| {
+    marked_values(schema, mark, data, &mut |value| {
+        texts_in(value, &mut |text| {
             if failed.is_some() {
                 return;
             }
@@ -322,8 +344,56 @@ pub(crate) fn rewrite_marked(
                 Err(error) => failed = Some(error),
             }
         });
-    }
+    });
     failed.map_or(Ok(()), Err)
+}
+
+/// Puts in the order of their names the keys of every map in `data` (settings
+/// that `schema`, the object schema of a part declared from data, describes)
+/// at a node that the schema marks [`Mark::SortObjectKeys`]
+/// ([`marked_values`]).
+pub(crate) fn sort_marked(schema: &Value, data: &mut Map<String, Value>) {
+    marked_values(schema, Mark::SortObjectKeys, data, &mut |value| {
+        if let Value::Object(map) = value {
+            sort_keys(map);
+        }
+    });
+}
+
+/// Puts the keys of `map` in the order of their names, compared by Unicode
+/// code point ([`Mark::SortObjectKeys`]).
+pub(crate) fn sort_keys(map: &mut Map<String, Value>) {
+    let mut entries: Vec<(String, Value)> = std::mem::take(map).into_iter().collect();
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    map.extend(entries);
+}
+
+/// Calls `visit` on every value in `value` at the place that `segments`
+/// designates below it (`*` matching every entry of a map and every item of a
+/// list).
+fn values_at(value: &mut Value, segments: &[&str], visit: &mut dyn FnMut(&mut Value)) {
+    match (segments.split_first(), value) {
+        (None, value) => visit(value),
+        (Some((&"*", rest)), Value::Array(items)) => items.iter_mut().for_each(|item| values_at(item, rest, visit)),
+        (Some((&"*", rest)), Value::Object(map)) => map.values_mut().for_each(|item| values_at(item, rest, visit)),
+        (Some((name, rest)), Value::Object(map)) => {
+            if let Some(item) = map.get_mut(*name) {
+                values_at(item, rest, visit);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Calls `visit` on every text in `value`: `value` itself, or every text
+/// inside a list or a map.
+fn texts_in(value: &mut Value, visit: &mut dyn FnMut(&mut String)) {
+    match value {
+        Value::String(text) => visit(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| texts_in(item, visit)),
+        Value::Object(map) => map.values_mut().for_each(|item| texts_in(item, visit)),
+        _ => {}
+    }
 }
 
 /// Calls `visit` on every text in `value` at the place that `segments`
@@ -331,19 +401,7 @@ pub(crate) fn rewrite_marked(
 /// list); where the value at that place is a list or a map, on every text
 /// inside it.
 pub(crate) fn texts_at(value: &mut Value, segments: &[&str], visit: &mut dyn FnMut(&mut String)) {
-    match (segments.split_first(), value) {
-        (None, Value::String(text)) => visit(text),
-        (None, Value::Array(items)) => items.iter_mut().for_each(|item| texts_at(item, &[], visit)),
-        (None, Value::Object(map)) => map.values_mut().for_each(|item| texts_at(item, &[], visit)),
-        (Some((&"*", rest)), Value::Array(items)) => items.iter_mut().for_each(|item| texts_at(item, rest, visit)),
-        (Some((&"*", rest)), Value::Object(map)) => map.values_mut().for_each(|item| texts_at(item, rest, visit)),
-        (Some((name, rest)), Value::Object(map)) => {
-            if let Some(item) = map.get_mut(*name) {
-                texts_at(item, rest, visit);
-            }
-        }
-        _ => {}
-    }
+    values_at(value, segments, &mut |place| texts_in(place, visit));
 }
 
 /// One settings key of a feature, as [`SettingsDecl::keys`] and
@@ -426,6 +484,7 @@ pub struct ReadError {
 /// any number of option types ([`options`](SettingsDecl::options)) and marks on
 /// the values they declare ([`merge_entries`](SettingsDecl::merge_entries),
 /// [`remove_false`](SettingsDecl::remove_false),
+/// [`sort_keys`](SettingsDecl::sort_keys),
 /// [`default_on_null`](SettingsDecl::default_on_null),
 /// [`markup`](SettingsDecl::markup), [`path`](SettingsDecl::path)), each method
 /// taking and returning the declaration. Two types that declare the same key,
@@ -949,6 +1008,20 @@ impl SettingsDecl {
     /// When `path` reaches no node of the declaration's schema.
     pub fn remove_false(self, path: impl Into<String>) -> SettingsDecl {
         self.mark(path.into(), Mark::RemoveKeyWhenValueIsFalse)
+    }
+
+    /// Marks the object at `path` as one whose keys each source of settings
+    /// writes are taken in the order of their names ([`Mark::SortObjectKeys`])
+    /// and returns the declaration. See [`KeyMark`] for the form of the path.
+    /// A default that the feature builds itself, for a key that no source
+    /// writes (the Rust `Default` of a field), reaches the feature as the
+    /// feature writes it.
+    ///
+    /// # Panics
+    ///
+    /// When `path` reaches no node of the declaration's schema.
+    pub fn sort_keys(self, path: impl Into<String>) -> SettingsDecl {
+        self.mark(path.into(), Mark::SortObjectKeys)
     }
 
     /// Marks the setting at `path` as one that a value of `null` gives its

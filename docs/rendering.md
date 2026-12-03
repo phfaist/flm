@@ -735,6 +735,14 @@ in the margin beside it. The vocabulary has three decoration elements, `flm.pres
 `flm.pres.deco.final` and `flm.pres.deco.margin`
 ([`DECORATIONS`](crate::stdlib::backends::pres::DECORATIONS)).
 
+The element of a decoration states where the decoration is set: at the start of the
+paragraph it introduces, at the end of its block, or in the margin. The decoration's
+payload ([`DecorationPayload`](crate::stdlib::backends::pres::DecorationPayload)) holds a
+role, which states what the decoration is, so that a backend or a stylesheet can tell
+apart decorations of one element: a theorem's heading and a run-in section heading are
+both `flm.pres.deco.runin`, of the roles `flm.theorems.theorem.heading` and
+`flm.heading.runin`.
+
 A rule stages a decoration node as an ordinary child of the presentation node it belongs
 to. When the rule stages that presentation node (with `pres_with` or `pres_slots_with`),
 the lowering driver does the same thing for every rule: it moves each decoration found
@@ -774,16 +782,18 @@ Four standard features stage decorations:
   kind is run in by default. The decoration holds the title inside a
   `flm.pres.runin-heading`, which carries what a `flm.pres.block-heading` carries (the
   heading kind's name, the level, whether the heading is in the table of contents, and the
-  anchor field), because a decoration's own payload carries nothing.
+  anchor field). The decoration's role is `flm.heading.runin`.
 - The [`defterm`](crate::stdlib::features::defterm) feature stages a
-  `flm.pres.deco.runin` holding a definition's lead-in at the head of the definition's
-  first paragraph.
+  `flm.pres.deco.runin` of role `flm.defterm.heading` holding a definition's lead-in at
+  the head of the definition's first paragraph.
 - The [`theorems`](crate::stdlib::features::theorems) feature stages a
-  `flm.pres.deco.runin` holding a theorem's heading at the head of its first paragraph,
-  and, for a theorem kind with a closing mark (a proof's `□`), a `flm.pres.deco.final`
+  `flm.pres.deco.runin` of role `flm.theorems.theorem.heading` holding a theorem's
+  heading at the head of its first paragraph, and, for a theorem kind with a closing mark
+  (a proof's `□`), a `flm.pres.deco.final` of role `flm.theorems.theorem.closing-mark`
   holding the mark at the end of its last paragraph.
 - The [`annotations`](crate::stdlib::features::annotations) feature stages a
-  `flm.pres.deco.margin` holding an annotator's initials as the first node of a highlight's
+  `flm.pres.deco.margin` of role `flm.annotations.annotation.margin` holding an
+  annotator's initials as the first node of a highlight's
   or a comment's span or block, so that its decoration mark is placed where the annotation
   starts.
 
@@ -2576,9 +2586,9 @@ tests compare the output, the rows and the table below, which that function prin
 | `flm.pres.unsupported` | `<span>` | `flm-pres-unsupported` | `data-flm-element` ← `element` | `message` (the reason is reported as a diagnostic, not shown in the page) | `flm.html.style.errors` |
 | `flm.pres.dropped` | `<span>` | `flm-pres-dropped` | `data-flm-condition` ← `condition` | `detail` (written as the element's content, after `dropped: `, so that it shows without a stylesheet) | `flm.html.style.errors` |
 | `flm.pres.unknown` | `<span>` inline, `<div>` as a block | `flm-pres-unknown` | `data-flm-kind` ← `kind`, `data-flm-name` ← `name` | `spelling` (what the author typed, written as the element's content: a macro's spelling, an environment's `\begin` and `\end` lines) | `flm.html.style.errors` |
-| `flm.pres.deco.runin` | `<span>` | `flm-pres-deco-runin` | — | — | `flm.html.style.core` |
-| `flm.pres.deco.final` | `<span>` | `flm-pres-deco-final` | — | — | `flm.html.style.core` |
-| `flm.pres.deco.margin` | `<span>` | `flm-pres-deco-margin` | — | — | `flm.html.style.core` |
+| `flm.pres.deco.runin` | `<span>` | `flm-pres-deco-runin`, the role's own class | — | — | `flm.html.style.core` |
+| `flm.pres.deco.final` | `<span>` | `flm-pres-deco-final`, the role's own class | — | — | `flm.html.style.core` |
+| `flm.pres.deco.margin` | `<span>` | `flm-pres-deco-margin`, the role's own class | — | — | `flm.html.style.core` |
 | `flm.pres.deco-mark` | none of its own | — | — | `slot` (identifies the decoration written in the mark's place) | — |
 | `flm.pres.subtree` | none of its own | — | — | `tree` (identifies the document tree written in the node's place) | — |
 
@@ -2779,7 +2789,8 @@ feature a heading has no `id`.
 **Run-in headings.** A heading kind that a host declares as run in
 ([`HeadingDecl::run_in`](crate::stdlib::features::headings::HeadingDecl::run_in)) is set at
 the start of the paragraph it introduces rather than on a line of its own. The lowered tree
-holds a run-in decoration (`flm.pres.deco.runin`) inside the paragraph, holding a
+holds a run-in decoration (`flm.pres.deco.runin`, of role `flm.heading.runin`) inside the
+paragraph, holding a
 `flm.pres.runin-heading` with the title; the backend writes the heading's `<span>` inside the
 decoration's `<span>`. The stop after the title is not part of the tree's content: the
 backend writes it as text inside the decoration's span, after the title, from the render
@@ -2872,7 +2883,7 @@ heading:
 
 ```html
 <div class="flm-pres-block flm-defterm" id="defterm-Entropy">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-defterm-leadin">Entropy: </span></span>A measure of disorder.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-defterm-heading"><span class="flm-pres-span flm-defterm-leadin">Entropy: </span></span>A measure of disorder.</p>
 </div>
 ```
 
@@ -2893,14 +2904,14 @@ A theorem ([`theorems`](crate::stdlib::features::theorems)) is a block of role
 `flm.theorems.theorem`, a `<div>` whose second class is the role's class. It carries the
 anchor of its reference point as its `id` and, as its kind tokens, the name of its theorem
 class and then the name of its theorem kind. Its heading is the run-in decoration at the
-start of its first paragraph, holding the name in a span of role `flm.theorems.name` and
+start of its first paragraph, of role `flm.theorems.theorem.heading`, holding the name in a span of role `flm.theorems.name` and
 the title in a span of role `flm.theorems.title`, joined as the theorem class's heading
 template says; the stop after the heading is written by the backend, as for a run-in
 heading:
 
 ```html
 <div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
 </div>
 ```
 
@@ -2910,7 +2921,7 @@ decoration (`flm.pres.deco.final`) at the end of the last paragraph:
 
 ```html
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 ```
 
@@ -3009,11 +3020,12 @@ lowered by the feature's general rule, which requires the feature's stylesheet
 ([`annotations::html`](crate::stdlib::features::annotations::html)) wherever it writes an
 annotation. A **highlight** is a span of role
 `flm.annotations.highlight` in the flow of the text, whose kind tokens are the annotator's
-command and number. The annotator's initials are at its start, in a margin decoration
-written where its mark is, holding a span of role `flm.annotations.initials`:
+command and number. The annotator's initials are at its start, in a margin decoration of
+role `flm.annotations.annotation.margin` written where its mark is, holding a span of role
+`flm.annotations.initials`:
 
 ```html
-<p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-highlight" data-flm-kind="phf annotator-0"><span class="flm-pres-deco-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>a passage</span> more text.</p>
+<p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-highlight" data-flm-kind="phf annotator-0"><span class="flm-pres-deco-margin flm-annotations-annotation-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>a passage</span> more text.</p>
 ```
 
 A **reviewer's comment** is written in the same way under the role
@@ -3028,7 +3040,7 @@ precedes it; an annotation that was not cut carries neither. The hyphen keeps th
 tokens apart from the command name beside them, which is made of letters only:
 
 ```html
-<p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continues"><span class="flm-pres-deco-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>A comment.</span></p>
+<p class="flm-pres-par">Some text <span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continues"><span class="flm-pres-deco-margin flm-annotations-annotation-margin"><span class="flm-pres-span flm-annotations-initials" data-flm-kind="phf annotator-0">PhF</span></span>A comment.</span></p>
 <p class="flm-pres-par"><span class="flm-pres-span flm-annotations-comment" data-flm-kind="phf annotator-0 mark-continued">With a second paragraph.</span> More text.</p>
 ```
 
@@ -4582,8 +4594,8 @@ other than the content, and the definition piece it requires.
 ```text
 flm.pres.par: a paragraph (flm.latex.def.flmx.core)
 flm.pres.block: \begin{flmxBlock}[role, kinds, anchor, doc-role] … \end{flmxBlock} (flm.latex.def.flmx.core)
-flm.pres.block-heading: \flmxHeading[kind (name), level, toc (in_toc), anchor, number, plain, alt (slot alt)] (flm.latex.def.flmx.headings)
-flm.pres.runin-heading: \flmxRuninHeading[kind (name), level, toc (in_toc), anchor, number, plain, alt (slot alt), stop] (flm.latex.def.flmx.headings)
+flm.pres.block-heading: \flmxHeading[kind (name), level, toc (in_toc), anchor, number, plain, alternate (slot alternate)] (flm.latex.def.flmx.headings)
+flm.pres.runin-heading: \flmxRuninHeading[kind (name), level, toc (in_toc), anchor, number, plain, alternate (slot alternate), stop] (flm.latex.def.flmx.headings)
 flm.pres.span: \flmxSpan[style, role, kinds, anchor, doc-role] (flm.latex.def.flmx.core)
 flm.pres.list: \begin{flmxList}[kinds, anchor, depth, item label (slot label), item anchor (entry_anchors)] … \end{flmxList} (flm.latex.def.flmx.lists)
 flm.pres.cells: \begin{flmxCells}[rows, cols, cells] … \end{flmxCells} (flm.latex.def.flmx.cells)
@@ -4597,9 +4609,9 @@ flm.pres.image: \flmxImage[width, height, alt, display, anchor] (flm.latex.def.f
 flm.pres.unsupported: \flmxUnsupported{element}{message} (flm.latex.def.flmx.marks)
 flm.pres.dropped: \flmxDropped{condition}{detail} (flm.latex.def.flmx.marks)
 flm.pres.unknown: \flmxUnknown[kind]{name}{spelling} (flm.latex.def.flmx.marks)
-flm.pres.deco.runin: \flmxDecoRunin[stop] (flm.latex.def.flmx.core)
-flm.pres.deco.final: \flmxDecoFinal (flm.latex.def.flmx.core)
-flm.pres.deco.margin: \flmxDecoMargin (flm.latex.def.flmx.core)
+flm.pres.deco.runin: \flmxDecoRunin[role, stop] (flm.latex.def.flmx.core)
+flm.pres.deco.final: \flmxDecoFinal[role] (flm.latex.def.flmx.core)
+flm.pres.deco.margin: \flmxDecoMargin[role] (flm.latex.def.flmx.core)
 flm.pres.deco-mark: the decoration at the mark's place
 flm.pres.subtree: the placed tree in place
 ```
@@ -4631,9 +4643,9 @@ command's line, and is never broken across lines. Its values are of five sorts:
   braces where it holds a character outside letters, digits and `. - _ : / + @ *`. The
   kind tokens are one value, separated by spaces, in braces:
   `kinds={theoremlike theorem}`.
-- **Content** (an alternative title, a list entry's label, an image's alternative text) is
-  lowered like any other content and written as LaTeX, always in braces:
-  `alt={Short \flmxSpan[style=emph]{title}}`.
+- **Content** (a heading's alternate title, a list entry's label, an image's alternative
+  text) is lowered like any other content and written as LaTeX, always in braces:
+  `alternate={\flmxSpan[role=flm.heading.number]{2}. Short \flmxSpan[style=emph]{title}}`.
 - **Text computed by the emitter** (a heading's `plain` and `number`) is written as
   escaped document text, in braces: `plain={3.1. Salt \& pepper}`.
 - An **address** (`href`) is written in braces, with `#`, `%` and `\` escaped and `~`
@@ -4647,7 +4659,7 @@ The values of the keys that hold names are **names, not text**. A template reads
 `\flmxKey` to choose a look (to dispatch on them, or to compare them with a name it
 expects), and does not typeset them: `\flmxKey{kinds}` is `theoremlike theorem`, a list of
 tokens, not words for a reader. What a reader sees is always in the content, or in a key
-of the content or text sort (`plain`, `number`, `alt`, `label`).
+of the content or text sort (`plain`, `number`, `alternate`, `label`).
 
 #### Registering a look
 
@@ -4659,33 +4671,39 @@ code it finds, else the element's default:
 |---|---|
 | `flmxBlock` | its role, then each kind token in order |
 | `\flmxSpan` | its role, then each kind token in order, then its style |
-| `\flmxHeading`, `\flmxRuninHeading` | its kind, then its level |
+| `\flmxHeading`, `\flmxRuninHeading`, a heading's running head | its kind, then its level, then `N+` for the greatest `N` not above its level |
 | `\flmxLink`, `\flmxVerbatim`, `flmxVerbatimBlock`, `\flmxXnote` | its kind |
+| `\flmxDecoRunin`, `\flmxDecoFinal`, `\flmxDecoMargin` | its role |
 | `flmxList`, `\flmxItem` | each kind token of the list, in order |
 | a cell of `flmxCells` | the keys registered for each of its styles, in order, added to the cell's own |
 
-The decorations, `flmxLines`, `\flmxLine`, `flmxCells`, `\flmxImage` and the three marks
+`flmxLines`, `\flmxLine`, `flmxCells`, `\flmxImage` and the three marks
 have one default each. A registration is made with one of these commands, all defined by
 the core of the style file; each takes the name to match, then the code:
 
 ```latex
 \flmxDefineBlock{<role or kind token>}{<begin code>}{<end code>}
 \flmxDefineSpan{<role, kind token or style name>}{<code over #1>}
-\flmxDefineHeading{<kind name or level>}{<code over #1>}
-\flmxDefineRuninHeading{<kind name or level>}{<code over #1>}
+\flmxDefineHeading{<kind name, level or N+>}{<code over #1 and #2>}
+\flmxDefineRuninHeading{<kind name, level or N+>}{<code over #1 and #2>}
+\flmxDefineRunningHead{<kind name, level or N+>}{<code over #1>}
 \flmxDefineLink{<kind>}{<code over #1>}
 \flmxDefineList{<kind token>}{<begin code>}{<end code>}
 \flmxDefineItem{<kind token>}{<code run at the item>}
 \flmxDefineVerbatim{<kind>}{<code over #1>}
 \flmxDefineVerbatimBlock{<kind>}{<begin code>}{<end code>}
 \flmxDefineXnote{<kind>}{<code over #1 (the mark) and #2 (the content)>}
+\flmxDefineDecoRunin{<role>}{<code over #1>}
+\flmxDefineDecoFinal{<role>}{<code over #1>}
+\flmxDefineDecoMargin{<role>}{<code over #1>}
 \flmxDefineCellStyle{<style name>}{<tblr cell keys>}
 ```
 
-`#1` is the element's content. Each element's default is replaced with
-`\flmxDefine<Element>Default{…}`: `\flmxDefineBlockDefault{<begin>}{<end>}`,
+`#1` is the element's content (a heading's code receives two arguments, described under
+[Headings in the rendered LaTeX](#headings-in-the-rendered-latex)). Each element's default
+is replaced with `\flmxDefine<Element>Default{…}`: `\flmxDefineBlockDefault{<begin>}{<end>}`,
 `\flmxDefineSpanDefault{<code over #1>}`, and likewise for `Heading`, `RuninHeading`,
-`Link`, `List`, `Item`, `Cells`, `Lines`, `Line`, `Verbatim`, `VerbatimBlock`, `Image`,
+`RunningHead`, `Link`, `List`, `Item`, `Cells`, `Lines`, `Line`, `Verbatim`, `VerbatimBlock`, `Image`,
 `Xnote`, the three decorations `DecoRunin`, `DecoFinal` and `DecoMargin`, and the three
 marks `Dropped`, `Unsupported` and `Unknown` (whose code is over `#1` and `#2`). A later
 registration replaces an earlier one under the same name.
@@ -4694,9 +4712,9 @@ Inside the registered code, the keys of the element being written are available 
 `\flmxKey{anchor}` expands to the value, empty where the element does not carry the key,
 and `\flmxIfKey{anchor}{<yes>}{<no>}` tests whether it carries it. Each element sees its
 own keys only: a block inside a block sees its own, and the outer block's keys are back
-after it. Registered code replaces the default whole, so code that wants the element to
-remain a link target places the target itself, as the defaults do:
-`\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}`.
+after it. Registered code replaces the default whole. It does not place the target of
+the element's anchor, which the element places itself ([Targets and
+labels](#targets-and-labels)).
 
 Where a role and a kind token both have code, the role's wins; where two kind tokens do,
 the first token in the written order wins. A theorem, for example, is a block of role
@@ -4710,11 +4728,8 @@ and code registered under the role changes every theorem.
 ```latex
 \documentclass{article}
 \usepackage{paper-flmx.1a2b3c4d}
-% A theorem of the class theoremlike: LaTeX's quotation environment, the target
-% of the theorem's anchor first.
-\flmxDefineBlock{theoremlike}
-  {\begin{quotation}\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}}
-  {\end{quotation}}
+% A theorem of the class theoremlike: LaTeX's quotation environment.
+\flmxDefineBlock{theoremlike}{\begin{quotation}}{\end{quotation}}
 \begin{document}
 ...
 ```
@@ -4730,12 +4745,23 @@ uses neither of the last two kinds.
 
 #### Targets and labels
 
-Every `anchor` key is turned into a link target by `\flmxTarget{<anchor>}`, which the
-default definitions place at the start of the element: in a block after its `\begin`; in a
-span or a link before the content; in a heading after its vertical space and before its
-title, so that a link leads to the heading; in a list entry right after LaTeX's `\item`;
-in a cell at its start; before an image; at the start of a paragraph, where the
-paragraph's own anchor is written as `\flmxTarget{…}` on its first line. In text,
+Every `anchor` key is turned into a link target by `\flmxTarget{<anchor>}`. The element
+that carries the key places the target itself, so that a look never places it and a
+template's look cannot lose it. Where the target stands depends on the element:
+
+- a span and an image: before the look's code;
+- a block: right after the look's begin code, so that the target is inside whatever the
+  begin code opens (a figure's float, for instance);
+- a list: before the look's begin code; a list entry: after the entry's code (after
+  LaTeX's `\item` by default), at the start of the entry's content;
+- a heading: attached to the title that the look typesets, so that a link leads to the
+  heading ([Headings in the rendered LaTeX](#headings-in-the-rendered-latex));
+- a note shown in place: at the start of the note's content
+  ([Xnotes in the rendered LaTeX](#xnotes-in-the-rendered-latex));
+- a paragraph, including a paragraph in a table cell: the emitter writes
+  `\flmxTarget{…}` at the start of the paragraph's first line.
+
+In text,
 `\flmxTarget` writes `\phantomsection` and `\label{flmx:<anchor>}`; inside mathematics, a
 `hyperref` target and the label written into the auxiliary file by hand. A template may
 redefine `\flmxTarget`; the label's prefix `flmx:` is fixed, so that any definition can
@@ -4791,7 +4817,7 @@ the kind's title template, and no LaTeX counter is stepped (`\section` and `secn
 play no part). From the headings golden test:
 
 ```latex
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-alt, number={2}, plain={2. A long and fancy title}, alt={Short \flmxSpan[style=emph]{title}}]{\flmxSpan[role=flm.heading.number]{2}.
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-alt, number={2}, plain={2. Short title}, alternate={\flmxSpan[role=flm.heading.number]{2}. Short \flmxSpan[style=emph]{title}}]{\flmxSpan[role=flm.heading.number]{2}.
 A long and \flmxSpan[style=emph]{fancy} title}
 ```
 
@@ -4806,14 +4832,19 @@ Its keys:
 - `number`: the heading's number as a reference to it writes it, without the word and the
   delimiters around it (`2`, `3.1`), where the document numbered the heading; it also
   stands in the title;
-- `plain`: the title's characters as plain text, the number included, with runs of white
-  space collapsed; always written, empty for an empty title;
-- `alt`: the alternative title, as content, where the author wrote `alt=` on the heading.
+- `plain`: the characters of the alternate title as plain text, the number included, with
+  runs of white space collapsed; always written, empty for an empty title; a bookmark and
+  the name that `\nameref` prints read it;
+- `alternate`: the *alternate title*, as content: the title as it is shown away from the
+  heading, in a running head for instance. FLM composes it as it composes the title, the
+  number included, from the alternative title where the author wrote `alt=` on the
+  heading (here `Short \emph{title}`), and from the title otherwise. It is a copy of that
+  content made to be shown again: a note in it is the note's mark only, and it places no
+  target, so a template may typeset it any number of times.
 
 A template lays out the number and the title separately either from the keys (with
 `\flmxKey{number}`, the span of role `flm.heading.number` registered to write nothing) or
-by registering that span's role; it sets a running head from `alt` or `plain`, and a PDF
-bookmark from `plain`.
+by registering that span's role.
 
 **A run-in heading.** A heading kind configured as run in is written inside a run-in
 decoration at the start of the next paragraph, as `\flmxRuninHeading`, with the same keys
@@ -4821,31 +4852,96 @@ and the key `stop`, the punctuation after the title (the render option `run_in_s
 `.` by default, left out where the title already ends in sentence punctuation):
 
 ```latex
-\flmxDecoRunin[stop={.}]{\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, number={a}, plain={a. A run-in title}, stop={.}]{\flmxSpan[role=flm.heading.number]{a}.
+\flmxDecoRunin[role=flm.heading.runin, stop={.}]{\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, number={a}, plain={a. A run-in title}, alternate={\flmxSpan[role=flm.heading.number]{a}. A run-in title}, stop={.}]{\flmxSpan[role=flm.heading.number]{a}.
 A run-in title}}Text after it, see \flmxLink[kind=ref, href={\#sec-a}, target=sec-a]{§ a}.
 ```
 
-**The default look.** `\flmxHeadingLevel{<level>}{<title>}`, a public command of the style
-file, typesets a title as a heading of a level, through LaTeX's `\@startsection` in its
-starred form: level 0 with the article's `\section` spacing, a page-break penalty before
-it and `\huge`; levels 1 to 5 as the article's `\section`, `\subsection`,
-`\subsubsection`, `\paragraph` and `\subparagraph` (levels 4 and 5 run into the paragraph
-after them); a level past 5 as level 5. Inside the heading, before the title, it places the
-target of the anchor; where `toc=true`, a PDF bookmark (`\pdfbookmark` at the heading's
-level, so that hyperref's `bookmarksdepth` counts FLM's levels as an article counts its
-sections, its text the `plain` key); and for levels 0 and 1, the running head
-(`\markboth` for level 0, `\markright` for level 1) from `alt` where present, else
-`plain`. These act once, where the heading itself is typeset: a `\nameref` to the heading
-typesets its title alone.
+**FLM's part of a heading.** Where a heading's title is typeset, the style file places
+what the rest of the document needs from the heading:
+
+- the target of the heading's anchor, so that references, the table of contents and
+  `\pageref` lead to the heading;
+- where `toc=true`, a PDF bookmark (`\pdfbookmark` at the heading's level, so that
+  hyperref's `bookmarksdepth` counts FLM's levels as an article counts its sections), with
+  the `plain` key as its text;
+- the running head (see below).
+
+It also sets the name that a `\nameref` to the heading prints to the `plain` key. These
+are placed once, where the heading itself is typeset: a `\nameref` to the heading
+typesets its title alone. A template never places them itself; it decides only how the
+heading looks.
+
+**The look of a heading.** A template registers the look of headings with
+`\flmxDefineHeading{<name>}{<code>}`, where the name is one of:
+
+- a heading kind (`section`), for every heading of that kind;
+- a level (`2`), for every heading of that level;
+- a level followed by `+` (`6+`), for every heading of that level or deeper.
 
 A heading is written with the code registered under its kind, else under its level, else
-with `\flmxHeadingLevel` at its level. The library registers no kind and no level, so a
-template changes the look of one kind with `\flmxDefineHeading{section}{…}` (looked up
-first), or of every heading of a level with `\flmxDefineHeading{2}{…}`; the code receives
-the title as `#1` and may call `\flmxHeadingLevel` itself. `\flmxRuninHeading`'s default
-sets the name a `\nameref` to the heading prints to the `plain` key, places the target,
-the bookmark and the running head, and writes the title; its look is registered with
-`\flmxDefineRuninHeading`.
+under `N+` for the greatest `N` not above its level, else with the default look. The
+library registers no kind and no level. The code receives two arguments:
+
+- `#1` is the title with FLM's part attached. The code typesets `#1` exactly once, where
+  the heading's title stands. A look that leaves `#1` out, or typesets it only in a box
+  that it discards, loses the heading's anchor, bookmark and running head.
+- `#2` is the title alone, for any other purpose, such as measuring the title's width.
+  Content inside the title, such as a note, is typeset again wherever `#2` is typeset.
+
+The heading's keys are available in the code (`\flmxKey{level}`, `\flmxKey{number}`), so
+that a look registered under `N+` can compute the look from the level.
+
+`\flmxTypesetHeading[<settings>]{<title>}` typesets a heading on a line of its own,
+through LaTeX's `\@startsection` in its starred form. A look calls it with `#1`. The
+settings are:
+
+| setting | meaning |
+|---|---|
+| `above=<skip>` | the vertical space before the heading |
+| `below=<skip>` | the vertical space after the heading |
+| `runin=<skip>` | in place of `below`: the title is set at the start of the next paragraph, followed by this horizontal space |
+| `indent=<dimen>` | the indentation of the title |
+| `indent-next=<true or false>` | whether the first line of the next paragraph is indented |
+| `font=<code>` | the font and the color of the title, applied after `\normalfont` |
+
+A setting that is not given takes the value of the article class's heading of the same
+level: level 0 the article's `\section` spacing with `\huge`, after a page-break penalty;
+levels 1 to 5 the article's `\section`, `\subsection`, `\subsubsection`, `\paragraph` and
+`\subparagraph` (levels 4 and 5 run into the next paragraph); a level deeper than 5 as
+level 5. The default look of a heading is `\flmxTypesetHeading{#1}`.
+
+For instance, a template that sets level 1 in a sans-serif type, underlines the titles of
+level 2 across their width, and indents every heading from level 3 on by 1.5em per level
+registers:
+
+```latex
+\flmxDefineHeading{1}{\flmxTypesetHeading[font=\Large\sffamily\bfseries]{#1}}
+\newlength\titlewidth
+\flmxDefineHeading{2}{%
+  \settowidth{\titlewidth}{\large\bfseries #2}%
+  \flmxTypesetHeading{#1\\[-1ex]\rule{\titlewidth}{0.5pt}}}
+\flmxDefineHeading{3+}{%
+  \flmxTypesetHeading[indent=\dimexpr 1.5em*\flmxKey{level}\relax]{#1}}
+```
+
+A look that does not call `\flmxTypesetHeading` may call `\@startsection` itself or
+typeset the title in any other way, provided that it typesets `#1` once.
+
+A run-in heading's look is registered in the same way with `\flmxDefineRuninHeading`. Its
+code receives the same two arguments, and its default typesets `#1`; the run-in decoration
+around it writes the stop and the space after the title.
+
+**The running head.** A *running head* is the text in the page header that names the
+current part of the document. LaTeX sets it from a mark placed with `\markboth` or
+`\markright`, and the page style (`\pagestyle`, or the `fancyhdr` package) shows it. For
+each heading, where its title is typeset, FLM calls the code registered with
+`\flmxDefineRunningHead{<name>}{<code over #1>}`, looked up like a look (kind, level,
+`N+`, default). `#1` is the heading's alternate title, the `alternate` key, which includes
+the heading's number.
+The heading's keys are available in the code. The default sets `\markboth{#1}{}` at level 0
+and `\markright{#1}` at level 1, and sets no mark at the other levels;
+`\flmxDefineRunningHeadDefault{}` sets no running head at all. A template therefore changes
+the look of a heading without changing its running head, and the other way around.
 
 The span of role `flm.heading.number` is written as it stands by default (the title
 template supplies the separator after it); a template changes it with
@@ -5014,7 +5110,7 @@ of role `flm.xnotes.entry.mark`. From the golden test:
 The claim holds in every case.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
 ...
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}]{Footnotes}
+\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 Except the empty one, which we exclude by convention.
@@ -5035,7 +5131,10 @@ the empty one, which we exclude by convention.} The next sentence goes on.
 
 with the keys `kind` (the note's kind), `anchor` (the note's own anchor) and `doc-role`;
 the first argument is FLM's mark, carrying the target of the mark's anchor; the second is
-the note's content, which may hold several paragraphs. The brackets that a kind shows
+the note's content, which may hold several paragraphs. `\flmxXnote` passes the content to
+the look with the target of the note's anchor attached at its start, and with the
+paragraph breaks at its start removed: a look typesets the content `#2` once, and may set
+it later, after the note's keys are out of scope (in a list of endnotes, for instance). The brackets that a kind shows
 around an in-place note on other backends are not written: the LaTeX definition decides
 the look. An in-place note whose content holds paragraphs is a block of the document, so
 it stands between paragraphs, with its mark on a line of its own; an in-place note that
@@ -5046,10 +5145,10 @@ writes exactly what the general rule writes.
 
 | role or kind | default |
 |---|---|
-| block role `flm.xnotes.<kind>.list`, registered under the kind token `xnotes` | a block of paragraphs, the target of its anchor first; the heading and the list keep their own looks |
+| block role `flm.xnotes.<kind>.list`, registered under the kind token `xnotes` | a block of paragraphs; the heading and the list keep their own looks |
 | span roles `flm.xnotes.xnote.mark` and `flm.xnotes.entry.mark` | not registered: the span's default for the style `superscript` |
 | link kinds `xnote` (mark to note) and `xnote-back` (note back to its mark) | the default link |
-| `\flmxXnote`, every kind | a footnote at the bottom of the page carrying FLM's mark, in the text and before the note's text (LaTeX's footnote counter is not used); the note's text starts with the target of its anchor |
+| `\flmxXnote`, every kind | a footnote at the bottom of the page carrying FLM's mark, in the text and before the note's text (LaTeX's footnote counter is not used) |
 
 A template changes the look with `\flmxDefineBlock{xnotes}{…}{…}` (every kind's list) or
 `\flmxDefineBlock{flm.xnotes.<kind>.list}{…}{…}`,
@@ -5062,7 +5161,7 @@ A template changes the look with `\flmxDefineBlock{xnotes}{…}{…}` (every kin
 ### Spans and blocks in the rendered LaTeX
 
 A block is the environment `flmxBlock[role, kinds, anchor, doc-role]`; its default is a
-paragraph break before and after, the target of its anchor first. A span is
+paragraph break before and after. A span is
 `\flmxSpan[style, role, kinds, anchor, doc-role]{<content>}`; its default by style is
 `\emph` for `emph`, `\textbf` for `bold`, `\textit` for `italic`, `\texttt` for
 `monospace`, `\underline` for `underline`, `\textsc` for `small-caps`,
@@ -5258,19 +5357,41 @@ The keys: `width` and `height`, the size FLM computed, as LaTeX lengths, each wh
 as a paragraph of its own) or `inline`, always written; `anchor`, where the image is a
 reference target. The default is `\includegraphics` with the width and the height where
 given (at its natural size where neither is), inside `\par\centering … \par` for
-`display=block`, in the line otherwise, the target of the anchor first; `alt` is not
-typeset. A template changes it with `\flmxDefineImageDefault{<code over #1, the path>}`.
+`display=block`, in the line otherwise; `alt` is not typeset. A template changes it with `\flmxDefineImageDefault{<code over #1, the path>}`.
 
 ### Decorations and the marks of what could not be written
 
-The three decorations ([Decorations](#decorations)) are written where their marks stand:
-`\flmxDecoRunin[stop]{…}` at the start of the paragraph, by default the content and the
-stop in bold, then a space of `\flmxRuninSep` (0.8em); `\flmxDecoFinal{…}` at the end of
-the last paragraph, by default set flush right at the end of the last line, in a paragraph
-of its own where it stands alone (after a list, for instance); `\flmxDecoMargin{…}`, by
-default a margin note in `\footnotesize`. Each default is replaced with
-`\flmxDefineDecoRuninDefault`, `\flmxDefineDecoFinalDefault` or
-`\flmxDefineDecoMarginDefault`.
+The three decorations ([Decorations](#decorations)) are written where their marks stand.
+The command states where a decoration is set, and its `role` key states what the
+decoration is:
+
+- `\flmxDecoRunin[role, stop]{…}` stands at the start of the paragraph that it
+  introduces, as a run-in title. The key `stop` holds the punctuation that follows the
+  content, where one is written. By default, the content and the stop are set in bold,
+  followed by a space of `\flmxRuninSep` (0.8em).
+- `\flmxDecoFinal[role]{…}` stands at the end of the last paragraph of its block. By
+  default, it is set flush right at the end of the last line, or in a paragraph of its own
+  where it stands alone (after a list, for instance).
+- `\flmxDecoMargin[role]{…}` stands beside the line where its mark stands. By default, it
+  is a margin note in `\footnotesize`.
+
+A decoration is written with the code registered under its role
+(`\flmxDefineDecoRunin{<role>}{<code over #1>}`, and likewise `\flmxDefineDecoFinal` and
+`\flmxDefineDecoMargin`), else with the default of its command
+(`\flmxDefineDecoRuninDefault`, `\flmxDefineDecoFinalDefault`,
+`\flmxDefineDecoMarginDefault`). Registering a role therefore changes one kind of
+decoration and leaves the others alone: for instance, a template that sets every run-in
+section heading in small capitals, without changing the theorems' headings, registers
+
+```latex
+\flmxDefineDecoRunin{flm.heading.runin}{\textsc{#1\flmxKey{stop}}\hspace{\flmxRuninSep}}
+```
+
+The roles of the standard features are `flm.theorems.theorem.heading` and
+`flm.theorems.theorem.closing-mark` (a theorem's heading and closing mark),
+`flm.heading.runin` (a run-in heading, whose content is a `\flmxRuninHeading`),
+`flm.defterm.heading` (a definition's lead-in) and `flm.annotations.annotation.margin`
+(an annotator's initials).
 
 What FLM could not write is shown by one of three marks, visible by default in red
 (the color `flmxMarkColor`) and in the typewriter font:
@@ -5340,41 +5461,43 @@ template registers each role with `\flmxDefineBlock` and `\flmxDefineSpan`; the 
 ### Defined terms in the rendered LaTeX
 
 A term definition ([`defterm`](crate::stdlib::features::defterm)) is a block of role
-`flm.defterm`; its lead-in, where one is configured, is a run-in decoration at the start
-of its first paragraph holding a span of role `flm.defterm.leadin`; a term link inside the
+`flm.defterm`; its lead-in, where one is configured, is a run-in decoration of role
+`flm.defterm.heading` at the start of its first paragraph, holding a span of role
+`flm.defterm.leadin`; a term link inside the
 definition of its own term is a span of role `flm.defterm.term`; any other term link is a
 link of kind `term`:
 
 ```latex
 \begin{flmxBlock}[role=flm.defterm, anchor=defterm-Entropy]
-\flmxDecoRunin{\flmxSpan[role=flm.defterm.leadin]{Entropy: }}A measure of disorder: the \flmxSpan[role=flm.defterm.term]{Entropy}
+\flmxDecoRunin[role=flm.defterm.heading]{\flmxSpan[role=flm.defterm.leadin]{Entropy: }}A measure of disorder: the \flmxSpan[role=flm.defterm.term]{Entropy}
 of a system never decreases.
 \end{flmxBlock}
 
 The \flmxLink[kind=term, href={\#defterm-Entropy}, target=defterm-Entropy]{Entropy} of a gas,
 ```
 
-The defaults: the definition as a block of paragraphs, the target of its anchor first; the
-lead-in as it stands (the decoration sets it in bold); the term in `\bfseries`; the link of
-kind `term` as the default link.
+The defaults: the definition as a block of paragraphs; the lead-in as it stands (the
+run-in decoration's default sets it in bold); the term in `\bfseries`; the link of kind
+`term` as the default link.
 
 ### Theorems in the rendered LaTeX
 
 A theorem ([`theorems`](crate::stdlib::features::theorems)) is a block of role
 `flm.theorems.theorem` whose kind tokens are its theorem class's name, then its theorem
-kind's. Its heading is a run-in decoration at the start of the first paragraph, the kind's
-word and number in a span of role `flm.theorems.name`, the title in a span of role
-`flm.theorems.title`; a class with a closing mark (the shipped class `prooflike`) ends the
-last paragraph with the mark in `\flmxDecoFinal`:
+kind's. Its heading is a run-in decoration of role `flm.theorems.theorem.heading` at the
+start of the first paragraph, the kind's word and number in a span of role
+`flm.theorems.name`, the title in a span of role `flm.theorems.title`; a class with a
+closing mark (the shipped class `prooflike`) ends the last paragraph with the mark in a
+final decoration of role `flm.theorems.theorem.closing-mark`:
 
 ```latex
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=theorem-1]
-\flmxDecoRunin[stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1} (\flmxSpan[role=flm.theorems.title]{My
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1} (\flmxSpan[role=flm.theorems.title]{My
 theorem})}The square root of two is irrational.
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={prooflike proof}]
-\flmxDecoRunin[stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}We
-argue by contradiction.\flmxDecoFinal{□}
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}We
+argue by contradiction.\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}
 \end{flmxBlock}
 ```
 
@@ -5386,16 +5509,18 @@ The theorems feature's definition piece registers the shipped classes' kind toke
 | `definitionlike` | the same, the body in `\normalfont` (upright, also inside a theorem-like theorem) |
 | `prooflike` | the same, the body in `\normalfont` |
 
-In these three, the heading is upright and in the text's weight, the name in `\bfseries`
-(in `\itshape` for `prooflike`) and the title as it stands; a later run-in decoration in
-the body keeps its own look; the closing mark is written with the decoration's default. A
-theorem of a class of the host's own has no registration and is written with the block's
-default. A theorem is looked up under its role, then its class token, then its kind token:
+The heading of every theorem is upright and in the text's weight, followed by the stop
+and `\flmxRuninSep`; the name is in `\bfseries` (in `\itshape` for `prooflike`) and the
+title as it stands. The closing mark is written with the final decoration's default. The
+block of a theorem of a class of the host's own has no registration and is written with
+the block's default. A theorem is looked up under its role, then its class token, then its kind token:
 registering the role `flm.theorems.theorem` replaces every class's look, and a kind token
 (`theorem`, `lemma`, …) is reached only for a class that has no registration ([the
 example](#registering-a-look) registers a class token). The name and the title are
 registered with `\flmxDefineSpan{flm.theorems.name}{…}` and
-`\flmxDefineSpan{flm.theorems.title}{…}`. The closing mark `□` is not in the default font,
+`\flmxDefineSpan{flm.theorems.title}{…}`, the heading with
+`\flmxDefineDecoRunin{flm.theorems.theorem.heading}{…}` and the closing mark with
+`\flmxDefineDecoFinal{flm.theorems.theorem.closing-mark}{…}`. The closing mark `□` is not in the default font,
 Latin Modern ([The library's default
 definitions](#the-librarys-default-definitions)).
 
@@ -5434,7 +5559,7 @@ annotator's number counted from 0; the annotator's initials stand at the start, 
 of role `flm.annotations.initials` (with the same kind tokens) inside a margin decoration:
 
 ```latex
-\flmxSpan[role=flm.annotations.highlight, kinds={phf annotator-0}]{\flmxDecoMargin{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}passage}
+\flmxSpan[role=flm.annotations.highlight, kinds={phf annotator-0}]{\flmxDecoMargin[role=flm.annotations.annotation.margin]{\flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}passage}
 ```
 
 An annotation cut around a block (a list inside a highlighted passage) is a block of the
@@ -5475,8 +5600,8 @@ same kind tokens), whose number is in a span of role `flm.floats.float.number`:
 ```
 
 The floats feature's definition piece registers the kind tokens `figure` and `table` as
-LaTeX's `figure` and `table` environments, placed `[htbp]`, their content centered, the
-target of the anchor first; the content as it stands; the caption a paragraph in `\small`,
+LaTeX's `figure` and `table` environments, placed `[htbp]`, their content centered; the
+content as it stands; the caption a paragraph in `\small`,
 `\abovecaptionskip` below the content; the number in `\bfseries`. A float of a type the
 document configures has no registration and is written with the block's default, where it
 stands. LaTeX's own `\caption` is not used: FLM writes the number and the caption, and
@@ -5502,8 +5627,7 @@ The list of cited works is a block of role `flm.citations.bibliography` (kind to
 `citations`) holding its title as an unnumbered heading and a labeled list whose kind
 tokens include `citations`, each entry's label a span of role
 `flm.citations.entry.number`. The defaults: the space, the word and the entry's number as
-they stand; the list of cited works as a block of paragraphs, the target of its anchor
-first; the link of kind `cite` as the default link, in the color `flmxCiteColor`. The
+they stand; the list of cited works as a block of paragraphs; the link of kind `cite` as the default link, in the color `flmxCiteColor`. The
 mark's span is not registered: the span's default sets it as it stands, or raised under
 the style `superscript`; registering its role replaces that look. A template registers
 the four span roles, the block role, the list and its entries under the kind token
@@ -5582,7 +5706,7 @@ an element of the concern:
 | identifier | defines | requires |
 |---|---|---|
 | `flm.latex.def.flmx.core` | the registration commands, `\flmxKey`, `\flmxIfKey`, `\flmxTarget`, the lengths `\flmxTabWidth` and `\flmxRuninSep`, the colors, `flmxBlock`, `\flmxSpan`, the three decorations | `fontspec`, `amsmath`, `xcolor` |
-| `flm.latex.def.flmx.headings` | `\flmxHeading`, `\flmxRuninHeading`, `\flmxHeadingLevel` | the core |
+| `flm.latex.def.flmx.headings` | `\flmxHeading`, `\flmxRuninHeading`, `\flmxTypesetHeading` | the core |
 | `flm.latex.def.flmx.links` | `\flmxLink`, the kinds `ref` and `url`, `\flmxUrlFont` | the core |
 | `flm.latex.def.flmx.lists` | `flmxList`, `\flmxItem`, `\flmxListKinds`, `\flmxListDepth` | the core |
 | `flm.latex.def.flmx.lines` | `flmxLines`, `\flmxLine` | the core |
@@ -5711,7 +5835,7 @@ the headings golden test:
 \documentclass{article}
 \usepackage{flmx.7938e330}
 \begin{document}
-\flmxHeading[kind=chapter, level=0, toc=true, anchor=sec--Opening, number={1}, plain={1. Opening}]{\flmxSpan[role=flm.heading.number]{1}.
+\flmxHeading[kind=chapter, level=0, toc=true, anchor=sec--Opening, number={1}, plain={1. Opening}, alternate={\flmxSpan[role=flm.heading.number]{1}. Opening}]{\flmxSpan[role=flm.heading.number]{1}.
 Opening}
 ...
 \end{document}

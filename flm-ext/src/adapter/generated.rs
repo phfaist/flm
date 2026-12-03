@@ -58,6 +58,7 @@ pub const MODULE_PATHS: &[&str] = &[
     "core/lowering",
     "host",
     "lang/mint",
+    "lang/movable",
     "lang/rewrites/blocks",
     "lang/rewrites/userdefs",
     "lang/structural",
@@ -1909,6 +1910,12 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             args.arity(1)?;
             let a0 = <String as FromArg>::from_arg(table, args, 0)?;
             let answer = crate::api::lang::mint::arg_def_from_code(&a0)?;
+            answer.into_reply(table)
+        }
+        ("lang/movable", "tied_nodes") => {
+            args.arity(1)?;
+            let a0 = <Vec<Box<dyn Node<'c> + 'c>> as FromArg>::from_arg(table, args, 0)?;
+            let answer = crate::api::lang::movable::tied_nodes(&a0);
             answer.into_reply(table)
         }
         ("lang/rewrites/blocks", "argument_holds_blocks") => {

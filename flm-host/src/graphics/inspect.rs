@@ -2,12 +2,17 @@
 //! that the graphics resolver read.
 
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use flm_core::stdlib::backends::pres::{I48F16, Length, LengthUnit};
 use flm_core::stdlib::features::graphics::{
     Dimensions, GraphicsInspectError, GraphicsInspectRequest, GraphicsInspectedInformation, GraphicsInspector,
     ImageFormat, PixelSize,
 };
+
+/// The number of pixels in an inch under the web's standards (CSS), 96: the default number
+/// of SVG pixels in an inch.
+pub(crate) const CSS_PIXELS_PER_INCH: NonZeroU32 = NonZeroU32::new(96).unwrap();
 
 /// The host's inspector: it reads the size of a PNG, JPEG, GIF or WebP image, of an SVG
 /// drawing and of a PDF file's first page, from the content that the graphics resolver
@@ -16,8 +21,41 @@ use flm_core::stdlib::features::graphics::{
 ///
 /// It needs that content: where no graphics resolver is registered, it reports for every
 /// image that the content cannot be read.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FileInspector;
+///
+/// # Examples
+///
+/// ```
+/// use std::num::NonZeroU32;
+///
+/// use flm_host::graphics::FileInspector;
+///
+/// // For drawings made by a program that counts 72 pixels to the inch.
+/// let inspector = FileInspector::new(NonZeroU32::new(72).unwrap());
+/// // The default counts 96, as the web's standards do.
+/// assert_eq!(FileInspector::default(), FileInspector::new(NonZeroU32::new(96).unwrap()));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileInspector {
+    svg_pixels_per_inch: NonZeroU32,
+}
+
+impl FileInspector {
+    /// Returns the inspector that reads an SVG drawing with `svg_pixels_per_inch` SVG pixels
+    /// in an inch: the size of the unit `px`, of a number written with no unit and of the
+    /// numbers of a `viewBox`
+    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
+    pub fn new(svg_pixels_per_inch: NonZeroU32) -> FileInspector {
+        FileInspector { svg_pixels_per_inch }
+    }
+}
+
+impl Default for FileInspector {
+    /// Returns the inspector that reads an SVG drawing with 96 SVG pixels in an inch, the
+    /// pixel of the web's standards (CSS).
+    fn default() -> FileInspector {
+        FileInspector::new(CSS_PIXELS_PER_INCH)
+    }
+}
 
 impl GraphicsInspector for FileInspector {
     fn inspect(&self, request: &GraphicsInspectRequest) -> Result<GraphicsInspectedInformation, GraphicsInspectError> {
@@ -31,7 +69,7 @@ impl GraphicsInspector for FileInspector {
             Some(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp)) => {
                 raster(content, format)
             }
-            Some(ImageFormat::Svg) => svg(content),
+            Some(ImageFormat::Svg) => svg(content, self.svg_pixels_per_inch),
             Some(ImageFormat::Pdf) => pdf(content),
             None => Err(GraphicsInspectError::new(
                 "it must be a PNG, JPEG, GIF or WebP image, an SVG drawing or a PDF file",
@@ -150,47 +188,103 @@ fn exif_resolution(content: &[u8]) -> Option<f64> {
     Some(if unit == 3 { dpi * 2.54 } else { dpi })
 }
 
-/// Returns what an SVG drawing states: the size that its root element's `width` and
-/// `height` give, each a number followed by one of the units `pt`, `px` (1/96 inch), `in`,
-/// `cm`, `mm` or `m`, or by no unit, which is read as points.
-fn svg(content: &[u8]) -> Result<GraphicsInspectedInformation, GraphicsInspectError> {
+/// Returns what an SVG drawing states: the size that its root element's `width`,
+/// `height` and `viewBox` give, `pixels_per_inch` SVG pixels making an inch (see the
+/// [module documentation](super#what-the-inspector-reads-from-an-image-file)).
+fn svg(content: &[u8], pixels_per_inch: NonZeroU32) -> Result<GraphicsInspectedInformation, GraphicsInspectError> {
     let text = std::str::from_utf8(content)
         .map_err(|_| GraphicsInspectError::new("the SVG drawing must be text encoded as UTF-8"))?;
     let document = roxmltree::Document::parse(text).map_err(|error| GraphicsInspectError::new(error.to_string()))?;
     let root = document.root_element();
-    let length = |name: &str| {
-        let written = root.attribute(name).ok_or_else(|| {
-            GraphicsInspectError::new(format!("the SVG drawing's root element must state its `{name}`"))
+    let pixels_per_inch = f64::from(pixels_per_inch.get());
+    let length = |name: &str, view_box_side: fn((f64, f64)) -> f64| {
+        let written = root.attribute(name);
+        let share = match written {
+            // A dimension not given is the whole of the `viewBox`'s.
+            None => 1.0,
+            Some(written) => match svg_dimension(written, pixels_per_inch) {
+                Some(SvgDimension::Length(amount, unit)) => return svg_length(amount, unit),
+                Some(SvgDimension::ShareOfViewBox(share)) => share,
+                None => {
+                    return Err(GraphicsInspectError::new(format!(
+                        "invalid ‘{name}’ ‘{written}’ of the SVG drawing (accepted: a positive number followed \
+                         by ‘px’, ‘pt’, ‘pc’, ‘in’, ‘cm’, ‘mm’ or no unit; a positive percentage; ‘auto’)"
+                    )));
+                }
+            },
+        };
+        let view_box = root.attribute("viewBox").ok_or_else(|| {
+            GraphicsInspectError::new(match written {
+                Some(written) => format!("missing ‘viewBox’ in the SVG drawing (required by ‘{name}’ ‘{written}’)"),
+                None => format!("missing ‘viewBox’ and ‘{name}’ in the SVG drawing"),
+            })
         })?;
-        svg_length(written).ok_or_else(|| {
+        let view_box = svg_view_box(view_box).ok_or_else(|| {
             GraphicsInspectError::new(format!(
-                "the `{name}` of the SVG drawing must be a number followed by pt, px, in, cm, mm, m or no \
-                 unit, not `{written}`"
+                "invalid ‘viewBox’ ‘{view_box}’ of the SVG drawing (accepted: four numbers, the last two positive)"
             ))
-        })
+        })?;
+        svg_length(share * view_box_side(view_box) * 72.0 / pixels_per_inch, LengthUnit::Points)
     };
-    let physical_dimensions = Dimensions { width: length("width")?, height: length("height")? };
+    let physical_dimensions =
+        Dimensions { width: length("width", |(width, _)| width)?, height: length("height", |(_, height)| height)? };
     Ok(GraphicsInspectedInformation::Vector { physical_dimensions })
 }
 
-/// Returns the length `written` as an SVG root element writes it, in the unit written
-/// where the library has that unit; a length in pixels (1/96 inch) is given in points, and
-/// a length in meters in centimeters.
-fn svg_length(written: &str) -> Option<Length> {
-    let written = written.trim();
+/// One dimension of an SVG drawing, as its root element's `width` or `height` states it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SvgDimension {
+    /// An amount of one of the library's units.
+    Length(f64, LengthUnit),
+    /// A share of the `viewBox`'s dimension: a percentage, or the whole for `auto`.
+    ShareOfViewBox(f64),
+}
+
+/// Returns the dimension that `written`, an SVG root element's `width` or `height`, states,
+/// `pixels_per_inch` SVG pixels making an inch: a positive number followed by `px`, `pt`,
+/// `pc`, `in`, `cm`, `mm` or by no unit (pixels), a positive percentage, or `auto`; spaces
+/// before it are skipped, and nothing may follow it. Each length is in the unit that it is
+/// written in where the library has that unit: pixels and picas are given in points.
+fn svg_dimension(written: &str, pixels_per_inch: f64) -> Option<SvgDimension> {
+    let written = written.trim_ascii_start();
+    if written.eq_ignore_ascii_case("auto") {
+        return Some(SvgDimension::ShareOfViewBox(1.0));
+    }
     let split = written.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-')));
     let (number, unit) = written.split_at(split.unwrap_or(written.len()));
-    let number: f64 = number.parse().ok()?;
-    let (amount, unit) = match unit.trim() {
-        "" | "pt" => (number, LengthUnit::Points),
-        "px" => (number * 0.75, LengthUnit::Points),
+    let number = number.parse::<f64>().ok().filter(|number| number.is_finite() && *number > 0.0)?;
+    let (amount, unit) = match unit {
+        "%" => return Some(SvgDimension::ShareOfViewBox(number / 100.0)),
+        "" | "px" => (number * 72.0 / pixels_per_inch, LengthUnit::Points),
+        "pt" => (number, LengthUnit::Points),
+        "pc" => (number * 12.0, LengthUnit::Points),
         "in" => (number, LengthUnit::Inches),
         "cm" => (number, LengthUnit::Centimeters),
         "mm" => (number, LengthUnit::Millimeters),
-        "m" => (number * 100.0, LengthUnit::Centimeters),
         _ => return None,
     };
-    Some(Length::new(I48F16::checked_from_num(amount)?, unit))
+    Some(SvgDimension::Length(amount, unit))
+}
+
+/// Returns the width and the height that `written`, an SVG root element's `viewBox`,
+/// states: four numbers separated by spaces, commas or both, the last two positive.
+fn svg_view_box(written: &str) -> Option<(f64, f64)> {
+    let numbers: Vec<f64> = written
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .filter(|number| !number.is_empty())
+        .map(|number| number.parse::<f64>().ok().filter(|number| number.is_finite()))
+        .collect::<Option<_>>()?;
+    match numbers[..] {
+        [_, _, width, height] if width > 0.0 && height > 0.0 => Some((width, height)),
+        _ => None,
+    }
+}
+
+/// Returns the length of `amount` of `unit`, an SVG drawing's dimension.
+fn svg_length(amount: f64, unit: LengthUnit) -> Result<Length, GraphicsInspectError> {
+    I48F16::checked_from_num(amount)
+        .map(|amount| Length::new(amount, unit))
+        .ok_or_else(|| GraphicsInspectError::new("the SVG drawing's size is too large"))
 }
 
 /// Returns what a PDF file states: the size of its first page, the page's media box
@@ -249,17 +343,6 @@ fn number(object: &lopdf::Object) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_svg_length_is_a_number_and_one_of_the_units() {
-        let pt = |amount: f64| Some(Length::new(I48F16::from_num(amount), LengthUnit::Points));
-        assert_eq!(svg_length("12"), pt(12.0));
-        assert_eq!(svg_length(" 96px "), pt(72.0));
-        assert_eq!(svg_length("1.5e1pt"), pt(15.0));
-        assert_eq!(svg_length("2m"), Some(Length::new(I48F16::from_num(200), LengthUnit::Centimeters)));
-        assert_eq!(svg_length("10%"), None);
-        assert_eq!(svg_length("em"), None);
-    }
 
     #[test]
     fn a_resolution_is_rounded_to_a_128th() {

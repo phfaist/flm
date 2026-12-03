@@ -625,8 +625,14 @@ alone means `key=true`. Three keys are read:
 - `alt={…}` — the heading's **alternative title**, a shorter or plainer form of
   the title, shown by the table of contents in place of the title:
   `\section[alt={Short title}]{A long title with \emph{markup}}`. The value is
-  FLM content, like the title: it may hold markup, a reference or a footnote (a
-  footnote shows its mark in the table of contents, and its note is listed once).
+  FLM content, like the title, and it is shown only away from the heading, so it
+  must be [movable content](crate::guide::concepts_overview#movable-content),
+  content that holds nothing tied to one place of the document. It may hold markup,
+  references and citations, as in
+  `\section[alt={Short \emph{title}, after \cite{arxiv:1234.5678}}]{…}`.
+  It must hold no footnote, no numbered content such as an `equation`, and no
+  labeled content: each such construct is the Error `flm.movable.tied-to-place`,
+  reported at the construct, which is left as written.
   The heading itself shows its full title where it stands, and a reference to the
   heading (`\ref`) shows the full title too, where it shows a title. `alt={}` is an
   empty alternative title: the entry shows the heading's number alone, or nothing
@@ -634,7 +640,10 @@ alone means `key=true`. Three keys are read:
   `flm.heading.missing-value` (`` the heading option `alt` must be given a value ``),
   and the key is ignored. The recomposed LaTeX hands the alternative title to its
   LaTeX hook for headings as the hook's key `alt`, so LaTeX's own table of contents
-  shows it too.
+  shows it too. In the rendered LaTeX, the alternative title, after the heading's
+  number, is the heading's *alternate title*, which a running head and the PDF
+  bookmark show (see [headings in the rendered
+  LaTeX](crate::guide::rendering#headings-in-the-rendered-latex)).
 
 The key `pdfbookmark` (the title of a PDF bookmark) is reserved and not
 implemented yet: it is ignored and reported as the Warning
@@ -2274,7 +2283,14 @@ See Fig. 1.
   shows in place of the full caption. The bracket holds key-values, and `alt` is
   its only key: any other key, a bare `\caption[Short]{…}` included, is the Error
   `flm.floats.caption-unknown-key` and is ignored, as are an `alt` without a
-  value and a second `alt=`.
+  value and a second `alt=`. The alternative text is shown only away from the
+  caption, so it must be [movable
+  content](crate::guide::concepts_overview#movable-content), as the alternative
+  title of a heading must: it may hold markup, references, citations and
+  unnumbered mathematics, as in `\caption[alt={The map \(f\)}]{…}`, and no
+  footnote, no numbered content such as an `equation`, and no labeled content.
+  Each such construct is the Error `flm.movable.tied-to-place`, reported at the
+  construct, which is left as written.
 - **The numbering policy.** Each float type says when its floats are numbered.
   *Numbered when labeled*, the default of `figure` and `table`: a float is
   numbered when it carries a `\label` and no `\nonumber`. *Numbered*: every

@@ -692,9 +692,15 @@ fn no_rule_lowers_content_shown_again_on_the_recomposed_latex() {
     // probe fails there.
     let text = run_workflow(&registry, text::WORKFLOW, &[SHOWN_AGAIN], &probing("text"));
     assert!(identifiers(&text).iter().any(|id| id == "flm.lowering.rule-failed"), "{:?}", identifiers(&text));
-    // The recomposed LaTeX never lowers it.
+    // The recomposed LaTeX never lowers it. The note in the alternative text,
+    // which must be movable content, is reported.
     let latex = run_workflow(&registry, WORKFLOW, &[SHOWN_AGAIN], &probing("latex-recomposed"));
-    assert_eq!(identifiers_but_unknown_size(&latex), [UNCHECKED_OUTPUT], "{}", latex.diagnostics().render_all());
+    assert_eq!(
+        identifiers_but_unknown_size(&latex),
+        [UNCHECKED_OUTPUT, "flm.movable.tied-to-place"],
+        "{}",
+        latex.diagnostics().render_all()
+    );
 }
 
 #[test]

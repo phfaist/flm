@@ -76,7 +76,7 @@ fn link(site: &mut PresSite, href: &str, text: &str) -> BuildId {
 
 fn decoration(site: &mut PresSite, element: &str, text: &str) -> BuildId {
     let text = site.text(text);
-    site.pres(element, DecorationPayload, vec![text])
+    site.pres(element, DecorationPayload::default(), vec![text])
 }
 
 fn mark(site: &mut PresSite, slot: u32) -> BuildId {

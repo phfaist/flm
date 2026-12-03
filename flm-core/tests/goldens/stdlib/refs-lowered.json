@@ -6,6 +6,13 @@
         "chars": "Intro"
       }
     ],
+    "slots": {
+      "alternate": [
+        {
+          "chars": "Intro"
+        }
+      ]
+    },
     "payload": {
       "name": "section",
       "level": 1,

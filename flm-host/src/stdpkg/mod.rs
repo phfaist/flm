@@ -86,9 +86,13 @@
 //!   strategy `data-uri`; the library: `reference`) and converts a PDF drawing into a PNG
 //!   image at 192 dots per inch; the `latex-recomposed` and `latex-rendered` outputs,
 //!   under the strategy `copy`, convert an SVG drawing into a PDF file and a GIF image
-//!   into a PNG image (the library: no conversion rule). These two settings of the `graphics` feature,
-//!   `strategy` and `convert`, are maps by output, combined entry by entry, so a source
-//!   that writes the entry of one output keeps the program's entries for the others.
+//!   into a PNG image (the library: no conversion rule). Of the converters of
+//!   [`graphics_files`], `raster` makes the PNG image of a GIF image and `svg2pdf` the PDF
+//!   file of an SVG drawing, both in the program's own code (`svg2pdf` under the cargo
+//!   feature `svg2pdf`, `magick` without it), and `magick`, by running ImageMagick, the PNG
+//!   image of a PDF drawing. These two settings of the `graphics` feature, `strategy` and
+//!   `convert`, are maps by output, combined entry by entry, so a source that writes the
+//!   entry of one output keeps the program's entries for the others.
 //!
 //! The xnote kinds and the float types are collections of named things, which are
 //! combined entry by entry. An xnote is a piece of text set apart from the running text,

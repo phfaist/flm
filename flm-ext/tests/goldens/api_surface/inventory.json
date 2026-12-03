@@ -1452,7 +1452,7 @@
   {
     "module": "lang",
     "file": "src/api/lang/mod.rs",
-    "doc": "Mirrors [`flm_core::lang`]: declarations, the text readers, the value of a key-value entry as pieces of the document, the rewrites, the names of the structural elements, and the built language and its diagnostics, which a late-initialization hook is lent.",
+    "doc": "Mirrors [`flm_core::lang`]: declarations, the text readers, the value of a key-value entry as pieces of the document, the check of movable content, the rewrites, the names of the structural elements, and the built language and its diagnostics, which a late-initialization hook is lent.",
     "items": [
       {
         "name": "BuiltLang",
@@ -1676,6 +1676,34 @@
             "first": "other"
           }
         ]
+      }
+    ]
+  },
+  {
+    "module": "lang/movable",
+    "file": "src/api/lang/movable.rs",
+    "doc": "Mirrors [`flm_core::lang::movable`]: the check of movable content, content shown only away from where it is written, such as the value of a key that an element shows only in a table of contents.",
+    "items": [
+      {
+        "name": "TiedReason",
+        "class": "core_reexport",
+        "doc": "",
+        "path": "flm_core::lang::movable::TiedReason"
+      },
+      {
+        "name": "TiedNode",
+        "class": "data_type",
+        "doc": "Mirrors [`TiedNode`](flm_core::lang::movable::TiedNode): a node tied to its place, with the reason.",
+        "derives": [],
+        "fields": ["pub node: Box<dyn Node>", "pub reason: TiedReason"],
+        "methods": []
+      },
+      {
+        "name": "tied_nodes",
+        "class": "function",
+        "doc": "Mirrors [`tied_nodes`](flm_core::lang::movable::tied_nodes): the nodes tied to their place among `nodes` and their descendants, each with its reason, in document order, none inside another; none when the content is movable.",
+        "params": ["nodes: &[Box<dyn Node>]"],
+        "output": "Vec<TiedNode>"
       }
     ]
   },

@@ -20,7 +20,7 @@ use techy::core::node::{BuildId, NodeRef};
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
-use crate::lang::Flm;
+use crate::lang::{Flm, FlmSpan};
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::lowering::{lower_paragraph, lower_run};
 use crate::stdlib::backends::pres::{self, BlockPayload, SpanPayload};
@@ -93,12 +93,15 @@ impl FloatRule {
     }
 }
 
-/// Returns the number of the float whose reference point is `point`, written
-/// from the counter table ([`COUNTERS`]) in the type's counter style, without
-/// the words before it and without delimiters. Returns `None` where the table
-/// holds no number for the point, and where the numbering feature is not
-/// registered. The calling rule must declare a read of the counter table
-/// ([`float_decl`] declares an optional one).
+/// Returns the number of the float whose reference point is `point` and
+/// whose node is written at `written_at`, written from the counter table
+/// ([`COUNTERS`]) in the type's counter style, without the words before it
+/// and without delimiters. Returns `None` where the table holds no number for
+/// the point, and where the numbering feature is not registered. A float of
+/// content copied to be shown again shows the number of the float it copies
+/// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+/// The calling rule must declare a read of the counter table ([`float_decl`]
+/// declares an optional one).
 ///
 /// # Errors
 ///
@@ -109,10 +112,11 @@ impl FloatRule {
 pub fn float_number(
     lw: &dyn Lowerer,
     point: crate::model::aspects::PointId,
+    written_at: &FlmSpan,
 ) -> Result<Option<Vec<NumberSegment>>, LowerError> {
     let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
     let options = FormatOptions::new().without_word().without_delimiters();
-    match counters.format(point, &options) {
+    match counters.format(counters.own_point(point, written_at), &options) {
         None => Ok(None),
         Some(written) => written.map(Some).map_err(|error| LowerError::structure(error.to_string())),
     }
@@ -198,7 +202,7 @@ impl Lower for FloatRule {
         // The anchors table is absent in a registry holding no references
         // feature: the float is written with no anchor.
         let anchor = lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from);
-        let number = if fields.numbered { float_number(lw, point)? } else { None };
+        let number = if fields.numbered { float_number(lw, point, node.span())? } else { None };
         let numbered = if number.is_some() { NUMBERED_KIND } else { UNNUMBERED_KIND };
         let kinds = [Name::from(fields.float_type.name.as_str()), Name::from(numbered)];
         let content = lower_content(cx, lw, &fields.body.content)?;

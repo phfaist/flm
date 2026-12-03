@@ -144,6 +144,8 @@
 //! | `parallel` (default) | the thread pool of `flm-core` (its feature `parallel`), on which the builds run their per-tree work |
 //! | `docs` (default) | the documentation texts of declarations (the feature `docs` of `flm-core`), which the documentation views show |
 //! | `graphics` | image files: the module `graphics` and the feature `graphics-files` of the package `std` |
+//! | `svg2pdf` | the converter `svg2pdf` of the module `graphics`, which turns an SVG drawing into a PDF file in the program itself; turns on `graphics` |
+//! | `resvg` | the converter `resvg` of the module `graphics`, which turns an SVG drawing into a PNG image in the program itself; turns on `graphics` |
 //! | `citations` | the details of cited works: the module `citations` and the feature `citations-standard` of the package `std` |
 //! | `watch` | the live preview's loop, file watcher and server (the module [`watch`]); turns on `fs` |
 //! | `js` | the engine `js`, which runs extensions written in JavaScript |

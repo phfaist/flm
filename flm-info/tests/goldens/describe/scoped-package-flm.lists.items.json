@@ -33,6 +33,7 @@
                       "name": "target",
                       "layout": "inline",
                       "opaque_wrapper": false,
+                      "movable": false,
                       "mode": null,
                       "scoped": [],
                       "events": [],

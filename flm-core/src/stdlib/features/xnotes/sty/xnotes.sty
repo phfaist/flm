@@ -15,7 +15,7 @@
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
@@ -35,13 +35,15 @@
 %
 % Defaults:
 %   the block of role flm.xnotes.<kind>.list, registered under the kind
-%     token xnotes, so for every kind: a block of paragraphs, the target of
-%     its anchor first (the heading and the list keep their own looks);
+%     token xnotes, so for every kind: a block of paragraphs (the heading
+%     and the list keep their own looks);
 %   the link kinds xnote (mark to note) and xnote-back (note back to its
 %     mark) as the links chunk's default link;
 %   \flmxXnote of every kind: a footnote at the bottom of the page carrying
 %     FLM's mark, in the text and before the note (LaTeX's footnote counter
-%     is not used), the note's text starting with the target of its anchor.
+%     is not used).
+% \flmxXnote attaches the target of the note's anchor to the start of the
+% content, #2: a look typesets #2 once.
 % The marks' spans are left to the span's default, the superscript of their
 % style: registering one of their roles replaces that look.
 %
@@ -58,14 +60,32 @@
 
 \ExplSyntaxOn
 
-\flmxDefineBlock { xnotes }
-  { \par \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { } }
-  { \par }
+\flmxDefineBlock { xnotes } { \par } { \par }
 \flmxDefineLink { xnote } { \__flmx_link:n {#1} }
 \flmxDefineLink { xnote-back } { \__flmx_link:n {#1} }
 
+% The look receives the content with the target of the note's anchor and
+% the removal of its leading paragraph breaks (see below) first, the
+% anchor's value written in: a look may typeset the content later, once the
+% keys are out of scope.
 \NewDocumentCommand \flmxXnote { O { } +m +m }
-  { \__flmx_command:nnnnn { xnote } { kind } {#1} {#2} {#3} }
+  {
+    \group_begin:
+      \__flmx_set_keys:n {#1}
+      \__flmx_find:nn { xnote } { kind }
+      \use:e
+        {
+          \exp_not:c { \l__flmx_found_tl } { \exp_not:n {#2} }
+            {
+              \flmxIfKey { anchor }
+                { \exp_not:N \flmxTarget { \exp_not:v { l__flmx_key_anchor_tl } } }
+                { }
+              \exp_not:N \__flmx_xnote_skip_pars:
+              \exp_not:n {#3}
+            }
+        }
+    \group_end:
+  }
 
 % The mark #1 as LaTeX's footnote mark shows it: the span of the mark's role
 % set as it stands (\@makefnmark raises it), and, where #2 is false, without
@@ -74,8 +94,7 @@
   {
     \group_begin:
       \bool_if:nF {#2} { \cs_set_eq:NN \flmxTarget \use_none:n }
-      \flmxDefineSpan { flm.xnotes.xnote.mark }
-        { \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { } ##1 }
+      \flmxDefineSpan { flm.xnotes.xnote.mark } {##1}
       #1
     \group_end:
   }
@@ -103,11 +122,7 @@
     \cs_gset:Npn \@thefnmark { \flmx@xnotemark {#1} }
     \@footnotemark
     \cs_gset:Npn \@thefnmark { \flmx@xnotemarknotarget {#1} }
-    \@footnotetext
-      {
-        \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
-        \__flmx_xnote_skip_pars: #2
-      }
+    \@footnotetext {#2}
   }
 
 \ExplSyntaxOff

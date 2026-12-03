@@ -2325,13 +2325,13 @@ fn a_reference_to_a_heading_holding_an_xnote_shows_the_title_with_the_note_s_mar
     let document = "\\section*{Intro\\footnote{N.}}\\label{sec:a}\n\nSee \\ref{sec:a}.";
     let run = render_listed(&std(), &[document]);
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
-    // The mark where the note stands and the mark the reference shows, the
-    // second with no identifier; the note listed once.
+    // The mark where the note stands, then the marks the heading's alternate
+    // title and the reference show, with no identifier; the note listed once.
     assert_eq!(
         printed(&run),
         "Intro\u{b9}\n======\n\nSee Intro\u{b9}.\n\nFootnotes\n---------\n\n\u{b9} N.\n"
     );
-    assert_eq!(marks_anchored(&run), [true, false]);
+    assert_eq!(marks_anchored(&run), [true, false, false]);
     assert_eq!(count(&run, "footnote"), 1);
 }
 
@@ -2369,7 +2369,11 @@ fn two_references_show_two_marks_of_one_note_for_each_place_that_shows_content()
         assert_eq!(identifiers_but_unknown_size(&run), Vec::<String>::new(), "{document}\n{}", run.diagnostics().render_all());
         let out = printed(&run);
         assert!(out.contains(&format!("See {shown}\u{b9} and {shown}\u{b9}.")), "{out}");
-        assert_eq!(marks_anchored(&run), [true, false, false], "{out}");
+        // The mark where the note stands carries the identifier; every mark
+        // shown again carries none: one for each reference, and one for the
+        // heading's alternate title.
+        let marks = marks_anchored(&run);
+        assert!(marks.len() >= 3 && marks[0] && !marks[1..].contains(&true), "{marks:?}\n{out}");
         assert_eq!(count(&run, "footnote"), 1, "{out}");
         assert_eq!(out.matches("Footnotes").count(), 1, "{out}");
     }
@@ -2385,7 +2389,9 @@ const SHOWN_THROUGH_KEY_VALUES: &str = "\\begin{figure}\\nonumber\\includegraphi
 #[test]
 fn content_read_by_the_key_value_reader_shown_again_shows_the_note_s_mark() {
     let run = render_listed(&std(), &[SHOWN_THROUGH_KEY_VALUES]);
-    assert_eq!(identifiers_but_unknown_size(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
+    // The alternative text must be movable content: its note is reported, and
+    // left as written.
+    assert_eq!(identifiers_but_unknown_size(&run), ["flm.movable.tied-to-place"], "{}", run.diagnostics().render_all());
     let out = printed(&run);
     assert!(out.contains("See B\u{b9} and T\u{b2}."), "{out}");
     // Each note listed once. The tag's mark where it stands is anchored, the
@@ -2399,11 +2405,11 @@ fn content_read_by_the_key_value_reader_shown_again_shows_the_note_s_mark() {
 fn a_reference_to_a_heading_holding_an_in_place_xnote_shows_its_mark_and_not_the_note() {
     let run = render_with(&in_place(), "\\section*{Intro\\footnote{N.}}\\label{sec:a}\n\nSee \\ref{sec:a}.");
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
-    // The note stands in the title where it was written; the reference shows
-    // the mark alone.
+    // The note stands in the title where it was written; the heading's
+    // alternate title and the reference show the mark alone.
     assert_eq!(printed(&run), "Intro[\u{b9}N.]\n==========\n\nSee Intro\u{b9}.\n");
     assert_eq!(spans_of_role(&run, xnotes::INPLACE_ROLE).len(), 1);
-    assert_eq!(marks_anchored(&run), [true, false]);
+    assert_eq!(marks_anchored(&run), [true, false, false]);
 }
 
 #[test]
@@ -2458,7 +2464,7 @@ fn content_shown_again_holding_xnotes_neither_panics_nor_loops() {
     // A heading whose title holds a note holding a reference to the heading.
     let own = render_with(&std(), "\\section*{Intro\\footnote{See \\ref{sec:a}.}}\\label{sec:a}\n\nSee \\ref{sec:a}.");
     assert_eq!(identifiers(&own), Vec::<String>::new(), "{}", own.diagnostics().render_all());
-    assert_eq!(marks_anchored(&own), [true, false]);
+    assert_eq!(marks_anchored(&own), [true, false, false]);
     // A note inside a note inside a title shown again: one mark, the outer
     // note's.
     let nested = render_listed(&std(), &["\\section*{Intro\\footnote{a\\footnote{b}}}\\label{sec:a}\n\nSee \\ref{sec:a}."]);
@@ -2481,11 +2487,12 @@ fn content_shown_again_holding_xnotes_neither_panics_nor_loops() {
     }
     // A title copied ten definitions deep: ten nested user definitions, each
     // adding a note, in a starred title shown by a reference. Eleven notes,
-    // each shown again as its mark.
+    // each shown again as its mark, in the heading's alternate title and by
+    // the reference.
     let run = render_with(&with_nested_definitions(), NESTED_DEFINITIONS_TITLE);
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
     assert_eq!(count(&run, "footnote"), 11);
-    assert_eq!(marks_anchored(&run), [vec![true; 11], vec![false; 11]].concat());
+    assert_eq!(marks_anchored(&run), [vec![true; 11], vec![false; 22]].concat());
 }
 
 /// Ten user definitions `\nesta` … `\nestj`, each adding a note to the

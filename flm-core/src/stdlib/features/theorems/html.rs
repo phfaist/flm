@@ -18,7 +18,8 @@
 //! second CSS class is the role's (`flm-theorems-theorem`), with the anchor of
 //! the theorem's reference point as its `id` and the theorem class's name then
 //! the theorem kind's as its kind tokens (`data-flm-kind`). Its heading is the
-//! run-in decoration at the start of its first paragraph: it holds the kind's
+//! run-in decoration at the start of its first paragraph, of role
+//! `flm.theorems.theorem.heading`: it holds the kind's
 //! word and number in a span of role `flm.theorems.name` and the title in a span of role `flm.theorems.title`,
 //! joined as the theorem class's heading template says. The backend writes its
 //! run-in stop (the render option `run_in_stop`, a period by default) after
@@ -26,17 +27,18 @@
 //!
 //! ```html
 //! <div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
-//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
+//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
 //! </div>
 //! ```
 //!
 //! A proof's shown back-reference is a link of kind `ref` to the statement's
 //! anchor inside the title span, written as any reference is written, and the
-//! closing mark is the final decoration at the end of the last paragraph:
+//! closing mark is the final decoration at the end of the last paragraph, of
+//! role `flm.theorems.theorem.closing-mark` (the class doubles the hyphen):
 //!
 //! ```html
 //! <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final">□</span></p>
+//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 //! </div>
 //! ```
 //!

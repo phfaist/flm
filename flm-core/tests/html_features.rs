@@ -243,7 +243,7 @@ fn a_run_in_heading_is_a_decoration_at_the_start_of_its_paragraph() {
     let run = render_over(&run_in, &[EVERY_LEVEL]);
     assert_only_unchecked_output(&run);
     let html = fragment(&run);
-    assert!(html.contains("<span class=\"flm-pres-deco-runin\">"), "{html}");
+    assert!(html.contains("<span class=\"flm-pres-deco-runin flm-heading-runin\">"), "{html}");
     // The first three levels are untouched; the last two are decorations
     // inside the paragraph that follows them.
     assert!(html.contains("<h3 class=\"flm-pres-block--heading\""), "{html}");

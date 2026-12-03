@@ -19,7 +19,7 @@ use crate::core::data::table::{PieceClass, ProjectCx, SingletonTable, Table, Tab
 use crate::model::addr::NodeAddr;
 use crate::model::aspects::PointId;
 use crate::model::names::Name;
-use crate::lang::Flm;
+use crate::lang::{Flm, FlmSpan};
 
 use super::many::format_many;
 use super::joiner::{written_with_keys, CompiledWithinJoiner, JoinCx};
@@ -175,6 +175,19 @@ pub struct ManyNumbers {
 /// [`Anchors::lookup`](crate::stdlib::features::refs::Anchors::lookup) does
 /// for anchors.
 ///
+/// The table holds every point with the **place** where the point is
+/// written: the span of its node, as the point's record in the table of
+/// reference points carries it
+/// ([`RefPointRecord::span`](crate::stdlib::features::refpoints::RefPointRecord::span)),
+/// and the point's index among the points of its node. A node of content
+/// copied to be shown again (a heading's title in a table of contents or in
+/// the text of a reference) keeps the span of the node it copies but has an
+/// address of its own, which the stage never read. Through the place, the
+/// copy shows the number of what it copies: [`Counters::point_written_at`]
+/// answers the point of the document written at a place, and
+/// [`Counters::own_point`] is the way a rule asks for the number of its own
+/// node, whether the node is written in the document or is a copy.
+///
 /// The table also carries the compiled counter styles and within-joiners with
 /// which the numbers are written (the counter styles in the records, the
 /// within-joiners per counter), so that a lowering rule writes a number from
@@ -190,9 +203,12 @@ pub struct ManyNumbers {
 /// builds a table of its own, for instance in a test, uses the same methods.
 #[derive(Debug, Default)]
 pub struct Counters {
-    /// From a point to its record; `None` for a point the stage read and did
-    /// not number.
-    records: BTreeMap<PointId, Option<CounterRecord>>,
+    /// From a point to what the table holds for it: its place and its record.
+    records: BTreeMap<PointId, Held>,
+    /// From the byte range of a place and a point's index to the points held
+    /// there, whatever their source: the candidates among which
+    /// [`Counters::point_written_at`] keeps those of the place's source.
+    places: BTreeMap<PlaceKey, Vec<PointId>>,
     /// Per counter, the within-joiner that writes its ancestors' numbers
     /// before its own, as the hierarchy of this run made it. A counter
     /// numbered within nothing has no entry.
@@ -207,10 +223,22 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// Records `record` for `point`; `None` records that the point was read
-    /// and not numbered. A record already held for `point` is replaced.
-    pub fn insert(&mut self, point: PointId, record: Option<CounterRecord>) {
-        self.records.insert(point, record);
+    /// Records `record` for `point`, written at `written_at`, the span of the
+    /// point's node; `None` records that the point was read and not
+    /// numbered. What the table already holds for `point` is replaced, its
+    /// place included.
+    pub fn insert(&mut self, point: PointId, written_at: FlmSpan, record: Option<CounterRecord>) {
+        let key = PlaceKey::of(&written_at, point.index);
+        if let Some(old) = self.records.insert(point, Held { written_at, record }) {
+            let old_key = PlaceKey::of(&old.written_at, point.index);
+            if let Some(points) = self.places.get_mut(&old_key) {
+                points.retain(|held| *held != point);
+                if points.is_empty() {
+                    self.places.remove(&old_key);
+                }
+            }
+        }
+        self.places.entry(key).or_default().push(point);
     }
 
     /// Records `joiner` as the within-joiner that writes `counter`'s ancestors'
@@ -268,14 +296,67 @@ impl Counters {
     /// never read and for one it did not number. A caller that must tell the
     /// two apart calls [`Counters::lookup`].
     pub fn record(&self, point: PointId) -> Option<&CounterRecord> {
-        self.records.get(&point).and_then(Option::as_ref)
+        self.records.get(&point).and_then(|held| held.record.as_ref())
     }
 
     /// Returns what the table holds for `point`: `None` when the stage never
     /// read it, `Some(None)` when it read it and gave it no number, and
     /// `Some(Some(record))` when it numbered it.
     pub fn lookup(&self, point: PointId) -> Option<Option<&CounterRecord>> {
-        self.records.get(&point).map(Option::as_ref)
+        self.records.get(&point).map(|held| held.record.as_ref())
+    }
+
+    /// Returns the point of the document written at `written_at` with the
+    /// index `index` among the points of its node: the point the table holds
+    /// whose node's span covers the same range of the same source, with that
+    /// index. Returns `None` when the table holds no such point, and when it
+    /// holds more than one, since the place then does not tell which of them
+    /// is meant, and a wrong number is worse than none.
+    ///
+    /// A rule showing the number of its own node does not call this method
+    /// itself: it calls [`Counters::own_point`], which asks by place only for
+    /// a node the stage never read.
+    pub fn point_written_at(&self, written_at: &FlmSpan, index: u32) -> Option<PointId> {
+        let mut found = self.places.get(&PlaceKey::of(written_at, index))?.iter().filter(|point| {
+            self.records.get(point).is_some_and(|held| held.written_at.same_source(written_at))
+        });
+        let point = *found.next()?;
+        match found.next() {
+            None => Some(point),
+            Some(_) => None,
+        }
+    }
+
+    /// Returns the point whose number the node of `point`, written at
+    /// `written_at` (the node's span), shows as its own: `point` itself when
+    /// it is a point of a document tree, or when the table holds it, numbered
+    /// or not; otherwise, for a point of a synthesized value that the stage
+    /// never read, the point of the document written at the same place with
+    /// the same index ([`Counters::point_written_at`]), where there is exactly
+    /// one; otherwise `point`, for which the table then holds no number.
+    ///
+    /// This is the one way in which a rule asks for the number of its own
+    /// node: it passes the result to the method that writes the number
+    /// ([`Counters::format`], [`Counters::format_in_style`]) or reads the
+    /// record ([`Counters::record`], [`Counters::lookup`]). For a node of the
+    /// document, the result is its own point: the stage read every point of
+    /// the document's trees, so a point of a document tree that the table
+    /// does not hold is no point of its node, and it has no number. For a
+    /// node of content copied to be shown again, which is in a synthesized
+    /// value, whose address the stage never read but whose span is the span
+    /// of the node it copies, the result is the point of the copied node: a
+    /// copy shows the number of what it copies. A rule that shows the number
+    /// of another node (a reference, an entry of a table of contents) asks by
+    /// that node's point alone.
+    ///
+    /// The result serves the number only: the anchor of a node is read for
+    /// its own point, so that a copy, which is not where the point is, writes
+    /// none.
+    pub fn own_point(&self, point: PointId, written_at: &FlmSpan) -> PointId {
+        if point.addr.tree.is_document_tree() || self.records.contains_key(&point) {
+            return point;
+        }
+        self.point_written_at(written_at, point.index).unwrap_or(point)
     }
 
     /// Returns how many points the table holds, numbered or not.
@@ -291,7 +372,7 @@ impl Counters {
     /// Returns every point the table holds, in the order of point
     /// identifiers, with its record or `None`.
     pub fn points(&self) -> impl Iterator<Item = (PointId, Option<&CounterRecord>)> + '_ {
-        self.records.iter().map(|(point, record)| (*point, record.as_ref()))
+        self.records.iter().map(|(point, held)| (*point, held.record.as_ref()))
     }
 
     /// Returns the part of `record`'s number that comes from the counters it
@@ -507,6 +588,33 @@ impl Counters {
     }
 }
 
+/// What the counter table holds for one point: the place where it is
+/// written, the span of its node, and its record, or `None` for a point the
+/// stage read and did not number.
+#[derive(Debug)]
+struct Held {
+    written_at: FlmSpan,
+    record: Option<CounterRecord>,
+}
+
+/// The key of a place in [`Counters::places`]: the byte range of a node's
+/// span and a point's index. Two sources may hold the same range, so the key
+/// leaves the source out, and the points under one key are told apart by the
+/// source of their span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PlaceKey {
+    start: usize,
+    end: usize,
+    index: u32,
+}
+
+impl PlaceKey {
+    /// The key of the point of index `index` of a node written at `span`.
+    fn of(span: &FlmSpan, index: u32) -> PlaceKey {
+        PlaceKey { start: span.start(), end: span.end(), index }
+    }
+}
+
 /// The points of one counter style, in the order of their first occurrence:
 /// the values that one call of the library's `format_many` writes, with the
 /// point of each value.
@@ -531,7 +639,9 @@ fn link_all(segments: Vec<super::Segment>, points: &[PointId]) -> Vec<NumberSegm
 
 impl Table for Counters {
     fn absorb(&mut self, piece: Counters) {
-        self.records.extend(piece.records);
+        for (point, held) in piece.records {
+            self.insert(point, held.written_at, held.record);
+        }
         self.hierarchy.extend(piece.hierarchy);
         self.nesting.extend(piece.nesting);
         // The styles are the registry's, the same map for every piece the
@@ -543,11 +653,13 @@ impl Table for Counters {
     }
 
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
+        // The places are left out: the key of a point names its node, and
+        // the place is that node's span.
         SerialValue::Map(
             self.records
                 .iter()
-                .map(|(point, record)| {
-                    let value = match record {
+                .map(|(point, held)| {
+                    let value = match &held.record {
                         Some(record) => {
                             let mut entries = vec![
                                 (

@@ -22,6 +22,7 @@ pub(crate) const API_MODULES: &[(&str, &str)] = &[
     ("flm:lang", include_str!("js/api/lang.js")),
     ("flm:lang/copy", include_str!("js/api/lang/copy.js")),
     ("flm:lang/mint", include_str!("js/api/lang/mint.js")),
+    ("flm:lang/movable", include_str!("js/api/lang/movable.js")),
     ("flm:lang/rewrites/blocks", include_str!("js/api/lang/rewrites/blocks.js")),
     ("flm:lang/rewrites/userdefs", include_str!("js/api/lang/rewrites/userdefs.js")),
     ("flm:lang/structural", include_str!("js/api/lang/structural.js")),

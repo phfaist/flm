@@ -214,8 +214,8 @@ fn the_fixed_skeleton_is_a_complete_article_document_loading_the_style_file() {
     let body = content(&run);
     assert!(body.starts_with("First paragraph with \\flmxSpan[style=emph]{emphasis}, \\flmxSpan[style=bold]{bold}"), "{body}");
     assert!(body.contains("\\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor="), "{body}");
-    assert!(body.contains("\\flmxDecoRunin[stop={.}]{"), "{body}");
-    assert!(body.contains("\\flmxDecoFinal{"), "{body}");
+    assert!(body.contains("\\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{"), "{body}");
+    assert!(body.contains("\\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{"), "{body}");
     assert_golden("paragraphs-blocks-spans.tex", &run);
 }
 
@@ -349,7 +349,7 @@ fn a_value_is_braced_where_it_must_be_and_an_empty_key_is_left_out() {
 /// its mark standing after `before`.
 fn decorated(site: &mut PresSite, deco: &str, text: &str, before: &str, after: &str) -> BuildId {
     let deco_text = site.text(text);
-    let decoration = site.pres(deco, DecorationPayload, vec![deco_text]);
+    let decoration = site.pres(deco, DecorationPayload::default(), vec![deco_text]);
     let before = site.text(before);
     let mark = site.pres(pres::DECO_MARK, DecoMarkPayload { slot: 1 }, Vec::new());
     let after = site.text(after);

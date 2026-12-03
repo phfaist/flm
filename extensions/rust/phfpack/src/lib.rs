@@ -146,7 +146,7 @@
 //! code (`code: 'r()'`) or as a structured syntax, a standard kind of
 //! argument with its parameters (`syntax: delimited-group` with `delimiters:
 //! ['(', ')']`), beside the argument's `name`, `mode`, `layout`,
-//! `opaque_wrapper`, `scoped`, `events`, `docs` and `role`. A declaration
+//! `opaque_wrapper`, `movable`, `scoped`, `events`, `docs` and `role`. A declaration
 //! written as a map also gives the macro's `argument_number_offset`, the `defaults` of its
 //! optional arguments and its `docs`; its `content` is one template, or a map
 //! with a template for running text (`text`) and one for formulas (`math`).

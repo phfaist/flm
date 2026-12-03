@@ -93,10 +93,17 @@
 //! With the key `alt` ([`ALT_KEY`]), an author gives the heading an *alternative
 //! title*, as in `\section[alt={Short title}]{A long title with \emph{markup}}`. The
 //! value is FLM content, which [`heading_alt`] returns. In a table of contents, the
-//! alternative title is displayed in place of the title ([`Sectioning::toc_title`]).
-//! The full title is displayed at the heading itself and in the references to the
-//! heading, and the anchor of a heading without a label is derived from the full title.
-//! The `latex-recomposed` backend passes the alternative title to LaTeX ([`latex`]).
+//! alternative title is displayed in place of the title ([`Sectioning::toc_title`]),
+//! and it is the text of the heading's *alternate title*, the title as it is shown away
+//! from the heading ([`HeadingRule`]). The full title is displayed at the heading
+//! itself and in the references to the heading, and the anchor of a heading without a
+//! label is derived from the full title. The `latex-recomposed` backend passes the
+//! alternative title to LaTeX ([`latex`]).
+//!
+//! The alternative title is displayed only away from the heading, so it must be
+//! [movable content](crate::guide::concepts_overview#movable-content): it may hold
+//! markup, references and citations, and no footnote, no numbered content (such as an
+//! `equation`) and no labeled content ([the rule](crate::lang::movable#the-rule)).
 //!
 //! The key `pdfbookmark` (the title of a PDF bookmark) is reserved and not implemented
 //! ([`RESERVED_KEYS`]).
@@ -113,11 +120,16 @@
 //! - a value of `numbered` or `toc` other than `true` and `false`: the error
 //!   `flm.heading.bad-value` ([`BadValue`]);
 //! - a key that is not plain text: the error `flm.heading.unreadable-options`
-//!   ([`UnreadableOptions`]).
+//!   ([`UnreadableOptions`]);
+//! - a node of the alternative title that is tied to its place, such as a footnote: the
+//!   error `flm.movable.tied-to-place`
+//!   ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), at that node.
 //!
-//! In each case, the heading is still written. The key in question is ignored; for the
-//! last error, the whole key-value argument is ignored. Each problem is reported once
-//! per render, by the lowering rule. [`heading_options`] and the aspects of the heading
+//! In each case, the heading is still written. For a condition `flm.heading.…`, the key
+//! in question is ignored, and for `flm.heading.unreadable-options` the whole key-value
+//! argument is ignored. A node tied to its place is left as written, and the alternative
+//! title is used with it. Each problem is reported once per render, by the lowering
+//! rule. [`heading_options`] and the aspects of the heading
 //! element report nothing.
 //!
 //! # Numbering
@@ -381,7 +393,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use techy::core::node::{BuildId, NodeRef};
+use techy::core::node::{BuildId, NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
 use techy::extract::parse_keyval_drop_annotations;
 
@@ -399,14 +411,16 @@ use crate::model::names::{CapName, ElementName, Name, RefKind};
 use crate::model::options::Bind;
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature, StyleDef};
 use crate::core::run::MissingEntry;
-use crate::lang::Flm;
+use crate::lang::{Flm, FlmSpan};
 use crate::lang::copy::{
-    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, key_value_pieces,
+    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value,
+    key_value_pieces,
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
 use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, SyntaxDef};
+use crate::lang::movable::{CommandPart, tied_nodes};
 use crate::lang::text::is_space;
-use crate::stdlib::backends::lowering::{lower_arg_named_or_nothing, lower_written_pieces};
+use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
 use crate::stdlib::backends::pres::{self, DecorationPayload, HeadingPayload};
 use crate::stdlib::features::numbering::{
     COUNTERS, Counters, FormatOptions, NumberTemplate, Within,
@@ -471,6 +485,10 @@ pub const RULE: &str = "flm.heading.lower.default";
 /// the heading kinds ([`STYLE_PREFIX`]) begin with the same text, but they are
 /// counter styles and not style definitions.
 pub const STYLE: &str = "flm.headings.style";
+
+/// The role of the run-in decoration that holds a run-in heading at the start
+/// of the paragraph it introduces, `flm.heading.runin`.
+pub const RUNIN_ROLE: &str = "flm.heading.runin";
 
 /// Returns the style definition of [`STYLE`] for the `html` backend.
 ///
@@ -1641,6 +1659,12 @@ pub struct UnreadableOptions;
 /// heading `node`, in the order in which the problems are written. `value` is
 /// the element value of the heading.
 ///
+/// The alternative title ([`heading_alt`]) must be [movable
+/// content](crate::lang::movable): after the other problems, each node of it
+/// that is tied to its place ([`tied_nodes`]) is reported as the error
+/// [`TiedToPlace`](crate::lang::movable::TiedToPlace), at that node, for the
+/// heading command as written and the key `alt`.
+///
 /// Both lowering rules of headings, [`RULE`] and [`latex::LATEX_RULE`], call
 /// this function. During a render, one of these rules is applied to each
 /// heading, so each problem is reported once per render.
@@ -1675,6 +1699,10 @@ fn report_option_problems(
             OptionProblem::Unreadable => Diagnostic::error(UnreadableOptions, span),
             OptionProblem::Placeholder => continue,
         });
+    }
+    let alt = heading_alt(node).unwrap_or_default();
+    for tied in tied_nodes(alt.iter().filter_map(WrittenPiece::node)) {
+        lw.error(tied.condition(node, CommandPart::Key(ALT_KEY.to_string())), tied.node.span().clone());
     }
     Ok(())
 }
@@ -1816,16 +1844,20 @@ pub fn heading_args() -> Vec<ArgDef> {
 /// text. The content of the node is the title of the heading, preceded by the
 /// number if the heading is numbered.
 ///
-/// If the heading has an alternative title (`alt=`, [`heading_alt`]), the rule
-/// also lowers the alternative title, into the slot [`ALT_SLOT`](pres::ALT_SLOT)
-/// of the node. The title is in the slot [`BODY_SLOT`](pres::BODY_SLOT). The
-/// `latex-rendered` backend writes the alternative title as the key `alt` of the
-/// heading. The `html` and `text` backends write only the title.
+/// The node also holds the heading's *alternate title*, in the slot
+/// [`ALTERNATE_SLOT`](pres::ALTERNATE_SLOT); the title is in the slot
+/// [`BODY_SLOT`](pres::BODY_SLOT). The alternate title is the title as it is
+/// shown away from the heading: the output of the heading title template, as
+/// before the title, followed by a copy of the alternative title (`alt=`,
+/// [`heading_alt`]) where the heading has one, and of the title otherwise. The
+/// copy is made to be shown again ([`ValueContent::Shown`]): for instance, a
+/// footnote in the title is its mark only in the copy. The `latex-rendered`
+/// backend writes the alternate title as the key `alternate` of the heading.
+/// The `html` and `text` backends write only the title.
 ///
 /// The rule lowers a run-in heading to a
 /// [`flm.pres.deco.runin`](crate::stdlib::backends::pres::DECO_RUNIN)
-/// decoration. The payload of a decoration is empty. Therefore, the decoration
-/// contains a
+/// decoration of role [`RUNIN_ROLE`]. The decoration contains a
 /// [`flm.pres.runin-heading`](crate::stdlib::backends::pres::RUNIN_HEADING)
 /// node, with the same payload and the same content as a block heading.
 ///
@@ -1843,7 +1875,10 @@ pub struct HeadingRule {
 impl HeadingRule {
     /// Builds the nodes written before the title of a heading in the lowered
     /// tree (see [`Lowerer`]), and returns them. The heading has the heading
-    /// kind `kind` and the reference point `point`.
+    /// kind `kind` and the reference point `point`, and is written at
+    /// `written_at`: a heading of content copied to be shown again shows the
+    /// number of the heading it copies
+    /// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
     ///
     /// The nodes are the output of the [heading title
     /// template](HeadingDecl::title_number_format) of the heading kind, in which
@@ -1868,6 +1903,7 @@ impl HeadingRule {
         &self,
         kind: &Name,
         point: PointId,
+        written_at: &FlmSpan,
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Vec<BuildId>, LowerError> {
@@ -1879,6 +1915,7 @@ impl HeadingRule {
         let options = FormatOptions::new().without_word().without_delimiters();
         let written = {
             let Some(counters) = lw.get(COUNTERS)? else { return Ok(Vec::new()) };
+            let point = counters.own_point(point, written_at);
             if counters.record(point).is_none() {
                 return Ok(Vec::new());
             }
@@ -1955,18 +1992,16 @@ impl HeadingRule {
         // heading, and no second report of what the parse already reported.
         // The number, where this document gave the heading one, stands before
         // the title inside the heading's own content.
-        let mut body = self.number(&value.decl.name, point, cx, lw)?;
+        let mut body = self.number(&value.decl.name, point, node.span(), cx, lw)?;
         body.extend(lower_arg_named_or_nothing(cx, lw, node, TITLE_ARG)?);
-        let alt = match heading_alt(node) {
-            Some(pieces) => Some(lower_written_pieces(cx, lw, &pieces)?),
-            None => None,
-        };
+        let mut alternate = self.number(&value.decl.name, point, node.span(), cx, lw)?;
+        alternate.extend(lw.splice(cx, &alternate_text(node)?)?);
         let payload = HeadingPayload {
             name: value.decl.name.clone(),
             level,
             in_toc: value.in_toc(node),
             anchor,
-            number: number_text(point, lw)?,
+            number: number_text(point, node.span(), lw)?,
         };
         lw.require(&Name::from(STYLE));
         let element = ElementName::from(if value.decl.run_in {
@@ -1974,21 +2009,18 @@ impl HeadingRule {
         } else {
             pres::BLOCK_HEADING
         });
-        let heading = match alt {
-            None => lw.pres_with(cx, &element, payload, body)?,
-            Some(alt) => lw.pres_slots_with(
-                cx,
-                &element,
-                payload,
-                vec![(String::from(pres::BODY_SLOT), body), (String::from(pres::ALT_SLOT), alt)],
-            )?,
-        };
+        let heading = lw.pres_slots_with(
+            cx,
+            &element,
+            payload,
+            vec![(String::from(pres::BODY_SLOT), body), (String::from(pres::ALTERNATE_SLOT), alternate)],
+        )?;
         if value.decl.run_in {
             let title = heading;
             let deco = lw.pres_with(
                 cx,
                 &ElementName::from(pres::DECO_RUNIN),
-                DecorationPayload,
+                DecorationPayload { role: Some(Name::from(RUNIN_ROLE)) },
                 vec![title],
             )?;
             return Ok(Lowering::Emit(vec![deco]));
@@ -1997,23 +2029,58 @@ impl HeadingRule {
     }
 }
 
-/// Returns the number of the heading with the reference point `point` as plain
-/// text, for the payload of the heading.
+/// Returns the text of the alternate title of the heading `node` (see
+/// [`HeadingRule`]): a copy of the alternative title ([`heading_alt`]) where
+/// the heading has one, and of the title otherwise, made to be shown again
+/// ([`ValueContent::Shown`]), in a synthesized value.
+///
+/// # Errors
+///
+/// Returns [`LowerError`] if the copy fails, which happens only for content
+/// nested deeper than the [recursion guard](crate::lang::guard) allows (the
+/// parse refuses such content first), or if no thread can be started for it.
+fn alternate_text(node: &NodeRef<'_, Flm>) -> Result<Arc<NodeTree<Flm>>, LowerError> {
+    let copied = match heading_alt(node) {
+        Some(alt) => {
+            let pieces: Vec<ValuePiece<'_, '_>> = alt.iter().map(WrittenPiece::as_value_piece).collect();
+            on_worker_thread(|| copy_pieces_into_value(&pieces, node, ValueContent::Shown, GuardPolicy::StackBudget))
+        }
+        None => {
+            let title: Vec<NodeRef<'_, Flm>> = node
+                .argument_content_nodes_named(TITLE_ARG)
+                .ok()
+                .flatten()
+                .map(|nodes| nodes.iter().collect())
+                .unwrap_or_default();
+            on_worker_thread(|| copy_run_into_value(&title, node, ValueContent::Shown, GuardPolicy::StackBudget))
+        }
+    };
+    copied
+        .map_err(|error| LowerError::other(format!("no thread for the copy of the heading's title: {error}")))?
+        .map_err(|error| LowerError::other(format!("the heading's title could not be copied: {error}")))
+}
+
+/// Returns the number of the heading with the reference point `point`,
+/// written at `written_at`, as plain text, for the payload of the heading.
 ///
 /// The number is formatted without the word and the delimiters of its counter
 /// style, and converted to plain text with [`plain_text`](pres::plain_text).
 /// Returns `None` if the heading has no number, that is, if the registry has no
-/// counter table, or if the counter table has no number for `point`.
+/// counter table, or if the counter table has no number for the heading's own
+/// point
+/// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
 ///
 /// # Errors
 ///
 /// Returns [`LowerError`] if the counter table cannot be read, or if the number
 /// cannot be formatted from the counter record. The second case is a fault in
 /// the program, as for [`HeadingRule::number`].
-fn number_text(point: PointId, lw: &mut dyn Lowerer) -> Result<Option<String>, LowerError> {
+fn number_text(point: PointId, written_at: &FlmSpan, lw: &mut dyn Lowerer) -> Result<Option<String>, LowerError> {
     let options = FormatOptions::new().without_word().without_delimiters();
     let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
-    let Some(segments) = counters.format(point, &options) else { return Ok(None) };
+    let Some(segments) = counters.format(counters.own_point(point, written_at), &options) else {
+        return Ok(None);
+    };
     let segments = segments.map_err(|error| LowerError::other(error.to_string()))?;
     let text = segments
         .iter()

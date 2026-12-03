@@ -682,11 +682,19 @@ fn two_references_to_a_float_s_caption_show_two_marks_of_one_note() {
 fn content_read_by_the_key_value_reader_shown_again_shows_the_note_s_mark() {
     // A float's alternative text and a list item's tag, each read by the
     // key-value reader of its bracket: a reference shows the mark of the note
-    // either holds, with no identifier; each note listed once.
+    // either holds, with no identifier; each note listed once. The
+    // alternative text must be movable content: its note is reported, and
+    // left as written.
     let document = "\\begin{figure}\\nonumber\\includegraphics{a.png}\\caption[alt=B\\footnote{Q.}]{B}\
         \\label{figure:b}\\end{figure}\n\n\\begin{enumerate}\\item[tag=T\\footnote{x}]\\label{item:a} One.\\end{enumerate}\n\n\
         See \\ref{figure:b} and \\ref{item:a}.";
-    let run = clean(&[document]);
+    let run = render_under(&std(), &[document], &Overrides::none());
+    assert_eq!(
+        identifiers_but_unknown_size(&run),
+        [UNCHECKED_OUTPUT, "flm.movable.tied-to-place"],
+        "{}",
+        run.diagnostics().render_all()
+    );
     let main = main_of(&page(&run));
     let shown_second = SHOWN_MARK.replace(">1<", ">2<");
     assert!(main.contains(&format!("B{SHOWN_MARK}</a>")), "{main}");

@@ -33,19 +33,24 @@ function meaningful(node) {
 
 // Only direct fields are collected. Their actual document nodes are lowered once,
 // so links, mathematics, references and footnotes keep their normal FLM behavior.
+// The other children, comments included, form the body: the runs of siblings
+// between the fields, since `lower_nodes` lowers consecutive siblings only.
 function parts(node) {
   const fields = {};
-  const body = [];
+  const body = [[]];
   for (const child of node.body() ?? []) {
     if (isField(child)) {
       const name = child.name();
       if (fieldContent(child).some(meaningful) && fields[name] === undefined) fields[name] = child;
+      body.push([]);
     } else {
-      body.push(child);
+      body[body.length - 1].push(child);
     }
   }
-  return { fields, body };
+  return { fields, body: body.filter(run => run.length > 0) };
 }
+
+const lowerBody = (body, cx, lw) => body.map(run => lw.lower_nodes(cx, run));
 
 function tag(cx, lw, name, className, children, attributes = []) {
   return lw.pres(cx, TAG, { tag: name, attributes: [["class", className], ...attributes], block: true }, children);
@@ -62,7 +67,7 @@ function htmlLetter(node, cx, lw) {
     ? [tag(cx, lw, "div", "flm-letter-signoff", [...field("closing"), ...field("signature")])] : [];
   return Lowering.Emit([tag(cx, lw, "article", "flm-letter", [
     header, ...field("lettersubject"), ...field("salutation"),
-    tag(cx, lw, "div", "flm-letter-body", lw.lower_nodes(cx, body)),
+    tag(cx, lw, "div", "flm-letter-body", lowerBody(body, cx, lw)),
     ...closing, ...field("enclosed"),
   ])]);
 }
@@ -79,7 +84,7 @@ function latexLetter(node, cx, lw) {
   const content = [texMacro(cx, lw, "flmxLetterHeader", [field("fromaddress"), field("toaddress"), field("letterdate")]),
     ...optional("lettersubject", "flmxLetterSubject"), ...optional("salutation", "flmxLetterSalutation"),
     lw.pres_slots(cx, latex.ENVIRONMENT, new latex.LatexEnvironmentPayload("flmxLetterBody", []),
-      [[BODY_SLOT, lw.lower_nodes(cx, body)]]),
+      [[BODY_SLOT, lowerBody(body, cx, lw)]]),
   ];
   if (fields.closing || fields.signature) content.push(texMacro(cx, lw, "flmxLetterSignoff", [field("closing"), field("signature")]));
   content.push(...optional("enclosed", "flmxLetterEnclosed"));
@@ -156,7 +161,7 @@ function register(b) {
         : [lw.pres(cx, PAR, {}, lowerField(fields[name], cx, lw))];
       return Lowering.Emit([lw.pres(cx, BLOCK, {}, [
         ...["fromaddress", "toaddress", "letterdate", "lettersubject", "salutation"].flatMap(field),
-        lw.lower_nodes(cx, body), ...["closing", "signature", "enclosed"].flatMap(field),
+        ...lowerBody(body, cx, lw), ...["closing", "signature", "enclosed"].flatMap(field),
       ])]);
     },
   }, DefaultMark.OnBackends(["text"])));

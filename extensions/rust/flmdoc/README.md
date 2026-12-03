@@ -140,9 +140,9 @@ data), `outputs=X` (outputs: X) and `from=X` (X) in parentheses after the name; 
 
 On `\docparam`, in parentheses after the text: `layout=W` (laid out as `W`), `mode=W`
 (read in `W` mode), `scoped=X` (with the scoped package X available inside), `events=X`
-(read under the state event X), `kept` (content kept as written), `field=X` (an argument
-of the field X), `default=X` (default: X), `reader=X` (read as X); then `repeatable` (It
-may be written more than once.).
+(read under the state event X), `kept` (content kept as written), `movable` (movable
+content), `field=X` (an argument of the field X), `default=X` (default: X), `reader=X`
+(read as X); then `repeatable` (It may be written more than once.).
 
 On `\item` of `docinlinelist`: `package` (the package …), `body` (the body of …), `argument=N` (argument N of …) or
 `argument=name` (the argument `name` of …), and `field=X` (… the field X of …), before the

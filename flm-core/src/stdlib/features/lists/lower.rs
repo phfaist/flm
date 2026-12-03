@@ -238,9 +238,11 @@ impl ListRule {
     /// The number of every untagged item of the list `body`, written through
     /// its label template ([`label_style`](Self::label_style)), without the
     /// word and the delimiters, which belong to a reference to the item and
-    /// not to its label; `None` for an item with no number to write. The
-    /// result also says whether an item's reference point is missing from the
-    /// counter table altogether.
+    /// not to its label; `None` for an item with no number to write. An item
+    /// of content copied to be shown again shows the number of the item it
+    /// copies
+    /// ([`Counters::own_point`]). The result also says whether an item's
+    /// reference point is missing from the counter table altogether.
     ///
     /// # Errors
     ///
@@ -263,9 +265,11 @@ impl ListRule {
                 continue;
             }
             let point = PointId { addr: lw.addr_of(&item.node)?, index: 0 };
+            let point = counters.own_point(point, item.node.span());
             let record = match counters.lookup(point) {
-                // A point the stage never saw — an item of a list inside a
-                // synthesized value — has no number: the list is reported
+                // A point the stage never saw and that copies none it saw —
+                // an item of a list inside a synthesized value that is not a
+                // copy of the document — has no number: the list is reported
                 // once, and the item shows no label.
                 None => {
                     out.missing = true;

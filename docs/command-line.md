@@ -501,7 +501,9 @@ flm render --help
 The default, `simple`, makes a document that can be opened as it is: in the HTML output, a
 complete page with a header holding the title, the authors and the date, the table of
 contents where the render builds it (see [The table of contents](#the-table-of-contents)),
-then the content, the lists of notes and the bibliography.
+then the content, the lists of notes and the bibliography. Its settings choose the fonts,
+the font size, the line spacing, the width of the text and the rules above and below the
+header (see the settings of a compose template below).
 
 In the HTML output, the content and each part placed beside it are written inside a
 `<div>` whose `id` is `flm-region-` followed by the part's name: `flm-region-content`,
@@ -1075,11 +1077,12 @@ is an error, and the default applies.
 The images are read and converted by the graphics feature, as for every output: the
 workflow `tty` sets the text output's strategy to `content`, which keeps each image's
 content for the profile, and a rule of `graphics.convert.text` that converts an SVG or PDF
-drawing into a PNG image, which needs ImageMagick (see [Images](#images)). A PNG, JPEG, GIF
-or WebP image needs no conversion. `-O 'graphics.convert.text=[{from: svg, to: png}]'`
-converts SVG drawings only, and `-O graphics.strategy.text=reference` keeps no content, so
-only the labels are printed. An image that cannot be drawn (a drawing that could not be
-converted, a file that is not a valid image) prints its label alone, with an error.
+drawing into a PNG image: an SVG drawing in the program itself, a PDF drawing by running
+ImageMagick (see [Images](#images)). A PNG, JPEG, GIF or WebP image needs no conversion.
+`-O 'graphics.convert.text=[{from: svg, to: png}]'` converts SVG drawings only, and `-O
+graphics.strategy.text=reference` keeps no content, so only the labels are printed. An
+image that cannot be drawn (a drawing that could not be converted, a file that is not a
+valid image) prints its label alone, with an error.
 
 The printed text holds the characters of a drawing but not their colors, so the profile
 finds them again: the text output names, for each range of its text, the part of the
@@ -1159,10 +1162,29 @@ or not, is among the files that `-v` lists as read.
 WebP image, its size in pixels and the resolution its file states (a PNG's physical-size
 chunk, a JPEG's JFIF header or else its EXIF data), rounded to 1/128 dot per inch; a file
 that states no resolution is taken at 96 dots per inch, with a warning, and one that
-states two different resolutions for its two directions is an error. For an SVG drawing,
-its `width` and `height`, in `pt`, `px` (1/96 inch), `in`, `cm`, `mm` or `m`, a number
-with no unit being points. For a PDF file, the size of its first page. A raster image's
-size in points is its size in pixels times 72, divided by its resolution.
+states two different resolutions for its two directions is an error. For a PDF file,
+the size of its first page. A raster image's size in points is its size in pixels times
+72, divided by its resolution.
+
+The size of an SVG drawing is its physical size by the rules of the web's standards (CSS),
+read from its root element's `width`, `height` and `viewBox`. A *pixel* is 1/96 inch, the
+pixel of those standards; the setting `svg_pixels_per_inch` of the feature
+`graphics-files` gives another number of pixels in an inch, a whole number greater than
+zero, for drawings made by a program that counts differently (`-O
+graphics-files.svg_pixels_per_inch=72`, or in the front matter `flm: {features:
+{graphics-files: {svg_pixels_per_inch: 72}}}`). Each of `width` and `height` is:
+
+- a positive number followed by `px` (one pixel), `pt` (1/72 inch), `pc` (12 points),
+  `in`, `cm` or `mm`, or by no unit, which means pixels;
+- a positive percentage of the same dimension of the `viewBox`, whose numbers are pixels;
+  a dimension not written, or written `auto`, is the whole of it. So a drawing that states
+  only its `viewBox="0 0 200 100"` measures 200 × 100 pixels, and one that states only its
+  `width` takes its height from the `viewBox` (a browser computes it from the drawing's
+  proportions instead).
+
+The `viewBox` is four numbers separated by spaces or commas, the last two, its width and
+height, positive. A dimension of another form (in `em`, for instance), or one that needs a
+`viewBox` the drawing does not have, is an error at the image, which is then not measured.
 
 *How it is published.* Each output reaches its images by one of four *strategies*, set
 by the setting `strategy` of the feature `graphics`, a map from an output's name to a
@@ -1201,12 +1223,35 @@ after `graphics-files`, and after them otherwise:
 | converter | converts | how |
 |---|---|---|
 | `raster` | a PNG, JPEG, GIF or WebP image into a PNG image | in the program itself |
+| `svg2pdf` | an SVG drawing into a PDF file | in the program itself |
+| `resvg` | an SVG drawing into a PNG image | in the program itself |
 | `magick` | any format into any other | by running ImageMagick's program `magick`, which must be installed |
 
-So a PDF or SVG drawing is converted by ImageMagick, and a raster image is converted into
-a PNG image by the program itself unless a rule says `via: [magick]`. Of a PDF file of
-several pages, or of an animated image, the first page or frame is converted. The
-environment variable `MAGICK`, where it is set, gives the program to run
+So a raster image is converted into a PNG image, and an SVG drawing into a PDF file or a
+PNG image, by the program itself unless a rule says `via: [magick]`; every other
+conversion, a PDF drawing into a PNG image among them, runs ImageMagick.
+
+The converter `svg2pdf` keeps the drawing as vector graphics and its text as text, the
+fonts it uses embedded in the PDF file; only the effects that PDF cannot express, such as
+a blur, are drawn into pixels, at the rule's `dpi` where it is written (`transparent_bg`
+changes nothing). Where the rule writes a `dpi`, a drawing that would have more than
+100 million pixels at that `dpi` is an error at the image. It reads the drawing as it is
+measured, with the same `svg_pixels_per_inch`, so the PDF page has the size measured. A
+text is laid out with the fonts installed on the machine: a font that the drawing names
+and the machine lacks is replaced by another. An image that the drawing refers to by a
+file name or a web address is not read, and the drawing is then an error at the image,
+which names the reference; an image embedded in the drawing as a `data:` address is drawn.
+
+The converter `resvg` draws the drawing into pixels: one pixel per SVG pixel where the
+rule writes no `dpi`, else the rule's `dpi` pixels per inch, an inch being
+`svg_pixels_per_inch` pixels of the drawing; the image's size in pixels is rounded up, and
+an image of more than 100 million pixels is an error at the image. The background stays
+transparent unless the rule writes `transparent_bg: false`, which fills it in white. It
+reads the drawing as `svg2pdf` does: with the fonts installed on the machine, and with no
+image that the drawing refers to by a file name or a web address.
+
+Of a PDF file of several pages, or of an animated image, the first page or frame is
+converted. The environment variable `MAGICK`, where it is set, gives the program to run
 (`MAGICK=/opt/imagemagick/bin/magick flm render paper.flm`): a name with no folder, which
 the system looks for in its folders of programs, or a path, a relative one being taken
 from the current folder, as at a command line. Where it is not set, the program is
@@ -1525,7 +1570,7 @@ paper.flm` are the same). Standard output and the exit status do not change.
 
 ```text
 $ flm check --json-messages paper.flm
-{"kind":"messages","flm":"0.7.0","format":1}
+{"kind":"messages","flm":"0.7.1","format":1}
 {"kind":"diagnostic","severity":"error","id":"core.specs.unresolvable-command","data":{"name":"nosuchmacro","escape_char":"\\","detail":null},"message":"cannot resolve command ‘\\nosuchmacro’","place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"frames":[{"place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"title":"unknown macro ‘\\nosuchmacro’"}]}
 {"kind":"diagnostic","severity":"warning","id":"flm.refs.unresolved","data":{"label":"sec:missing"},"message":"Label ‘sec:missing’ is undefined","place":{"file":"paper.flm","offset":25,"line":4,"column":5,"end":{"offset":42,"line":4,"column":22}},"frames":[]}
 {"kind":"summary","errors":1,"warnings":1}
@@ -2200,7 +2245,7 @@ uses and `-O` hold every setting.
 
 The declaration of a setting may attach *marks* to the setting, or to a value at any depth
 inside it. A mark tells how the settings sources combine the value, or what the value
-means. There are five marks:
+means. There are six marks:
 
 - `merge-object-key-values`, on a map: the sources that write the map are combined key by
   key. Each key of the map is decided by the rule of [Ranks of the
@@ -2212,6 +2257,12 @@ means. There are five marks:
 - `remove-key-when-value-is-false`, on a map: a key whose combined value is `false` is
   removed from the map, a key of the default included. A `false` written elsewhere is the
   value `false`.
+- `sort-object-keys`, on a map: the keys that each source writes are taken in the order
+  of their names, compared character by character (`Z` comes before `a`, and `10` before
+  `9`), whatever the order in which the source writes them. Where the map is also combined
+  key by key, the sources keep their order (see [Collections of named
+  entries](#collections-of-named-entries)): the keys of the declared default, then those
+  of each source, each in the order of their names; a key that is replaced keeps its place.
 - `set-to-default-with-null`, on one setting: a combined value of `null` gives the setting
   its default.
 - `path`, on a text or on a value that holds texts: each text is the path of a file. A
@@ -3149,7 +3200,7 @@ pages: a header, `meta`, then the list `pages`.
 
 ```json
 {
-  "meta": { "kind": "info", "flm": "0.7.0", "format": 1 },
+  "meta": { "kind": "info", "flm": "0.7.1", "format": 1 },
   "pages": [
     {
       "path": "features/headings",

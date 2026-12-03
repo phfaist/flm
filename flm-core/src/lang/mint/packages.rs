@@ -163,7 +163,7 @@ use crate::lang::mint::decl::{
 };
 use crate::lang::mint::opaque::OpaqueWrapperReader;
 use crate::lang::mint::specs::{
-    FlmCallable, FlmEnvironment, FlmUnknownEnvironmentBehavior, FlmUnknownMacroSpec,
+    ArgRecord, FlmCallable, FlmEnvironment, FlmUnknownEnvironmentBehavior, FlmUnknownMacroSpec,
 };
 use crate::lang::input::InputSpec;
 use crate::lang::structural::StructuralElements;
@@ -821,11 +821,12 @@ impl SpecsProvider<Flm> for FlmFallbackProvider {
 // --- argument minting ----------------------------------------------------------------
 
 /// One declared argument list, built: the argument specifications, and the
-/// layout of each argument in the same order, which the command's
-/// specification records beside its element.
+/// record of each argument in the same order (its layout and whether its
+/// content must be movable), which the command's specification holds beside
+/// its element.
 struct MintedArgs {
     specs: Vec<Arc<ArgumentSpec<Flm>>>,
-    layouts: Vec<ArgLayout>,
+    records: Vec<ArgRecord>,
 }
 
 /// The scoped packages a declaration may refer to: those already built, by
@@ -862,10 +863,11 @@ fn argument_specs_of(
     scopes: &Scopes<'_>,
     errors: &mut Vec<MintError>,
 ) -> MintedArgs {
-    let mut minted = MintedArgs { specs: Vec::new(), layouts: Vec::new() };
+    let mut minted = MintedArgs { specs: Vec::new(), records: Vec::new() };
     for (index, arg) in args.iter().enumerate() {
         minted.specs.push(argument_spec_of(arg, index, field, home, def, scopes, errors));
-        minted.layouts.push(declared_layout(arg, index, field, def, errors));
+        let layout = declared_layout(arg, index, field, def, errors);
+        minted.records.push(ArgRecord { layout, movable: arg.movable });
     }
     minted
 }
@@ -945,7 +947,7 @@ fn field_spec(
     let syntax = MacroSpec::<Flm>::new(args.specs);
     let key = field_key(home.package, def, field, arg_index);
     let mut callable =
-        FlmCallable::new(syntax, Arc::clone(home.element)).with_arg_layouts(args.layouts);
+        FlmCallable::new(syntax, Arc::clone(home.element)).with_arg_records(args.records);
     if let Some(stamp) = home.package.provenance_for(FlmCallableType::Macro, key.as_str()) {
         callable = callable.with_provenance(stamp);
     }
@@ -1639,14 +1641,14 @@ fn insert_element(
         SyntaxDef::Macro { args } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(MacroSpec::<Flm>::new(args.specs));
-            insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.layouts, errors);
+            insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.records, errors);
         }
         SyntaxDef::Inclusion { args } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             match InputSpec::new(args.specs) {
                 Ok(spec) => {
                     let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(spec);
-                    insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.layouts, errors);
+                    insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.records, errors);
                 }
                 Err(detail) => errors.push(MintError::NoReferenceArgument {
                     owner: def.owner.clone(),
@@ -1659,13 +1661,13 @@ fn insert_element(
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             let syntax: Arc<dyn CallableSpec<Flm>> =
                 Arc::new(SpecialsSpec::<Flm>::new(args.specs));
-            insert_specials(pkg, def, trigger, &syntax, &args.layouts, errors);
+            insert_specials(pkg, def, trigger, &syntax, &args.records, errors);
         }
         SyntaxDef::Environment { args, body } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             let environment =
                 FlmEnvironment::new(args.specs, Arc::clone(&def.element), body.clone())
-                    .with_arg_layouts(args.layouts);
+                    .with_arg_records(args.records);
             insert_environment(pkg, def, environment, body, scopes, errors);
         }
         SyntaxDef::Synthesized => {
@@ -1680,13 +1682,13 @@ fn insert_element(
 }
 
 /// Inserts a macro specification under each of the declaration's names,
-/// restricted to its parsing modes, recording the layouts of its arguments.
+/// restricted to its parsing modes, holding the records of its arguments.
 fn insert_callables(
     pkg: &mut Package<Flm>,
     def: &ElementDef,
     kind: CallableKind,
     syntax: &Arc<dyn CallableSpec<Flm>>,
-    layouts: &[ArgLayout],
+    records: &[ArgRecord],
     errors: &mut Vec<MintError>,
 ) {
     if def.names.is_empty() {
@@ -1696,7 +1698,7 @@ fn insert_callables(
     let callable_type = kind.callable_type();
     for name in &def.names {
         let mut callable = FlmCallable::new(Arc::clone(syntax), Arc::clone(&def.element))
-            .with_arg_layouts(layouts.to_vec());
+            .with_arg_records(records.to_vec());
         if let Some(provenance) = pkg.provenance_for(callable_type, name.as_str()) {
             callable = callable.with_provenance(provenance);
         }
@@ -1705,14 +1707,14 @@ fn insert_callables(
 }
 
 /// Inserts a special-character-sequence specification under the declaration's
-/// trigger, restricted to its parsing modes, recording the layouts of its
+/// trigger, restricted to its parsing modes, holding the records of its
 /// arguments.
 fn insert_specials(
     pkg: &mut Package<Flm>,
     def: &ElementDef,
     trigger: &str,
     syntax: &Arc<dyn CallableSpec<Flm>>,
-    layouts: &[ArgLayout],
+    records: &[ArgRecord],
     errors: &mut Vec<MintError>,
 ) {
     if !def.names.is_empty() {
@@ -1722,7 +1724,7 @@ fn insert_specials(
         });
     }
     let mut callable = FlmCallable::new(Arc::clone(syntax), Arc::clone(&def.element))
-        .with_arg_layouts(layouts.to_vec());
+        .with_arg_records(records.to_vec());
     if let Some(provenance) = pkg.provenance_for_specials(FlmCallableType::Specials, trigger) {
         callable = callable.with_provenance(provenance);
     }

@@ -115,7 +115,7 @@ fn the_page_of_a_definition_and_of_term_links() {
     // run-in decoration at the head of its first paragraph.
     assert!(
         html.contains(
-            "<div class=\"flm-pres-block flm-defterm\" id=\"defterm-Entropy\">\n  <p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin\"><span class=\"flm-pres-span flm-defterm-leadin\">Entropy: </span></span>A measure"
+            "<div class=\"flm-pres-block flm-defterm\" id=\"defterm-Entropy\">\n  <p class=\"flm-pres-par\"><span class=\"flm-pres-deco-runin flm-defterm-heading\"><span class=\"flm-pres-span flm-defterm-leadin\">Entropy: </span></span>A measure"
         ),
         "{html}"
     );
@@ -160,7 +160,7 @@ fn the_page_of_a_richer_lead_in_and_of_none() {
     let html = html_output(&richer, &definition_of("Entropy"));
     assert!(
         html.contains(
-            "<span class=\"flm-pres-deco-runin\"><span class=\"flm-pres-span flm-defterm-leadin\"><strong class=\"flm-pres-span\" data-flm-style=\"bold\">Definition</strong> (<em class=\"flm-pres-span\" data-flm-style=\"emph\">Entropy</em>): </span></span>What"
+            "<span class=\"flm-pres-deco-runin flm-defterm-heading\"><span class=\"flm-pres-span flm-defterm-leadin\"><strong class=\"flm-pres-span\" data-flm-style=\"bold\">Definition</strong> (<em class=\"flm-pres-span\" data-flm-style=\"emph\">Entropy</em>): </span></span>What"
         ),
         "{html}"
     );

@@ -2090,7 +2090,7 @@ pub mod host {
     }
 }
 
-/// The guest's side of `flm:lang`. Mirrors `flm_core::lang`: declarations, the text readers, the value of a key-value entry as pieces of the document, the rewrites, the names of the structural elements, and the built language and its diagnostics, which a late-initialization hook is lent.
+/// The guest's side of `flm:lang`. Mirrors `flm_core::lang`: declarations, the text readers, the value of a key-value entry as pieces of the document, the check of movable content, the rewrites, the names of the structural elements, and the built language and its diagnostics, which a late-initialization hook is lent.
 pub mod lang {
     use crate::guest::generated::prelude::*;
     use crate::guest::techy::error::Diagnostic;
@@ -2159,6 +2159,32 @@ pub mod lang {
         pub use crate::api::lang::mint::{ArgLayout, BodyDef, BodyLayout, FallbackKind, Mode, FlmEvent};
         pub use crate::guest::hand::lang_mint::{ArgDef, ArgStdKind, TackOnField, ElementDef, SyntaxDef, FallbackDef, ScopedPackageDef, ArgListData};
         pub use crate::guest::core::registry::CallableKind;
+    }
+
+    /// The guest's side of `flm:lang/movable`. Mirrors `flm_core::lang::movable`: the check of movable content, content shown only away from where it is written, such as the value of a key that an element shows only in a table of contents.
+    pub mod movable {
+        use crate::guest::generated::prelude::*;
+        use crate::guest::techy::node::Nodes;
+
+        pub use crate::api::lang::movable::TiedReason;
+        pub use crate::guest::hand::lang_movable::TiedNode;
+
+        /// Mirrors `tied_nodes`: the nodes tied to their place among `nodes` and their descendants, each with its reason, in document order, none inside another; none when the content is movable.
+        pub fn tied_nodes(nodes: &Nodes) -> Result<Vec<TiedNode>, ExtError> {
+            #[cfg(not(feature = "native"))]
+            {
+                let reply = abi::call_module("lang/movable", "tied_nodes", vec![ToArg::arg(nodes)])?;
+                JsonForm::from_value(&reply)
+            }
+            #[cfg(feature = "native")]
+            {
+                abi::typed("tied_nodes", |table| {
+                    let a0 = IntoApi::into_api(nodes, table)?;
+                    let answer = crate::api::lang::movable::tied_nodes(&a0);
+                    FromApi::from_api(answer, table)
+                })
+            }
+        }
     }
 
     /// The guest's side of the modules under `flm:lang/rewrites`.

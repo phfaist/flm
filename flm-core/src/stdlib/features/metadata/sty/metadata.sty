@@ -33,24 +33,23 @@
 
 \flmxDefineBlock{flm.metadata.title}%
   {\par\null\vskip 2em\relax
-   \flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}%
    \centering\LARGE\bfseries}%
   {\par\vskip 1.5em\relax}
 \flmxDefineBlock{flm.metadata.author}%
-  {\par\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}%
+  {\par
    \centering\large\lineskip .5em\relax
    \flmxDefineLinesDefault{\par\addvspace{.5em}}{\par}%
    \flmxDefineLineDefault{##1\par}}%
   {\par\vskip 1em\relax}
 \flmxDefineBlock{flm.metadata.date}%
-  {\par\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}%
+  {\par
    \centering\normalsize}%
   {\par\vskip 1.5em\relax}
 \flmxDefineSpan{flm.metadata.author.name}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}#1}
+  {#1}
 \flmxDefineSpan{flm.metadata.author.affiliation}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}\normalsize #1}
+  {\normalsize #1}
 \flmxDefineSpan{flm.metadata.author.email}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}\normalsize #1}
+  {\normalsize #1}
 \flmxDefineSpan{flm.metadata.author.note}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}\normalsize #1}
+  {\normalsize #1}

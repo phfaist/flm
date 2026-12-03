@@ -326,7 +326,7 @@ use crate::stdlib::backends::pres::{
     MathPassthroughPayload, MathTextPayload, SpanPayload, SpanStyle, SubtreePayload, UnknownKind,
     UnknownPayload, UnsupportedPayload, VerbatimDisplay, VerbatimPayload, cells_of, decoration_at,
     ends_in_sentence_punctuation, heading_depth, holds_text, is_presentation, list_entries,
-    payload_of, plain_text, recompose_source,
+    payload_of, plain_text, recompose_source, shown_nodes,
 };
 
 use super::construct::{FLUSH_RIGHT, FLUSH_RIGHT_GAP, RULED, RuledPayload};
@@ -1260,7 +1260,8 @@ impl Flat {
 }
 
 /// The text of a list label or of a decoration: its plain text
-/// ([`plain_text`]), whitespace-normalized ([`normalized`]), each character
+/// ([`plain_text`], the text of the nodes it shows, [`shown_nodes`]),
+/// whitespace-normalized ([`normalized`]), each character
 /// inside a superscript or subscript span written in the forms of the
 /// innermost such span, as in running text, and the range each styled node
 /// inside it covers ([`style_of`]). A label and a decoration are printed as
@@ -1273,7 +1274,7 @@ fn label_text<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>, root: u8) -
     let mut styled: Vec<(NodeId, usize)> = Vec::new();
     let mut pending_space = false;
     for node in nodes {
-        for piece in std::iter::once(node).chain(node.descendants()) {
+        for piece in shown_nodes([node]) {
             if let Some(style) = style_of(&piece, root) {
                 styled.push((piece.id(), styles.len()));
                 styles.push((None, style));

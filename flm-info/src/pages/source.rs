@@ -880,7 +880,8 @@ fn signature(kind: CallableKind, name: &str, arguments: &[ArgumentView]) -> Stri
 /// One argument of a command that the feature `feature` declares, as a parameter: its
 /// written form, its name, its role and its text, with the facts of its layout, mode,
 /// scoped packages and state events when they are not the default, of its opaque wrapper
-/// when the declaration places one, and of `field`, the field it belongs to.
+/// when the declaration places one, of its movable mark when the declaration sets it, and
+/// of `field`, the field it belongs to.
 fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&str>) -> Param {
     let layout = word(&argument.layout);
     let mut keys = Keys::new();
@@ -894,6 +895,7 @@ fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&s
         .value("scoped", &code_list(&argument.scoped))
         .value("events", &code_list(&argument.events.iter().map(word).collect::<Vec<_>>()))
         .flag("kept", argument.opaque_wrapper)
+        .flag("movable", argument.movable)
         .value("field", &field.map(code).unwrap_or_default());
     let source = doc.declared(Some(feature), &argument.docs);
     let text = doc.flm(&argument.docs, &source);

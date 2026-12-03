@@ -59,6 +59,7 @@
 //! | `core/artifact` | `media_type_of` |
 //! | `lang/mint` | `arg_def_from_code` |
 //! | `lang/text` | `chars_text`, `read_chars` |
+//! | `lang/movable` | `tied_nodes` |
 //! | `math_passthrough` | `math_rule_named`, `environment_rule_named` |
 //! | `math_passthrough/latex` | `math_rule_named`, `environment_rule_named` |
 //! | `core/lowering` | `chars_at_lowering`, `spelling_at_lowering`, `LoweringRule::new`, `pres_tree` |
@@ -270,6 +271,11 @@
 //! several nodes, and answers `{"parts": [part, …], "trailing"}`; a line is
 //! [`equation_line_to_value`](crate::adapter::values::equation_line_to_value)'s shape and a frame
 //! [`line_frame_to_value`](crate::adapter::values::line_frame_to_value)'s.
+//!
+//! The check of movable content: `tied_nodes` takes `[nodes]`, several nodes,
+//! and answers a list of `{"node", "reason"}`, the node a handle and the
+//! reason `"replaced"`, `"numbered"` or `"labeled"`
+//! ([`tied_node_to_value`](crate::adapter::values::tied_node_to_value)).
 
 use serde_json::Value;
 

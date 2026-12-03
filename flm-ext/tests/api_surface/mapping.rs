@@ -324,6 +324,11 @@ pub const HANDLE_LISTS: &[HandleList] = &[
         member: "value_pieces",
         reason: "the pieces of the value of one entry of a key-value argument, a node or a text each",
     },
+    HandleList {
+        owner: "lang/movable",
+        member: "tied_nodes",
+        reason: "the nodes tied to their place in the content given, none inside another, such as the value of one key",
+    },
     HandleList { owner: "LineShows::Number", member: "segments", reason: "the number of one line: one tree per level of its counter" },
     HandleList { owner: "Counters", member: "format", reason: "the number of one point: one segment per level of its counter" },
     HandleList {
@@ -463,6 +468,7 @@ pub const TYPES: &[TypeRow] = &[
     unit("StandardTable"),
     unit("Arity"),
     unit("Unit"),
+    unit("TiedReason"),
     read(
         "Contributed",
         Ts::Text("any"),
@@ -642,6 +648,7 @@ pub const TYPES: &[TypeRow] = &[
     inside("FrameReader", Ts::Text("StageCx | Lowerer"), "the hand-written arm line_frames"),
     answered("NormalizedLine", Ts::Text("interface NormalizedLine { text: string; trailing: string }"), "JsonForm for NormalizedLine"),
     answered("WrittenPiece", Ts::Text("type WrittenPiece = { node: Node } | { text: string }"), "written_piece_to_value"),
+    answered("TiedNode", Ts::Text("interface TiedNode { node: Node; reason: TiedReason }"), "tied_node_to_value"),
     answered("TexPart", Ts::Text("type TexPart = { tex: string } | { hole: TextHole }"), "tex_part_to_value"),
     inside("TextHole", Ts::Text("interface TextHole { command: string; node: Node }"), "tex_part_to_value, inside TexPart"),
     answered("LineTex", Ts::Text("interface LineTex { parts: TexPart[]; trailing: string }"), "line_tex_to_value"),
@@ -925,6 +932,7 @@ pub fn unit_enum_tokens(rust: &str) -> Option<Vec<(&'static str, Value)>> {
         "StandardTable" => api::core::registry::StandardTable: [LoweredTrees, LoweredPieces, Regions, ArtifactSet],
         "Arity" => api::core::services::Arity: [Single, OrderedMany],
         "Unit" => api::progress::Unit: [Items, Bytes],
+        "TiedReason" => api::lang::movable::TiedReason: [Replaced, Numbered, Labeled],
         "LatexArgShape" => api::stdlib::backends::latex::LatexArgShape: [Star, Optional, Mandatory, EscVerb],
     )
 }
@@ -1541,12 +1549,13 @@ pub const HAND_WRITTEN: &[Hand] = &[
   layout(layout: ArgLayout): this;
   blocks(): this;
   with_opaque_wrapper(): this;
+  movable(): this;
   docs(text: string): this;
   mode(mode: Mode): this;
   scoped(name: string): this;
   event(event: FlmEvent): this;
   role(name: string): this;
-  toJSON(): ({ code: string } | ArgStdKind) & { name: string | null; layout: ArgLayout; opaque_wrapper: boolean; docs: string; mode: Mode | null; scoped: string[]; events: FlmEvent[]; role: string | null };
+  toJSON(): ({ code: string } | ArgStdKind) & { name: string | null; layout: ArgLayout; opaque_wrapper: boolean; movable: boolean; docs: string; mode: Mode | null; scoped: string[]; events: FlmEvent[]; role: string | null };
 }",
     },
     Hand { module: "lang/mint", item: "arg_def_from_code", ts: "export function arg_def_from_code(code: string): ArgDef;" },
@@ -2006,6 +2015,7 @@ pub const GUEST_OWN: &[&str] = &[
     "LineFrame",
     "FrameReader",
     "WrittenPiece",
+    "TiedNode",
     "TexPart",
     "TextHole",
     "LineTex",

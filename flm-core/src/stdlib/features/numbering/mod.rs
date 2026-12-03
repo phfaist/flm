@@ -86,7 +86,11 @@
 //!   [`Counters::format_in_style`] or [`Counters::format_many`], and splices
 //!   the resulting [`NumberSegment`]s with
 //!   [`Lowerer::splice`](crate::core::lowering::Lowerer::splice). The table
-//!   also carries every declared counter style, compiled ([`Counters::style`]).
+//!   holds each point with the place where it is written, so that a rule
+//!   showing the number of its own node asks for it with
+//!   [`Counters::own_point`], and a copy of the node shown again shows the
+//!   number of what it copies. The table also carries every declared counter
+//!   style, compiled ([`Counters::style`]).
 //! - **The option type [`NumberingOptions`]**, bound on the document; a render
 //!   request may set it again, and its value then replaces the document's for
 //!   that render ([`Bind::Either`](crate::model::options::Bind::Either)).

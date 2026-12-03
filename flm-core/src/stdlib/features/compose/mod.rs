@@ -61,7 +61,8 @@
 //! description, its default and its marks. A source of settings that writes one setting
 //! of a compose template leaves the others as the lower sources write them, and a key that
 //! the schema lacks is left out with a warning; the defaults are the compose template's
-//! ([`Template::config`]).
+//! ([`Template::config`]), the keys of each map at a node that the schema marks
+//! [`Mark::SortObjectKeys`] in the order of their names.
 //!
 //! # The stage of each output
 //!
@@ -248,7 +249,7 @@ use crate::core::region::{self, Region, Regions, RegionsOutput};
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, Finalizer, FlmFeature, FlmRegistry};
 use crate::core::run::StageCx;
 use crate::core::services::Arity;
-use crate::core::settings::{Mark, SettingsDecl, SettingsError, SettingsErrorKind, rewrite_marked};
+use crate::core::settings::{Mark, SettingsDecl, SettingsError, SettingsErrorKind, rewrite_marked, sort_marked};
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use crate::lang::{FlmOrigin, FlmSpan};
 use crate::model::digest::Fnv1a64;
@@ -959,7 +960,9 @@ impl Template {
         let (mut settings, mut config) = template_settings(name, description.settings)?;
         rewrite_marked(&settings, Mark::Path, &mut config, &mut |written| path(written))
             .map_err(|detail| format!("{detail} (a default of the compose template ‘{name}’)"))?;
-        // The schema states each setting's default as the compose template receives it.
+        // The schema states each setting's default as the compose template receives it, but
+        // for the order of the keys of a map at a node marked `sort-object-keys`, which the
+        // composer puts in the order of their names.
         if let Some(properties) = settings.get_mut("properties").and_then(Value::as_object_mut) {
             for (key, property) in properties.iter_mut() {
                 if let (Some(default), Some(property)) = (config.get(key), property.as_object_mut()) {
@@ -1019,8 +1022,9 @@ pub struct TemplateContext {
     pub pieces: Vec<PieceValue>,
     /// The document's metadata, as data.
     pub metadata: Value,
-    /// The compose template's own settings: its defaults, with the values of the render
-    /// option `template_config` written over them.
+    /// The compose template's own settings: its defaults, the keys of each map at a node
+    /// that its schema marks [`Mark::SortObjectKeys`] in the order of their names, with the
+    /// values of the render option `template_config` written over them.
     pub config: Map<String, Value>,
     /// The path of each file the compose template ships, as (name, path), in the order
     /// in which its template engine gives them ([`TemplateEngine::artifacts`]; by default
@@ -1669,7 +1673,12 @@ impl Stage for ComposeStage {
         } else {
             Value::Object(Map::new())
         };
+        // The defaults, in the order of their names at each map that the schema marks so,
+        // as the settings combined from the sources are.
         let mut config = template.config.clone();
+        if let Some(schema) = &template.settings {
+            sort_marked(schema, &mut config);
+        }
         if let Some(given) = options.config_for(&template.output, &template.name) {
             for (key, value) in given {
                 config.insert(key.clone(), value.clone());

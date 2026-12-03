@@ -29,7 +29,8 @@ use crate::stdlib::backends::pres;
 /// `\flmxRuninSep`, the colors, `flmxBlock`, `\flmxSpan` with its nine style
 /// defaults, and the three decorations. Every style file holds it.
 pub const CORE_CHUNK: &str = "flm.latex.def.flmx.core";
-/// `flm.latex.def.flmx.headings`: `\flmxHeading` and `\flmxRuninHeading`.
+/// `flm.latex.def.flmx.headings`: `\flmxHeading`, `\flmxRuninHeading` and
+/// `\flmxTypesetHeading`, which a heading's look calls.
 pub const HEADINGS_CHUNK: &str = "flm.latex.def.flmx.headings";
 /// `flm.latex.def.flmx.links`: `\flmxLink`.
 pub const LINKS_CHUNK: &str = "flm.latex.def.flmx.links";
@@ -208,7 +209,7 @@ const HEADING_KEYS: [Key; 7] = [
     field("anchor", "anchor", Value::Name),
     field("number", "number", Value::Text),
     computed("plain", Value::Text),
-    Key { key: "alt", origin: Origin::Slot(pres::ALT_SLOT), value: Value::Content },
+    Key { key: "alternate", origin: Origin::Slot(pres::ALTERNATE_SLOT), value: Value::Content },
 ];
 
 /// The keys of a run-in heading: [`HEADING_KEYS`] and the stop.
@@ -429,7 +430,7 @@ pub static ROWS: &[Row] = &[
     Row {
         element: pres::DECO_RUNIN,
         form: Form::Command("flmxDecoRunin"),
-        keys: &[computed("stop", Value::Text)],
+        keys: &[field("role", "role", Value::Name), computed("stop", Value::Text)],
         args: &[],
         not_written: &[],
         chunk: Some(CORE_CHUNK),
@@ -437,7 +438,7 @@ pub static ROWS: &[Row] = &[
     Row {
         element: pres::DECO_FINAL,
         form: Form::Command("flmxDecoFinal"),
-        keys: &[],
+        keys: &[field("role", "role", Value::Name)],
         args: &[],
         not_written: &[],
         chunk: Some(CORE_CHUNK),
@@ -445,7 +446,7 @@ pub static ROWS: &[Row] = &[
     Row {
         element: pres::DECO_MARGIN,
         form: Form::Command("flmxDecoMargin"),
-        keys: &[],
+        keys: &[field("role", "role", Value::Name)],
         args: &[],
         not_written: &[],
         chunk: Some(CORE_CHUNK),
@@ -661,9 +662,9 @@ mod tests {
                     spelling: String::from("\\foo"),
                 }),
             ),
-            (pres::DECO_RUNIN, Arc::new(DecorationPayload)),
-            (pres::DECO_FINAL, Arc::new(DecorationPayload)),
-            (pres::DECO_MARGIN, Arc::new(DecorationPayload)),
+            (pres::DECO_RUNIN, Arc::new(DecorationPayload { role: Some(name("x.lead")) })),
+            (pres::DECO_FINAL, Arc::new(DecorationPayload { role: Some(name("x.end")) })),
+            (pres::DECO_MARGIN, Arc::new(DecorationPayload { role: Some(name("x.side")) })),
             (pres::DECO_MARK, Arc::new(DecoMarkPayload { slot: 1 })),
             (pres::SUBTREE, Arc::new(SubtreePayload { tree: TreeId::tree(1) })),
         ]
@@ -724,7 +725,7 @@ mod tests {
         let table = print_rows();
         assert_eq!(table.lines().count(), ROWS.len());
         assert!(table.contains(
-            "flm.pres.block-heading: \\flmxHeading[kind (name), level, toc (in_toc), anchor, number, plain, alt (slot alt)] (flm.latex.def.flmx.headings)"
+            "flm.pres.block-heading: \\flmxHeading[kind (name), level, toc (in_toc), anchor, number, plain, alternate (slot alternate)] (flm.latex.def.flmx.headings)"
         ), "{table}");
         assert!(table.contains("flm.pres.dropped: \\flmxDropped{condition}{detail} (flm.latex.def.flmx.marks)"), "{table}");
     }

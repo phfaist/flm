@@ -45,6 +45,14 @@ docs = ["flm-core/docs"]
 # Image files: the resolver, the inspector and the in-process converter of the module
 # `graphics`, and the feature `graphics-files` of the package `std`.
 graphics = ["dep:image", "dep:png", "dep:kamadak-exif", "dep:lopdf", "dep:roxmltree"]
+# The converter `svg2pdf` (`graphics::Svg2PdfConverter`), which turns an SVG drawing into a
+# PDF file in the program's own code, the drawing staying vector graphics; the feature
+# `graphics-files` of the package `std` contributes it. It turns on `graphics`.
+svg2pdf = ["graphics", "dep:svg2pdf", "dep:usvg"]
+# The converter `resvg` (`graphics::ResvgConverter`), which turns an SVG drawing into a PNG
+# image in the program's own code; the feature `graphics-files` of the package `std`
+# contributes it. It turns on `graphics`.
+resvg = ["graphics", "dep:resvg", "dep:usvg"]
 # Citations: fetching the details of cited works through the crate `autocitefetch`, and
 # the feature `citations-standard` of the package `std`.
 citations = ["dep:autocitefetch", "dep:autocitefetch-std", "dep:hayagriva", "dep:percent-encoding"]
@@ -116,6 +124,17 @@ kamadak-exif = { version = "0.6", optional = true }
 lopdf = { version = "0.45.0", default-features = false, optional = true }
 # The root element of an SVG file, whose `width` and `height` state its size.
 roxmltree = { version = "0.21", optional = true }
+# Reading an SVG drawing for conversion (cargo features `svg2pdf` and `resvg`): the
+# drawing's tree, its size and its text laid out with the machine's fonts. The version that
+# `svg2pdf` and `resvg` read drawings with.
+usvg = { version = "0.45", optional = true }
+# An SVG drawing made a PDF file (cargo feature `svg2pdf`), its shapes and its text kept as
+# vector graphics and text, the fonts embedded; only the effects that PDF cannot express
+# are drawn into pixels.
+svg2pdf = { version = "0.13", optional = true }
+# An SVG drawing made a PNG image (cargo feature `resvg`): the drawing drawn into the
+# pixels of a `tiny-skia` picture, which encodes as PNG.
+resvg = { version = "0.45", optional = true }
 # Fetching the details of cited works (cargo feature `citations`): the sources (the arXiv,
 # doi.org, bibliography files, entries written by hand), the cache and its lifetimes, the
 # waiting between requests and the retries are the crate's. `autocitefetch-std` gives the

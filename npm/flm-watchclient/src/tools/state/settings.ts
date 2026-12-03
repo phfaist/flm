@@ -271,6 +271,7 @@ export const MARKS_KEYWORD = 'x-flm-marks';
 const OWN_MARK_WORDS: Readonly<Record<string, string>> = {
   'merge-object-key-values': 'Its keys are combined across sources, key by key.',
   'remove-key-when-value-is-false': 'A key of it set to ‘false’ is removed.',
+  'sort-object-keys': 'Its keys are taken in the order of their names, source by source.',
   'set-to-default-with-null': '‘null’ gives its default.',
   path: 'Its texts are paths of files.',
   markup: 'Its texts are written in FLM markup.',

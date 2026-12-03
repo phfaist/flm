@@ -14,8 +14,9 @@
 // [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }`); Rust's
 // `ArgDef::new` takes the standard kind itself, or a parser of a feature's
 // own, which data cannot carry. Written as the map `{ code, name, layout,
-// opaque_wrapper, docs, mode, scoped, events, role }`, with the keys of the
-// structured syntax in place of `code` for an argument declared by one.
+// opaque_wrapper, movable, docs, mode, scoped, events, role }`, with the keys
+// of the structured syntax in place of `code` for an argument declared by
+// one.
 export class ArgDef {
   constructor(syntax) {
     const code = typeof syntax === "string";
@@ -24,6 +25,7 @@ export class ArgDef {
     this.name = null;
     this.layout_ = ArgLayout.Inline;
     this.opaque_wrapper_ = false;
+    this.movable_ = false;
     this.docs_ = "";
     this.mode_ = null;
     this.scoped_ = [];
@@ -38,6 +40,11 @@ export class ArgDef {
   // Mirrors `ArgDef::with_opaque_wrapper`: the argument's content is placed
   // under an opaque wrapper, which keeps its text as typed.
   with_opaque_wrapper() { this.opaque_wrapper_ = true; return this; }
+  // Mirrors `ArgDef::movable`: the argument's content must be movable
+  // content, which holds nothing tied to its place, such as a footnote or a
+  // numbered equation; the block-structure pass reports each node of the
+  // content that is.
+  movable() { this.movable_ = true; return this; }
   docs(text) { this.docs_ = text; return this; }
   // Mirrors `ArgDef::mode`: the argument is parsed in the mode `mode`.
   mode(mode) { this.mode_ = mode; return this; }
@@ -52,19 +59,20 @@ export class ArgDef {
   role(name) { this.role_ = name; return this; }
   toJSON() {
     const syntax = this.code === null ? this.syntax_ : { code: this.code };
-    return { ...syntax, name: this.name, layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, docs: this.docs_, mode: this.mode_, scoped: this.scoped_, events: this.events_, role: this.role_ };
+    return { ...syntax, name: this.name, layout: this.layout_, opaque_wrapper: this.opaque_wrapper_, movable: this.movable_, docs: this.docs_, mode: this.mode_, scoped: this.scoped_, events: this.events_, role: this.role_ };
   }
   // The argument the map `data` declares, as Rust writes an argument it
   // answers (`arg_def_from_code`, `refs.label_fields_arg`); the arguments
   // of a tack-on argument's fields are read the same way.
   static read_(data) {
-    const { code, name, layout, opaque_wrapper, docs, mode, scoped, events, role, ...syntax } = data;
+    const { code, name, layout, opaque_wrapper, movable, docs, mode, scoped, events, role, ...syntax } = data;
     if (syntax.syntax === "tack-on") {
       syntax.fields = syntax.fields.map((field) => ({ ...field, args: field.args.map(ArgDef.read_) }));
     }
     const arg = new ArgDef(code ?? syntax).layout(layout ?? ArgLayout.Inline).docs(docs ?? "");
     arg.name = name ?? null;
     arg.opaque_wrapper_ = opaque_wrapper ?? false;
+    arg.movable_ = movable ?? false;
     arg.mode_ = mode ?? null;
     arg.scoped_ = scoped ?? [];
     arg.events_ = events ?? [];

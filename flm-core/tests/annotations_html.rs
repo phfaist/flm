@@ -50,7 +50,7 @@ const PHF_HIGHLIGHT: &str =
     "<span class=\"flm-pres-span flm-annotations-highlight\" data-flm-kind=\"phf annotator-0\">";
 
 /// The initials of `phf` in their margin decoration, as written at the mark.
-const PHF_INITIALS: &str = "<span class=\"flm-pres-deco-margin\"><span class=\"flm-pres-span \
+const PHF_INITIALS: &str = "<span class=\"flm-pres-deco-margin flm-annotations-annotation-margin\"><span class=\"flm-pres-span \
                             flm-annotations-initials\" data-flm-kind=\"phf annotator-0\">PhF</span></span>";
 
 // ---------------------------------------------------------------------------------------------

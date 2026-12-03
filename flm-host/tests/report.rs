@@ -71,11 +71,15 @@ fn a_problem_in_content_a_user_definition_made_leads_with_the_author_s_line() {
 fn a_problem_inside_a_copy_shown_elsewhere_lists_where_the_copy_is_shown() {
     let text = "\\section*{See \\ref{nowhere}}\\label{sec:e}\n\nSee \\ref{sec:e}.\n";
     let printed = errors(&diagnostics(text));
-    let framed: Vec<&String> = printed.iter().filter(|entry| entry.contains("\n  inside ")).collect();
-    assert_eq!(framed.len(), 1, "{printed:?}");
-    let lines: Vec<&str> = framed[0].lines().collect();
-    assert_eq!(lines[1], "  at doc/paper.flm:1:15", "{}", framed[0]);
-    assert!(lines[2].starts_with("  inside doc/paper.flm:3:5: "), "{}", framed[0]);
+    // The report raised inside the copy of the title that the reference
+    // shows.
+    let framed = printed
+        .iter()
+        .find(|entry| entry.contains("\n  inside doc/paper.flm:3:5: "))
+        .unwrap_or_else(|| panic!("a report framed by the reference: {printed:?}"));
+    let lines: Vec<&str> = framed.lines().collect();
+    assert_eq!(lines[1], "  at doc/paper.flm:1:15", "{framed}");
+    assert!(lines[2].starts_with("  inside doc/paper.flm:3:5: "), "{framed}");
 }
 
 #[test]
@@ -119,7 +123,10 @@ fn first_message(built: &Built) -> String {
 #[test]
 fn a_diagnostic_with_a_frame_records_its_place_and_the_frame_s() {
     let built = built(MemoryFiles::new().with("doc/paper.flm", "\\section*{See \\ref{nowhere}}\\label{sec:e}\n\nSee \\ref{sec:e}.\n"));
-    let mut framed: Vec<Value> = records(&built).into_iter().filter(|record| record["frames"] != json!([])).collect();
+    // The record of the report raised inside the copy of the title that the
+    // reference shows.
+    let mut framed: Vec<Value> =
+        records(&built).into_iter().filter(|record| record["frames"][0]["place"]["line"] == 3).collect();
     // A frame's title is text for a person: the record holds one, and its words are not
     // compared.
     for frame in framed.iter_mut().flat_map(|record| record["frames"].as_array_mut().expect("frames")) {

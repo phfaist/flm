@@ -6,10 +6,11 @@
 % name and annotator-<n>, <n> the annotator's number counted from 0; the
 % annotator's initials stand at the start, in a span of role
 % flm.annotations.initials (with the same kind tokens) inside a margin
-% decoration:
+% decoration of role flm.annotations.annotation.margin:
 %   \flmxSpan[role=flm.annotations.highlight, kinds={phf annotator-0}]{%
-%     \flmxDecoMargin{\flmxSpan[role=flm.annotations.initials,
-%     kinds={phf annotator-0}]{PhF}}a passage}
+%     \flmxDecoMargin[role=flm.annotations.annotation.margin]{%
+%     \flmxSpan[role=flm.annotations.initials, kinds={phf annotator-0}]{PhF}}%
+%     a passage}
 % An annotation cut around a block (a list inside a highlighted passage) is
 % a block of the same role. A cut part also carries the kind token
 % mark-continues when a part follows it, and mark-continued when one
@@ -30,6 +31,7 @@
 %   \flmxDefineSpan{flm.annotations.initials}{<code over #1>}
 %   \flmxDefineBlock{flm.annotations.highlight}{<begin code>}{<end code>}
 %   \flmxDefineBlock{flm.annotations.comment}{<begin code>}{<end code>}
+%   \flmxDefineDecoMargin{flm.annotations.annotation.margin}{<code over #1>}
 % in which \flmxAnnotatorColor expands to the name of the color of the
 % annotator the element's kind tokens give.
 
@@ -82,14 +84,10 @@
       { \prg_return_false: }
   }
 
-\cs_new_protected:Npn \__flmx_annotations_anchor:
-  { \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { } }
-
 \flmxDefineSpan { flm.annotations.highlight }
-  { \__flmx_annotations_anchor: \textcolor { \flmxAnnotatorColor } {#1} }
+  { \textcolor { \flmxAnnotatorColor } {#1} }
 \flmxDefineSpan { flm.annotations.comment }
   {
-    \__flmx_annotations_anchor:
     \textcolor { \flmxAnnotatorColor }
       {
         \sffamily
@@ -99,14 +97,14 @@
       }
   }
 \flmxDefineSpan { flm.annotations.initials }
-  { \__flmx_annotations_anchor: \textcolor { \flmxAnnotatorColor } { \sffamily #1 } }
+  { \textcolor { \flmxAnnotatorColor } { \sffamily #1 } }
 
 \flmxDefineBlock { flm.annotations.highlight }
-  { \par \__flmx_annotations_anchor: \color { \flmxAnnotatorColor } }
+  { \par \color { \flmxAnnotatorColor } }
   { \par }
 \flmxDefineBlock { flm.annotations.comment }
   {
-    \par \__flmx_annotations_anchor: \color { \flmxAnnotatorColor } \sffamily
+    \par \color { \flmxAnnotatorColor } \sffamily
     \__flmx_annotations_if_kind:nF { mark-continued } { \noindent [ \par }
   }
   {

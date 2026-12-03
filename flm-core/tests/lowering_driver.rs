@@ -250,7 +250,7 @@ fn a_decoration_in_a_body_is_hoisted_into_an_attached_slot() {
         DefaultMark::Everywhere,
         |node, cx, lw| {
             let label = vec![lw.text(cx, "Note")?];
-            let deco = lw.pres_with(cx, &name(pres::DECO_RUNIN), DecorationPayload, label)?;
+            let deco = lw.pres_with(cx, &name(pres::DECO_RUNIN), DecorationPayload::default(), label)?;
             let mut body = vec![deco];
             body.extend(lw.lower_arg(cx, &node, 0)?);
             Ok(Lowering::Emit(vec![lw.pres_with(
@@ -1181,7 +1181,7 @@ fn a_decoration_in_a_content_slot_is_hoisted_with_its_mark_naming_the_slot() {
             let label = vec![lw.text(cx, "1.")?];
             let mut item = lw.lower_arg(cx, &node, 0)?;
             let glyph = vec![lw.text(cx, "□")?];
-            item.push(lw.pres_with(cx, &name(pres::DECO_FINAL), DecorationPayload, glyph)?);
+            item.push(lw.pres_with(cx, &name(pres::DECO_FINAL), DecorationPayload::default(), glyph)?);
             let slots = vec![
                 (String::from(pres::LABEL_SLOT), label),
                 (String::from(pres::ITEM_SLOT), item),

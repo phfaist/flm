@@ -104,7 +104,7 @@ fn the_shipped_kinds_are_written_by_class_and_the_style_file_holds_the_piece() {
 #[test]
 fn the_heading_and_the_mark_at_the_body_s_edges() {
     let run = render(&std(), &[EDGES], &Overrides::none());
-    assert!(document(&run).contains("\\flmxDecoFinal{□}"), "{}", document(&run));
+    assert!(document(&run).contains("\\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}"), "{}", document(&run));
     assert_golden("theorems-edges.tex", &run);
 }
 
@@ -155,7 +155,7 @@ fn a_proof_nested_in_a_proof_ends_with_its_own_mark() {
         &Overrides::none(),
     );
     let written = document(&run);
-    assert_eq!(written.matches("\\flmxDecoFinal{□}").count(), 2, "{written}");
+    assert_eq!(written.matches("\\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}").count(), 2, "{written}");
     assert_golden("theorems-nested-proof.tex", &run);
 }
 

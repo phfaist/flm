@@ -17,6 +17,7 @@ import "flm:host";
 import "flm:lang";
 import "flm:lang/copy";
 import "flm:lang/mint";
+import "flm:lang/movable";
 import "flm:lang/rewrites/blocks";
 import "flm:lang/rewrites/userdefs";
 import "flm:lang/structural";

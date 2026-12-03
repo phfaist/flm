@@ -8,9 +8,8 @@
 % flm.headings.style at every heading it stages, and this piece delivers it,
 % so that it is in every style file that holds a heading.
 %
-% Default: the number as it stands, the target of the span's anchor first.
+% Default: the number as it stands.
 % A template changes it with
 %   \flmxDefineSpan{flm.heading.number}{<code over #1, the number>}
 
-\flmxDefineSpan{flm.heading.number}%
-  {\flmxIfKey{anchor}{\flmxTarget{\flmxKey{anchor}}}{}#1}
+\flmxDefineSpan{flm.heading.number}{#1}

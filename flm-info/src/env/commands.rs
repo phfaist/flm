@@ -170,6 +170,7 @@ fn argument_view(arg: &ArgDef) -> ArgumentView {
         summary: summary_of(&arg.docs).to_string(),
         role: arg.role.as_ref().map(ToString::to_string),
         opaque_wrapper: arg.opaque_wrapper,
+        movable: arg.movable,
         fields: arg.kind.tack_on_fields().unwrap_or_default().iter().map(field_view).collect(),
     }
 }
@@ -421,6 +422,11 @@ pub struct ArgumentView {
     /// says, as its [`form`](ArgumentView::form) states.
     #[serde(skip_serializing_if = "is_false")]
     pub opaque_wrapper: bool,
+    /// Whether the declaration requires its content to be movable content: content shown
+    /// only away from where it is written, which may hold no footnote, no numbered content
+    /// and no labeled content.
+    #[serde(skip_serializing_if = "is_false")]
+    pub movable: bool,
     /// For a tack-on argument, the fields that may be written after the command.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<FieldView>,

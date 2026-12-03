@@ -389,6 +389,8 @@ if selected features; then
     # each optional feature alone. Package-scoped on purpose, as above.
     run test-host-nodefault    cargo test $locked -p flm-host --no-default-features --test watch_update --test one_thread --no-fail-fast
     run check-host-graphics    cargo check $locked -p flm-host --no-default-features --features graphics
+    run check-host-svg2pdf     cargo check $locked -p flm-host --no-default-features --features svg2pdf
+    run check-host-resvg       cargo check $locked -p flm-host --no-default-features --features resvg
     run check-host-citations   cargo check $locked -p flm-host --no-default-features --features citations
     run check-host-watch       cargo check $locked -p flm-host --no-default-features --features watch
     run check-host-download    cargo check $locked -p flm-host --no-default-features --features download

@@ -64,7 +64,7 @@ use crate::stdlib::backends::latex::construct::{
 };
 use crate::stdlib::backends::latex::{EscapeConfig, LatexRaw, LatexSink, UnicodeMode, escape_url};
 use crate::stdlib::backends::pres::{
-    self, BlockPayload, DroppedPayload, GridPosition, HeadingPayload, ImageDisplay,
+    self, BlockPayload, DecorationPayload, DroppedPayload, GridPosition, HeadingPayload, ImageDisplay,
     ImagePayload, Length, LinePayload, LinkPayload, ListPayload, ParPayload, SpanPayload,
     SubtreePayload, UnknownKind, UnknownPayload, UnsupportedPayload, VerbatimDisplay,
     VerbatimPayload, cells_of, decoration_at, ends_in_sentence_punctuation, holds_text,

@@ -743,7 +743,8 @@ fn environment_variables() -> Vec<EnvironmentVariable> {
         ),
         variable(
             MAGICK_VARIABLE,
-            "The program that converts an image from one format into another (default: ImageMagick's magick).",
+            "The ImageMagick program that converts an image from one format into another, except a raster image into \
+             PNG and an SVG drawing into PDF or PNG, which flm converts itself (default: magick).",
         ),
         variable(
             COLUMNS_VARIABLE,

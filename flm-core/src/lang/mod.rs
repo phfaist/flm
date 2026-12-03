@@ -56,6 +56,10 @@
 //! - [`copy`] — building a [synthesized
 //!   value](crate::guide::concepts_overview#synthesized-values), a small tree
 //!   held outside the document, from nodes of an existing tree.
+//! - [`movable`] — the check of [movable
+//!   content](crate::guide::concepts_overview#movable-content), content shown
+//!   only away from where it is written: the nodes in it that are tied to
+//!   their place, and the error that reports them.
 //! - [`text`] — reading the characters of content: its plain text, or the
 //!   characters of an argument that holds nothing else.
 //! - [`rewrites`] — the three rewrite passes: splicing included files,
@@ -94,6 +98,7 @@ pub mod flm;
 pub mod guard;
 pub mod input;
 pub mod mint;
+pub mod movable;
 pub mod origin;
 pub mod owned;
 pub mod parse;

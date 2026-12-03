@@ -35,10 +35,12 @@
 //! It takes one test for every type except the environment, whose element is
 //! held by the behavior inside techy's `EnvironmentSpec` and so takes two.
 //!
-//! The module also holds the readers of what a parsed node's specification
-//! records: [`arg_layout_of`] and [`body_def_of`] for the block-structure
-//! pass, and [`reads_text_in_math`] and [`is_math_text_command`] for the
-//! writers of mathematics.
+//! The module also holds what a specification records of each argument's
+//! declaration ([`ArgRecord`]: its layout and whether its content must be
+//! movable), and the readers of what a parsed node's specification records:
+//! [`arg_layout_of`], [`arg_is_movable`] and [`body_def_of`] for the
+//! block-structure pass, and [`reads_text_in_math`] and
+//! [`is_math_text_command`] for the writers of mathematics.
 
 use std::any::Any;
 use std::fmt;
@@ -79,6 +81,30 @@ fn frame_title(kind: &str, role: FrameRole, name: &str) -> String {
     }
 }
 
+// --- argument records -----------------------------------------------------------------
+
+/// What the specification of a command records of one argument's declaration
+/// ([`ArgDef`](super::ArgDef)), for the [block-structure
+/// pass](crate::lang::rewrites::blocks): the layout of its content, and whether
+/// its content must be movable.
+///
+/// [`FlmCallable`] and [`FlmEnvironment`] hold one record per argument, in
+/// argument order; [`arg_layout_of`] and [`arg_is_movable`] read them back from
+/// a parsed node. The default record, for an argument past the end of the
+/// list, is inline and need not be movable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ArgRecord {
+    /// How the block-structure pass lays out the argument's content: the
+    /// declared layout ([`ArgDef::layout`](super::ArgDef::layout)), or inline
+    /// where minting refused the declared one.
+    pub layout: ArgLayout,
+    /// Whether the argument's content must be [movable
+    /// content](crate::guide::concepts_overview#movable-content), as declared
+    /// with [`ArgDef::movable`](super::ArgDef::movable()); the block-structure
+    /// pass checks it.
+    pub movable: bool,
+}
+
 // --- macros and specials --------------------------------------------------------------
 
 /// The specification FLM registers for every macro and every special character
@@ -91,9 +117,10 @@ fn frame_title(kind: &str, role: FrameRole, name: &str) -> String {
 /// unwrapped. Only what the node records changes: the node's specification is
 /// this value, which [`resolve_element`] recognizes.
 ///
-/// Besides the element, it records the declared [layout](ArgLayout) of each
-/// argument, which the [block-structure pass](crate::lang::rewrites::blocks)
-/// reads back through [`arg_layout_of`]. Minting creates these values
+/// Besides the element, it records each argument's [`ArgRecord`] (its declared
+/// layout and whether its content must be movable), which the [block-structure
+/// pass](crate::lang::rewrites::blocks) reads back through [`arg_layout_of`]
+/// and [`arg_is_movable`]. Minting creates these values
 /// ([`mint_packages`](super::mint_packages)), and so does the reading of a
 /// serialized tree ([`crate::lang::serialize`]). A caller that builds techy
 /// packages by hand, outside minting, wraps its specifications with
@@ -101,7 +128,7 @@ fn frame_title(kind: &str, role: FrameRole, name: &str) -> String {
 pub struct FlmCallable {
     syntax: Arc<dyn CallableSpec<Flm>>,
     element: Arc<ElementSpec>,
-    arg_layouts: Vec<ArgLayout>,
+    arg_records: Vec<ArgRecord>,
     provenance: Option<SpecProvenance<Flm>>,
 }
 
@@ -111,21 +138,22 @@ impl FlmCallable {
     /// `M` is techy's marker type for converting a specification given by
     /// value or already shared; a caller never writes it.
     ///
-    /// Every argument is laid out inline until
-    /// [`with_arg_layouts`](FlmCallable::with_arg_layouts) sets the layouts.
+    /// Every argument has the default [`ArgRecord`] (inline, need not be
+    /// movable) until [`with_arg_records`](FlmCallable::with_arg_records) sets
+    /// the records.
     pub fn new<M>(syntax: impl IntoCallableSpec<Flm, M>, element: Arc<ElementSpec>) -> FlmCallable {
         FlmCallable {
             syntax: syntax.into_callable_spec(),
             element,
-            arg_layouts: Vec::new(),
+            arg_records: Vec::new(),
             provenance: None,
         }
     }
 
-    /// Builder: sets the declared layout of each argument, in argument order.
-    /// An argument past the end of the list is inline.
-    pub fn with_arg_layouts(mut self, layouts: Vec<ArgLayout>) -> FlmCallable {
-        self.arg_layouts = layouts;
+    /// Builder: sets the record of each argument, in argument order. An
+    /// argument past the end of the list has the default record.
+    pub fn with_arg_records(mut self, records: Vec<ArgRecord>) -> FlmCallable {
+        self.arg_records = records;
         self
     }
 
@@ -150,11 +178,11 @@ impl FlmCallable {
         &self.element
     }
 
-    /// Returns the declared layout of each argument, in argument order; an
-    /// argument past the end is inline. [`arg_layout_of`] reads it off a
-    /// parsed node.
-    pub fn arg_layouts(&self) -> &[ArgLayout] {
-        &self.arg_layouts
+    /// Returns the record of each argument, in argument order; an argument
+    /// past the end has the default record. [`arg_layout_of`] and
+    /// [`arg_is_movable`] read it off a parsed node.
+    pub fn arg_records(&self) -> &[ArgRecord] {
+        &self.arg_records
     }
 }
 
@@ -200,17 +228,19 @@ impl CallableSpec<Flm> for FlmCallable {
 /// It holds the declared arguments; the change of parsing state the body is
 /// read under, when the declaration asks for a mode, scoped packages or state
 /// events ([`BodyDef::events`]); the
-/// element the nodes carry; the declared layout of each argument; and the body
+/// element the nodes carry; the [`ArgRecord`] of each argument (its declared
+/// layout and whether its content must be movable); and the body
 /// declaration, whose [parser](BodyDef::parser), when it declares one, reads
 /// the body (a verbatim body is read this way). The [block-structure
-/// pass](crate::lang::rewrites::blocks) reads the layouts and the body declaration
-/// back through [`arg_layout_of`] and [`body_def_of`].
+/// pass](crate::lang::rewrites::blocks) reads the records and the body
+/// declaration back through [`arg_layout_of`], [`arg_is_movable`] and
+/// [`body_def_of`].
 ///
 /// The element is held here, by the behavior, rather than by a specification
 /// of its own: see the [module documentation](self) for the reason.
 pub struct FlmEnvironment {
     arguments: Vec<Arc<ArgumentSpec<Flm>>>,
-    arg_layouts: Vec<ArgLayout>,
+    arg_records: Vec<ArgRecord>,
     body_delta: Option<ParsingStateDelta<Flm>>,
     element: Arc<ElementSpec>,
     body: BodyDef,
@@ -219,9 +249,9 @@ pub struct FlmEnvironment {
 impl FlmEnvironment {
     /// Creates an environment behavior with the given arguments, element and
     /// body declaration, no change of parsing state for the body, and every
-    /// argument laid out inline until
-    /// [`with_arg_layouts`](FlmEnvironment::with_arg_layouts) sets the
-    /// layouts. The body is read by the body declaration's parser, or the
+    /// argument with the default [`ArgRecord`] (inline, need not be movable)
+    /// until [`with_arg_records`](FlmEnvironment::with_arg_records) sets the
+    /// records. The body is read by the body declaration's parser, or the
     /// ordinary way when it declares none.
     pub fn new(
         arguments: Vec<Arc<ArgumentSpec<Flm>>>,
@@ -230,17 +260,17 @@ impl FlmEnvironment {
     ) -> FlmEnvironment {
         FlmEnvironment {
             arguments,
-            arg_layouts: Vec::new(),
+            arg_records: Vec::new(),
             body_delta: None,
             element,
             body,
         }
     }
 
-    /// Builder: sets the declared layout of each argument, in argument order.
-    /// An argument past the end of the list is inline.
-    pub fn with_arg_layouts(mut self, layouts: Vec<ArgLayout>) -> FlmEnvironment {
-        self.arg_layouts = layouts;
+    /// Builder: sets the record of each argument, in argument order. An
+    /// argument past the end of the list has the default record.
+    pub fn with_arg_records(mut self, records: Vec<ArgRecord>) -> FlmEnvironment {
+        self.arg_records = records;
         self
     }
 
@@ -269,11 +299,11 @@ impl FlmEnvironment {
         &self.body
     }
 
-    /// Returns the declared layout of each argument, in argument order; an
-    /// argument past the end is inline. [`arg_layout_of`] reads it off a
-    /// parsed node.
-    pub fn arg_layouts(&self) -> &[ArgLayout] {
-        &self.arg_layouts
+    /// Returns the record of each argument, in argument order; an argument
+    /// past the end has the default record. [`arg_layout_of`] and
+    /// [`arg_is_movable`] read it off a parsed node.
+    pub fn arg_records(&self) -> &[ArgRecord] {
+        &self.arg_records
     }
 }
 
@@ -421,19 +451,43 @@ pub fn body_def_of<'t>(node: &NodeRef<'t, Flm>) -> Option<&'t BodyDef> {
 /// [block-structure pass](crate::lang::rewrites::blocks) reads it to decide how to
 /// lay out each argument's content.
 pub fn arg_layout_of(node: &NodeRef<'_, Flm>, index: usize) -> Option<ArgLayout> {
+    arg_record_of(node, index).map(|record| record.layout)
+}
+
+/// Returns whether `node`'s argument at position `index` (counting from zero,
+/// in the order the arguments are written) is declared movable
+/// ([`ArgDef::movable`](super::ArgDef::movable())): whether its content must
+/// be [movable content](crate::guide::concepts_overview#movable-content).
+/// `false` when `node` is not an FLM macro, special character sequence or
+/// environment, or has no argument at that position.
+///
+/// The node's specification carries the mark, as it carries the layout that
+/// [`arg_layout_of`] reads, so the result is the same on a tree read back
+/// from serialized form. The [block-structure
+/// pass](crate::lang::rewrites::blocks) reads it to find the arguments whose
+/// content it checks.
+pub fn arg_is_movable(node: &NodeRef<'_, Flm>, index: usize) -> bool {
+    arg_record_of(node, index).is_some_and(|record| record.movable)
+}
+
+/// Returns the [`ArgRecord`] of `node`'s argument at position `index`, the
+/// default record for an argument past the end of the specification's list,
+/// or `None` when `node` is not an FLM macro, special character sequence or
+/// environment, or has no argument at that position.
+fn arg_record_of(node: &NodeRef<'_, Flm>, index: usize) -> Option<ArgRecord> {
     let spec = node.spec()?;
     let any = &**spec as &dyn Any;
-    let layouts = if let Some(callable) = any.downcast_ref::<FlmCallable>() {
-        &callable.arg_layouts
+    let records = if let Some(callable) = any.downcast_ref::<FlmCallable>() {
+        &callable.arg_records
     } else {
         let environment = any.downcast_ref::<EnvironmentSpec<Flm>>()?;
         let behavior = (environment.behavior() as &dyn Any).downcast_ref::<FlmEnvironment>()?;
-        &behavior.arg_layouts
+        &behavior.arg_records
     };
     if index >= node.arguments()?.len() {
         return None;
     }
-    Some(layouts.get(index).copied().unwrap_or_default())
+    Some(records.get(index).copied().unwrap_or_default())
 }
 
 // --- unknown-callable recovery -----------------------------------------------------------

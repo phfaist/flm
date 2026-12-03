@@ -209,8 +209,8 @@ fn the_api_modules_items_run_from_a_script() {
     let content = json!({ "inline": { "absorb_before": false, "absorb_after": false } });
     let arg = |code: &str, name: Value, docs: &str| {
         json!({
-            "code": code, "name": name, "layout": "inline", "opaque_wrapper": false, "docs": docs, "mode": null, "scoped": [],
-            "events": [], "role": null,
+            "code": code, "name": name, "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": docs,
+            "mode": null, "scoped": [], "events": [], "role": null,
         })
     };
     let definition = |kind: &str, name: &str, args: Vec<Value>, content_: &str, modes: &str| {
@@ -235,8 +235,8 @@ fn the_api_modules_items_run_from_a_script() {
     assert_eq!(
         items[3],
         json!({ "star": {
-            "code": "*", "name": null, "layout": "inline", "opaque_wrapper": false, "docs": "", "mode": null, "scoped": [],
-            "events": [], "role": null,
+            "code": "*", "name": null, "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "", "mode": null,
+            "scoped": [], "events": [], "role": null,
         } })
     );
 }

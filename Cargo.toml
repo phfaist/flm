@@ -10,7 +10,7 @@ members = ["flm-core", "flm-host", "flm", "flm-info", "flm-ext", "extensions"]
 # The version of every crate of the workspace. `[workspace.dependencies]` below writes it
 # again for each crate there, since a dependency cannot read it from here: a new version
 # changes all six places.
-version = "0.7.0"
+version = "0.7.1"
 # Toolchain: edition 2024, and a minimum supported Rust version of 1.86, which
 # matches techy's own floor (`dyn` trait upcasting) so that flm never claims
 # support below its dependency. Both are soft choices: revise them if a needed
@@ -35,11 +35,11 @@ categories = ["text-processing"]
 # libraries are listed without their default features; each crate that depends on
 # one of them says whether it takes them.
 [workspace.dependencies]
-flm-core = { path = "flm-core", version = "0.7.0", default-features = false }
-flm-ext = { path = "flm-ext", version = "0.7.0", default-features = false }
-flm-host = { path = "flm-host", version = "0.7.0", default-features = false }
-flm-info = { path = "flm-info", version = "0.7.0" }
-flm-extensions = { path = "extensions", version = "0.7.0" }
+flm-core = { path = "flm-core", version = "0.7.1", default-features = false }
+flm-ext = { path = "flm-ext", version = "0.7.1", default-features = false }
+flm-host = { path = "flm-host", version = "0.7.1", default-features = false }
+flm-info = { path = "flm-info", version = "0.7.1" }
+flm-extensions = { path = "extensions", version = "0.7.1" }
 
 # Lint posture: a public item without documentation fails the build, and a broken link
 # in the documentation fails the documentation build. Both hold for builds of this

@@ -204,7 +204,7 @@ fn ruled_out_by<'w, 'a>(facts: &Facts, words: &'w mut Words<'a>) -> Result<&'w m
 /// The notes of a parameter, each its words, in order: “laid out as X” (`layout`), “read in
 /// X mode” (`mode`), “with the scoped package X available inside” (`scoped`; “packages” for
 /// several), “read under the state event X” (`events`; “events” for several), “content kept
-/// as written” (`kept`), “an argument of the field X” (`field`),
+/// as written” (`kept`), “movable content” (`movable`), “an argument of the field X” (`field`),
 /// “default: X” (`default`), “read as X” (`reader`).
 pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> Result<Vec<Note>, ExtError> {
     let mut notes = Vec::new();
@@ -225,6 +225,9 @@ pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> 
     }
     if facts.has("kept") {
         notes.push(("kept", words.text("content kept as written")?.done()));
+    }
+    if facts.has("movable") {
+        notes.push(("movable", words.text("movable content")?.done()));
     }
     if let Some(field) = facts.content("field") {
         notes.push(("field", words.text("an argument of the field ")?.content(field)?.done()));

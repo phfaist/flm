@@ -9,7 +9,10 @@
 //! from the table `flm.refpoints` ([`REFPOINTS`]). For each reference point, it
 //! advances the counter as the number source of the reference point
 //! ([`NumberSource`](crate::model::aspects::NumberSource)) specifies, and
-//! writes a [`CounterRecord`] to the counter table [`COUNTERS`].
+//! writes a [`CounterRecord`] to the counter table [`COUNTERS`], with the
+//! place where the point is written, the span of its node as the table of
+//! reference points carries it ([`Counters::own_point`] reads it for a
+//! copy).
 //!
 //! A counter record contains the counter value of a reference point, and not
 //! the text of its number. A lowering rule writes the number from the record
@@ -569,21 +572,22 @@ impl Stage for NumberStage {
         }
 
         let mut state = State::new(&plan, &options);
-        for record in points.in_document_order(cx) {
-            let id: PointId = record.id;
-            let Some(source) = &record.point.number else {
-                counters.insert(id, None);
+        for point in points.in_document_order(cx) {
+            let id: PointId = point.id;
+            let written_at = point.span.clone();
+            let Some(source) = &point.point.number else {
+                counters.insert(id, written_at, None);
                 continue;
             };
             // The node is read back from its frozen tree, where the instances
             // the point names are checked to enclose it.
             let node = cx.frozen_tree(id.addr.tree).and_then(|tree| tree.get(id.addr.node));
             let Some(node) = node else {
-                counters.insert(id, None);
+                counters.insert(id, written_at, None);
                 continue;
             };
             let record = state.advance(&plan, source, id, &node, out);
-            counters.insert(id, record);
+            counters.insert(id, written_at, record);
         }
         write(out, counters);
     }

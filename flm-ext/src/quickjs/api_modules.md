@@ -12,9 +12,10 @@
 | `flm:core/settings` | [`api::core::settings`](crate::api::core::settings) |  |
 | `flm:core/stage` | [`api::core::stage`](crate::api::core::stage) | `Severity`, `Effect`, `Scope`, `StageDecl`, `Needs`, `RewriteDecl`, `TreesTable` |
 | `flm:host` | [`api::host`](crate::api::host) | `HostService`, `Files`, `path` |
-| `flm:lang` | [`api::lang`](crate::api::lang) | `copy`, `mint`, `structural`, `text`, `BuiltLang`, `FlmDiagnostics` |
+| `flm:lang` | [`api::lang`](crate::api::lang) | `copy`, `mint`, `movable`, `structural`, `text`, `BuiltLang`, `FlmDiagnostics` |
 | `flm:lang/copy` | [`api::lang::copy`](crate::api::lang::copy) |  |
 | `flm:lang/mint` | [`api::lang::mint`](crate::api::lang::mint) | `CallableKind`, `ArgDef`, `ArgLayout`, `BodyDef`, `BodyLayout`, `FallbackKind`, `Mode`, `FlmEvent`, `ElementDef`, `SyntaxDef`, `FallbackDef`, `arg_def_from_code`, `ScopedPackageDef` |
+| `flm:lang/movable` | [`api::lang::movable`](crate::api::lang::movable) | `TiedReason`, `tied_nodes` |
 | `flm:lang/rewrites/blocks` | [`api::lang::rewrites::blocks`](crate::api::lang::rewrites::blocks) | `argument_holds_blocks` |
 | `flm:lang/rewrites/userdefs` | [`api::lang::rewrites::userdefs`](crate::api::lang::rewrites::userdefs) | `Definition`, `DefinitionKind`, `DefinitionModes`, `ExpandPolicy`, `Expansion`, `Staged`, `Expander`, `ExpandCx`, `UserDefinition`, `ModeVariant`, `CompiledTemplate`, `PlaceholderBindings`, `DefinitionBindings`, `TemplateSpec`, `TemplateLanguage`, `compile_template_with`, `ValueBindings`, `ExtraValues`, `instantiate`, `StagedNodes` |
 | `flm:lang/structural` | [`api::lang::structural`](crate::api::lang::structural) | `TEXT`, `COMMENT`, `CONTAINER`, `GROUP`, `MATH`, `VERBATIM`, `OPAQUE_WRAPPER`, `PARAGRAPH`, `PARBREAK`, `PLACEHOLDER`, `FIELD`, `UNKNOWN_MACRO`, `UNKNOWN_ENVIRONMENT`, `NAMES` |

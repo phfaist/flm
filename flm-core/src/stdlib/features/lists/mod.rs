@@ -266,7 +266,11 @@
 //! gives each reference point its anchor, and the numbering stage never saw.
 //! The list is reported once for each table that holds no entry for those
 //! items (`flm.run.missing-entry`), and it is still written, those items
-//! without an anchor and without a number.
+//! without an anchor and without a number. Where the synthesized value is a
+//! copy of the document's content, shown again away from where it is
+//! written, an item that copies an item of the document is not missing from
+//! the counter table: it shows that item's number
+//! ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
 //!
 //! [`ITEM_RULE`] ([`ItemRule`]), the default on every backend, lowers an
 //! `\item` that is inside a list but not directly in its body, which begins

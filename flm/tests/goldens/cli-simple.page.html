@@ -648,26 +648,44 @@
     <style>
       /* The header and the table of contents are inside the element
          .flm-content, so they take the width, the side padding and the room
-         for the margin-note column that flm.html.style.page gives the text:
-         the line under the header is exactly as wide as the text, and on a
-         narrow screen the header keeps the same space from the edge as the
-         text. */
+         for the margin-note column that the text has: the line under the
+         header is exactly as wide as the text, and on a narrow screen the
+         header keeps the same space from the edge as the text. */
       @layer flm {
-        /* The text is 16px whatever the browser's text size, and the space on
-           each side of the content is narrower than flm.html.style.page's;
-           the space above and below the content keeps that stylesheet's
-           value. */
+        /* The text's font size, whatever the browser's text size, its line
+           spacing, and its width; the space on each side of the content is
+           narrower than flm.html.style.page's, and the space above and below
+           the content keeps that stylesheet's value. */
         :root {
           --flm-page-size: 16px;
+          --flm-page-line-height: 1.5;
           --flm-page-padding: .75rem;
           --flm-page-padding-vertical: 1.5rem;
+          --flm-page-measure: calc(40rem + 2 * var(--flm-page-padding));
         }
         /* The header holding the title, the authors and the date, with a line
-           under it. */
+           above it and a line under it as the settings ask. */
         .flm-content > header {
           margin-bottom: 2em;
           padding-bottom: 1em;
           border-bottom: 1px solid currentColor;
+        }
+        /* The column of notes beside the text, in place of
+           flm.html.style.page's, whose condition holds for its own width of
+           the text only: the notes stay at their marks, and stand in the
+           column once the window is as wide as the text, the side padding,
+           the column (8rem), the gap before it (1rem) and 1rem more. */
+        .flm-content {
+          --flm-margin-note-column: initial;
+          max-width: var(--flm-page-measure);
+          padding-right: var(--flm-page-padding);
+        }
+        @media (min-width: calc(40 * 16px + 11.5 * 16px)) {
+          .flm-content {
+            --flm-margin-note-column: ;
+            max-width: calc(var(--flm-page-measure) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+            padding-right: calc(var(--flm-page-padding) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+          }
         }
       }
     </style>

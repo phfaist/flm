@@ -715,10 +715,27 @@ source, so a diagnostic raised about the value still points at the place in the
 document where the content was written. A copy made to show document content a
 second time (for example, the heading text a reference displays) asks each copied
 node's element, through the [`InCopy`](crate::model::aspects::InCopy) aspect, what to
-hold in the node's place: by default the node as written, otherwise nothing or a new
-node of the element's own ([synthesized
-values](crate::guide::document_model#synthesized-values) in the document model
-chapter).
+hold in the node's place: by default the node as written; otherwise the node as written
+without some nodes inside it, which the element lists, nothing, or a new node of the
+element's own ([synthesized values](crate::guide::document_model#synthesized-values) in
+the document model chapter).
+
+A copy shown again shows the number of what it copies. A numbered node in it, such as
+an equation in a heading's title shown in the table of contents, has an address of its
+own, which the numbering stage never read, but keeps the span of the node it copies;
+the rule that shows the node's number finds, by that span, the number the document gave
+the node it copies, and the copy is not counted again
+([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point);
+[The number of a copied node](crate::guide::numbering#the-number-of-a-copied-node)).
+The copy writes no anchor.
+
+A copy shown again holds no label of what it copies. A display-math environment is
+copied without the `\label` fields of its lines
+([`CopiedAs::VerbatimWithout`](crate::model::aspects::CopiedAs::VerbatimWithout)), so
+the copy declares no label, and a reference to the label resolves to the equation where
+the author wrote it. An equation with a label may therefore stand in a heading's title:
+the table of contents and each reference to the heading show the equation with its
+number.
 
 - [`TreeId::value`](crate::model::addr::TreeId::value) and
   [`TreeId::is_value`](crate::model::addr::TreeId::is_value) — the identifier space
@@ -787,6 +804,105 @@ and the consumer records them: a catch-up writes nothing into the run.
 - [`ComputedView::with_overlay`](crate::core::data::store::ComputedView::with_overlay)
   — the reading side: it reads a catch-up store on top of the run's store, a table
   present in the catch-up store read whole from it.
+
+## Movable content
+
+*Movable content* is content of a document that is shown only away from where it is
+written, possibly several times. For instance, the value of the key `alt` of a heading,
+`\section[alt={Short title}]{A long title with \emph{markup}}`, is shown by the table of
+contents in place of the heading's title, and is not shown at the heading itself. Each
+time movable content is shown, a copy of its nodes is made in a [synthesized
+value](#synthesized-values): a copy made to show document content a second time, in
+which each element puts in its node's place what its
+[`InCopy`](crate::model::aspects::InCopy) aspect returns.
+
+Movable content must therefore hold nothing that belongs to one place of the document.
+A node that belongs to one place is *tied to its place*. A node is tied to its place
+when one of the following conditions holds; they are tested in this order, and the
+first that holds is the node's reason:
+
+1. **Replaced**: a copy shown again does not hold the node as written. The node's
+   element puts nothing, or a new node of its own, in the node's place. For instance,
+   the copy of a footnote holds only the footnote's mark. A node copied as written
+   without some nodes inside it is not replaced: a display-math environment, whose copy
+   holds no `\label` of its lines, is tested for the next two conditions.
+2. **Numbered**: one of the node's [reference points](#reference-points-labels-and-anchors)
+   is numbered. For instance, an `equation` written without `\tag` and `\nonumber` is
+   numbered.
+3. **Labeled**: one of the node's reference points has a label, written by the author
+   or computed by the element, or a text written as a label that is not of the form
+   `type:label`. For instance, the line of an `equation` written with `\tag{A}` and
+   `\label{eq:a}` is not numbered, and has a label.
+
+Content is movable when none of its nodes, at any depth, is tied to its place. For
+instance, `\emph{…}`, `\ref{…}`, `\cite{…}`, `\(…\)`, `\[…\]` and the environment
+`equation*` are movable. The rule reads only two aspects that elements declare for
+other purposes, [`InCopy`](crate::model::aspects::InCopy) and
+[`Referenceable`](crate::model::aspects::Referenceable). An element therefore declares
+nothing for movable content, and an element declared in any feature or extension is
+checked like a standard one.
+
+The check is the function [`tied_nodes`](crate::lang::movable::tied_nodes). It takes
+nodes and returns the nodes tied to their place among them and their descendants, each
+with its reason, in document order. It looks inside every node it does not return,
+whatever the node's kind (arguments, bodies and groups, math mode included), and does
+not look inside a node it returns. It reports nothing itself.
+
+The check has two callers, and both report each returned node as the Error
+`flm.movable.tied-to-place` ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), at the
+node. The error contains the node, the reason, the command that holds the content, and
+the part of the command that holds it, each as the author wrote them.
+
+- **The block-structure pass**, for an argument whose whole content is movable. A
+  feature declares such an argument with
+  [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()), and the command's
+  specification records the mark beside the argument's layout. The
+  [block-structure pass](#paragraphs-blocks-and-displayed-items) checks the content of
+  every argument declared movable, as the tree it is given holds it, whatever the
+  argument's layout and wherever the command stands, and names the argument by its
+  name, or by its position where it has none.
+- **An element**, for a value that the element shows only away from where it is
+  written, such as the value of one key of a key-value argument. The element declares
+  its argument as an ordinary argument, picks the value out of it, calls
+  [`tied_nodes`](crate::lang::movable::tied_nodes) over the nodes of the value, and
+  names the key. The standard features call the check in two places: the headings
+  feature for the key `alt` of a heading, and the floats feature for the key `alt` of
+  a float's `\caption`.
+
+Both callers check the tree the [plan](#stages-capabilities-and-plans) holds. A use
+site of a user definition that the plan expands is checked through its expansion: a
+use of a definition whose template holds a footnote is reported. A use site that the
+plan keeps (a plan for the recomposed LaTeX keeps the use sites of the `per-plan`
+definitions, to write each as a call of a LaTeX macro) is a command of that tree: the
+check looks at what the author wrote in its arguments, and does not look into the
+definition's template. An argument of a user definition may be declared movable: the
+block-structure pass reads the mark on the use sites that a plan keeps, as it reads the
+argument's layout there.
+
+No declaration of the standard features marks an argument movable. A reported node is
+left as written: for instance, a footnote written in the `alt` value of a heading is
+still numbered and listed with the document's other footnotes.
+
+No stage skips movable content: it is ordinary content of the document tree, and
+every stage processes it as it processes any other content. For instance, a `\cite`
+written in movable content is collected with the document's other citations, and a
+`\ref` written in it is resolved. Processing movable content in place is correct
+because movable content holds nothing that a stage numbers, anchors or lists.
+
+- [`crate::lang::movable`] — the rule, the check
+  [`tied_nodes`](crate::lang::movable::tied_nodes), and the error
+  [`TiedToPlace`](crate::lang::movable::TiedToPlace).
+- [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()) and
+  [`arg_is_movable`](crate::lang::mint::arg_is_movable) — the declaration of an
+  argument whose content is movable, and the mark read back from a parsed node.
+- [`InCopy`](crate::model::aspects::InCopy) and
+  [`Referenceable`](crate::model::aspects::Referenceable) — the two aspects the rule
+  reads.
+- [`heading_alt`](crate::stdlib::features::headings::heading_alt) — the
+  alternative title of a heading, the value of its key `alt`, which the lowering
+  rules of headings check.
+- [`read_float`](crate::stdlib::features::floats::read_float) — the function that
+  reads a float; it checks the value of the key `alt` of the float's `\caption`.
 
 ## Backends, lowering, and outputs
 

@@ -26,6 +26,7 @@ exhaustive recipe for converting old documents.
 | a macro or environment specification | an [`ElementDef`](crate::lang::mint::ElementDef) with a [`SyntaxDef`](crate::lang::mint::SyntaxDef), plus the [`ElementSpec`](crate::model::element::ElementSpec) it carries |
 | a fragment | a [`Fragment`](crate::model::doc::Fragment) |
 | a document | a [`Doc`](crate::model::doc::Doc), plus a [`Run`](crate::core::run::Run) that processes it |
+| the standalone mode of a fragment (`standalone_mode=True`) and the flag `allowed_in_standalone_mode` of a specification | no mode and no flag: every text is processed as a document, and content shown only away from where it is written is [movable content](crate::guide::concepts_overview#movable-content), a requirement on one argument or on the value of one key (see [Standalone fragments and movable content](#standalone-fragments-and-movable-content)) |
 | the render context | the [`Run`](crate::core::run::Run), and the [`StageCx`](crate::core::run::StageCx) through which a stage works |
 | a fragment renderer | a [backend](crate::core::registry::BackendDef): the elements its emitter writes natively, a lowering stage, an emit stage and a final stage; the features supply the [lowering rules](crate::core::lowering::LoweringRule) |
 | the pure-LaTeX recomposer (`FLMPureLatexRecomposer`) and the `flmlatex` workflow | the [`latex-recomposed`](crate::stdlib::backends::latex_recomposed) backend and workflow (see [Recomposing to LaTeX](#recomposing-to-latex)) |
@@ -125,6 +126,73 @@ the element what it does instead of matching its name against a fixed list. A
 feature ported from Python declares elements and aspects where the Python feature
 registered a handler with a renderer for each node type. See [elements and
 aspects](crate::guide::concepts_overview#elements-and-aspects).
+
+## Standalone fragments and movable content
+
+The Python implementation renders a fragment created with `standalone_mode=True`
+with no document. Its parser refuses in such a fragment every construct whose
+specification leaves `allowed_in_standalone_mode` false, such as references,
+citations and footnotes. This library has no standalone mode and no such flag.
+A standalone fragment serves two purposes, which map to two different things
+here.
+
+**A text rendered on its own.** Every text is processed as a document here. A
+program that renders a short text, such as a title or a short description,
+parses the text into a fragment, places the fragment as the only content of a
+document, and runs a plan over that document, as [the shortest complete
+program](crate::guide::embedding#the-shortest-complete-program) of the embedding
+guide does. `flm render -c TEXT` processes a text given on the command line in
+the same way. No construct is refused because a document is short. A footnote
+is numbered and listed as in any other document. A `\ref` resolves to a label
+of the same document, or to a label of another document through an installed
+external index
+([`EXTERNAL_INDEX`](crate::stdlib::features::refs::EXTERNAL_INDEX)); a `\ref` to
+a label defined in neither is the Error `flm.refs.unresolved`. Parse a text that
+must stay inline content, such as a title, with
+[`FragmentLayout::Inline`](crate::model::doc::FragmentLayout::Inline). To show
+the same text on several pages, parse it once: one fragment may be placed in
+several documents.
+
+**Content shown in several places.** Content of a document that is shown only
+away from where it is written, possibly several times, is [movable
+content](crate::guide::concepts_overview#movable-content). For instance, the
+alternative title of a heading, `\section[alt={Short title}]{A long title}`, is
+shown in the table of contents in place of the title, and not at the heading.
+Movable content must hold no node tied to its place: no footnote, no numbered
+content such as an `equation`, and no labeled content. Each such node is
+reported as the Error `flm.movable.tied-to-place`, and is left as written. The
+differences from the standalone mode are these:
+
+- **Movable content may hold references, citations and unnumbered display
+  mathematics.** Movable content is ordinary content of the document, so a
+  `\ref` or a `\cite` in it is resolved as anywhere else in the document, as in
+  `\section[alt={Proof of \ref{thm:main}}]{…}`. Display mathematics without a
+  number, written `\[…\]` or `equation*`, is movable content too.
+- **Movable content is a requirement on one argument or on the value of one
+  key, not on a whole fragment.** A feature declares an argument whose whole
+  content must be movable with
+  [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()) (`movable: true` in
+  settings given as data). An element that shows the value of one of its keys
+  only elsewhere checks that value itself (see [A movable
+  argument](crate::guide::extending#a-movable-argument)). No argument of the
+  standard features is declared movable. The standard features check the value
+  of the key `alt` of a heading and of a `\caption`.
+- **An element declares nothing for movable content.** The check reads two
+  aspects that an element declares for other purposes:
+  [`InCopy`](crate::model::aspects::InCopy), which returns what a copy shown
+  again holds in a node's place, and
+  [`Referenceable`](crate::model::aspects::Referenceable), through which an
+  element declares the reference points of its nodes. A feature ported from
+  Python therefore has no counterpart of `allowed_in_standalone_mode` to set.
+
+Content that is shown where it is written and again elsewhere is not movable
+content, and the requirement above does not apply to it. For instance, the
+title of a heading is shown at the heading, and again in the table of contents
+and in each reference that shows the heading's title. Each time such content is
+shown again, a copy of it is made. The copy shows a footnote as its mark, shows
+a numbered equation with the number of the equation it copies, and holds no
+label ([synthesized
+values](crate::guide::concepts_overview#synthesized-values)).
 
 ## User definitions and the template language
 
@@ -1441,8 +1509,8 @@ differences:
   it), so that
   an output may set them beside the line, as `phfcc` does in the margin. The
   page writes the decoration where its mark is, as a
-  `<span class="flm-pres-deco-margin">` inside the highlight's or the comment's
-  span, and the feature's stylesheet sets it in a column to the right of the
+  `<span class="flm-pres-deco-margin flm-annotations-annotation-margin">`
+  inside the highlight's or the comment's span, and the feature's stylesheet sets it in a column to the right of the
   text; the colors are selected by the kind token `annotator-<n>`, where the
   Python implementation's classes were `annotation-<n>`. The text output prints
   a highlight as `[PhF] passage` and puts a comment's brackets around its
@@ -1540,10 +1608,10 @@ recomposed LaTeX's default of an image kept within the line's width
   is looked for in the folders of a search path (the setting
   `graphics-files.search_path`), each taken relative to the folder of the file
   that refers to the image, `.` by default, with no extension added; the size is
-  read from the file (an SVG number with no unit read as points, a PDF file's
-  first page); a file shown twice is copied once; and the program's default
-  rules turn a PDF drawing into a PNG image at 192 dots per inch for the page,
-  and an SVG drawing into PDF and a GIF image into PNG for the recomposed LaTeX.
+  read from the file (of a PDF file, its first page's); a file shown twice is
+  copied once; and the program's default rules turn a PDF drawing into a PNG
+  image at 192 dots per inch for the page, and an SVG drawing into PDF and a GIF
+  image into PNG for the recomposed LaTeX.
   The differences in the `flm` program:
   - *The page holds its images.* The Python program copied every image into a
     folder beside the output. The page here writes each image's content into
@@ -1578,11 +1646,15 @@ recomposed LaTeX's default of an image kept within the line's width
     image, which is published unconverted, where the Python program wrote a
     warning to its log and tried the next rule.
   - *Converters.* The Python program turned a drawing into pixels with one of
-    `cairosvg`, Ghostscript, `pdftocairo` or `magick`, whichever it found. Here
-    the converter `raster` turns a raster image into PNG in the program itself,
-    and the converter `magick` runs ImageMagick for every other pair of formats,
-    a PDF or SVG drawing among them. A machine without ImageMagick reports an
-    error at such an image, regardless of what else is installed.
+    `cairosvg`, Ghostscript, `pdftocairo` or `magick`, whichever it found, and
+    an SVG drawing into a PDF file with `cairosvg` where it found it, which also
+    kept the drawing as vector graphics. Here the converter `raster` turns a
+    raster image into PNG, the converter `svg2pdf` an SVG drawing into PDF
+    (vector graphics and text kept, the page of the size measured), and the
+    converter `resvg` an SVG drawing into PNG, all in the program itself; the
+    converter `magick` runs ImageMagick for every other pair of formats, a PDF
+    drawing into PNG among them. A machine without ImageMagick reports an error
+    at such an image, regardless of what else is installed.
   - *Where the converting program is found.* The Python program looked for
     `magick` in the environment variable `MAGICK` (`false` switching it off),
     then in a few fixed folders, then in the folders of programs. Here the
@@ -1609,6 +1681,20 @@ recomposed LaTeX's default of an image kept within the line's width
     the Python program looked up the path after `file:` as a file.
   - *A raster file that states no resolution* is taken at 96 dots per inch, with
     a Warning (the Python program refused it, except for a GIF file).
+  - *The size of an SVG drawing.* The Python program read the root element's
+    `width` and `height` only, each in `pt`, `px` (1/96 inch), `in`, `cm`, `mm`
+    or `m`, and read a number with no unit as points. Here the size is the
+    drawing's physical size by the rules of the web's standards (CSS), which SVG
+    follows ([the command-line chapter](crate::guide::command_line#images)): a
+    number with no unit is pixels, as `px` is; `pc` is read, and `m`, not a
+    unit of these rules, is not; a dimension not written, `auto` or a
+    percentage is taken from the `viewBox`, so that a drawing stating only its
+    `viewBox` is measured. A drawing whose `width` and `height` are plain
+    numbers thus measures three quarters of the size that the Python program
+    gave it, which was a third larger than the size at which a browser shows
+    it. A pixel is 1/96 inch, as in the Python program, unless the setting
+    `graphics-files.svg_pixels_per_inch`, which the Python program did not
+    have, gives another number of pixels in an inch.
 
 ## Floats
 
@@ -2633,9 +2719,8 @@ implementation yet, so a document that needs them cannot be ported yet:
   that embeds FLM supplies them with a publish stage of its own ([images and how
   an output reaches
   them](crate::guide::rendering#images-and-how-an-output-reaches-them)).
-- **Converters that turn a drawing** (SVG, PDF) into pixels with a program other
-  than ImageMagick (the Python program could use `cairosvg`, Ghostscript or
-  `pdftocairo`).
+- **Converters that turn a PDF drawing into pixels** with a program other than
+  ImageMagick (the Python program could use Ghostscript or `pdftocairo`).
 - **Semantic environments** (the Python `markup` feature's
   `semantic_environments`): an environment written as a block with a role of
   its own. A feature of one's own provides one: it declares the environment and

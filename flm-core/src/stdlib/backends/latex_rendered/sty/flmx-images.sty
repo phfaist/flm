@@ -13,7 +13,8 @@
 %   default: \includegraphics[width=..., height=...]{<path>}, with the width
 %       and the height where given (at its natural size where neither is),
 %       inside \par\centering ... \par for display=block, in the line
-%       otherwise; the target of the anchor first; alt is not typeset.
+%       otherwise; alt is not typeset. The image places its target before
+%       the look's code.
 %
 % A template changes the look with
 %   \flmxDefineImageDefault{<code over #1, the path>}
@@ -22,7 +23,7 @@
 \ExplSyntaxOn
 
 \NewDocumentCommand \flmxImage { O { } m }
-  { \__flmx_command:nnnn { image } { } {#1} {#2} }
+  { \__flmx_anchored_command:nnnn { image } { } {#1} {#2} }
 
 % The options of \includegraphics: the width and the height where given.
 \cs_new:Npn \__flmx_image_options:
@@ -43,12 +44,11 @@
         \par
         \group_begin:
           \centering
-          \__flmx_anchor:
           \__flmx_image:n {#1}
           \par
         \group_end:
       }
-      { \__flmx_anchor: \__flmx_image:n {#1} }
+      { \__flmx_image:n {#1} }
   }
 
 \ExplSyntaxOff

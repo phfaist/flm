@@ -38,7 +38,7 @@ fn text_of(emitted: &Emitted) -> String {
 
 fn decoration(site: &mut PresSite, element: &str, text: &str) -> BuildId {
     let text = site.text(text);
-    site.pres(element, DecorationPayload, vec![text])
+    site.pres(element, DecorationPayload::default(), vec![text])
 }
 
 /// The tree of a paragraph whose run-in decoration reads `label`, followed by

@@ -11,13 +11,13 @@
 //! HTML](crate::guide::rendering#defined-terms-in-html).
 //!
 //! - A **term definition** is a block of role `flm.defterm` carrying the term
-//!   definition's anchor as its `id`; its lead-in is a run-in decoration at
-//!   the start of its first paragraph, holding a span of role
-//!   `flm.defterm.leadin`:
+//!   definition's anchor as its `id`; its lead-in is a run-in decoration of
+//!   role `flm.defterm.heading` at the start of its first paragraph, holding
+//!   a span of role `flm.defterm.leadin`:
 //!
 //!   ```html
 //!   <div class="flm-pres-block flm-defterm" id="defterm-Entropy">
-//!     <p class="flm-pres-par"><span class="flm-pres-deco-runin"><span class="flm-pres-span flm-defterm-leadin">Entropy: </span></span>A measure of disorder.</p>
+//!     <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-defterm-heading"><span class="flm-pres-span flm-defterm-leadin">Entropy: </span></span>A measure of disorder.</p>
 //!   </div>
 //!   ```
 //!

@@ -1,7 +1,7 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.5f662687.sty
+% flm: latex-rendered; style file flmx.6f979e95.sty
 \documentclass{article}
-\usepackage{flmx.5f662687}
+\usepackage{flmx.6f979e95}
 \begin{document}
 The claim holds in every case.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
 The next sentence goes on.
@@ -10,7 +10,7 @@ Two paragraphs.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=f
 And on.
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}]{Footnotes}
+\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 Except the empty one, which we exclude by convention.
@@ -23,9 +23,9 @@ Second paragraph.
 \end{flmxBlock}
 
 \end{document}
-% ===== latex-rendered:style flmx.5f662687.sty =====
+% ===== latex-rendered:style flmx.6f979e95.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.5f662687}
+\ProvidesPackage{flmx.6f979e95}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -58,23 +58,30 @@ Second paragraph.
 %
 % Registering a look. A template changes how an element looks by registering
 % code under a role, a kind token, a style name, a heading kind or level, or a
-% link kind; a later registration wins:
+% link kind; a later registration wins (the header of the headings chunk
+% describes what a heading's code receives):
 %   \flmxDefineBlock{<role or kind token>}{<begin code>}{<end code>}
 %   \flmxDefineSpan{<role, kind token or style name>}{<code over #1>}
-%   \flmxDefineHeading{<kind name or level>}{<code over #1>}
-%   \flmxDefineRuninHeading{<kind name or level>}{<code over #1>}
+%   \flmxDefineHeading{<kind name, level or N+>}{<code over #1 and #2>}
+%   \flmxDefineRuninHeading{<kind name, level or N+>}{<code over #1 and #2>}
+%   \flmxDefineRunningHead{<kind name, level or N+>}{<code over #1>}
 %   \flmxDefineLink{<kind>}{<code over #1>}
 %   \flmxDefineList{<kind token>}{<begin code>}{<end code>}
 %   \flmxDefineItem{<kind token>}{<code run at the item>}
 %   \flmxDefineVerbatim{<kind>}{<code over #1>}
 %   \flmxDefineVerbatimBlock{<kind>}{<begin code>}{<end code>}
 %   \flmxDefineXnote{<kind>}{<code over #1 (the mark) and #2 (the content)>}
+%   \flmxDefineDecoRunin{<role>}{<code over #1>}
+%   \flmxDefineDecoFinal{<role>}{<code over #1>}
+%   \flmxDefineDecoMargin{<role>}{<code over #1>}
 %   \flmxDefineCellStyle{<style name>}{<tblr cell keys>}
 % An element is written with the first registration found, in this order:
 %   flmxBlock: its role, then each kind token in order;
 %   \flmxSpan: its role, then each kind token, then its style;
-%   \flmxHeading, \flmxRuninHeading: its kind, then its level;
+%   \flmxHeading, \flmxRuninHeading, a heading's running head: its kind,
+%       its level, then N+ for the greatest N not above its level;
 %   \flmxLink, \flmxVerbatim, flmxVerbatimBlock, \flmxXnote: its kind;
+%   \flmxDecoRunin, \flmxDecoFinal, \flmxDecoMargin: its role;
 %   flmxList, \flmxItem: each kind token of the list in order;
 %   a cell of flmxCells: the keys registered for each of its styles, in
 %   order, added to the cell's own;
@@ -82,26 +89,22 @@ Second paragraph.
 % default is replaced with
 %   \flmxDefine<Element>Default{<code>}
 % (\flmxDefineBlockDefault{<begin>}{<end>}, \flmxDefineSpanDefault{<code
-% over #1>}, and so on for Heading, RuninHeading, Link, List, Item, Cells,
-% Lines, Line, Verbatim, VerbatimBlock, Image, Xnote, the three decorations
-% DecoRunin, DecoFinal, DecoMargin, and the three marks Dropped,
+% over #1>}, and so on for Heading, RuninHeading, RunningHead, Link, List,
+% Item, Cells, Lines, Line, Verbatim, VerbatimBlock, Image, Xnote, the three
+% decorations DecoRunin, DecoFinal, DecoMargin, and the three marks Dropped,
 % Unsupported and Unknown, whose code is over #1 and #2).
 %
 % The elements this chunk defines:
 %   \begin{flmxBlock}[role, kinds, anchor, doc-role] ... \end{flmxBlock}
-%       a block of paragraphs; default: a paragraph break before and after,
-%       the target of its anchor first.
+%       a block of paragraphs; default: a paragraph break before and after.
 %   \flmxSpan[style, role, kinds, anchor, doc-role]{<content>}
 %       inline content; defaults by style: emph \emph, bold \textbf, italic
 %       \textit, monospace \texttt, underline \underline, small-caps \textsc,
 %       superscript \textsuperscript, subscript \textsubscript,
 %       unresolved-reference in flmxMarkColor; no style: the content.
-%   \flmxDecoRunin[stop]{<content>}  the title set at the start of a
-%       paragraph: the content and the stop in bold, then \flmxRuninSep.
-%   \flmxDecoFinal{<content>}  set flush right at the end of the last line;
-%       where it stands alone (after a list, for instance), it starts a
-%       paragraph of its own.
-%   \flmxDecoMargin{<content>}  a margin note, in \footnotesize.
+%   \flmxDecoRunin[role, stop]{<content>}, \flmxDecoFinal[role]{<content>},
+%   \flmxDecoMargin[role]{<content>}
+%       the three decorations (see below).
 %   \flmxTarget{<anchor>}
 %       makes the current place a target named <anchor>: in text,
 %       \phantomsection and \label{flmx:<anchor>}; in mathematics, a
@@ -115,6 +118,42 @@ Second paragraph.
 %   flmxLinkColor, flmxUrlColor, flmxCiteColor  the link colors hyperref is
 %                   given; flmxMarkColor  the color of what FLM could not
 %                   write (the marks and an unresolved reference).
+%
+% Decorations. A decoration is content that a feature attaches to a block
+% or a passage, set at a fixed place apart from the text. The command
+% states where it is set; its role key states what it is:
+%   \flmxDecoRunin   at the start of the paragraph that it introduces, as a
+%       run-in title (a theorem's heading, a run-in section heading, a
+%       definition's lead-in); the key stop holds the punctuation that
+%       follows the content, where one is written; default: the content and
+%       the stop in bold, then \flmxRuninSep;
+%   \flmxDecoFinal   at the end of the last line of its block (the square
+%       that ends a proof); default: flush right on that line, or starting
+%       a paragraph of its own where it stands alone (after a list, for
+%       instance);
+%   \flmxDecoMargin  beside the line where it stands (an annotator's
+%       initials); default: a margin note in \footnotesize.
+% A template registers a decoration's look under its role, so that a
+% theorem's heading and a run-in section heading, both \flmxDecoRunin, can
+% look different; the default applies to every role without a
+% registration. The roles of the standard features:
+%   flm.theorems.theorem.heading       (\flmxDecoRunin) a theorem's heading;
+%   flm.theorems.theorem.closing-mark  (\flmxDecoFinal) a theorem's closing
+%                                      mark;
+%   flm.heading.runin                  (\flmxDecoRunin) a run-in heading,
+%                                      the content a \flmxRuninHeading;
+%   flm.defterm.heading                (\flmxDecoRunin) a definition's
+%                                      lead-in;
+%   flm.annotations.annotation.margin  (\flmxDecoMargin) an annotator's
+%                                      initials.
+%
+% Targets. Every element that carries an anchor key places the target of
+% its anchor itself (\flmxTarget), so that a look never places it and a
+% template's look cannot lose it: a span and an image before the look's
+% code; a block right after the look's begin code, inside whatever it opens
+% (a float, for instance); a list before the look's begin code, a list item
+% after the item's code; a heading and a note attached to the content that
+% the look typesets (see the headings chunk and the xnotes piece).
 %
 % Paragraphs are LaTeX paragraphs; this chunk changes no paragraph setting.
 
@@ -207,6 +246,17 @@ Second paragraph.
       \use:c { \l__flmx_found_tl } {#4}
     \group_end:
   }
+% A command of one content argument whose element places the target of its
+% anchor before the look's code.
+\cs_new_protected:Npn \__flmx_anchored_command:nnnn #1#2#3#4
+  {
+    \group_begin:
+      \__flmx_set_keys:n {#3}
+      \__flmx_find:nn {#1} {#2}
+      \__flmx_anchor:
+      \use:c { \l__flmx_found_tl } {#4}
+    \group_end:
+  }
 % A command of two arguments.
 \cs_new_protected:Npn \__flmx_command:nnnnn #1#2#3#4#5
   {
@@ -230,6 +280,8 @@ Second paragraph.
 % Registering code: #1 the element, #2 the name, #3 the code.
 \cs_new_protected:Npn \__flmx_register:nnn #1#2#3
   { \cs_set_protected:cpn { __flmx_#1_reg_#2 } ##1 {#3} }
+\cs_new_protected:Npn \__flmx_register_ii:nnn #1#2#3
+  { \cs_set_protected:cpn { __flmx_#1_reg_#2 } ##1##2 {#3} }
 \cs_new_protected:Npn \__flmx_register_env:nnnn #1#2#3#4
   {
     \cs_set_protected:cpn { __flmx_#1_reg_#2 } { }
@@ -259,9 +311,11 @@ Second paragraph.
 \NewDocumentCommand \flmxDefineSpan { m +m }
   { \__flmx_register:nnn { span } {#1} {#2} }
 \NewDocumentCommand \flmxDefineHeading { m +m }
-  { \__flmx_register:nnn { heading } {#1} {#2} }
+  { \__flmx_register_ii:nnn { heading } {#1} {#2} }
 \NewDocumentCommand \flmxDefineRuninHeading { m +m }
-  { \__flmx_register:nnn { runinheading } {#1} {#2} }
+  { \__flmx_register_ii:nnn { runinheading } {#1} {#2} }
+\NewDocumentCommand \flmxDefineRunningHead { m +m }
+  { \__flmx_register:nnn { runninghead } {#1} {#2} }
 \NewDocumentCommand \flmxDefineLink { m +m }
   { \__flmx_register:nnn { link } {#1} {#2} }
 \NewDocumentCommand \flmxDefineList { m +m +m }
@@ -272,6 +326,12 @@ Second paragraph.
   { \__flmx_register:nnn { verbatim } {#1} {#2} }
 \NewDocumentCommand \flmxDefineVerbatimBlock { m +m +m }
   { \__flmx_register_env:nnnn { verbatimblock } {#1} {#2} {#3} }
+\NewDocumentCommand \flmxDefineDecoRunin { m +m }
+  { \__flmx_register:nnn { decorunin } {#1} {#2} }
+\NewDocumentCommand \flmxDefineDecoFinal { m +m }
+  { \__flmx_register:nnn { decofinal } {#1} {#2} }
+\NewDocumentCommand \flmxDefineDecoMargin { m +m }
+  { \__flmx_register:nnn { decomargin } {#1} {#2} }
 \NewDocumentCommand \flmxDefineXnote { m +m }
   { \cs_set_protected:cpn { __flmx_xnote_reg_#1 } ##1##2 {#2} }
 \NewDocumentCommand \flmxDefineCellStyle { m +m }
@@ -285,9 +345,11 @@ Second paragraph.
 \NewDocumentCommand \flmxDefineSpanDefault { +m }
   { \__flmx_default:nn { span } {#1} }
 \NewDocumentCommand \flmxDefineHeadingDefault { +m }
-  { \__flmx_default:nn { heading } {#1} }
+  { \__flmx_default_ii:nn { heading } {#1} }
 \NewDocumentCommand \flmxDefineRuninHeadingDefault { +m }
-  { \__flmx_default:nn { runinheading } {#1} }
+  { \__flmx_default_ii:nn { runinheading } {#1} }
+\NewDocumentCommand \flmxDefineRunningHeadDefault { +m }
+  { \__flmx_default:nn { runninghead } {#1} }
 \NewDocumentCommand \flmxDefineLinkDefault { +m }
   { \__flmx_default:nn { link } {#1} }
 \NewDocumentCommand \flmxDefineListDefault { +m +m }
@@ -341,34 +403,40 @@ Second paragraph.
 
 % --- blocks, spans, decorations --------------------------------------------
 
+% The target of the block's anchor stands right after the look's begin code,
+% inside whatever the begin code opens (a float, for instance); the spaces
+% after it are ignored, as a begin code that starts a paragraph would.
 \NewDocumentEnvironment { flmxBlock } { O { } }
-  { \__flmx_env_begin:nnn { block } { role, kinds } {#1} }
+  {
+    \__flmx_env_begin:nnn { block } { role, kinds } {#1}
+    \__flmx_anchor: \ignorespaces
+  }
   { \__flmx_env_end:n { block } }
-\flmxDefineBlockDefault { \par \__flmx_anchor: } { \par }
+\flmxDefineBlockDefault { \par } { \par }
 
 \NewDocumentCommand \flmxSpan { O { } +m }
-  { \__flmx_command:nnnn { span } { role, kinds, style } {#1} {#2} }
-\flmxDefineSpanDefault { \__flmx_anchor: #1 }
-\flmxDefineSpan { emph } { \__flmx_anchor: \emph {#1} }
-\flmxDefineSpan { bold } { \__flmx_anchor: \textbf {#1} }
-\flmxDefineSpan { italic } { \__flmx_anchor: \textit {#1} }
-\flmxDefineSpan { monospace } { \__flmx_anchor: \texttt {#1} }
-\flmxDefineSpan { underline } { \__flmx_anchor: \underline {#1} }
-\flmxDefineSpan { small-caps } { \__flmx_anchor: \textsc {#1} }
-\flmxDefineSpan { superscript } { \__flmx_anchor: \textsuperscript {#1} }
-\flmxDefineSpan { subscript } { \__flmx_anchor: \textsubscript {#1} }
+  { \__flmx_anchored_command:nnnn { span } { role, kinds, style } {#1} {#2} }
+\flmxDefineSpanDefault {#1}
+\flmxDefineSpan { emph } { \emph {#1} }
+\flmxDefineSpan { bold } { \textbf {#1} }
+\flmxDefineSpan { italic } { \textit {#1} }
+\flmxDefineSpan { monospace } { \texttt {#1} }
+\flmxDefineSpan { underline } { \underline {#1} }
+\flmxDefineSpan { small-caps } { \textsc {#1} }
+\flmxDefineSpan { superscript } { \textsuperscript {#1} }
+\flmxDefineSpan { subscript } { \textsubscript {#1} }
 \flmxDefineSpan { unresolved-reference }
-  { \__flmx_anchor: \textcolor { flmxMarkColor } {#1} }
+  { \textcolor { flmxMarkColor } {#1} }
 
 \NewDocumentCommand \flmxDecoRunin { O { } +m }
-  { \__flmx_command:nnnn { decorunin } { } {#1} {#2} }
+  { \__flmx_command:nnnn { decorunin } { role } {#1} {#2} }
 \flmxDefineDecoRuninDefault
   { \textbf { #1 \flmxKey { stop } } \hspace { \flmxRuninSep } }
 \NewDocumentCommand \flmxDecoFinal { O { } +m }
-  { \__flmx_command:nnnn { decofinal } { } {#1} {#2} }
+  { \__flmx_command:nnnn { decofinal } { role } {#1} {#2} }
 \flmxDefineDecoFinalDefault { \leavevmode \unskip \nobreak \hfill \mbox {#1} }
 \NewDocumentCommand \flmxDecoMargin { O { } +m }
-  { \__flmx_command:nnnn { decomargin } { } {#1} {#2} }
+  { \__flmx_command:nnnn { decomargin } { role } {#1} {#2} }
 \flmxDefineDecoMarginDefault { \marginpar { \footnotesize #1 } }
 
 \ExplSyntaxOff
@@ -390,7 +458,7 @@ Second paragraph.
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
@@ -410,13 +478,15 @@ Second paragraph.
 %
 % Defaults:
 %   the block of role flm.xnotes.<kind>.list, registered under the kind
-%     token xnotes, so for every kind: a block of paragraphs, the target of
-%     its anchor first (the heading and the list keep their own looks);
+%     token xnotes, so for every kind: a block of paragraphs (the heading
+%     and the list keep their own looks);
 %   the link kinds xnote (mark to note) and xnote-back (note back to its
 %     mark) as the links chunk's default link;
 %   \flmxXnote of every kind: a footnote at the bottom of the page carrying
 %     FLM's mark, in the text and before the note (LaTeX's footnote counter
-%     is not used), the note's text starting with the target of its anchor.
+%     is not used).
+% \flmxXnote attaches the target of the note's anchor to the start of the
+% content, #2: a look typesets #2 once.
 % The marks' spans are left to the span's default, the superscript of their
 % style: registering one of their roles replaces that look.
 %
@@ -433,14 +503,32 @@ Second paragraph.
 
 \ExplSyntaxOn
 
-\flmxDefineBlock { xnotes }
-  { \par \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { } }
-  { \par }
+\flmxDefineBlock { xnotes } { \par } { \par }
 \flmxDefineLink { xnote } { \__flmx_link:n {#1} }
 \flmxDefineLink { xnote-back } { \__flmx_link:n {#1} }
 
+% The look receives the content with the target of the note's anchor and
+% the removal of its leading paragraph breaks (see below) first, the
+% anchor's value written in: a look may typeset the content later, once the
+% keys are out of scope.
 \NewDocumentCommand \flmxXnote { O { } +m +m }
-  { \__flmx_command:nnnnn { xnote } { kind } {#1} {#2} {#3} }
+  {
+    \group_begin:
+      \__flmx_set_keys:n {#1}
+      \__flmx_find:nn { xnote } { kind }
+      \use:e
+        {
+          \exp_not:c { \l__flmx_found_tl } { \exp_not:n {#2} }
+            {
+              \flmxIfKey { anchor }
+                { \exp_not:N \flmxTarget { \exp_not:v { l__flmx_key_anchor_tl } } }
+                { }
+              \exp_not:N \__flmx_xnote_skip_pars:
+              \exp_not:n {#3}
+            }
+        }
+    \group_end:
+  }
 
 % The mark #1 as LaTeX's footnote mark shows it: the span of the mark's role
 % set as it stands (\@makefnmark raises it), and, where #2 is false, without
@@ -449,8 +537,7 @@ Second paragraph.
   {
     \group_begin:
       \bool_if:nF {#2} { \cs_set_eq:NN \flmxTarget \use_none:n }
-      \flmxDefineSpan { flm.xnotes.xnote.mark }
-        { \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { } ##1 }
+      \flmxDefineSpan { flm.xnotes.xnote.mark } {##1}
       #1
     \group_end:
   }
@@ -478,11 +565,7 @@ Second paragraph.
     \cs_gset:Npn \@thefnmark { \flmx@xnotemark {#1} }
     \@footnotemark
     \cs_gset:Npn \@thefnmark { \flmx@xnotemarknotarget {#1} }
-    \@footnotetext
-      {
-        \flmxIfKey { anchor } { \flmxTarget { \flmxKey { anchor } } } { }
-        \__flmx_xnote_skip_pars: #2
-      }
+    \@footnotetext {#2}
   }
 
 \ExplSyntaxOff
@@ -492,9 +575,9 @@ Second paragraph.
 % FLM numbers the headings itself: the number stands in the title, in a span
 % of role flm.heading.number, and no LaTeX counter is stepped (\section and
 % secnumdepth play no part). The two elements:
-%   \flmxHeading[kind, level, toc, anchor, number, plain, alt]{<title>}
+%   \flmxHeading[kind, level, toc, anchor, number, plain, alternate]{<title>}
 %       a heading on a line of its own;
-%   \flmxRuninHeading[kind, level, toc, anchor, number, plain, alt, stop]{<title>}
+%   \flmxRuninHeading[kind, level, toc, anchor, number, plain, alternate, stop]{<title>}
 %       the title of a heading set at the start of its paragraph, inside
 %       \flmxDecoRunin, which writes the title, the stop and \flmxRuninSep.
 % Their keys:
@@ -503,40 +586,71 @@ Second paragraph.
 %   toc      true or false: whether the heading is listed in a table of
 %            contents;
 %   anchor   where the heading is a reference target;
-%   number   the heading's number as plain text, where the document numbered
-%            it (it also stands in the title);
-%   plain    the title's characters as plain text, the number included;
-%   alt      the alternative title, where the author wrote one;
-%   stop     (run-in) the punctuation after the title, where one is written.
+%   number    the heading's number as plain text, where the document numbered
+%             it (it also stands in the title);
+%   plain     the alternate title's characters as plain text, the number
+%             included;
+%   alternate the alternate title: the title as it is shown away from the
+%             heading, composed as the title is, the number included, from
+%             the author's alt text where there is one, else from the title.
+%             It is a copy made to be shown again: a note in it is its mark
+%             only, and it places no target, so that it can be typeset any
+%             number of times;
+%   stop      (run-in) the punctuation after the title, where one is written.
 %
-% The default look. \flmxHeadingLevel{<level>}{<title>} typesets <title> as a
-% heading of <level>, through LaTeX's \@startsection in its starred form with
-% this table: level 0 the article's \section spacing, a page-break penalty
-% before it and \huge; levels 1 to 5 the article's \section, \subsection,
-% \subsubsection, \paragraph and \subparagraph (levels 4 and 5 run into the
-% paragraph after them); a level past 5 as level 5. Inside the heading,
-% before the title, it places the target of the anchor (\flmxTarget), a PDF
-% bookmark where toc=true (\pdfbookmark at the level key itself, so that
-% hyperref's bookmarksdepth counts FLM's levels as an article's: section 1,
-% subsection 2; its text the plain key, its name the anchor, or a counter of
-% this chunk where there is none), and, for levels 0 and 1, the running
-% head: \markboth (level 0) or \markright (level 1) with the alt key where
-% present, else plain. The target, the bookmark and the running head act
-% once, when the heading itself is typeset: a \nameref to the heading
-% typesets its title alone. The heading's keys must be in scope: call it
-% from a heading's registered code.
+% FLM's part of a heading. Every heading places, where its title is typeset:
+% the target of its anchor (\flmxTarget); a PDF bookmark where toc=true
+% (\pdfbookmark at the level key itself, so that hyperref's bookmarksdepth
+% counts FLM's levels as an article's: section 1, subsection 2; its text the
+% plain key); and its running head (see below). It also sets the name that
+% a \nameref to the heading prints to the plain key. A look never places
+% these itself.
 %
-% Dispatch. A heading is written with the code registered under its kind,
-% then under its level, then with the default (\flmxHeadingLevel at the
-% heading's level). No kind is registered by this chunk: a template changes
-% the look of a kind by registering it (looked up first),
-%   \flmxDefineHeading{section}{<code over #1, the title>}
-% or the look of every heading of a level by registering the level,
-%   \flmxDefineHeading{2}{<code over #1, the title>}
-% \flmxRuninHeading's default sets the name a \nameref to the heading
-% prints to the plain key, places the target, the bookmark and the running
-% head, and writes the title; register a look with
-% \flmxDefineRuninHeading{<kind or level>}{...}.
+% The look of a heading. A template registers the look of a heading kind, of
+% a level, or of every level from N on:
+%   \flmxDefineHeading{section}{<code over #1 and #2>}
+%   \flmxDefineHeading{2}{<code over #1 and #2>}
+%   \flmxDefineHeading{6+}{<code over #1 and #2>}
+% A heading is written with the code registered under its kind, then under
+% its level, then under N+ for the greatest N not above its level, then with
+% the default. The code receives:
+%   #1  the title, with FLM's part attached: typeset it exactly once, where
+%       the heading's title stands (a look that leaves it out loses the
+%       heading's anchor, bookmark and running head);
+%   #2  the title alone, for any other use: measuring it in a box, for
+%       instance. Content inside the title, such as a note, is typeset again
+%       wherever #2 is typeset.
+% The heading's keys are in scope (\flmxKey{level}, \flmxKey{number}, ...),
+% so that the code can compute the look from them.
+% \flmxDefineRuninHeading registers the look of a run-in heading's title in
+% the same way; its default typesets #1.
+%
+% \flmxTypesetHeading[<settings>]{<title>} typesets a heading on a line of
+% its own through LaTeX's \@startsection in its starred form; call it from a
+% heading's look with #1. The settings:
+%   above=<skip>        the space before the heading;
+%   below=<skip>        the space after it;
+%   runin=<skip>        instead of below: set the title at the start of the
+%                       next paragraph, followed by this space;
+%   indent=<dimen>      the title's indentation;
+%   indent-next=<bool>  whether the next paragraph's first line is indented;
+%   font=<code>         the title's font and color, after \normalfont.
+% A setting not given takes the value of the article class's heading of the
+% same level: level 0 its \section with \huge, after a page-break penalty;
+% levels 1 to 5 its \section, \subsection, \subsubsection, \paragraph and
+% \subparagraph (levels 4 and 5 run in); a level past 5 as level 5. The
+% default look of a heading is \flmxTypesetHeading{#1}.
+%
+% The running head. FLM passes each heading's running-head text to the code
+% registered for running heads, looked up as for looks (kind, level, N+,
+% default):
+%   \flmxDefineRunningHead{<kind name, level or N+>}{<code over #1>}
+%   \flmxDefineRunningHeadDefault{<code over #1>}
+% #1 is the alternate key, the alternate title (empty for a heading without
+% one); the heading's keys are in scope. The default writes \markboth{#1}{}
+% at level 0 and \markright{#1} at level 1, and nothing at other levels;
+% \flmxDefineRunningHeadDefault{} sets no running head. The page header
+% itself (\pagestyle, fancyhdr) is the template's.
 
 \ExplSyntaxOn
 
@@ -547,11 +661,29 @@ Second paragraph.
 \cs_generate_variant:Nn \tl_set:Nn { Ne }
 \cs_generate_variant:Nn \tl_put_right:Nn { Ne }
 
+% --- finding a heading's code ----------------------------------------------
+
+% Finds the code registered for #1 (heading, runinheading or runninghead)
+% for the heading whose keys are in scope: under its kind, its level, then
+% N+ for the greatest N not above its level.
+\cs_new_protected:Npn \__flmx_heading_find:n #1
+  {
+    \__flmx_find:nn {#1} { kind, level }
+    \bool_if:NF \l__flmx_found_bool
+      {
+        \int_step_inline:nnnn { \flmxKey { level } } { -1 } { 0 }
+          { \__flmx_try:nn {#1} { ##1 + } }
+      }
+  }
+
+% --- FLM's part ------------------------------------------------------------
+
 % Sets \l__flmx_heading_places_tl to the code placing the target, the
-% bookmark and the running head of the heading whose keys are in scope, the
-% keys' values written into it: a run-in heading of \@startsection is set
-% at the start of the next paragraph, once the keys are out of scope.
-\cs_new_protected:Npn \__flmx_heading_places:
+% bookmark and the running head of the heading whose keys are in scope, #1
+% being its key-value list. The keys' values are written into the code: a
+% run-in heading of \@startsection is set at the start of the next
+% paragraph, once the keys are out of scope.
+\cs_new_protected:Npn \__flmx_heading_places:n #1
   {
     \tl_clear:N \l__flmx_heading_places_tl
     \flmxIfKey { anchor }
@@ -576,99 +708,154 @@ Second paragraph.
               { \exp_not:V \l__flmx_heading_name_tl }
           }
       }
-    \int_case:nn { \flmxKey { level } }
+    \tl_put_right:Ne \l__flmx_heading_places_tl
       {
-        { 0 }
-          {
-            \tl_put_right:Ne \l__flmx_heading_places_tl
-              { \exp_not:N \markboth { \__flmx_heading_mark: } { } }
-          }
-        { 1 }
-          {
-            \tl_put_right:Ne \l__flmx_heading_places_tl
-              { \exp_not:N \markright { \__flmx_heading_mark: } }
-          }
+        \exp_not:N \__flmx_heading_running_head:nn
+          { \exp_not:n {#1} } { \__flmx_heading_mark: }
       }
   }
-% The running head's text, not expanded further: alt, else plain.
+% The running head's text, not expanded further: the alternate title.
 \cs_new:Npn \__flmx_heading_mark:
+  { \flmxIfKey { alternate } { \exp_not:v { l__flmx_key_alternate_tl } } { } }
+% The running head of the heading of key-value list #1, text #2.
+\cs_new_protected:Npn \__flmx_heading_running_head:nn #1#2
   {
-    \flmxIfKey { alt }
-      { \exp_not:v { l__flmx_key_alt_tl } }
-      { \flmxIfKey { plain } { \exp_not:v { l__flmx_key_plain_tl } } { } }
+    \group_begin:
+      \__flmx_set_keys:n {#1}
+      \__flmx_heading_find:n { runninghead }
+      \use:c { \l__flmx_found_tl } {#2}
+    \group_end:
+  }
+\flmxDefineRunningHeadDefault
+  {
+    \int_case:nn { \flmxKey { level } }
+      {
+        { 0 } { \markboth {#1} { } }
+        { 1 } { \markright {#1} }
+      }
   }
 
-% The look of the table's level #1 over the title #2.
-\cs_new_protected:Npn \__flmx_heading_level:nn #1#2
+% Prepares FLM's part of the heading whose keys are in scope, #1 being its
+% key-value list, for \flmx@headingplace, and sets the name a \nameref to
+% the heading prints.
+\cs_new_protected:Npn \__flmx_heading_prepare:n #1
   {
-    \__flmx_heading_places:
+    \__flmx_heading_places:n {#1}
     \tl_gset_eq:NN \g__flmx_heading_places_tl \l__flmx_heading_places_tl
-    \__flmx_heading_table:nn { \int_min:nn {#1} { 5 } } {#2}
+    \flmxIfKey { plain }
+      { \tl_set:Nv \@currentlabelname { l__flmx_key_plain_tl } }
+      { }
   }
-% Places the target, the bookmark and the running head of the heading being
-% typeset, then forgets them. It stands before the title inside the title
-% argument of \@startsection, which nameref stores as the heading's name: a
-% \nameref typesetting that name meets it again and places nothing. Its name
-% is a LaTeX internal one (with @), since it is written to the .aux file.
+% Places FLM's part of the heading being typeset, then forgets it. It
+% stands before the title in a look's #1, which \@startsection gives nameref
+% as the heading's name: a \nameref typesetting that name meets it again and
+% places nothing. Its name is a LaTeX internal one (with @), since nameref
+% writes it to the .aux file.
 \cs_new_protected:Npn \flmx@headingplace
   {
     \tl_use:N \g__flmx_heading_places_tl
     \tl_gclear:N \g__flmx_heading_places_tl
   }
-% #1 the level of the table, #2 the title.
-\cs_new_protected:Npn \__flmx_heading_table:nn #1#2
+
+% --- \flmxTypesetHeading ----------------------------------------------------
+
+\skip_new:N \l__flmx_typeset_above_skip
+\skip_new:N \l__flmx_typeset_below_skip
+\skip_new:N \l__flmx_typeset_tmp_skip
+\dim_new:N \l__flmx_typeset_indent_dim
+\bool_new:N \l__flmx_typeset_indentnext_bool
+\tl_new:N \l__flmx_typeset_font_tl
+\keys_define:nn { flmx / typesetheading }
   {
+    above .code:n = { \skip_set:Nn \l__flmx_typeset_above_skip {#1} } ,
+    below .code:n = { \skip_set:Nn \l__flmx_typeset_below_skip {#1} } ,
+    runin .code:n =
+      {
+        \skip_set:Nn \l__flmx_typeset_tmp_skip {#1}
+        \skip_set:Nn \l__flmx_typeset_below_skip { - \l__flmx_typeset_tmp_skip }
+      } ,
+    indent .code:n = { \dim_set:Nn \l__flmx_typeset_indent_dim {#1} } ,
+    indent-next .bool_set:N = \l__flmx_typeset_indentnext_bool ,
+    font .tl_set:N = \l__flmx_typeset_font_tl ,
+  }
+% The settings of the article class's heading of level #1 (0 to 5). A
+% negative below skip runs the heading in.
+\cs_new_protected:Npn \__flmx_typeset_defaults:n #1
+  {
+    \dim_zero:N \l__flmx_typeset_indent_dim
+    \bool_set_false:N \l__flmx_typeset_indentnext_bool
+    \skip_set:Nn \l__flmx_typeset_above_skip { 3.25ex \@plus 1ex \@minus .2ex }
     \int_case:nn {#1}
       {
         { 0 }
           {
-            \par \addpenalty { -\@highpenalty }
-            \@startsection { flmxheading } { 0 } { \z@ }
-              { -3.5ex \@plus -1ex \@minus -.2ex } { 2.3ex \@plus .2ex }
-              { \normalfont \huge \bfseries } * { \flmx@headingplace #2 }
+            \skip_set:Nn \l__flmx_typeset_above_skip { 3.5ex \@plus 1ex \@minus .2ex }
+            \skip_set:Nn \l__flmx_typeset_below_skip { 2.3ex \@plus .2ex }
+            \tl_set:Nn \l__flmx_typeset_font_tl { \huge \bfseries }
           }
         { 1 }
           {
-            \@startsection { flmxheading } { 1 } { \z@ }
-              { -3.5ex \@plus -1ex \@minus -.2ex } { 2.3ex \@plus .2ex }
-              { \normalfont \Large \bfseries } * { \flmx@headingplace #2 }
+            \skip_set:Nn \l__flmx_typeset_above_skip { 3.5ex \@plus 1ex \@minus .2ex }
+            \skip_set:Nn \l__flmx_typeset_below_skip { 2.3ex \@plus .2ex }
+            \tl_set:Nn \l__flmx_typeset_font_tl { \Large \bfseries }
           }
         { 2 }
           {
-            \@startsection { flmxheading } { 2 } { \z@ }
-              { -3.25ex \@plus -1ex \@minus -.2ex } { 1.5ex \@plus .2ex }
-              { \normalfont \large \bfseries } * { \flmx@headingplace #2 }
+            \skip_set:Nn \l__flmx_typeset_below_skip { 1.5ex \@plus .2ex }
+            \tl_set:Nn \l__flmx_typeset_font_tl { \large \bfseries }
           }
         { 3 }
           {
-            \@startsection { flmxheading } { 3 } { \z@ }
-              { -3.25ex \@plus -1ex \@minus -.2ex } { 1.5ex \@plus .2ex }
-              { \normalfont \normalsize \bfseries } * { \flmx@headingplace #2 }
+            \skip_set:Nn \l__flmx_typeset_below_skip { 1.5ex \@plus .2ex }
+            \tl_set:Nn \l__flmx_typeset_font_tl { \normalsize \bfseries }
           }
         { 4 }
           {
-            \@startsection { flmxheading } { 4 } { \z@ }
-              { 3.25ex \@plus 1ex \@minus .2ex } { -1em }
-              { \normalfont \normalsize \bfseries } * { \flmx@headingplace #2 }
+            \skip_set:Nn \l__flmx_typeset_below_skip { -1em }
+            \bool_set_true:N \l__flmx_typeset_indentnext_bool
+            \tl_set:Nn \l__flmx_typeset_font_tl { \normalsize \bfseries }
           }
         { 5 }
           {
-            \@startsection { flmxheading } { 5 } { \parindent }
-              { 3.25ex \@plus 1ex \@minus .2ex } { -1em }
-              { \normalfont \normalsize \bfseries } * { \flmx@headingplace #2 }
+            \dim_set:Nn \l__flmx_typeset_indent_dim { \parindent }
+            \skip_set:Nn \l__flmx_typeset_below_skip { -1em }
+            \bool_set_true:N \l__flmx_typeset_indentnext_bool
+            \tl_set:Nn \l__flmx_typeset_font_tl { \normalsize \bfseries }
           }
       }
   }
+% \@startsection reads the sign of its before skip as indent-next (negative:
+% the next paragraph is not indented) and the sign of its after skip as
+% run-in (negative: the title runs into the next paragraph).
+\NewDocumentCommand \flmxTypesetHeading { O { } +m }
+  {
+    \__flmx_typeset_defaults:n { \int_min:nn { \flmxKey { level } } { 5 } }
+    \keys_set:nn { flmx / typesetheading } {#1}
+    \int_compare:nNnT { \flmxKey { level } } = { 0 }
+      { \par \addpenalty { -\@highpenalty } }
+    \bool_if:NTF \l__flmx_typeset_indentnext_bool
+      { \skip_set_eq:NN \l__flmx_typeset_tmp_skip \l__flmx_typeset_above_skip }
+      { \skip_set:Nn \l__flmx_typeset_tmp_skip { - \l__flmx_typeset_above_skip } }
+    \use:e
+      {
+        \exp_not:N \@startsection { flmxheading } { \flmxKey { level } }
+          { \dim_use:N \l__flmx_typeset_indent_dim }
+          { \skip_use:N \l__flmx_typeset_tmp_skip }
+          { \skip_use:N \l__flmx_typeset_below_skip }
+          { \exp_not:N \normalfont \exp_not:V \l__flmx_typeset_font_tl } *
+      }
+      {#2}
+  }
 
-\NewDocumentCommand \flmxHeadingLevel { m +m }
-  { \__flmx_heading_level:nn {#1} {#2} }
+% --- the two elements ---------------------------------------------------------
 
 \NewDocumentCommand \flmxHeading { O { } +m }
   {
     \group_begin:
       \__flmx_set_keys:n {#1}
-      \__flmx_find:nn { heading } { kind, level }
-      \use:c { \l__flmx_found_tl } {#2}
+      \__flmx_heading_prepare:n {#1}
+      \__flmx_heading_find:n { heading }
+      \use:c { \l__flmx_found_tl } { \flmx@headingplace #2 } {#2}
       % Keep the keys and formatting local, but carry LaTeX's continuation
       % into the scope of the following paragraph. For a displayed heading,
       % \@afterheading's \everypar clears the global \if@nobreak and applies
@@ -693,17 +880,18 @@ Second paragraph.
             }
         }
   }
-\flmxDefineHeadingDefault { \flmxHeadingLevel { \flmxKey { level } } {#1} }
+\flmxDefineHeadingDefault { \flmxTypesetHeading {#1} }
 
 \NewDocumentCommand \flmxRuninHeading { O { } +m }
-  { \__flmx_command:nnnn { runinheading } { kind, level } {#1} {#2} }
-\flmxDefineRuninHeadingDefault
   {
-    \flmxIfKey { plain }
-      { \tl_set:Nv \@currentlabelname { l__flmx_key_plain_tl } }
-      { }
-    \__flmx_heading_places: \tl_use:N \l__flmx_heading_places_tl #1
+    \group_begin:
+      \__flmx_set_keys:n {#1}
+      \__flmx_heading_prepare:n {#1}
+      \__flmx_heading_find:n { runinheading }
+      \use:c { \l__flmx_found_tl } { \flmx@headingplace #2 } {#2}
+    \group_end:
   }
+\flmxDefineRuninHeadingDefault {#1}
 
 \ExplSyntaxOff
 % flm.latex.def.flmx.links
@@ -788,8 +976,9 @@ Second paragraph.
 %            \textasteriskcentered, then \textperiodcentered;
 %   terms    the label in bold, run into the item (\labelwidth zero), the
 %            item's lines hanging at the list's indentation.
-% A list without a structural token is written as unnumbered. The list's
-% target stands before the list, an item's at the start of its content.
+% A list without a structural token is written as unnumbered. The list
+% places its target before the list look's begin code, and an item its
+% target after the item's code, at the start of its content.
 %
 % Registering a look. A list and its items are written with the code
 % registered under the first of the list's kind tokens that has one, else
@@ -840,6 +1029,7 @@ Second paragraph.
   {
     \__flmx_set_keys:n {#1}
     \__flmx_list_save:
+    \__flmx_anchor:
     \__flmx_env_begin:nnn { list } { kinds } {#1}
   }
   { \__flmx_env_end:n { list } }
@@ -860,7 +1050,6 @@ Second paragraph.
 
 \flmxDefineListDefault
   {
-    \__flmx_anchor:
     \str_case:VnF \l__flmx_list_shape_tl
       {
         { terms }
@@ -893,13 +1082,13 @@ Second paragraph.
     \__flmx_set_keys:n {#1}
     \__flmx_item_find:
     \use:c { \l__flmx_found_tl }
+    \__flmx_anchor:
   }
 \flmxDefineItemDefault
   {
     \flmxIfKey { label }
       { \item [ \flmxKey { label } ] }
       { \bool_if:NTF \l__flmx_list_labeled_bool { \item [ ] } { \item } }
-    \__flmx_anchor:
   }
 
 \ExplSyntaxOff

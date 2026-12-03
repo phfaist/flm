@@ -84,7 +84,7 @@ in [`crate::model::aspects`]:
 | [`Referencing`](crate::model::aspects::Referencing) → [`RefSite`](crate::model::aspects::RefSite) | the reference sites the occurrence carries |
 | [`Sectioning`](crate::model::aspects::Sectioning) | the heading level (every `u32` is valid; the standard kinds use 1 to 5), whether the occurrence is listed in the table of contents, and what its entry there shows (`toc_title`; the standard headings answer the `alt=` key's copy, else the title argument) |
 | [`ApartFromText`](crate::model::aspects::ApartFromText) | the content of the occurrence that is not part of the words around it (a footnote's content in a heading's title, a citation's keys); [`plain_text_of`](crate::lang::text::plain_text_of) leaves it out; read with [`apart_from_text_of`](crate::model::aspects::apart_from_text_of) |
-| [`InCopy`](crate::model::aspects::InCopy) → [`CopiedAs`](crate::model::aspects::CopiedAs) | what replaces the occurrence in a copy shown a second time: `Verbatim` (the default), `Nothing`, or `StandIn` ([`StandIn`](crate::model::aspects::StandIn), a childless node of an element of the feature's own); read with [`copied_as`](crate::model::aspects::copied_as) |
+| [`InCopy`](crate::model::aspects::InCopy) → [`CopiedAs`](crate::model::aspects::CopiedAs) | what replaces the occurrence in a copy shown a second time: `Verbatim` (the default), `VerbatimWithout(ids)` (the node as written without the listed nodes inside it, each a descendant, left out with its subtree; a display-math environment lists the `\label` fields of its lines), `Nothing`, or `StandIn` ([`StandIn`](crate::model::aspects::StandIn), a childless node of an element of the feature's own); read with [`copied_as`](crate::model::aspects::copied_as) |
 | [`Whitespace`](crate::model::aspects::Whitespace) | that the occurrence is whitespace (`~`, `\ `): a marker with no method, attached as [`IsWhitespace`](crate::model::aspects::IsWhitespace). The block-structure pass treats such a *whitespace node* as whitespace-only text: removed beside an element that absorbs the whitespace on that side, on both sides of a `Displayed` node, at a paragraph's edges and between blocks; no paragraph content; a straight quote after it opens. A paragraph a rule writes itself over content it cuts out (a quotation's passage, attribution and lines, a `\celldata` entry) is trimmed by [`stage_trimmed`](crate::stdlib::backends::lowering::stage_trimmed), which removes the same whitespace at its edges as the pass does, whitespace nodes included. The standard features' tests for blank content count it as whitespace (`\footnote{~}` is empty), except those of text read as typed or with its markup, of which it is part (a citation key, a term: `\term{~}` is not empty). Elsewhere it stays a node of its own, never merged into text or collapsed (`a~~b` keeps two), lowered by its own rule. Read with [`is_whitespace_of`](crate::model::aspects::is_whitespace_of) (`false` without the aspect) |
 
 Aspects defined beside the code that reads them:
@@ -315,6 +315,19 @@ reference displays, a formatted citation entry, a piece such as the list of foot
   [`InCopy`](crate::model::aspects::InCopy) aspect says: an xnote becomes a stand-in node
   that its rules write as the xnote's mark); `Own`, content the value holds as its own,
   copied as written.
+- A copy shown again shows the number of what it copies, and writes no anchor: a rule
+  showing its own node's number asks the counter table with
+  [`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)`(point,
+  node.span())`, which answers, for a node of a synthesized value (which the numbering
+  stage never read), the point of the document written at the same span with the same
+  index (none where two share it); the rules of equation lines (`line_frames`), headings,
+  floats, theorems and list items do ([the number of a copied
+  node](crate::guide::numbering#the-number-of-a-copied-node)).
+- A copy shown again holds no label of what it copies: a display-math environment
+  answers `VerbatimWithout` with the `\label` fields of its lines (`Verbatim` where it
+  has none, and for `Own`), so the copy declares no label, its catch-up is accepted,
+  and a reference to the label resolves to the equation where it is written; a labeled
+  equation may stand in a heading's title.
 - Numbered by [`TreeId::value`](crate::model::addr::TreeId::value) **per stage
   invocation, from zero**: an identifier inside a value means nothing outside the call
   that built it, while document trees are numbered by the arena and never reused.
