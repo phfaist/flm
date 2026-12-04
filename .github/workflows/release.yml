@@ -7,8 +7,7 @@
 #
 # 1. checks the repository; reads the version; extracts the version's release notes from
 #    docs/_release-notes.md (scripts/release-notes.sh, shown in the job's summary); fails
-#    when the notes are missing or the tag `vX.Y.Z` already exists, and, for a real
-#    release, when the secret CARGO_REGISTRY_TOKEN is not set;
+#    when the notes are missing or the tag `vX.Y.Z` already exists;
 # 2. runs the checks of the workflow `CI` (ci.yml: the tests, clippy, the API documentation,
 #    the minimum supported Rust versions) and, at the same time, builds the program `flm`
 #    for Linux, macOS and Windows;
@@ -32,8 +31,12 @@
 # - Windows, x86_64: with the C runtime linked statically, needing no Visual C++
 #   redistributable.
 #
-# The secret CARGO_REGISTRY_TOKEN is a crates.io API token allowed to publish the crates
-# (the scopes `publish-new` and `publish-update`).
+# The crates are published with crates.io's trusted publishing: the job `publish` exchanges
+# the run's GitHub OIDC token for a short-lived crates.io token
+# (rust-lang/crates-io-auth-action), revoked when the job ends. No API token is stored in
+# the repository. Each crate of the workspace (flm, flm-core, flm-ext, flm-extensions,
+# flm-host, flm-info) must have, in its settings on crates.io, a trusted publisher for
+# GitHub: owner `phfaist`, repository `flm`, workflow `release.yml`, and no environment.
 
 name: Release
 
@@ -102,15 +105,6 @@ jobs:
             exit 1
           elif [ "$status" != 2 ]; then
             exit "$status"
-          fi
-      - name: crates.io token
-        if: ${{ !inputs.dry_run }}
-        env:
-          TOKEN_SET: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
-        run: |
-          if [ "$TOKEN_SET" != true ]; then
-            echo "::error::Missing repository secret ‘CARGO_REGISTRY_TOKEN’ (a crates.io API token)"
-            exit 1
           fi
 
   checks:
@@ -196,6 +190,10 @@ jobs:
     needs: [prepare, checks, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # The OIDC token of the run, exchanged for a crates.io token (trusted publishing).
+      id-token: write
     env:
       # No debug information in the builds that verify the packages: a smaller build folder.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -205,10 +203,15 @@ jobs:
       - name: Publish the crates (dry run)
         if: ${{ inputs.dry_run }}
         run: cargo publish --locked --workspace --dry-run
+      # The token lasts 30 minutes: it is requested just before publishing.
+      - name: crates.io token (trusted publishing)
+        if: ${{ !inputs.dry_run }}
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@v1
       - name: Publish the crates
         if: ${{ !inputs.dry_run }}
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
         run: cargo publish --locked --workspace
 
   github-release:
