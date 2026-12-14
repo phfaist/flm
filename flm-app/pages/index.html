@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Welcome to FLM</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="welcome.css">
+  <script src="welcome.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <!-- The letters of FLM's logo (docs/LogoBanner.svg and docs/LogoBannerDark.svg, without
+           their words and their background). They stand in the page, not in an image file: an
+           image of WebKit's chooses its colors when it loads, and can keep those of the other
+           appearance. -->
+      <svg class="logo" viewBox="0 11 233 125" role="img" aria-label="FLM">
+        <path class="letter" d="M44.811,117.17l7.992,-42.346c2.172,-11.772 4.216,-23.613 6.099,-35.405l-11.712,-1.421l0.867,-4.467l60.933,-0l-3.507,23.773l-5.4,0l-0.888,-18.053l-29.204,-0l-6.673,35.387l19.747,-0l5.018,-12.88l4.56,-0l-5.706,31.853l-4.6,-0l-0.096,-13.72l-19.913,-0l-0.325,1.72c-2.174,11.785 -4.22,23.61 -6.105,35.406l12.425,1.474l-0.906,4.373l-34.774,0l1,-4.373l11.168,-1.321Z"/>
+        <path class="l" d="M103.62,92.297l7.733,-40.972c2.104,-11.404 4.084,-22.875 5.908,-34.299l-11.346,-1.376l0.84,-4.327l33.854,-0l-0.839,4.327l-11.804,1.412l-7.701,40.838c-2.119,11.488 -4.113,23.015 -5.948,34.513l31.641,0l7.322,-18.832l5.684,-0l-4.818,24.283l-62.323,0l0.93,-4.236l10.867,-1.331Z"/>
+        <path class="letter" d="M130.028,129.729l16.945,-72.65l-10.797,-1.277l0.812,-4.188l22.075,0l13.631,68.905l39.307,-68.905l20.95,0l-0.462,4.188l-11.426,1.379l-5.725,39.183c-1.528,11.013 -2.948,22.299 -4.265,33.391l10.778,1.334l-0.55,4.275l-31.375,0l0.55,-4.275l10.206,-1.242l9.746,-66.748l-41.052,72.178l-3.55,-0l-15.245,-71.653l-7.605,32.74l-7.835,33.439l11.135,1.461l-0.813,4.1l-27.437,0l0.812,-4.1l11.19,-1.535Z"/>
+        <path class="slash" d="M38.234,130.592l-30.951,-101.104l-7.283,-0l28.951,101.104l9.283,-0Z"/>
+      </svg>
+      <div class="intro">
+        <h1>Welcome to Flexible Latex-like Markup (FLM)!</h1>
+        <p>FLM is a markup language inspired by LaTeX.
+          FLM typesets your documents directly to outputs such as HTML and PDF.
+          Find out more at
+          <a href="https://github.com/phfaist/flm">github.com/phfaist/flm</a>.</p>
+      </div>
+    </header>
+    <section aria-labelledby="new-heading">
+      <h2 id="new-heading">New document</h2>
+      <div class="starters">
+        <div class="group">
+          <h3>Built-in</h3>
+          <div class="cards" id="built-in"></div>
+        </div>
+        <div class="group">
+          <h3>Custom</h3>
+          <div class="cards" id="custom">
+            <p class="place">Place your starter FLM documents in <code>~/.flm/starters/</code></p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section aria-labelledby="open-heading">
+      <h2 id="open-heading">Open document</h2>
+      <div class="buttons">
+        <a class="button" href="open">Select file…</a>
+        <button class="button menu-button" id="open-recent" aria-haspopup="menu">Open recent…</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,109 +1,61 @@
-//! The contexts through which a stage and a rewrite stage read what they need
-//! during one call, and value catch-up, which brings a synthesized value up to
-//! date.
+//! This module defines the contexts through which a stage reads the data of a
+//! run during one call: [`StageCx`] for a stage that runs after the document's
+//! trees are frozen, and [`RewriteCx`] for a rewrite stage
+//! ([`RewriteStage`](crate::core::stage::RewriteStage)), which runs before. It
+//! also provides value catch-up ([`StageCx::resolve_value`]), along with the
+//! diagnostic conditions that a run reports about its plan and about
+//! synthesized values.
 //!
-//! The runner creates a [`StageCx`] for each call of a stage that runs after the
-//! trees are frozen, and a [`RewriteCx`] for each call of a rewrite stage
-//! ([`RewriteStage`](crate::core::stage::RewriteStage)), which runs before. Each
-//! context exists only for that one call.
+//! The runner creates one context for each call of a stage. The context is
+//! valid only during that call.
 //!
 //! # What a stage reads through its context
 //!
-//! A stage context ([`StageCx`]) gives a stage, during one call:
+//! A [`StageCx`] gives a stage read access to the following data of the run:
 //!
 //! - the document, the registry and the plan;
-//! - the **frozen trees**. A frozen tree is a document tree after the rewrite
-//!   stages have run: it is never changed again, and everything a later stage
-//!   computes about it is stored in tables beside it, keyed by node address
-//!   ([frozen trees and computed
-//!   data](crate::guide::concepts_overview#frozen-trees-and-computed-data)).
-//!   [`StageCx::tree`] returns one by identifier; a tree whose rewrite failed
-//!   has no frozen tree. A stage receives the frozen trees through its
-//!   context, not by reading the rewrite stages' tables;
-//! - the **run's document order**, the document's walk applied to the frozen
-//!   trees ([`crate::core::run::order`]): [`StageCx::walk`] visits the nodes in
-//!   that order, [`StageCx::position`] returns a node's position in it, and
-//!   [`StageCx::placement_of`] the tree that a node places;
-//! - the tables the stage declared as reads, through a view that refuses a read
-//!   the stage did not declare ([`StageCx::get`]);
-//! - the values of the option types the stage declared, resolved once for the
-//!   run: the value set on the plan request, else the value set on the
-//!   document, else the type's default ([`StageCx::option`]);
-//! - the services the registry holds ([`StageCx::service`]);
-//! - node addresses, by which computed data is keyed ([`StageCx::addr`]);
+//! - the *frozen trees*, which are the document's trees after the rewrite
+//!   stages have run and are never changed again ([frozen trees and computed
+//!   data](crate::guide::concepts_overview#frozen-trees-and-computed-data);
+//!   [`StageCx::tree`], [`StageCx::trees`]);
+//! - the run's document order, which is the order of the nodes of the frozen
+//!   trees in the document ([`StageCx::walk`], [`StageCx::position`],
+//!   [`StageCx::placement_of`]; see [`crate::core::run::order`]);
+//! - the tables that you declare as reads in the needs of the stage
+//!   ([`Stage::needs`](crate::core::stage::Stage::needs); [`StageCx::get`]);
+//! - the values of the option types that you declare in the needs of the
+//!   stage ([`StageCx::option`]);
+//! - the services of the registry ([`StageCx::service`]);
+//! - the address of a node, which is the key of the computed data about the
+//!   node ([`StageCx::addr`]);
 //! - value catch-up ([`StageCx::resolve_value`]), described below;
-//! - the [`Scope`](crate::progress::Scope) of the stage's row on the progress
-//!   sheet ([`StageCx::progress`]), under which the stage declares the rows of
-//!   its own slow work and asks whether the build was cancelled.
+//! - the progress sheet of the build, on which the stage reports its slow work
+//!   and checks whether the build was cancelled ([`StageCx::progress`]).
 //!
-//! A stage writes nothing through its context: it writes what it produces into
-//! the [`StageOut`] that it receives together with the context.
+//! A stage writes nothing through its context. It writes its results into the
+//! [`StageOut`] that it receives together with the context.
 //!
-//! A rewrite stage reads much less through its [`RewriteCx`]: the identifier and
-//! the layout of the tree being rewritten, the registry, and the option types
-//! it declared. A `RewriteCx` gives no access to any table, so the rule that a
-//! rewrite stage reads no computed data is enforced by the types.
+//! A [`RewriteCx`] gives a rewrite stage much less: the identifier and the
+//! layout of the tree being rewritten, the registry, and the values of the
+//! option types that you declare in the needs of the rewrite stage
+//! ([`RewriteStage::needs`](crate::core::stage::RewriteStage::needs)). A
+//! `RewriteCx` gives no access to the tables, so the type system ensures that
+//! a rewrite stage reads no computed data.
 //!
 //! # Value catch-up
 //!
-//! A synthesized value is a small tree that a stage builds while a run is under
-//! way, held outside the document's trees and numbered per stage invocation; a
-//! consumer brings it up to date through value catch-up before reading it as
-//! document content ([synthesized
-//! values](crate::guide::concepts_overview#synthesized-values)). An example is
-//! the content that a stage assembles from a user definition's template and
-//! stores in a table. No rewrite stage has run over a synthesized value, and no
-//! stage has computed anything about it.
-//!
-//! [Value catch-up](crate::guide::concepts_overview#value-catch-up) does that
-//! work when something comes to render the synthesized value:
-//! [`StageCx::resolve_value`] runs the plan's rewrite stages over it, then the
-//! per-tree stages (stages of [`Scope::PerTree`], run once for each tree) that
-//! the consumer depends on, over the synthesized value
-//! alone. What these stages compute goes into a catch-up store that belongs to
-//! that one catch-up and is returned in [`CaughtUp`]; the run's store is never
-//! written. Stages that run once for the whole document are not run again, and
-//! a table piece that states a fact about the document as a whole is refused
-//! ([`PieceClass`](crate::core::data::table::PieceClass)).
-//!
-//! A table that the catch-up store holds is read whole from it, never entry by
-//! entry. A feature author must know the consequence, which
-//! [`ComputedView::with_overlay`] states. Reading one table from both stores at
-//! once would need a merged copy of a type-erased table, which the
-//! [`Table`](crate::core::data::table::Table) trait does not offer, and it would
-//! weaken the rule that keeps a synthesized value from stating a fact about the
-//! document.
-//!
-//! The diagnostics that the stages report during value catch-up are returned in
-//! [`CaughtUp`], every one of them: a stage reports over a synthesized value
-//! exactly as it does over a document tree. Content that a synthesized value
-//! copies from the document is therefore reported again wherever the value is
-//! brought up to date (a heading's title holding an unresolved reference
-//! reports it where the heading is written, and again at every reference that
-//! shows that title), and each such report still points at the place where the
-//! content was written. When a lowering rule splices the synthesized value into
-//! its output ([`Lowerer::splice`](crate::core::lowering::Lowerer::splice)), the
-//! lowering adds to each report one traceback frame for each synthesized value
-//! being spliced, each pointing at the node where that copy is shown.
-//!
-//! # The identifiers of synthesized values
-//!
-//! Synthesized values are numbered per stage call: the values that one stage
-//! call brings up to date, including those of the catch-ups nested inside it,
-//! are numbered from zero. Two calls therefore assign the same identifiers to
-//! different trees. Two rules follow, stated in full at
-//! [`StageCx::resolve_value`]: never store such an identifier, or a node address
-//! inside such a tree, in a table that the runner folds into the run's store;
-//! and never write such a tree by its identifier when a table serializes itself
-//! ([`Table::project`](crate::core::data::table::Table::project)).
-//!
-//! During value catch-up, [`StageCx::walk`] still walks the document's trees,
-//! not the synthesized value.
-//!
-//! The stages run during value catch-up report nothing on the progress sheet:
-//! they receive the calling stage's scope with the depth limit 0, so they
-//! declare no row, and they still see the cancellation and still write log
-//! lines ([`StageCx::progress`]).
+//! A *synthesized value* is a small tree that a stage builds during a run,
+//! outside the document's trees, such as the content that a reference displays
+//! ([synthesized values](crate::guide::concepts_overview#synthesized-values)).
+//! No rewrite stage has run over a synthesized value, and no stage has
+//! computed any data about it. Before a stage processes the value as document
+//! content, it brings the value up to date with [`StageCx::resolve_value`]
+//! (*value catch-up*). This method runs the rewrite stages of the plan over
+//! the value, and then runs over it the per-tree stages on which the calling
+//! stage depends. It stores the data that these stages compute in a *catch-up
+//! store* of its own, and returns this store in a [`CaughtUp`] together with
+//! the diagnostics. It does not modify the run's store ([value
+//! catch-up](crate::guide::concepts_overview#value-catch-up)).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -121,7 +73,7 @@ use crate::model::names::{CapName, ElementName, StageName};
 use crate::model::options::{OptionError, Options, ResolvedOptions};
 use serde_json::Value;
 use crate::core::plan::Plan;
-use crate::core::plan::build::{request_subject, unchecked_output_message};
+use crate::core::plan::build::unchecked_output_message;
 use crate::core::registry::StageKind;
 use crate::core::registry::frozen::{FlmRegistry, StageIdx};
 use crate::core::services::Services;
@@ -135,65 +87,93 @@ use crate::lang::structural::StructuralElements;
 use crate::lang::{Flm, FlmDiagnostic, FlmDiagnostics, FlmSpan};
 use crate::progress;
 
-/// Diagnostic condition `flm.run.missing-entry`, reported at Error severity: a
-/// table holds no entry for a node inside a synthesized value, where a node of
-/// the document would have one.
+/// The error that is reported when a table contains no entry for a node inside
+/// a synthesized value (`flm.run.missing-entry`).
 ///
-/// A synthesized value states no fact about the document, so no stage numbered
-/// a heading inside one or counted a footnote there. The code that finds the
-/// missing entry reports this condition instead of guessing the missing data;
-/// [`StageCx::missing_entry`] builds the diagnostic.
+/// A [synthesized value](crate::guide::concepts_overview#synthesized-values) is
+/// content that a stage generates during the run, such as the content of a
+/// piece. The tables that contain data about the whole document, such as the
+/// counters and the anchors, are computed from the document's trees only.
+/// These tables therefore contain no entry for a node inside a synthesized
+/// value. For instance, an item of a list inside a piece has no number and no
+/// anchor.
+///
+/// Reported by the lowering rule or the stage that needs the entry. A stage
+/// builds the diagnostic with [`StageCx::missing_entry`]. The node is written
+/// without the missing data; for instance, the list item is written without
+/// its number and its anchor.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.run.missing-entry",
-    message = "this `{element}` element has no entry in table `{table}` (written by \
-               `{producer}`), because it is inside content generated during processing, for \
-               which no such data is recorded"
+    message = "Missing entry in table ‘{table}’ for element ‘{element}’ inside content generated \
+               during processing (table written by ‘{producer}’)"
 )]
 pub struct MissingEntry {
-    /// The name of the table that was read.
+    /// The name of the table that contains no entry for the node.
     pub table: String,
-    /// The name of the stage that the plan scheduled to write the table, or
-    /// `nobody` when no stage of the plan writes it.
+    /// The name of the stage of the plan that writes the table, or `nobody`
+    /// when no stage of the plan writes it, as for an external table.
     pub producer: String,
-    /// The name of the element of the node that the data was wanted for.
+    /// The name of the element of the node.
     pub element: String,
 }
 
-/// Diagnostic condition `flm.synth.nesting-too-deep`: during value catch-up, a
-/// rewrite stage found a synthesized value nested more deeply than the
-/// recursion guard allows ([the recursion guard and worker
-/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+/// The error that is reported when a synthesized value is nested too deeply to
+/// be processed (`flm.synth.nesting-too-deep`).
 ///
-/// Value catch-up then returns [`CatchUpError::NestingTooDeep`], which carries
-/// this diagnostic, and the synthesized value is left unchanged.
+/// A [synthesized value](crate::guide::concepts_overview#synthesized-values) is
+/// content that a stage generates during the run, such as the content that a
+/// reference displays. [`StageCx::resolve_value`] runs the rewrite stages of
+/// the plan over a synthesized value to bring it up to date (value catch-up).
+/// When the recursion guard stops a rewrite stage because the value is nested
+/// too deeply ([the recursion guard and worker
+/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)),
+/// `resolve_value` returns [`CatchUpError::NestingTooDeep`], which contains
+/// this error.
+///
+/// `resolve_value` does not report this error itself. It returns the error to
+/// the stage that called it, and the stage may report it.
+/// [`Lowerer::splice`](crate::core::lowering::Lowerer::splice) reports it, and
+/// the lowering rule that called `splice` then fails with
+/// [`LowerError::CatchUp`](crate::core::lowering::LowerError::CatchUp).
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.synth.nesting-too-deep",
-    message = "in content generated during processing, {detail}"
+    message = "{detail} [in dynamically generated content]"
 )]
 pub struct SynthNestingTooDeep {
-    /// The message of the diagnostic that the rewrite stage reported, which
-    /// states how deep the content nests.
+    /// The message of the error that the rewrite stage returned. It describes
+    /// the limit that was reached.
     pub detail: String,
 }
 
-/// Diagnostic condition `flm.run.ignored-preference`, reported at Warning
-/// severity: the plan request (named by its workflow when it was made from one)
-/// preferred a stage that the plan could not schedule, because scheduling
-/// another stage that provides the same capability had already ruled it out.
+/// The warning that is reported when a stage that the plan request prefers
+/// cannot be scheduled (`flm.run.ignored-preference`).
 ///
-/// The run reports it once, before any other diagnostic of the run: the plan
-/// was built, so the run goes ahead, but the caller did not get what it asked
-/// for. It is the run-time counterpart of
-/// [`PlanWarning::IgnoredPreference`](crate::core::plan::PlanWarning::IgnoredPreference).
+/// Several stages may provide one capability, and a plan contains exactly one
+/// of them. A plan request may contain a list of preferred stages for such a
+/// case. When [`Plan::build`](crate::core::plan::Plan::build) selects a stage
+/// for the plan, it rules out every other stage that provides one of the same
+/// capabilities. A preferred stage that is ruled out cannot be scheduled
+/// ([provider selection](crate::core::plan::selection)).
+///
+/// A document cannot cause this warning: it is caused by the preferences of
+/// the plan request, which you set in the workflow or in the program that
+/// builds the plan. [`Plan::build`](crate::core::plan::Plan::build) builds the
+/// plan without the preference and records the problem as
+/// [`PlanWarning::IgnoredPreference`](crate::core::plan::PlanWarning::IgnoredPreference)
+/// in [`Plan::warnings`](crate::core::plan::Plan::warnings).
+/// [`Run::step`](crate::core::run::Run::step) reports this warning in the
+/// first step of every run of the plan, once for each preferred stage that was
+/// ruled out, and the run goes ahead. The warning has no position in the
+/// document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.run.ignored-preference")]
 pub struct IgnoredPreference {
     /// The name of the stage that the plan request preferred.
     pub stage: String,
-    /// The name of the stage scheduled instead, which ruled the preferred
-    /// stage out.
+    /// The name of the scheduled stage whose selection ruled out the preferred
+    /// stage.
     pub excluded_by: String,
     /// A capability that both stages provide.
     pub over: String,
@@ -207,31 +187,48 @@ impl fmt::Display for IgnoredPreference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} prefers the stage `{}`, but that stage cannot be scheduled: the scheduled \
-             stage `{}` also provides `{}`, and only one scheduled stage may provide each \
-             capability",
-            request_subject(self.workflow.as_deref()),
+            "Preferred stage ‘{}’ cannot be scheduled{}: the scheduled stage ‘{}’ also provides \
+             the capability ‘{}’ (only one scheduled stage may provide each capability)",
             self.stage,
+            in_plan_for(self.workflow.as_deref()),
             self.excluded_by,
             self.over
         )
     }
 }
 
-/// Diagnostic condition `flm.run.preferred-rule-set-aside`, reported at
-/// Warning severity: the plan request (named by its workflow when it was made
-/// from one) preferred a lowering rule that is set aside, so no plan can choose
-/// it.
+/// Returns the phrase that the messages of the preference warnings use to
+/// identify the workflow of the plan: ` in the plan for workflow ‘w’` for a
+/// plan request made from the workflow `w`, and an empty string for a plan
+/// request built by hand.
+fn in_plan_for(workflow: Option<&str>) -> String {
+    match workflow {
+        Some(workflow) => format!(" in the plan for workflow ‘{workflow}’"),
+        None => String::new(),
+    }
+}
+
+/// The warning that is reported when a lowering rule that the plan request
+/// prefers is set aside (`flm.run.preferred-rule-set-aside`).
 ///
-/// A peer declaration is a feature's forward declaration of something that
-/// another feature owns, such as a backend, a presentation element or a table
-/// ([`PeerName`](crate::core::registry::PeerName)). A lowering rule is set
-/// aside when a peer declaration it depends on resolves to nothing: the rule is
-/// excluded from rule selection. The run reports this condition once, before
-/// any other diagnostic of the run, and goes ahead with the rule that the rule
-/// selection order ([`SelectedRules`](crate::core::plan::SelectedRules)) chose
-/// instead. It is the run-time counterpart of
-/// [`PlanWarning::PreferredRuleSetAside`](crate::core::plan::PlanWarning::PreferredRuleSetAside).
+/// A lowering rule may depend on a backend, an element or a table that is
+/// defined in another feature. Each of these is declared in the feature of the
+/// rule as a *peer declaration* ([`PeerName`](crate::core::registry::PeerName)).
+/// When the backend, the element or the table of a peer declaration is not
+/// declared in any registered feature, the lowering rule is *set aside*: it is
+/// excluded from rule selection, and it is never part of a plan.
+///
+/// A document cannot cause this warning: it is caused by the preferences of
+/// the plan request, which you set in the workflow or in the program that
+/// builds the plan. [`Plan::build`](crate::core::plan::Plan::build) skips the
+/// preference when it selects the lowering rules ([lowering rule
+/// selection](crate::core::plan::selection)) and records the problem as
+/// [`PlanWarning::PreferredRuleSetAside`](crate::core::plan::PlanWarning::PreferredRuleSetAside)
+/// in [`Plan::warnings`](crate::core::plan::Plan::warnings).
+/// [`Run::step`](crate::core::run::Run::step) reports this warning in the
+/// first step of every run of the plan, once for each preferred lowering rule
+/// that is set aside, and the run goes ahead. The warning has no position in
+/// the document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.run.preferred-rule-set-aside")]
 pub struct PreferredRuleSetAside {
@@ -239,8 +236,8 @@ pub struct PreferredRuleSetAside {
     pub rule: String,
     /// The name of the backend that the preference was stated for.
     pub backend: String,
-    /// The peer declarations that did not resolve, each written as its kind
-    /// followed by its name, in the order in which the rule declares them.
+    /// The unresolved peer declarations on which the rule depends, each
+    /// written as its kind followed by its name, as in ``element `t.box` ``.
     pub unresolved: Vec<String>,
     /// The name of the workflow the plan request was made from, or `None` for
     /// a request built by hand
@@ -252,29 +249,35 @@ impl fmt::Display for PreferredRuleSetAside {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} prefers the lowering rule `{}` on backend `{}`, but that rule cannot be used: \
-             it depends on {}, which no registered feature declares",
-            request_subject(self.workflow.as_deref()),
+            "Preferred lowering rule ‘{}’ cannot be used on backend ‘{}’{}: the rule depends \
+             on {} (not declared in any registered feature)",
             self.rule,
             self.backend,
+            in_plan_for(self.workflow.as_deref()),
             self.unresolved.join(", ")
         )
     }
 }
 
-/// Diagnostic condition `flm.run.preferred-rule-not-candidate`, reported at
-/// Warning severity: the plan request (named by its workflow when it was made
-/// from one) preferred, for a backend, a lowering rule that is not a candidate
-/// for any element on that backend.
+/// The warning that is reported when a lowering rule that the plan request
+/// prefers on a backend may not be used on that backend
+/// (`flm.run.preferred-rule-not-candidate`).
 ///
-/// A rule marked as the default for named backends
+/// A lowering rule that is marked as the default on some backends
 /// ([`DefaultMark::OnBackends`](crate::core::lowering::DefaultMark::OnBackends))
-/// belongs to those backends and is never chosen on any other. The run reports
-/// this condition once, before any other diagnostic of the run, and goes ahead
-/// with the rule that the rule selection order
-/// ([`SelectedRules`](crate::core::plan::SelectedRules)) chose instead. It is
-/// the run-time counterpart of
-/// [`PlanWarning::PreferredRuleNotCandidate`](crate::core::plan::PlanWarning::PreferredRuleNotCandidate).
+/// may be used on these backends only. This restriction exists because such a
+/// rule builds elements that only these backends write natively.
+///
+/// A document cannot cause this warning: it is caused by the preferences of
+/// the plan request, which you set in the workflow or in the program that
+/// builds the plan. [`Plan::build`](crate::core::plan::Plan::build) skips the
+/// preference when it selects the lowering rules ([lowering rule
+/// selection](crate::core::plan::selection)) and records the problem as
+/// [`PlanWarning::PreferredRuleNotCandidate`](crate::core::plan::PlanWarning::PreferredRuleNotCandidate)
+/// in [`Plan::warnings`](crate::core::plan::Plan::warnings).
+/// [`Run::step`](crate::core::run::Run::step) reports this warning in the
+/// first step of every run of the plan, once for each such preference, and the
+/// run goes ahead. The warning has no position in the document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.run.preferred-rule-not-candidate")]
 pub struct PreferredRuleNotCandidate {
@@ -292,34 +295,48 @@ impl fmt::Display for PreferredRuleNotCandidate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} prefers the lowering rule `{}` on backend `{}`, but that rule is marked as the \
-             default on other backends only, which restricts it to those backends",
-            request_subject(self.workflow.as_deref()),
+            "Preferred lowering rule ‘{}’ cannot be used on backend ‘{}’{}: the rule may be \
+             used only on the backends for which it is marked as the default",
             self.rule,
-            self.backend
+            self.backend,
+            in_plan_for(self.workflow.as_deref())
         )
     }
 }
 
-/// Diagnostic condition `flm.run.unchecked-output`, reported at Warning
-/// severity: lowering rules of one feature write output on one backend that
-/// nothing checks before the program reading it does.
+/// The warning that is reported when the lowering rules of a feature write
+/// output that nothing checks before the program that reads the output
+/// (`flm.run.unchecked-output`).
 ///
-/// A rule declares such output in
-/// [`LoweringDecl::unchecked_output`](crate::core::lowering::LoweringDecl::unchecked_output).
-/// The run reports this condition once per backend and feature, before any
-/// other diagnostic of the run. It is the run-time counterpart of
-/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput).
+/// For instance, on the HTML backend, the lowering rules of the
+/// `math-passthrough` feature write the LaTeX source of each formula as is.
+/// Nothing checks this source before the formula renderer in the reader's
+/// browser reads it. You declare such output for a lowering rule with
+/// [`LoweringDecl::unchecked_output`](crate::core::lowering::LoweringDecl::unchecked_output),
+/// for one backend, together with a description of what the rule writes and of
+/// the program that reads it.
+///
+/// The warning does not depend on the document. When a plan uses such lowering
+/// rules, [`Plan::build`](crate::core::plan::Plan::build) records the warning as
+/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput)
+/// in [`Plan::warnings`](crate::core::plan::Plan::warnings), once for each
+/// backend and feature. [`Run::step`](crate::core::run::Run::step) reports
+/// this warning in the first step of every run of the plan. The warning has no
+/// position in the document. The lowering rules write their output as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.run.unchecked-output")]
 pub struct UncheckedOutput {
-    /// The name of the feature that registered the rules.
+    /// The name of the feature that contains the lowering rules.
     pub feature: String,
-    /// The name of the backend whose output holds what the rules write.
+    /// The name of the backend on which the rules write the unchecked output.
     pub backend: String,
-    /// What the rules write, as the rule declares it.
+    /// The description of what the rules write, such as "each formula's LaTeX
+    /// source"
+    /// ([`UncheckedOutputDecl::written`](crate::core::lowering::UncheckedOutputDecl::written)).
     pub written: String,
-    /// What reads the output, as the rule declares it.
+    /// The description of the program that reads the output, such as
+    /// "LuaLaTeX"
+    /// ([`UncheckedOutputDecl::reader`](crate::core::lowering::UncheckedOutputDecl::reader)).
     pub reader: String,
     /// The name of the workflow the plan request was made from, or `None` for
     /// a request built by hand
@@ -338,43 +355,45 @@ impl fmt::Display for UncheckedOutput {
     }
 }
 
-/// The reason why value catch-up could not bring a synthesized value up to
-/// date.
+/// The error that [`StageCx::resolve_value`] and [`StageCx::resolve_value_with`]
+/// return when value catch-up fails.
 ///
-/// Returned by [`StageCx::resolve_value`] and
-/// [`StageCx::resolve_value_with`]. The caller of value catch-up decides what to
-/// do. [`Lowerer::splice`](crate::core::lowering::Lowerer::splice), for example,
-/// turns the store's refusal of a fact about the document into
+/// `resolve_value` records nothing in the run: handle the error in your stage,
+/// for instance by reporting the diagnostic that [`CatchUpError::diagnostic`]
+/// returns. [`Lowerer::splice`](crate::core::lowering::Lowerer::splice), for
+/// instance, reports this diagnostic and fails with
+/// [`LowerError::CatchUp`](crate::core::lowering::LowerError::CatchUp). When a
+/// stage produced a table piece that states a fact about the document,
+/// `splice` fails with
 /// [`LowerError::DocumentFactInValue`](crate::core::lowering::LowerError::DocumentFactInValue)
-/// and any other failure into
-/// [`LowerError::CatchUp`](crate::core::lowering::LowerError::CatchUp).
+/// instead.
 #[derive(Debug)]
 pub enum CatchUpError {
-    /// A rewrite stage found the synthesized value nested more deeply than the
-    /// recursion guard allows. The diagnostic's condition is
+    /// The recursion guard stopped a rewrite stage because the synthesized
+    /// value is nested too deeply. The diagnostic is an error of the condition
     /// [`SynthNestingTooDeep`].
     NestingTooDeep(FlmDiagnostic),
-    /// A rewrite stage failed over the synthesized value.
+    /// A rewrite stage failed over the synthesized value for another reason.
     Rewrite {
-        /// The rewrite stage that failed.
+        /// The name of the rewrite stage that failed.
         stage: StageName,
-        /// The one diagnostic it reported.
+        /// The diagnostic that describes the failure, as the rewrite stage
+        /// returned it.
         diagnostic: FlmDiagnostic,
     },
-    /// A stage run during value catch-up produced a table piece that states a
-    /// fact about the document as a whole
-    /// ([`StoreError::DocumentFactInValue`]), which a synthesized value may not
-    /// do, or an invariant of the catch-up store failed
-    /// ([`StoreError::SecondWriter`]).
+    /// The catch-up store refused a table piece that a stage produced during
+    /// value catch-up.
+    ///
+    /// [`StoreError::DocumentFactInValue`] means that the table piece states a
+    /// fact about the document as a whole, which a synthesized value may not
+    /// do. [`StoreError::SecondWriter`] means that two stages wrote the same
+    /// table, which only a defect of the runner can cause.
     Store(StoreError),
 }
 
 impl CatchUpError {
-    /// Returns the one diagnostic that describes the failure, when the failure
-    /// has one.
-    ///
-    /// [`CatchUpError::Store`] has none; its `Display` text describes the
-    /// failure.
+    /// Returns the diagnostic that describes the failure, or `None` for
+    /// [`CatchUpError::Store`], whose `Display` text describes the failure.
     pub fn diagnostic(&self) -> Option<&FlmDiagnostic> {
         match self {
             CatchUpError::NestingTooDeep(d) => Some(d),
@@ -391,7 +410,7 @@ impl fmt::Display for CatchUpError {
             CatchUpError::Rewrite { stage, diagnostic } => {
                 write!(
                     f,
-                    "rewrite stage `{stage}` failed on content generated during processing: {}",
+                    "{} [in rewrite stage ‘{stage}’ on dynamically generated content]",
                     diagnostic.message()
                 )
             }
@@ -408,7 +427,8 @@ impl From<StoreError> for CatchUpError {
     }
 }
 
-/// What one run shares with every stage context it creates.
+/// The data of a run that the stage contexts of one batch read. The runner
+/// creates one `RunView` for each batch of stages.
 pub(crate) struct RunView<'r> {
     /// The document being processed.
     pub doc: &'r Doc,
@@ -416,12 +436,12 @@ pub(crate) struct RunView<'r> {
     pub registry: &'r FlmRegistry,
     /// The plan being run.
     pub plan: &'r Plan,
-    /// The frozen tree of each of the document's trees that has one.
+    /// The frozen trees of the run's trees, by identifier.
     pub frozen: &'r BTreeMap<TreeId, Arc<NodeTree<Flm>>>,
     /// The run's document order: the trees, their nodes, the placements.
     pub order: &'r RunOrder,
-    /// From a frozen tree's address in memory to its identifier, so that a node
-    /// handed to a stage can be placed.
+    /// The identifier of each frozen tree, by the tree's address in memory.
+    /// [`StageCx::addr`] uses it to find the address of a node.
     pub tree_index: &'r BTreeMap<usize, TreeId>,
     /// The store as it was when the current batch began; every stage of a
     /// batch reads the same version.
@@ -434,52 +454,48 @@ pub(crate) struct RunView<'r> {
 /// its address in memory and the identifier it was given.
 type ValueTrees = Vec<(usize, TreeId, Arc<NodeTree<Flm>>)>;
 
-/// The numbering of the synthesized values of one stage call, and the trees
-/// themselves, so that the address of a node inside one can be found.
+/// The synthesized values brought up to date during one stage call, and the
+/// counter that numbers them. The contexts that [`StageCx::resolve_value_with`]
+/// creates within the call share it, so that [`StageCx::tree`] and
+/// [`StageCx::addr`] find every synthesized value of the call.
 struct ValueSpace {
     next: Cell<u32>,
     trees: RefCell<ValueTrees>,
 }
 
-/// A synthesized value brought up to date by value catch-up: the tree after the
-/// rewrite stages, what the stages run over it computed, and the diagnostics
-/// they reported.
+/// A `CaughtUp` is the result of value catch-up: a synthesized value brought up
+/// to date, the data that the stages computed about it, and the diagnostics
+/// that they reported.
 ///
-/// Returned by [`StageCx::resolve_value`]. Read the computed data through
-/// [`CaughtUp::view`], and report [`CaughtUp::diags`] yourself, for example by
-/// appending them to [`StageOut::diags`](crate::core::data::store::StageOut::diags):
-/// value catch-up writes nothing into the run.
+/// [`StageCx::resolve_value`] returns it. Read the computed data through
+/// [`CaughtUp::view`]. `resolve_value` records nothing in the run, so report
+/// the diagnostics of [`CaughtUp::diags`] yourself, for instance by appending
+/// them to [`StageOut::diags`](crate::core::data::store::StageOut::diags).
 pub struct CaughtUp {
-    /// The identifier given to the synthesized value.
+    /// The identifier that `resolve_value` gave to the synthesized value.
     ///
-    /// It means something only inside the stage call that requested the value
-    /// catch-up, because synthesized values are numbered per stage call. Never
-    /// store it, or a node address inside this tree, in a table that the runner
-    /// folds into the run's store, and never write this tree by its identifier
-    /// when a table serializes itself. The rules are stated in full at
-    /// [`StageCx::resolve_value`].
+    /// Synthesized values are numbered per stage call, so this identifier
+    /// identifies the value only within the stage call in which
+    /// `resolve_value` was called. See [`StageCx::resolve_value`] for what this
+    /// means for the tables that a stage writes.
     pub id: TreeId,
-    /// The synthesized value as the rewrite stages left it.
+    /// The synthesized value after the rewrite stages.
     pub tree: Arc<NodeTree<Flm>>,
-    /// The catch-up store: what the stages run over the tree computed, in a
-    /// store of its own.
+    /// The catch-up store: the tables that the stages computed during value
+    /// catch-up.
     pub scratch: Computed,
-    /// The diagnostics reported while the tree was brought up to date.
+    /// The diagnostics that the stages reported during value catch-up.
     pub diags: FlmDiagnostics,
 }
 
 impl CaughtUp {
-    /// Returns a view of the tables that the stage of `cx` declared as reads,
-    /// reading this catch-up store before the run's store for every read,
-    /// whichever node the data is wanted for.
+    /// Returns a view that reads the tables that you declared as reads of the
+    /// stage of `cx`, first in this catch-up store and then in the run's store.
     ///
-    /// A table present in the catch-up store is read whole from it; see
-    /// [`ComputedView::with_overlay`]. The lowering stage of a backend
-    /// ([`crate::stdlib::backends::lowering`]) does not read through this
-    /// view: it keeps each synthesized value's catch-up store by
-    /// the value's identifier and reads it only for an address inside that
-    /// value, so that content of another tree, lowered while the value is
-    /// lowered, reads its own tree's tables.
+    /// The view reads a table that the catch-up store contains from the
+    /// catch-up store alone, with none of the entries of the run's store
+    /// ([`ComputedView::with_overlay`]). It does this for every read, whatever
+    /// node the data is for.
     pub fn view<'a>(&'a self, cx: &StageCx<'a>) -> ComputedView<'a> {
         cx.view.with_overlay(&self.scratch)
     }
@@ -491,19 +507,18 @@ impl fmt::Debug for CaughtUp {
     }
 }
 
-/// The stage context: everything a stage may read during one call.
+/// A `StageCx` is the context of one call of a stage: it gives the stage read
+/// access to the document, the frozen trees and the computed tables of the
+/// run. The [module documentation](self) lists what a stage reads through it.
 ///
-/// A stage context gives a stage the frozen trees, the run's document order,
-/// the tables it declared as reads, the values of the option types it
-/// declared, the registry's services, node addresses and value catch-up; the
-/// [module documentation](self) describes each.
-///
-/// The runner creates one stage context for each call: once for each tree of
-/// the run for a [`Scope::PerTree`] stage, once for a [`Scope::Document`]
-/// stage. It passes the context to [`Stage::run`](crate::core::stage::Stage::run)
-/// together with a [`StageOut`], into which the stage writes what it produces.
-/// During value catch-up, a per-tree stage receives a context for the
-/// synthesized value.
+/// The runner creates one `StageCx` for each call of
+/// [`Stage::run`](crate::core::stage::Stage::run), and passes it together with
+/// a [`StageOut`], into which the stage writes its results. A stage of
+/// [`Scope::PerTree`] is called once for each tree of the run, and its context
+/// gives the identifier of that tree ([`StageCx::tree_id`]). A stage of
+/// [`Scope::Document`] is called once for the whole document. During value
+/// catch-up ([`StageCx::resolve_value`]), a per-tree stage is also called for
+/// the synthesized value, with a context whose tree is that value.
 pub struct StageCx<'a> {
     run: &'a RunView<'a>,
     stage: StageIdx,
@@ -516,8 +531,8 @@ pub struct StageCx<'a> {
     value_tree: Option<Arc<NodeTree<Flm>>>,
     view: ComputedView<'a>,
     values: Rc<ValueSpace>,
-    /// The scope of the stage's row on the progress sheet; past the depth
-    /// limit 0 during value catch-up.
+    /// The scope of the stage's row on the progress sheet, with a depth limit
+    /// of 0 during value catch-up.
     progress: progress::Scope,
 }
 
@@ -540,67 +555,78 @@ impl<'a> StageCx<'a> {
         }
     }
 
-    /// The document being processed.
+    /// Returns the document being processed.
     pub fn doc(&self) -> &'a Doc {
         self.run.doc
     }
 
-    /// The registry that the plan was built from.
+    /// Returns the registry that the plan was built from.
     pub fn registry(&self) -> &'a FlmRegistry {
         self.run.registry
     }
 
-    /// The plan being run.
+    /// Returns the plan being run.
     pub fn plan(&self) -> &'a Plan {
         self.run.plan
     }
 
-    /// The name of the stage that this call is for.
+    /// Returns the name of the stage that receives this context.
     pub fn stage_name(&self) -> &'a StageName {
         &self.run.registry.stage(self.stage).name
     }
 
-    /// The stage's scope: once per tree, or once for the whole document.
+    /// Returns the scope of the stage: [`Scope::PerTree`] for a stage that is
+    /// called once for each tree, or [`Scope::Document`] for a stage that is
+    /// called once for the whole document.
     pub fn scope(&self) -> Scope {
         self.run.registry.stage(self.stage).decl.scope
     }
 
-    /// The scope of the stage's row on the progress sheet of the build.
+    /// Returns the progress scope of the stage's row on the progress sheet of
+    /// the build.
     ///
-    /// The runner owns the row, one for each scheduled stage, and the per-tree
-    /// calls of one stage share it. A stage reports its own slow work in rows
-    /// it declares under this scope ([`Scope::child`](progress::Scope::child)):
-    /// a document-scope stage one row for its items; a per-tree call one row
-    /// for the items of its tree, labeled with the tree's source, which then
-    /// stands for that tree in the count of the stage's row. Where the work
-    /// has units (a tree, an image, a formula), the stage asks
-    /// [`cancelled`](progress::Scope::cancelled) once per unit and returns as
-    /// soon as it can when the build was cancelled: what a cancelled step
-    /// produced is discarded whole, so what it returns need not be
-    /// meaningful.
+    /// During a run, the progress sheet contains one row for each scheduled
+    /// stage, and the per-tree calls of a stage share that row. If the work of
+    /// your stage is slow, declare rows of your own under this scope with
+    /// [`Scope::child`](progress::Scope::child), as described in [reporting
+    /// progress from a stage or a
+    /// service](crate::guide::extending#reporting-progress-from-a-stage-or-a-service).
     ///
-    /// A run that reports nowhere gives [`Scope::none`](progress::Scope::none),
-    /// whose methods do nothing; the stage calls them all the same. During
-    /// value catch-up the scope is past the depth limit 0: it declares no row,
-    /// and still answers `cancelled` and still writes log lines.
+    /// If your stage works in units, such as trees, images or formulas, call
+    /// [`cancelled`](progress::Scope::cancelled) once for each unit, and return
+    /// as soon as you can when the build was cancelled.
+    /// [`Run::step`](crate::core::run::Run::step) discards everything that the
+    /// stages of a cancelled step produced, so the results of your stage need
+    /// not be meaningful in this case.
+    ///
+    /// When the run has no progress sheet
+    /// ([`Run::with_progress`](crate::core::run::Run::with_progress)), this
+    /// method returns [`Scope::none`](progress::Scope::none), whose methods do
+    /// nothing; call them all the same. During value catch-up, the scope has a
+    /// depth limit of 0
+    /// ([`Scope::with_depth_limit`](progress::Scope::with_depth_limit)): a row
+    /// that you declare under it is not added to the progress sheet, but
+    /// [`cancelled`](progress::Scope::cancelled) and the log lines work as
+    /// usual.
     pub fn progress(&self) -> &progress::Scope {
         &self.progress
     }
 
-    /// The identifier of the tree that this call is for (a tree of the run, or
-    /// a synthesized value during value catch-up), or `None` when the stage runs once for
-    /// the whole document.
+    /// Returns the identifier of the tree that this call is for: a tree of the
+    /// run, or a synthesized value during value catch-up. Returns `None` for a
+    /// stage of [`Scope::Document`].
     pub fn tree_id(&self) -> Option<TreeId> {
         self.tree
     }
 
-    /// Returns the tree with this identifier: the frozen tree of a tree of the
-    /// run, or a synthesized value that this stage call has brought up to
-    /// date.
+    /// Returns the tree with the identifier `id`.
     ///
-    /// `None` when the identifier is unknown, when the document tree's rewrite
-    /// failed so that it has no frozen tree, or when the tree is not a tree of
-    /// the run ([`Run::tree_order`](crate::core::run::Run::tree_order)).
+    /// For a tree of the document, this method returns its frozen tree. For a
+    /// synthesized value, it returns the value as [`StageCx::resolve_value`]
+    /// brought it up to date during this stage call. It returns `None` when
+    /// `id` is unknown, when the rewrite of the tree failed so that the tree
+    /// has no frozen tree, or when the tree is not a tree of the run
+    /// ([`Run::tree_order`](crate::core::run::Run::tree_order)).
     pub fn tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>> {
         if id.is_value() {
             if self.tree == Some(id) {
@@ -617,43 +643,48 @@ impl<'a> StageCx<'a> {
         self.run.frozen.get(&id).cloned()
     }
 
-    /// Returns the frozen tree of a tree of the run, borrowed rather than
-    /// shared.
+    /// Returns the frozen tree of the tree `id` of the run, borrowed for the
+    /// lifetime `'a`, or `None` when `id` is not a tree of the run.
     ///
-    /// Unlike [`StageCx::tree`], this never returns a synthesized value.
+    /// A synthesized value has no frozen tree; [`StageCx::tree`] returns it.
     pub fn frozen_tree(&self, id: TreeId) -> Option<&'a Arc<NodeTree<Flm>>> {
         self.run.frozen.get(&id)
     }
 
-    /// Returns the tree that this call is for, if the call is for one: a
-    /// frozen tree, or a synthesized value during value catch-up.
+    /// Returns the tree that this call is for: the frozen tree of a tree of
+    /// the run, or a synthesized value during value catch-up. Returns `None`
+    /// for a stage of [`Scope::Document`].
     pub fn my_tree(&self) -> Option<Arc<NodeTree<Flm>>> {
         self.tree.and_then(|id| self.tree(id))
     }
 
-    /// Returns the fragment that a document tree was parsed from
-    /// ([`Fragment`]: one piece of source as the parser delivered it).
+    /// Returns the fragment that the document tree `id` was parsed from, or
+    /// `None` when `id` is not a tree of the document.
+    ///
+    /// The [`Fragment`] contains the tree as the parser delivered it, before
+    /// the rewrite stages.
     pub fn fragment(&self, id: TreeId) -> Option<&'a Arc<Fragment>> {
         self.run.doc.content().fragment(id)
     }
 
-    /// Returns how a document tree's content is laid out: as inline content, as
-    /// blocks, or as inline content followed by blocks ([`FragmentLayout`]).
+    /// Returns the layout of the top-level content of the document tree `id`
+    /// ([`FragmentLayout`]), or `None` when `id` is not a tree of the
+    /// document.
     pub fn layout(&self, id: TreeId) -> Option<FragmentLayout> {
         self.fragment(id).map(|fragment| fragment.layout())
     }
 
-    /// Returns the run's trees, each with its identifier and its frozen tree,
-    /// in the run's order of the trees: the trees that the walk
-    /// ([`StageCx::walk`]) reaches, in the order in which it enters them. A
-    /// tree that the walk does not reach is not a tree of the run
-    /// ([`Run::tree_order`]).
+    /// Returns the trees of the run, each with its identifier and its frozen
+    /// tree, in the order in which the walk ([`StageCx::walk`]) enters them.
     ///
-    /// A placed tree is entered at the node that places it, in the middle of
-    /// the tree that places it, so reading the trees one after the other is not
-    /// reading the document in order. A document-scope stage that needs
-    /// document order across trees uses [`StageCx::walk`], or sorts what it
-    /// gathers from several trees by [`StageCx::position`].
+    /// The trees of the run are the trees that the walk reaches
+    /// ([`Run::tree_order`]). The walk enters a placed tree, such as the tree
+    /// of an included file that opens with a heading, at the node that places
+    /// it, in the middle of another tree. Reading the trees one after
+    /// the other therefore does not read the document in order. A
+    /// document-scope stage that needs document order across trees uses
+    /// [`StageCx::walk`], or sorts what it gathers from several trees by
+    /// [`StageCx::position`].
     ///
     /// [`Run::tree_order`]: crate::core::run::Run::tree_order
     pub fn trees(&self) -> impl Iterator<Item = (TreeId, &'a Arc<NodeTree<Flm>>)> + 'a {
@@ -661,152 +692,152 @@ impl<'a> StageCx<'a> {
         run.order.trees().iter().filter_map(move |id| run.frozen.get(id).map(|tree| (*id, tree)))
     }
 
-    /// Returns every node of every tree of the run, with its address, in
-    /// document order.
+    /// Returns an iterator over every node of the trees of the run, with its
+    /// address, in document order.
     ///
-    /// This is the document's walk ([`DocContent::walk`]) applied to the frozen
-    /// trees: the listed trees in order, each tree once, within a tree the root
-    /// and then its descendants in the order in which they are written, and a
-    /// placed tree entered at the node that places it, its nodes following that
-    /// node immediately and coming before the node's own children. A tree that
-    /// the walk does not reach (its placing node removed by a rewrite stage, or
-    /// the tree that includes it failed its rewrite) is not a tree of the run
-    /// ([`Run::tree_order`]). A document-scope stage reads the whole document
-    /// this way. During value catch-up, the walk still covers the document's
-    /// trees, not the synthesized value.
+    /// Document order is the order of the document's walk
+    /// ([`DocContent::walk`]), applied to the frozen trees. The walk enters a
+    /// placed tree at the node that places it: the nodes of the placed tree
+    /// follow that node immediately. The [`order`](crate::core::run::order)
+    /// module describes the order in detail. A document-scope stage reads the
+    /// whole document in this way.
+    ///
+    /// During value catch-up, the walk still visits the trees of the document,
+    /// not the synthesized value.
     ///
     /// [`DocContent::walk`]: crate::model::doc::DocContent::walk
-    /// [`Run::tree_order`]: crate::core::run::Run::tree_order
     pub fn walk(&self) -> FrozenWalk<'a> {
         FrozenWalk::new(self.run)
     }
 
     /// Returns the position of the node at `addr` in the run's document order,
-    /// the order of [`StageCx::walk`]: of two nodes, the one with the smaller
-    /// position comes first in the document.
+    /// which is the order of [`StageCx::walk`]. Of two nodes, the one with the
+    /// smaller position comes first in the document.
     ///
-    /// A document-scope stage that gathers nodes, or records keyed by nodes,
-    /// from several trees sorts them by position. `None` for a node of none of
-    /// the run's trees, for example a node of a synthesized value.
+    /// Returns `None` when the node is not in a tree of the run, for instance
+    /// when it is a node of a synthesized value. A document-scope stage that
+    /// gathers nodes, or data keyed by nodes, from several trees sorts them by
+    /// position.
     pub fn position(&self, addr: NodeAddr) -> Option<DocPosition> {
         self.run.order.position(addr)
     }
 
-    /// Returns the tree of the document that the node at `addr`, a node of a
-    /// frozen tree, places, or `None` when it places none.
+    /// Returns the identifier of the tree that the node at `addr` places, or
+    /// `None` when the node places no tree. `addr` is the address of a node of
+    /// a frozen tree.
     ///
-    /// The document records its placements by the placing node as parsed
-    /// ([`DocContent::placement_of`]); the run finds each placing node again
-    /// in the frozen trees, where a stage reaches it. When a rewrite stage
-    /// copied a placing node, only its first copy in document order places the
-    /// tree ([`PlacedTwice`](crate::core::run::PlacedTwice)).
-    ///
-    /// [`DocContent::placement_of`]: crate::model::doc::DocContent::placement_of
+    /// When a rewrite stage copied a node that places a tree, only the first
+    /// copy in document order places the tree
+    /// ([`PlacedTwice`](crate::core::run::PlacedTwice)).
     pub fn placement_of(&self, addr: NodeAddr) -> Option<TreeId> {
         self.run.order.placement_of(addr)
     }
 
-    /// Returns the view of the store that this call reads through, which
-    /// refuses a read the stage did not declare. During value catch-up, the
-    /// view reads the catch-up store before the run's store.
+    /// Returns the view of the store through which this call reads tables.
+    ///
+    /// Reading a table through the view returns
+    /// [`AccessError::UndeclaredRead`] when you did not declare the table as a
+    /// read of the stage. During value catch-up, the view reads the catch-up
+    /// store before the run's store ([`ComputedView::with_overlay`]).
     pub fn view(&self) -> &ComputedView<'a> {
         &self.view
     }
 
-    /// Reads a table that the stage declared as a read
-    /// ([`Needs::reads`](crate::core::stage::Needs::reads)), through a typed
-    /// table key.
+    /// Reads the table of `key`, which you must declare as a read of the stage
+    /// ([`Needs::reads`](crate::core::stage::Needs::reads)).
     ///
-    /// `Ok(None)` means that no stage of the plan provides the table, which
-    /// can only happen for a table declared as an optional read
+    /// Returns `Ok(None)` when no stage of the plan provides the table. This
+    /// happens only for a table that you declared as an optional read
     /// ([`Needs::reads_opt`](crate::core::stage::Needs::reads_opt)).
     ///
     /// # Errors
     ///
-    /// Returns [`AccessError`] when the stage did not declare this read, or
-    /// declared it under another value type.
+    /// Returns [`AccessError::UndeclaredRead`] when you did not declare the
+    /// table as a read of the stage, and [`AccessError::TypeMismatch`] when the
+    /// value type of `key` differs from the value type in your declaration.
     pub fn get<K: TableKey>(&self, key: K) -> Result<Option<&'a K::Table>, AccessError> {
         self.view.get(key)
     }
 
-    /// Reads the one table of a value type `T` that exactly one table uses
-    /// ([`SingletonTable`]).
+    /// Reads the table whose value type is `T`, for a value type that exactly
+    /// one table uses ([`SingletonTable`]).
     ///
     /// The same as [`StageCx::get`] with the table name `T::NAME`.
     ///
     /// # Errors
     ///
-    /// Returns [`AccessError`] when the stage did not declare this read, or
-    /// declared it under another value type.
+    /// As for [`StageCx::get`].
     pub fn get_singleton<T: SingletonTable>(&self) -> Result<Option<&'a T>, AccessError> {
         self.view.get_singleton::<T>()
     }
 
-    /// Returns the value of an option type that the stage declared as a read:
-    /// the value set on the plan request, else the value set on the document,
-    /// else the type's default ([option types and
-    /// values](crate::model::options)). The value is resolved once for the
-    /// whole run.
+    /// Returns the value of the option type `T`, which you must declare as a
+    /// read of the stage ([`Needs::option`](crate::core::stage::Needs::option);
+    /// [option types and values](crate::model::options)).
+    ///
+    /// The value is the value set on the plan request if there is one,
+    /// otherwise the value set on the document, otherwise the default of `T`.
+    /// [`Run::new`](crate::core::run::Run::new) resolves the value once, so
+    /// every call during the run returns the same value.
     ///
     /// # Errors
     ///
-    /// Returns [`OptionError`] when the stage did not declare that option
-    /// type.
+    /// Returns [`OptionError::UndeclaredRead`] when you did not declare a read
+    /// of `T` for the stage.
     pub fn option<T: Options>(&self) -> Result<&'a T, OptionError> {
         self.run.options[&self.stage].get::<T>()
     }
 
     /// Returns the value of the option type declared from data under the name
-    /// `name`, which the stage declared as a read
-    /// ([`Needs::option_named`](crate::core::stage::Needs::option_named)): the
-    /// data as written on the plan request, else on the document, else the
-    /// empty map. Otherwise as [`StageCx::option`].
+    /// `name`, which you must declare as a read of the stage
+    /// ([`Needs::option_named`](crate::core::stage::Needs::option_named)).
+    ///
+    /// The value is the data set on the plan request if there is one,
+    /// otherwise the data set on the document, otherwise an empty map.
     ///
     /// # Errors
     ///
-    /// Returns [`OptionError::UndeclaredRead`], with the name, when the stage
-    /// did not declare that read.
+    /// Returns [`OptionError::UndeclaredRead`] when you did not declare a read
+    /// of `name` for the stage.
     pub fn option_named(&self, name: &str) -> Result<&'a Value, OptionError> {
         self.run.options[&self.stage].get_named(name)
     }
 
-    /// Returns every option type that the stage declared, each with its
-    /// resolved value.
+    /// Returns the values of all option types that you declared as reads of
+    /// the stage.
     ///
-    /// [`StageCx::option`] reads one value. A stage that reads option values
-    /// on behalf of other code (a lowering stage, for its lowering rules)
-    /// passes this whole set on.
+    /// A stage that reads option values for other code passes this set on.
+    /// For instance, a lowering stage passes it to its lowering rules.
     pub fn options(&self) -> &'a ResolvedOptions {
         &self.run.options[&self.stage]
     }
 
-    /// Returns every service that the registry holds ([`Services`]; see
+    /// Returns all services of the registry ([`Services`]; see
     /// [services](crate::core::services) for what a service is).
     pub fn services_all(&self) -> &'a Services {
         self.run.registry.services()
     }
 
-    /// Returns one service of type `S`: of the service slots whose values have
-    /// type `S`, taken in name order, the first that holds a contribution gives
-    /// the one that takes precedence in it (between features, the contribution
-    /// of the feature placed last in the feature order); `None` when no such
-    /// slot holds a contribution. See [`Services::service`].
+    /// Returns the service of type `S` that takes precedence, or `None` when
+    /// no service slot of type `S` contains a value.
+    ///
+    /// [`Services::service`] describes which value takes precedence.
     pub fn service<S: ?Sized + Any + Send + Sync>(&self) -> Option<&'a S> {
         self.run.registry.services().service::<S>()
     }
 
-    /// Returns every service of type `S`: the contributions of every service
-    /// slot whose values have type `S`, the slots in name order. See
+    /// Returns all services of type `S`, in the order described at
     /// [`Services::services`].
     pub fn services<S: ?Sized + Any + Send + Sync>(&self) -> impl Iterator<Item = &'a S> + 'a {
         self.run.registry.services().services::<S>()
     }
 
-    /// Returns the address of `node`, by which computed data about the node is
-    /// keyed.
+    /// Returns the address of `node`, which is the key of the computed data
+    /// about the node.
     ///
-    /// `None` when the node belongs to neither a frozen tree of the document
-    /// nor a synthesized tree this stage call has brought up to date.
+    /// Returns `None` when `node` belongs neither to a frozen tree of the run
+    /// nor to a synthesized value that [`StageCx::resolve_value`] brought up to
+    /// date during this stage call.
     pub fn addr(&self, node: &NodeRef<'_, Flm>) -> Option<NodeAddr> {
         let key = node.tree() as *const NodeTree<Flm> as usize;
         if let Some(id) = self.run.tree_index.get(&key) {
@@ -825,13 +856,14 @@ impl<'a> StageCx<'a> {
             .map(|(_, id, _)| NodeAddr::new(*id, node.id()))
     }
 
-    /// Builds the Error diagnostic [`MissingEntry`], for a node inside a
-    /// synthesized value for which the table `table` holds no entry.
+    /// Returns the error [`MissingEntry`] (`flm.run.missing-entry`) for a node
+    /// of the element `element` inside a synthesized value, for which the
+    /// table `table` contains no entry. The diagnostic has the position
+    /// `span`.
     ///
-    /// The diagnostic identifies the table, the stage that the plan scheduled
-    /// to write it (or `nobody`), and `element`, the element of the node; it is
-    /// reported at `span`. This method only builds the diagnostic: the caller
-    /// reports it, for example by appending it to
+    /// The diagnostic also contains the name of the stage of the plan that
+    /// writes `table`. This method does not report the diagnostic:
+    /// report it yourself, for instance by appending it to
     /// [`StageOut::diags`](crate::core::data::store::StageOut::diags).
     pub fn missing_entry(
         &self,
@@ -850,81 +882,94 @@ impl<'a> StageCx<'a> {
         )
     }
 
-    /// Brings a synthesized value up to date through value catch-up, so that it
-    /// can be rendered like a tree of the document.
+    /// Brings the synthesized value `value` up to date through value catch-up,
+    /// so that it can be processed like a tree of the document.
     ///
-    /// A synthesized value is a small tree that a stage builds while a run is
-    /// under way ([synthesized
-    /// values](crate::guide::concepts_overview#synthesized-values)). The
-    /// plan's rewrite stages run over `value`, then the per-tree stages that
-    /// this stage depends on
-    /// ([`Plan::per_tree_closure`](crate::core::plan::Plan::per_tree_closure))
-    /// run over it alone; what they compute and report is returned in
-    /// [`CaughtUp`]. The run's store is not written. See [value
-    /// catch-up](crate::guide::concepts_overview#value-catch-up).
+    /// A synthesized value is a small tree that a stage builds during a run
+    /// ([synthesized
+    /// values](crate::guide::concepts_overview#synthesized-values)). This
+    /// method gives the value an identifier and runs the rewrite stages of the
+    /// plan over it. It then runs over the result the per-tree stages on which
+    /// this stage depends
+    /// ([`Plan::per_tree_closure`](crate::core::plan::Plan::per_tree_closure)).
+    /// It returns a [`CaughtUp`] that contains the value after the rewrite
+    /// stages, the data that the stages computed, and the diagnostics that they
+    /// reported. This method modifies neither the run's store nor the run's
+    /// diagnostics ([value
+    /// catch-up](crate::guide::concepts_overview#value-catch-up)).
     ///
-    /// The value's content is laid out with the default [`FragmentLayout`]:
-    /// inline content, followed by blocks if a block appears.
-    /// [`StageCx::resolve_value_with`] sets the layout explicitly.
+    /// The top-level content of the value is laid out with the default layout,
+    /// [`FragmentLayout::InlineOrBlocks`]. Use [`StageCx::resolve_value_with`]
+    /// to choose another layout.
+    ///
+    /// The stages report diagnostics over the value as they do over a tree of
+    /// the document. They therefore report a problem in content that the value
+    /// copies from the document again each time this method brings the value
+    /// up to date. Each such diagnostic points at the place in the document
+    /// where the content is written.
     ///
     /// # Tables read during value catch-up
     ///
-    /// A table that the stages run during value catch-up write is read from
-    /// the catch-up store, whole: a stage run over the value reads the value's
-    /// contribution to that table and nothing of the document's. A stage that
-    /// needs data about the whole document must therefore read a table that no
-    /// per-tree stage run during the catch-up writes; see
-    /// [`ComputedView::with_overlay`].
+    /// A stage that runs over the value reads a table that the stages write
+    /// during value catch-up from the catch-up store alone. The stage therefore
+    /// finds in such a table the entries of the value, and none of the entries
+    /// of the document. A stage that also needs data about the whole document
+    /// must read a table that no per-tree stage writes during value catch-up;
+    /// in practice, a table that a document-scope stage writes
+    /// ([`ComputedView::with_overlay`]).
     ///
-    /// # The identifiers of the synthesized value
+    /// # Identifiers of synthesized values
     ///
-    /// Synthesized values are numbered per stage call, so this value's
-    /// identifier, and every node address inside it, means something only
-    /// inside this call; another call assigns the same identifiers to a
-    /// different tree. Two rules follow:
+    /// Synthesized values are numbered per stage call. The identifier of this
+    /// value, and the address of every node inside it, therefore identify the
+    /// value only within this stage call. Another stage call gives the same
+    /// identifiers to a different tree. Two rules follow:
     ///
-    /// - **Never put such an address into a table piece that the runner folds
-    ///   into the run's store.** Entries belonging to two different trees would
-    ///   collide there without anything noticing.
-    /// - **Never write such a tree by its identifier when a table serializes
-    ///   itself** ([`Table::project`](crate::core::data::table::Table::project)).
-    ///   A reader of the serialized table cannot resolve the identifier; a
-    ///   table writes a stored synthesized value in full instead
-    ///   ([`ProjectCx::tree`](crate::core::data::table::ProjectCx::tree)).
+    /// - **Never store the identifier of a synthesized value, or the address
+    ///   of a node inside one, in a table that ends up in the run's store**,
+    ///   such as a table that this stage writes to its [`StageOut`]. The
+    ///   entries of two different values would collide in that table, and no
+    ///   error would be reported.
+    /// - **When a table is serialized
+    ///   ([`Table::project`](crate::core::data::table::Table::project)), write a
+    ///   synthesized value that the table contains in full
+    ///   ([`ProjectCx::tree`](crate::core::data::table::ProjectCx::tree)), never
+    ///   as its identifier.** A reader of the serialized table cannot resolve
+    ///   the identifier.
     ///
     /// # Errors
     ///
-    /// Returns [`CatchUpError`] when a rewrite stage refused or failed over the
-    /// value, or when a stage run over the value produced a table piece that
-    /// states a fact about the document as a whole.
+    /// Returns [`CatchUpError::NestingTooDeep`] when the recursion guard stops
+    /// a rewrite stage because the value is nested too deeply,
+    /// [`CatchUpError::Rewrite`] when a rewrite stage fails over the value for
+    /// another reason, and [`CatchUpError::Store`] when the catch-up store
+    /// refuses a table piece, for instance a table piece that states a fact
+    /// about the document as a whole.
     ///
     /// # Panics
     ///
-    /// A rewrite stage or another stage that panics while it runs over the
-    /// value propagates the panic out of this call, as out of
-    /// [`Run::step`](crate::core::run::Run::step). A panic means a defect in
-    /// that stage; a problem with the document is reported as a diagnostic.
+    /// Propagates a panic of a rewrite stage or of another stage that runs
+    /// over the value, as [`Run::step`](crate::core::run::Run::step) does. A
+    /// panic indicates a defect of that stage; the stages report a problem of
+    /// the document as a diagnostic.
     pub fn resolve_value(&self, value: &Arc<NodeTree<Flm>>) -> Result<CaughtUp, CatchUpError> {
         self.resolve_value_with(value, FragmentLayout::default())
     }
 
-    /// Brings a synthesized value up to date through value catch-up, laying out
-    /// its content with `layout`.
+    /// Brings the synthesized value `value` up to date through value catch-up,
+    /// and lays out its top-level content with `layout`.
     ///
-    /// The same as [`StageCx::resolve_value`] in every other respect, including
-    /// the rules about what the stages read and about the value's identifiers,
-    /// except that `layout` says whether the value's content is inline content,
-    /// blocks, or inline content followed by blocks.
+    /// The same as [`StageCx::resolve_value`], which uses the default layout
+    /// [`FragmentLayout::InlineOrBlocks`].
     ///
     /// # Errors
     ///
-    /// Returns [`CatchUpError`], as [`StageCx::resolve_value`] does.
+    /// As for [`StageCx::resolve_value`].
     ///
     /// # Panics
     ///
-    /// As [`StageCx::resolve_value`]: a rewrite stage or another stage that
-    /// panics while it runs over the value propagates the panic out of this
-    /// call.
+    /// As for [`StageCx::resolve_value`]: propagates a panic of a rewrite
+    /// stage or of another stage that runs over the value.
     pub fn resolve_value_with(
         &self,
         value: &Arc<NodeTree<Flm>>,
@@ -1006,12 +1051,8 @@ impl fmt::Debug for StageCx<'_> {
     }
 }
 
-/// An iterator over every node of every tree of the run, in document order,
-/// with its address.
-///
-/// Created by [`StageCx::walk`], which describes the order: the document's walk
-/// applied to the frozen trees, a placed tree entered at the node that places
-/// it, over the run's trees only.
+/// `FrozenWalk` is the iterator that [`StageCx::walk`] returns. It yields every
+/// node of the trees of the run, with its address, in document order.
 pub struct FrozenWalk<'a> {
     run: &'a RunView<'a>,
     position: usize,
@@ -1042,18 +1083,22 @@ impl<'a> Iterator for FrozenWalk<'a> {
     }
 }
 
-/// Everything a rewrite stage may read during one call: which tree it is
-/// rewriting, how that tree's content is laid out, the registry, and the
-/// option types the rewrite stage declared.
+/// A `RewriteCx` is the context of one call of a rewrite stage
+/// ([`RewriteStage::rewrite`](crate::core::stage::RewriteStage::rewrite)). It
+/// gives the rewrite stage the identifier and the layout of the tree being
+/// rewritten, the registry, and the values of the option types that you
+/// declared in the needs of the rewrite stage
+/// ([`RewriteStage::needs`](crate::core::stage::RewriteStage::needs)).
 ///
-/// A rewrite stage runs before the document's trees are frozen, turns one tree
-/// into another, reads no computed data, and publishes the trees it produced in
-/// a table named after the capability it provides
-/// ([`RewriteStage`](crate::core::stage::RewriteStage)). The runner creates one
-/// `RewriteCx` for each call and passes it to
-/// [`RewriteStage::rewrite`](crate::core::stage::RewriteStage::rewrite). A
-/// `RewriteCx` gives no access to any table: rewrite stages run before anything
-/// is computed, and the type enforces that they read no computed data.
+/// A rewrite stage runs before the document's trees are frozen and turns one
+/// tree into another ([`RewriteStage`](crate::core::stage::RewriteStage)). The
+/// runner creates one `RewriteCx` for each call. [`StageCx::resolve_value`]
+/// also creates one for each rewrite stage that it runs over a synthesized
+/// value.
+///
+/// A `RewriteCx` gives no access to the tables. Rewrite stages run before
+/// anything is computed, so the type ensures that a rewrite stage reads no
+/// computed data.
 pub struct RewriteCx<'a> {
     registry: &'a FlmRegistry,
     tree: TreeId,
@@ -1071,50 +1116,57 @@ impl<'a> RewriteCx<'a> {
         RewriteCx { registry, tree, layout, options }
     }
 
-    /// The registry that the plan was built from.
+    /// Returns the registry that the plan was built from.
     pub fn registry(&self) -> &'a FlmRegistry {
         self.registry
     }
 
-    /// Returns the structural elements of this registry: the elements of the
-    /// node shapes that no feature declares, such as text, groups and
-    /// paragraph breaks ([`StructuralElements`]).
+    /// Returns the structural elements of the registry
+    /// ([`StructuralElements`]). These are the elements of the node shapes
+    /// that are not declared in any feature, such as text, groups and
+    /// paragraph breaks.
     pub fn structural(&self) -> &'a Arc<StructuralElements> {
         self.registry.structural()
     }
 
-    /// The identifier of the tree being rewritten: a document tree, or a
-    /// synthesized value being brought up to date by value catch-up.
+    /// Returns the identifier of the tree being rewritten: a tree of the
+    /// document, or a synthesized value during value catch-up.
     pub fn tree_id(&self) -> TreeId {
         self.tree
     }
 
-    /// How the tree's content is laid out: as inline content, as blocks, or as
-    /// inline content followed by blocks ([`FragmentLayout`]).
+    /// Returns the layout of the top-level content of the tree being
+    /// rewritten ([`FragmentLayout`]).
     pub fn layout(&self) -> FragmentLayout {
         self.layout
     }
 
-    /// Returns the value of an option type that the rewrite stage declared as
-    /// a read: the value set on the plan request, else the value set on the
-    /// document, else the type's default.
+    /// Returns the value of the option type `T`, which you must declare as a
+    /// read of the rewrite stage
+    /// ([`Needs::option`](crate::core::stage::Needs::option)).
+    ///
+    /// The value is the value set on the plan request if there is one,
+    /// otherwise the value set on the document, otherwise the default of `T`.
     ///
     /// # Errors
     ///
-    /// Returns [`OptionError`] when the rewrite stage did not declare that
-    /// option type.
+    /// Returns [`OptionError::UndeclaredRead`] when you did not declare a read
+    /// of `T` for the rewrite stage.
     pub fn option<T: Options>(&self) -> Result<&'a T, OptionError> {
         self.options.get::<T>()
     }
 
     /// Returns the value of the option type declared from data under the name
-    /// `name`, which the rewrite stage declared as a read: the data as written
-    /// on the plan request, else on the document, else the empty map.
+    /// `name`, which you must declare as a read of the rewrite stage
+    /// ([`Needs::option_named`](crate::core::stage::Needs::option_named)).
+    ///
+    /// The value is the data set on the plan request if there is one,
+    /// otherwise the data set on the document, otherwise an empty map.
     ///
     /// # Errors
     ///
-    /// Returns [`OptionError::UndeclaredRead`], with the name, when the rewrite
-    /// stage did not declare that read.
+    /// Returns [`OptionError::UndeclaredRead`] when you did not declare a read
+    /// of `name` for the rewrite stage.
     pub fn option_named(&self, name: &str) -> Result<&'a Value, OptionError> {
         self.options.get_named(name)
     }

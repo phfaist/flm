@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use flm_core::core::artifact::media_type_of;
 use flm_core::stdlib::features::compose::{ShippedFile, Template, TemplateContext, TemplateEngine, TemplateShipper};
-use flm_ext::paths::{QualifiedPath, Root, WrittenPath};
+use flm_ext::paths::{PathError, QualifiedPath, Root, WrittenPath};
 
 use crate::roots::{Roots, RootsFile};
 
@@ -26,12 +26,16 @@ use crate::roots::{Roots, RootsFile};
 /// language of the `minijinja` crate, which is close to Jinja's.
 ///
 /// The compose template reads what the [documentation of the feature
-/// `compose`](flm_core::stdlib::features::compose#what-a-compose-template-reads) lists. The engine applies it with
-/// these rules:
+/// `compose`](flm_core::stdlib::features::compose#what-a-compose-template-reads) lists. The
+/// engine applies it with these rules:
 ///
 /// - on HTML, every value that the compose template writes is escaped for HTML, except a
 ///   region and a piece's text, which are the backend's own HTML;
 /// - a value that nothing provides is an error, not an empty text;
+/// - an empty text of the compose template, such as the text of a description without
+///   `main` or of an empty file, gives an empty result and a warning
+///   ([`TemplateShipper::warn`]), which the composer reports as
+///   `flm.compose.template-warning`;
 /// - a line that holds only a statement leaves no line in the result, and the compose
 ///   template's last line break is kept;
 /// - a compose template whose output itself uses the usual delimiters states others
@@ -74,9 +78,10 @@ use crate::roots::{Roots, RootsFile};
 /// Each text applied has its place, the qualified path of the file it was read from
 /// ([`Template::source`], the field `source` of
 /// [`TemplateArtifact::File`](flm_core::stdlib::features::compose::TemplateArtifact::File)),
-/// and a file that the function `include` or a statement applies has its own place. A text
-/// given to `eval` has no place: a bare path or `self:` inside it fails the application,
-/// and the text names its files with `doc:`, `ext+NAME:` or `std:`.
+/// and a file that the function `include` or a statement applies has its own place. A place
+/// that is not written `ROOT:PATH`, with a root other than `self`, fails the application. A
+/// text given to `eval` has no place: a bare path or `self:` inside it fails the
+/// application, and the text names its files with `doc:`, `ext+NAME:` or `std:`.
 ///
 /// A read of the document's folder and of an extension found in a folder goes through the
 /// file reader of the build under way, so the file is recorded among the files the build
@@ -122,9 +127,10 @@ use crate::roots::{Roots, RootsFile};
 ///   template: a named value is passed on to the inner templates below.
 ///
 /// A named value of the call takes precedence over a value of the same name given to the
-/// outer text, and both over a value of the application. The inner template does not read
-/// a variable that its outer text set for itself (with `set`, or as a loop variable). The name `html` is the argument's own and cannot be passed as a value. The
-/// engine's functions and filters are available in an inner template.
+/// outer text, and both over a value of the application. The inner template does not read a
+/// variable that its outer text set for itself (with `set`, or as a loop variable). The
+/// name `html` is the argument's own and cannot be passed as a value. The engine's
+/// functions and filters are available in an inner template.
 ///
 /// The argument `html` says whether the inner template is HTML: with `html=true`, every
 /// value it writes is escaped for HTML; with `html=false`, every value is written as it
@@ -214,6 +220,15 @@ impl TemplateEngine for MinijinjaEngine {
         context: &TemplateContext,
         shipper: &Arc<dyn TemplateShipper>,
     ) -> Result<String, String> {
+        if template.text.is_empty() {
+            shipper.warn(match &template.source {
+                None => String::from(
+                    "Missing text of the compose template; set ‘main’ in the template's description to the \
+                     file of the text",
+                ),
+                Some(place) => format!("Empty file ‘{place}’ of the compose template"),
+            });
+        }
         let mut env = Environment::new();
         env.set_undefined_behavior(UndefinedBehavior::Strict);
         let html = context.html;
@@ -265,9 +280,17 @@ impl TemplateEngine for MinijinjaEngine {
         };
         // The text is known to the environment by its place, which a bare path in it is
         // read beside; a text with no place by the compose template's name.
-        let name = match template.source.as_deref().map(WrittenPath::parse) {
-            Some(Ok(WrittenPath::Qualified(place))) => includes.placed(place),
-            _ => template.name.clone(),
+        let name = match &template.source {
+            None => template.name.clone(),
+            Some(source) => match WrittenPath::parse(source) {
+                Ok(WrittenPath::Qualified(place)) => includes.placed(place),
+                _ => {
+                    return Err(format!(
+                        "Misconfigured place ‘{source}’ of the compose template: the place must be written \
+                         ‘ROOT:PATH’, with a root other than ‘self’"
+                    ));
+                }
+            },
         };
         let loader = includes.clone();
         env.set_loader(move |name| loader.load(name));
@@ -347,6 +370,37 @@ struct Found {
     own: Option<String>,
 }
 
+/// What reads the file that a path names: a statement (`include`, `extends`, `import`)
+/// or one of the engine's functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// A statement, which applies the file as a template.
+    Statement,
+    /// The function `include_raw`, which writes the file's text.
+    IncludeRaw,
+    /// The function `include`, which applies the file as a template.
+    Include,
+    /// The function `include_artifact_url`, which ships the file.
+    IncludeArtifactUrl,
+}
+
+impl Reader {
+    /// Whether the reader applies the file as a template.
+    fn applies(self) -> bool {
+        matches!(self, Reader::Statement | Reader::Include)
+    }
+
+    /// The name of the function, `None` for a statement.
+    fn function(self) -> Option<&'static str> {
+        match self {
+            Reader::Statement => None,
+            Reader::IncludeRaw => Some("include_raw"),
+            Reader::Include => Some("include"),
+            Reader::IncludeArtifactUrl => Some("include_artifact_url"),
+        }
+    }
+}
+
 /// An inner template being applied: the escaping of its environment and the named values
 /// passed on to the inner templates below it.
 #[derive(Clone, Default)]
@@ -395,14 +449,15 @@ impl Includes {
 
     /// The file that the path `written` names, written in the text that the environment
     /// applies under the name `at`, or the text of why the path has no meaning there. An
-    /// address `https:` names a file where `reader`, the function that reads it, writes
-    /// its text or ships it, and none where the file would be applied as a template
-    /// (`reader` is `None` for a statement).
-    fn find(&self, written: &str, at: &str, reader: Option<&str>) -> Result<Found, String> {
+    /// address `https:` names a file where `reader`, what reads it, writes its text or
+    /// ships it, and none where it applies the file as a template ([`Reader::applies`]).
+    fn find(&self, written: &str, at: &str, reader: Reader) -> Result<Found, String> {
         let place = self.place_of(at);
         let path = match (WrittenPath::parse(written).map_err(|error| error.to_string())?, &place) {
             (WrittenPath::Qualified(path), _) => path,
-            (path, Some(place)) => path.at(place).map_err(|error| error.to_string())?,
+            (path, Some(place)) => {
+                path.at(place).map_err(|error| PathError { path: written.to_string(), ..error }.to_string())?
+            }
             (WrittenPath::Own(rest), None) => {
                 return Err(format!(
                     "Invalid root ‘self’ in the path ‘{written}’ {}: write ‘doc:{rest}’, ‘ext+NAME:{rest}’ or ‘std:{rest}’",
@@ -417,8 +472,11 @@ impl Includes {
             }
         };
         // A text from the network is never applied as a template.
-        if *path.root() == Root::Https && !matches!(reader, Some("include_raw" | "include_artifact_url")) {
-            let applier = reader.map_or(String::from("a statement"), |reader| format!("‘{reader}’"));
+        if *path.root() == Root::Https && reader.applies() {
+            let applier = match reader.function() {
+                Some(function) => format!("‘{function}’"),
+                None => String::from("a statement"),
+            };
             return Err(format!(
                 "Invalid path ‘{path}’ for {applier}: a downloaded file may not be applied as a template; use \
                  ‘include_raw(\"{path}\")’ for its text"
@@ -442,16 +500,16 @@ impl Includes {
     }
 
     /// The file that the path `written` names in the text being applied in `state`, for
-    /// the function `function`.
-    fn found(&self, state: &State, written: &str, function: &str) -> Result<Found, minijinja::Error> {
-        self.find(written, state.name(), Some(function)).map_err(|text| self.error(text))
+    /// `reader`.
+    fn found(&self, state: &State, written: &str, reader: Reader) -> Result<Found, minijinja::Error> {
+        self.find(written, state.name(), reader).map_err(|text| self.error(text))
     }
 
     /// The environment's join of the path `written` to the text that the environment
     /// applies under the name `parent`: the name under which its loader reads the file, the
     /// file's qualified path, or the path as written where it has no meaning.
     fn join(&self, written: &str, parent: &str) -> String {
-        let found = self.find(written, parent, None);
+        let found = self.find(written, parent, Reader::Statement);
         let name = match &found {
             Ok(found) => found.path.to_string(),
             Err(_) => written.to_string(),
@@ -473,7 +531,7 @@ impl Includes {
     /// found", which `ignore missing` skips).
     fn load(&self, name: &str) -> Result<Option<String>, minijinja::Error> {
         let joined = self.joined.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(name).cloned();
-        let found = joined.unwrap_or_else(|| self.find(name, "", None)).map_err(|text| self.error(text))?;
+        let found = joined.unwrap_or_else(|| self.find(name, "", Reader::Statement)).map_err(|text| self.error(text))?;
         match self.roots.read(&found.path) {
             Ok(Some(file)) => {
                 let text = String::from_utf8(file.bytes).map_err(|_| self.error(not_text(&found)))?;
@@ -526,7 +584,7 @@ impl Includes {
     fn include_raw(&self, state: &State, path: &str, kwargs: &Kwargs) -> Result<JinjaValue, minijinja::Error> {
         self.no_scope(kwargs, "include_raw", path)?;
         kwargs.assert_all_used()?;
-        let found = self.found(state, path, "include_raw")?;
+        let found = self.found(state, path, Reader::IncludeRaw)?;
         self.read_text(&found).map(JinjaValue::from_safe_string)
     }
 
@@ -536,7 +594,7 @@ impl Includes {
         self.no_scope(kwargs, "include_artifact_url", path)?;
         let given = kwargs.get::<Option<&str>>("media_type")?;
         kwargs.assert_all_used()?;
-        let found = self.found(state, path, "include_artifact_url")?;
+        let found = self.found(state, path, Reader::IncludeArtifactUrl)?;
         let of = || format!("file ‘{}’", found.path);
         let name = Path::new(found.path.file_name());
         let (Some(stem), Some(extension)) =
@@ -585,7 +643,7 @@ impl Includes {
     /// place.
     fn include(&self, state: &State, path: &str, kwargs: &Kwargs) -> Result<JinjaValue, minijinja::Error> {
         self.no_scope(kwargs, "include", path)?;
-        let found = self.found(state, path, "include")?;
+        let found = self.found(state, path, Reader::Include)?;
         let text = self.read_text(&found)?;
         let failed = || format!("Failed to apply file ‘{}’", found.path);
         let name = self.placed(found.path.clone());
@@ -781,6 +839,20 @@ mod tests {
         }
     }
 
+    /// A handle that keeps the warnings given through it and ships nothing.
+    #[derive(Default)]
+    struct Warnings(Mutex<Vec<String>>);
+
+    impl TemplateShipper for Warnings {
+        fn warn(&self, detail: String) {
+            self.0.lock().unwrap().push(detail);
+        }
+
+        fn ship(&self, _file: ShippedFile) -> Result<String, String> {
+            Err(String::from("the tests ship no file"))
+        }
+    }
+
     /// The engine over the program's own files [`std_files`] and the document's folder
     /// `doc` of the files `files`, read through `reader`.
     fn engine_over(files: MemoryFiles) -> (MinijinjaEngine, ServiceFiles) {
@@ -865,6 +937,15 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_text_gives_an_empty_result_and_one_warning() {
+        let warnings = Arc::new(Warnings::default());
+        let handle: Arc<dyn TemplateShipper> = warnings.clone();
+        let template = template("", false);
+        assert_eq!(engine().render(&template, &context(&template, true), &handle).unwrap(), "");
+        assert_eq!(warnings.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_partial_in_a_subfolder_includes_its_sibling_by_a_bare_path() {
         // `partials/head.html` includes `foot.html`, beside it in `partials/`.
         assert_eq!(
@@ -928,6 +1009,29 @@ mod tests {
         // A missing file included from an included template.
         let nested = render("{% include \"partials/lost.html\" ignore missing %}{{ include_raw(\"gone.txt\") }}", true);
         assert!(nested.is_err());
+    }
+
+    #[test]
+    fn an_absolute_path_in_a_file_of_a_package_is_found_with_the_self_path_of_that_file() {
+        // The hint of a missing file (`missing`) offers the `self:` path that `find` gives.
+        let includes = Includes {
+            template: String::from("t"),
+            roots: engine().roots,
+            html: true,
+            shipper: shipper(),
+            values: Arc::default(),
+            passed: Arc::default(),
+            own: Arc::default(),
+            places: Arc::default(),
+            joined: Arc::default(),
+        };
+        let in_package = includes.placed(QualifiedPath::new(Root::Std, "templates/html/t/t.html").unwrap());
+        let found = includes.find("/partials/head.html", &in_package, Reader::Statement).unwrap();
+        assert_eq!(found.path, QualifiedPath::new(Root::Doc, "/partials/head.html").unwrap());
+        assert_eq!(found.own.as_deref(), Some("self:partials/head.html"));
+        // A file of the document's folder belongs to no package.
+        let in_document = includes.placed(QualifiedPath::new(Root::Doc, "page.html").unwrap());
+        assert_eq!(includes.find("/partials/head.html", &in_document, Reader::Statement).unwrap().own, None);
     }
 
     #[test]

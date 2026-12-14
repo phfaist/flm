@@ -130,7 +130,7 @@ impl Emitter<'_> {
     /// cell covers hold nothing.
     pub(super) fn cells(&mut self, node: &NodeRef<'_, Flm>, row: &Row) {
         let Some((payload, contents)) = cells_of(node) else {
-            return self.unexpected(node, "a table of cells without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         let values = vec![
             ("rows", KeyValue::Number(u64::from(payload.rows))),
@@ -288,7 +288,7 @@ impl Emitter<'_> {
     /// address; on a line of its own for a block image, inline otherwise.
     pub(super) fn image(&mut self, node: &NodeRef<'_, Flm>, row: &Row) {
         let Some(payload) = payload_of::<ImagePayload>(node) else {
-            return self.unexpected(node, "an image without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         let mut values = Vec::new();
         if let Some(width) = payload.width {

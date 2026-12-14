@@ -1,176 +1,209 @@
-//! Combining settings written in several ranked sources into one value per
-//! feature and key, each value keeping where it was written.
+//! This module provides the settings cascade, which combines the settings
+//! written in several ranked *sources* into one value for each setting, and
+//! records where each value was written.
 //!
-//! A host that reads settings from several places (a program's defaults, the
-//! packages a document uses, the document's front matter, a command line, …)
-//! records every value written in a [`Cascade`], each with its *origin*: where
-//! it was written, as the host knows it. The origin is the host's own type,
-//! which implements [`CascadeOrigin`]: it gives the cascade the source's rank,
-//! and, for a source that is a package, the package's identity. The cascade
-//! decides which value results for each key by the rule below, reads the result
-//! through each feature's [settings declaration](crate::core::settings::SettingsDecl)
-//! ([`Cascade::read`]) and reports every problem found at the origin of the
-//! value at fault ([`Problem`]). The rank order, the sources and the texts that
-//! show an origin are the host's; this module reads no file, parses no
-//! notation and does not touch the machine.
+//! A host program often reads settings from several sources: for instance the
+//! program's defaults, the packages that a document uses, the document's front
+//! matter and the command line. The host records each value that a source
+//! writes in a [`Cascade`], together with the value's *origin*, which
+//! identifies where the value was written. An origin is a value of a type of
+//! the host that implements [`CascadeOrigin`]: it gives the *rank* of its
+//! source and, for a source that is a package, the name of the package.
+//! [`Cascade::read`] then combines the values by the rules below and reads the
+//! result through the [settings declaration](SettingsDecl) of each feature. It
+//! reports each problem at the origin of the value at fault ([`Problem`]).
 //!
-//! One rule applies to every key: the source of the highest rank that writes a
-//! key gives its value, whole, replacing what lower sources wrote. Within a rank
-//! whose origins have no [peer](CascadeOrigin::peer), the value written last
-//! wins. Every value written is kept, and the rule is applied when the settings
-//! are read.
+//! The host defines the sources, their ranks, and the text by which a message
+//! refers to an origin. The cascade reads no file and parses no notation such
+//! as YAML.
+//!
+//! # The rule of the ranks
+//!
+//! For each setting, the value in effect is the value of the source of the
+//! highest rank that writes the setting. This value replaces the values of the
+//! sources of lower ranks as a whole, unless the value is marked as combined
+//! key by key in the setting's declaration (see [Values combined key by
+//! key](#values-combined-key-by-key)). Within a rank whose sources are not
+//! packages, the value written last wins. Within a rank of packages, the
+//! cascade applies the rule between packages (see the next section).
+//!
+//! The cascade keeps every value that the host records, and applies these rules
+//! each time the settings are read.
 //!
 //! # The rule between packages
 //!
-//! Between packages (the origins of a rank that answer
-//! [`peer`](CascadeOrigin::peer) with the package's identity), the packages'
-//! uses decide. A package *reaches* the packages it uses, and the packages those
-//! reach ([`Reach`], computed by
-//! [`PackageCatalog::reach`](crate::core::registry::PackageCatalog::reach) and
-//! given to [`Cascade::with_reach`]). Among the packages that write one key, a
-//! package that another writer reaches does not count, unless it reaches that
-//! writer too. So a package wins over the packages it uses, directly or through
-//! others, without any message: a package `my-article` that uses `article` and
-//! changes one of its values gives that value. The packages that count are
-//! *peers*: sources of one rank, none of which wins over another. Peers that
-//! write the same value for a key agree; peers that write two different values
-//! are a problem, unless a source of a higher rank also writes the key and so
-//! decides it. Two packages that reach each other (a loop of uses) are peers,
-//! and so are two packages of which neither reaches the other. Neither the order
-//! of the uses nor the order in which the values are added changes the result.
-//! The settings that several packages give a workflow follow the same rule, by
-//! the packages they are written in.
+//! Between the packages of one rank, the cascade decides by the `use` lists of
+//! the packages. A package *reaches* the packages that it uses, directly or
+//! through other packages. The host computes the packages that each package
+//! reaches with
+//! [`PackageCatalog::reach`](crate::core::registry::PackageCatalog::reach), and
+//! gives the result ([`Reach`]) to [`Cascade::with_reach`].
+//!
+//! A package wins over the packages that it reaches, and no message is reported
+//! in this case. For instance, if a package `my-article` uses the package
+//! `article` and changes one of the values of `article`, the value of
+//! `my-article` is in effect.
+//!
+//! Among the packages that write one setting, the cascade ignores each package
+//! over which another of these packages wins. The remaining packages are
+//! *peers*: two of them either do not reach each other, or reach each other
+//! through a loop of `use` lists. If the peers write the same value for the
+//! setting, this value is in effect. If they write different values,
+//! [`Cascade::read`] reports a problem, unless a source of a higher rank also
+//! writes the setting; the value of this source is then in effect. Neither the
+//! order of the `use` lists nor the order in which the values are recorded
+//! changes the result.
 //!
 //! # Values combined key by key
 //!
-//! The marks of a feature's settings declaration ([`Mark`]) decide how a value
-//! is combined, at any depth below a key; the cascade names no feature and no
-//! key of its own.
+//! A value that is not combined key by key is *decided whole*: it comes from a
+//! single source, which the cascade selects by the rules above. Where a value
+//! has one of the following marks ([`Mark`]) in a feature's settings
+//! declaration, at any depth below a key, the cascade combines the values as
+//! follows:
 //!
-//! - **[`Mark::MergeObjectKeyValues`]**: the sources' values of an object that
-//!   carries the mark are combined key by key. Each key of the object is
-//!   decided by the rule above (the source of the highest rank that writes it
-//!   gives its value whole, and two peers must agree on it); where the node of
-//!   that key carries the mark too, the rule applies again one level down. The
-//!   feature's own default of the object (the default of its node,
-//!   [`default_entries`](SettingsDecl::default_entries), or the entry of the
-//!   default above it) is the lowest source, so that a source adds a key and
-//!   leaves the others. The keys are ordered by source, lowest rank first,
-//!   the default's first, each source's keys in the order written (in the
-//!   order of their names where [`Mark::SortObjectKeys`] stands too), and a
-//!   replaced key keeps its position. A value that is not an object where the
-//!   mark stands is a problem at its origin.
-//! - **[`Mark::RemoveKeyWhenValueIsFalse`]**: in an object that carries the
-//!   mark, a key whose combined value is `false` is left out, a key of the
-//!   feature's own default included.
-//! - **[`Mark::SortObjectKeys`]**: in an object that carries the mark, the
-//!   keys that each source writes are taken in the order of their names,
-//!   compared by Unicode code point (`Z` before `a`, `10` before `9`). Where
-//!   the object is combined key by key, the sources keep their order: the
-//!   default's keys in name order, then each source's. An object decided
-//!   whole, which comes from one source, and an object in a default entry
-//!   that no source writes have their keys in name order. A value that is not
-//!   an object is left as it is.
-//! - **[`Mark::SetToDefaultWithNull`]**: a setting that carries the mark and
-//!   whose combined value is `null` is left out of the combined settings, so
-//!   that whatever reads them applies the setting's default.
+//! - [`Mark::MergeObjectKeyValues`]: The values of a map with this mark are
+//!   combined key by key. The cascade applies the rule of the ranks to each key
+//!   of the map separately. Where the value of a key has this mark too, its
+//!   keys are combined in the same way, one level down. The default entries of
+//!   the map in the feature's declaration ([`SettingsDecl::default_entries`])
+//!   are the lowest source; therefore, a source can add or change one entry and
+//!   keep the others. [`Cascade::read`] reports a value that is not a map at
+//!   such a place as a problem at its origin.
 //!
-//! Nothing else is combined inside a value. Each value that the rule decides
-//! keeps the origin of the write that gives it, at every depth
-//! ([`KeyInEffect::entry_origins`], [`KeyInEffect::below`]), and
-//! [`Cascade::writes_at`] lists every source's value at one place, and
-//! [`Cascade::decided_at`] finds the place decided whole that holds it.
+//!   The keys of the combined map come in this order: the default entries
+//!   first, then the keys that each source adds, sources of lower rank first
+//!   and the keys of each source in the order written. A key that a source
+//!   replaces keeps its position.
+//! - [`Mark::RemoveKeyWhenValueIsFalse`]: In a map with this mark, a key whose
+//!   combined value is `false` is removed. In this way, a source can remove one
+//!   of the default entries.
+//! - [`Mark::SortObjectKeys`]: In a map with this mark, the keys are put in the
+//!   order of their names, compared by Unicode code point (`Z` before `a`, `10`
+//!   before `9`). In a map that is also combined key by key, the keys of each
+//!   source are sorted separately: the default entries come first in the order
+//!   of their names, followed by the keys that each source adds, in the order
+//!   of their names.
+//! - [`Mark::SetToDefaultWithNull`]: A value with this mark whose combined
+//!   value is `null` is removed, so that the reader of the settings applies the
+//!   setting's default.
 //!
-//! # The fields of a workflow
-//!
-//! The fields of a workflow that packages write (`extends`, `outputs`,
-//! `demands`, `prefer`, `docs`) are values too, one per workflow and field, and
-//! follow the same rule between peers ([`Cascade::add_workflow_fields`]).
-//! [`Cascade::workflows`] returns the resulting fields per workflow, which
-//! [`workflow_def`] turns into the library's [`WorkflowDef`]; the host gives
-//! these to the library, which combines them with the workflow of that name
-//! defined by the compiled packages, if they define one
-//! ([`RegistryBuilder::workflow_fields`](crate::core::registry::RegistryBuilder::workflow_fields)).
-//! Each field keeps its origin, so that a problem with it is reported there.
-//!
-//! The settings a package gives a workflow are values of an origin that names
-//! the workflow ([`CascadeOrigin::workflow`]): such an origin may set only keys
-//! that are set per render request ([`Bind::Render`]).
+//! The cascade records the origin of each value in effect, at every depth
+//! ([`KeyInEffect`]).
 //!
 //! # Switching a feature off
 //!
-//! A source may switch a feature off ([`Cascade::switch_off`]) or on
-//! ([`Cascade::switch_on`]), and records the feature's keys apart
-//! ([`Cascade::set`]), whichever way it switches it: a source may set keys of a
-//! feature it switches off. The source of the highest rank that switches the
-//! feature decides whether it is off, and two peers of which one switches it off
-//! and the other on are a problem. So a higher source switches on a feature that
-//! a package switched off. When the feature is on, its keys are combined over
-//! every source by the rule above; when it is off, none of its keys is read,
-//! whatever source set it, the source that switched it off included. A key
-//! recorded with [`Cascade::set`] alone does not switch a feature on.
+//! A source can switch a feature off ([`Cascade::switch_off`]) or on
+//! ([`Cascade::switch_on`]). The cascade applies the rule of the ranks to these
+//! switches: the switch of the source of the highest rank that switches the
+//! feature is in effect. If two peers switch the feature, one off and the
+//! other on, [`Cascade::read`] reports a problem. For instance, the front
+//! matter can switch on a feature that a package switches off.
 //!
-//! # A feature that no package in use has
+//! The values of the feature's keys are recorded separately, with
+//! [`Cascade::set`]; a source can set keys of a feature that it switches off.
+//! When the feature is off, none of its keys is read, whatever source writes
+//! them. When the feature is on, its keys are combined from all sources.
+//! Setting a key does not switch the feature on.
 //!
-//! Whatever a source writes for a feature that no package in use has, a switch
-//! either way or any key, is accepted and read by nothing: a source may keep
-//! the settings of a package that the document does not use at the moment.
-//! Since the name may be misspelled, each source that writes such a feature
-//! gives one warning, at the first origin recorded for it, returned whether or
-//! not the reading finds problems ([`ReadSettings::warnings`],
-//! [`ReadFailure::warnings`]). A source is told apart from the others by its
-//! origins' rank, [`peer`](CascadeOrigin::peer) and
-//! [`workflow`](CascadeOrigin::workflow): in a rank in which the value written
-//! last wins, every origin is of one source. Such a feature has no entry among
-//! the settings in effect ([`Cascade::in_effect`]).
+//! # Settings of a feature that no package in use has
 //!
-//! # Entries that another feature declares
+//! A source can write settings for a feature that no package in use has: for
+//! instance, the settings of a package that the document does not use at the
+//! moment. These settings are accepted and are not read. Since the name of the
+//! feature may be misspelled, [`Cascade::read`] returns a warning for each
+//! source that writes such a feature, at the first origin recorded for this
+//! source ([`WarningKind::UnknownFeature`]). Origins with the same rank, the
+//! same [`peer`](CascadeOrigin::peer) and the same
+//! [`workflow`](CascadeOrigin::workflow) count as one source. Such a feature is
+//! absent from the settings in effect ([`Cascade::in_effect`]).
 //!
-//! A feature may declare the schema of one entry of a map that a key of
-//! another feature holds, at a place that the owner of the key opens
-//! ([`EntryDecl`], [`SettingsDecl::open_entries`], [`SettingsDecl::entry_data`]).
-//! The declaration of an entry is in force when its feature and the owner are
-//! among the features of the packages in use and neither is switched off; the
-//! cascade then combines and reads the owner's settings by the owner's
-//! declaration combined with those of its entries in force
+//! # Entries declared in another feature
+//!
+//! The schema of an entry in a map of a feature's settings can be declared in
+//! another feature. The feature that has the setting is the *owner*. The places
+//! at which entries may be declared in other features are opened in the owner's
+//! settings declaration ([`SettingsDecl::open_entries`]). An entry is then
+//! declared at one of these places in the settings declaration of another
+//! feature, with [`SettingsDecl::entry_data`] ([`EntryDecl`]). For instance,
+//! the places `template_config.*.*` are opened in the settings declaration of
+//! the `compose` feature, and the settings of the compose template `base` for
+//! the output `html` are declared at `template_config.html.base` in the feature
+//! that provides this template.
+//!
+//! A declaration of an entry is *in force* when the feature in which it is
+//! declared and the owner both belong to the packages in use, and neither of
+//! them is switched off. The cascade combines and reads the owner's settings
+//! with the owner's declaration, extended with the entries in force
 //! ([`declaration_in_force`]):
 //!
-//! - the marks of an entry's schema apply to the values written under the
-//!   entry;
-//! - a key written under an entry that the entry's schema does not declare is
-//!   left out of the combined settings, with a warning at the origin of each
-//!   write of it ([`WarningKind::UndeclaredKey`]);
-//! - an entry that nothing declares is accepted as written and read by
-//!   whatever reads the owner's key;
-//! - two features that declare one entry, and a declaration of an entry at a
-//!   place that the owner does not open, are problems of [`Cascade::read`]
-//!   without an origin, which name the features' packages.
+//! - The marks of an entry's schema apply to the values written under the
+//!   entry.
+//! - The cascade removes from the combined settings each key that is written
+//!   under an entry and is not declared in the entry's schema, and
+//!   [`Cascade::read`] returns a warning for it
+//!   ([`WarningKind::UndeclaredKey`]).
+//! - For an entry that is not declared in any feature, the cascade uses the
+//!   owner's declaration alone.
+//!
+//! [`Cascade::read`] reports an entry declared in two features, and an entry
+//! declared at a place that is not opened in the owner's settings declaration,
+//! as problems without origin.
 //!
 //! # Reading the combined settings
 //!
-//! [`Cascade::read`] reads the combined data through each feature's settings
-//! declaration, as the package factories list them, into the settings each
-//! package is built from and the option values set on the document and on the
-//! render request, with the warnings ([`ReadSettings`]), or, when it finds problems, those
-//! problems with the warnings ([`ReadFailure`]); [`Cascade::parsing`] reads the parsing
-//! settings ([`FlmParsing`]), combined key by key by the same rule. Each path
-//! in a value that the feature marks as a path to a file ([`Mark::Path`]) is
-//! first given by its origin the form its reader receives
-//! ([`CascadeOrigin::resolve_path`]).
+//! [`Cascade::read`] reads the combined settings through the settings
+//! declaration of each feature of the packages in use. It returns the settings
+//! from which each package is built, the option values to set on the document
+//! and on the render request, and the warnings ([`ReadSettings`]). When it
+//! finds problems, it returns the problems with the warnings ([`ReadFailure`]).
 //!
-//! Every feature of the packages in use that declares settings is read at each
-//! reading, whether or not anything is written under it. A feature nothing is
-//! written for is read from the empty map, so that its package receives the
-//! configuration its declaration reads from it ([`SettingsDecl::read`]): the
-//! type's default for a configuration declared with a Rust type, and the
-//! reader's answer for one declared with a reader
-//! ([`SettingsDecl::config_data_read`]). A problem found then has no origin.
+//! Every feature of the packages in use that has a settings declaration is
+//! read, whether or not a source writes settings for it. A feature for which
+//! nothing is written is read from an empty map, so that its package receives
+//! the configuration that [`SettingsDecl::read`] returns for an empty map. A
+//! problem found in this case has no origin.
 //!
-//! [`Cascade::in_effect`] returns the combined data that [`Cascade::read`]
-//! reads, before any declaration reads it: for each feature written, whether
-//! it is switched off and where, and the value in effect of each key written,
-//! with where it was written ([`FeatureInEffect`]). A host uses it to show each
-//! setting's value and its origin.
+//! Before the settings are read, each path to a file in a value marked
+//! [`Mark::Path`] is resolved by the origin of the value
+//! ([`CascadeOrigin::resolve_path`]). For instance, a host can resolve a
+//! relative path written in a file against the folder of this file.
+//!
+//! [`Cascade::parsing`] reads the parsing settings ([`FlmParsing`]). It applies
+//! the rule of the ranks to each parsing setting separately.
+//!
+//! # The fields and the settings of a workflow
+//!
+//! Packages can write the fields of a workflow (`extends`, `outputs`,
+//! `demands`, `prefer` and `docs`), which the host records with
+//! [`Cascade::add_workflow_fields`]. The cascade applies the rule between
+//! packages to each field of each workflow, and [`Cascade::read`] reports peers
+//! that write different values. [`Cascade::workflows`] returns the fields in
+//! effect of each workflow. The host converts them into a [`WorkflowDef`] with
+//! [`workflow_def`], and gives this definition to the registry with
+//! [`RegistryBuilder::workflow_fields`](crate::core::registry::RegistryBuilder::workflow_fields).
+//! The registry build applies these fields to the workflow of the same name
+//! that a feature registers, or creates the workflow when no feature registers
+//! one.
+//!
+//! A package can also give settings to a workflow. The host records these
+//! values with [`Cascade::set`], with an origin whose
+//! [`CascadeOrigin::workflow`] returns the name of the workflow. These values
+//! may set only keys bound to the render request ([`Bind::Render`]);
+//! [`Cascade::read`] reports a value for any other key as a problem.
+//!
+//! # Inspecting the settings in effect
+//!
+//! A host can show the user the value of each setting and where it was written.
+//! [`Cascade::in_effect`] returns the settings as [`Cascade::read`] combines
+//! them, before it reads them through the settings declarations: for each
+//! feature, whether it is switched off and where, and the value in effect of
+//! each key with its origin ([`FeatureInEffect`]). [`Cascade::writes_at`] lists
+//! the values that the sources write at one place of a setting, and
+//! [`Cascade::decided_at`] returns the place decided whole that contains a
+//! given place. [`Cascade::value`], [`Cascade::switched_off`],
+//! [`Cascade::workflow_field`] and [`Cascade::parsing_in_effect`] return single
+//! values in effect.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -184,91 +217,112 @@ use crate::lang::FlmParsing;
 use crate::model::names::Name;
 use crate::model::options::{Bind, OptionValues};
 
-/// Where a value was written, as the host knows it: the host's own type, which
-/// the cascade compares, clones and shows (its `Display` text is how a message
-/// refers to it, "`a.yaml:2:1`", "the program's defaults").
+/// The origin of a value recorded in a [`Cascade`]: the place where the value
+/// was written, as the host identifies it.
 ///
-/// Every origin of one rank answers [`peer`](CascadeOrigin::peer) alike: all
-/// with a package's identity (a rank of packages, decided by the reach), or all
-/// with `None` (a rank in which the value written last wins).
+/// The host implements this trait on a type of its own. The cascade stores an
+/// origin with each value, so that each value in effect and each problem can be
+/// traced back to the place where it was written. The `Display` text of an
+/// origin is the text by which a message refers to it, such as `a.yaml:2:1` or
+/// `the program's defaults`. In a message, this text can follow the word "at",
+/// as in `‘70’ at a.yaml:2:1`.
+///
+/// All origins of one rank must return the same kind of
+/// [`peer`](CascadeOrigin::peer): either the name of a package for every
+/// origin, in a rank of packages, or `None` for every origin, in a rank in
+/// which the value written last wins.
 pub trait CascadeOrigin: Clone + fmt::Display + fmt::Debug + PartialEq {
-    /// The rank of the source: a higher rank replaces what a lower one writes.
+    /// Returns the rank of the origin's source. A value from a source of a
+    /// higher rank replaces the values from sources of lower ranks.
     fn rank(&self) -> u32;
-    /// For a source that is a package: the package's identity (its factory
-    /// name), by which the reach decides between two packages of one rank.
-    /// `None` for a rank in which the value written last wins. Every origin of
-    /// one rank answers alike.
+    /// For a value written in a package, returns the name of the package
+    /// ([`PackageFactory::name`]), which is its key in the [`Reach`]. Returns
+    /// `None` for a value written in any other source.
     fn peer(&self) -> Option<&str>;
-    /// For the settings a package gives a workflow: the workflow's name. Such a
-    /// source may set only keys bound to the render request.
+    /// For a value in the settings that a package gives a workflow, returns
+    /// the name of the workflow; returns `None` for any other value. Such a
+    /// value may set only keys bound to the render request ([`Bind::Render`]).
     fn workflow(&self) -> Option<&str>;
-    /// The source of a higher rank in which a person can write a setting, as a
-    /// message names it ("the document's front matter"); `None` when there is
-    /// none. The message about packages that disagree suggests it.
+    /// Returns the name of a source of a higher rank in which the user can
+    /// write a setting, as a message refers to it (for instance `the
+    /// document's front matter`), or `None` if there is no such source. When
+    /// packages write different values for a setting, the fixes listed in the
+    /// message include setting the value in this source.
     fn higher_source(&self) -> Option<&str>;
-    /// A path in a value marked [`Mark::Path`], as its reader receives it,
-    /// given the place where the origin was written; `Ok(None)` leaves the
-    /// path as written.
+    /// Returns `path`, a text in a value marked [`Mark::Path`], in the form
+    /// that the reader of the setting receives, given the place of this
+    /// origin. For instance, an origin in a file can resolve a relative path
+    /// against the folder of the file. Returns `Ok(None)` to leave the path as
+    /// written.
     ///
     /// # Errors
     ///
-    /// The text of a path that has no meaning where the origin was written,
-    /// which the cascade reports as a problem at the origin.
+    /// Returns a message when `path` cannot be used at this origin.
+    /// [`Cascade::read`] reports this message as a [`Problem`] at this origin.
     fn resolve_path(&self, path: &str) -> Result<Option<String>, String>;
 }
 
-/// Which packages each package *reaches*: for each package, by its factory's
-/// name, the names of the factories of the packages it uses, directly or
-/// through others ([`PackageCatalog::reach`](crate::core::registry::PackageCatalog::reach)).
-/// A package wins over the packages it reaches; see the [module
-/// documentation](self#the-rule-between-packages).
+/// The packages that each package *reaches*: the packages that it uses,
+/// directly or through other packages.
+///
+/// The keys of the map are the names of packages ([`PackageFactory::name`]).
+/// The value of a key is the set of the names of the packages that this
+/// package reaches.
+/// [`PackageCatalog::reach`](crate::core::registry::PackageCatalog::reach)
+/// computes it. A package wins over the packages that it reaches; see [the rule
+/// between packages](self#the-rule-between-packages).
 pub type Reach = BTreeMap<Name, BTreeSet<Name>>;
 
-/// One setting's value, as JSON data, with where it was written.
+/// A value of a setting, as JSON data, with its origin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingValue<O> {
-    /// The value, as data.
+    /// The value.
     pub value: Value,
-    /// Where it was written.
+    /// The place where the value was written.
     pub origin: O,
 }
 
-/// A problem with the settings: the message, and where the value at fault was
-/// written when that is known. Its `Display` text is
-/// [`detail`](Problem::detail). [`Cascade::read`] returns the problems that are
-/// errors in [`ReadFailure::errors`], and those that are warnings, each with its
-/// kind ([`Warning`]), in [`ReadSettings::warnings`] or, beside errors, in
-/// [`ReadFailure::warnings`].
+/// A problem with the settings: a message, and the origin of the value at fault
+/// when it is known.
+///
+/// The `Display` text of a problem is its message ([`detail`](Problem::detail)).
+/// [`Cascade::read`] returns errors as problems ([`ReadFailure::errors`]), and
+/// warnings as [`Warning`]s, each of which contains a problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem<O> {
-    /// Where the value at fault was written; `None` when that is not known,
-    /// as for a feature nothing is written for, read from the empty map.
+    /// The origin of the value at fault, or `None` when the problem concerns no
+    /// value written in a source. For instance, a problem found when a feature
+    /// for which nothing is written is read from an empty map has no origin.
     pub origin: Option<O>,
-    /// The problem, as a text for a reader.
+    /// The message that describes the problem.
     pub detail: String,
 }
 
-/// A value that the settings accept and that may be a mistake, as
-/// [`Cascade::read`] finds it: what kind of value it is, where it was written
-/// and the message ([`ReadSettings::warnings`]).
+/// A warning about a value that the settings accept but that may be a mistake,
+/// as [`Cascade::read`] reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning<O> {
-    /// What the value is.
+    /// The kind of the warning.
     pub kind: WarningKind,
-    /// Where the value was written, and the message.
+    /// The message, and the origin of the value concerned.
     pub problem: Problem<O>,
 }
 
 /// The kinds of [`Warning`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WarningKind {
-    /// A source writes a feature that no package in use has (see the [module
-    /// documentation](self#a-feature-that-no-package-in-use-has)): accepted and
-    /// read by nothing. One warning per source, at its first origin.
+    /// A source writes settings for a feature that no package in use has (see
+    /// [Settings of a feature that no package in use
+    /// has](self#settings-of-a-feature-that-no-package-in-use-has)). These
+    /// settings are accepted and are not read. [`Cascade::read`] reports one
+    /// warning for each source that writes the feature, at the first origin
+    /// recorded for this source.
     UnknownFeature,
-    /// A source writes, under an entry in force that another feature declares
-    /// ([`EntryDecl`]), a key that the entry does not declare: left out of the
-    /// combined settings. One warning per write of the key, at its origin.
+    /// A source writes a key under an entry declared in another feature
+    /// ([`EntryDecl`]), and this key is not declared in the schema of the
+    /// entry. The cascade removes the key from the combined settings.
+    /// [`Cascade::read`] reports each warning at the origin of a value that
+    /// writes the key.
     UndeclaredKey,
 }
 
@@ -280,18 +334,19 @@ impl<O> fmt::Display for Problem<O> {
 
 impl<O: fmt::Debug> std::error::Error for Problem<O> {}
 
-/// Whether the source `winner` wins over `other`, a source of the same rank, by
-/// the packages they are written in: `winner`'s package reaches `other`'s, and
-/// `other`'s does not reach `winner`'s (two packages that reach each other are
-/// peers).
+/// Returns whether the value written at `winner` wins over the value written at
+/// `other`, an origin of the same rank, by the rule between packages: the
+/// package of `winner` reaches the package of `other`, and the package of
+/// `other` does not reach the package of `winner`. Returns `false` when one of
+/// the origins is not in a package, or when both are in the same package.
 fn wins_over<O: CascadeOrigin>(reach: &Reach, winner: &O, other: &O) -> bool {
     let (Some(winner), Some(other)) = (winner.peer(), other.peer()) else { return false };
     let reaches = |from: &str, to: &str| reach.get(from).is_some_and(|reached| reached.contains(to));
     winner != other && reaches(winner, other) && !reaches(other, winner)
 }
 
-/// The resulting value for one key or one switch, and the values that its peers
-/// wrote that differ from it.
+/// The result of the rule of the ranks for one setting or one switch: the value
+/// in effect with its origin, and the values of the peers that differ from it.
 #[derive(Debug, Clone)]
 struct Written<T, O> {
     value: T,
@@ -299,15 +354,18 @@ struct Written<T, O> {
     disagreeing: Vec<(T, O)>,
 }
 
-/// Returns the position in `writes` (every value each source wrote for one
-/// setting, in the order written) of the resulting value by the rule of the
-/// ranks, with the positions of the values its peers wrote that differ from
-/// it. The sources of the highest rank that writes the setting decide. Within
-/// a rank without peers, the value written last results. Within a rank of
-/// peers, the sources that count are those over which no other wins
-/// ([`wins_over`], by `reach`); the first of them written results, and the
-/// others that differ from it are disagreeing. Which sources count does not
-/// depend on the order written.
+/// Applies the rule of the ranks to `writes`, the values written for one
+/// setting with their origins, in the order written. Returns the position in
+/// `writes` of the value in effect, and the positions of the values of the
+/// peers that differ from it. Returns `None` when `writes` is empty.
+///
+/// The function considers only the values of the highest rank. In a rank whose
+/// origins have no peer, the value written last is in effect. In a rank of
+/// packages, the function ignores a value when the package of another value of
+/// this rank wins over it ([`wins_over`], with `reach`). The first of the
+/// remaining values is in effect, and the function returns the remaining
+/// values that differ from it as the values of peers. The remaining values do
+/// not depend on the order written.
 // Peers must agree, and a package changes another's value only by naming it
 // in its `use` list: a package added beside the others never silently
 // changes a value, and each value in force comes from one source.
@@ -325,9 +383,9 @@ fn decide_at<T: PartialEq, O: CascadeOrigin>(writes: &[(&T, &O)], reach: &Reach)
 }
 
 impl<T: PartialEq + Clone, O: CascadeOrigin> Written<T, O> {
-    /// Returns the resulting value among `writes`, every value each source wrote
-    /// for one setting, in the order written, by the rule of the ranks
-    /// ([`decide_at`]), with the values of its peers that differ from it.
+    /// Applies the rule of the ranks ([`decide_at`]) to `writes`, the values
+    /// written for one setting with their origins, in the order written.
+    /// Returns `None` when `writes` is empty.
     fn decide<'w>(writes: impl IntoIterator<Item = (&'w T, &'w O)>, reach: &Reach) -> Option<Written<T, O>>
     where
         T: 'w,
@@ -340,48 +398,46 @@ impl<T: PartialEq + Clone, O: CascadeOrigin> Written<T, O> {
         Some(Written { value: value.clone(), origin: origin.clone(), disagreeing })
     }
 
-    /// Returns the problem of peers that disagree, if they do: `what` identifies
-    /// the setting, `show` writes one of its values, and `higher_writes` says
-    /// whether the higher source the resulting origin names
-    /// ([`CascadeOrigin::higher_source`]) can write the setting, and so decide
-    /// it.
+    /// Returns the problem of the peers that write different values for the
+    /// setting, if there are any, at the origin of the value in effect. `what`
+    /// is the setting as the message refers to it, and `show` formats one of
+    /// its values for the message. `higher_writes` is `true` when the user can
+    /// write the setting in the higher source of this origin
+    /// ([`CascadeOrigin::higher_source`]); in this case, the fixes listed in
+    /// the message include setting the value in this source.
     fn disagreement(&self, what: &str, show: impl Fn(&T) -> String, higher_writes: bool) -> Option<Problem<O>> {
         if self.disagreeing.is_empty() {
             return None;
         }
-        let others: Vec<String> =
-            self.disagreeing.iter().map(|(value, origin)| format!("{} at {origin}", show(value))).collect();
-        let settle = match self.origin.higher_source() {
+        let values: Vec<String> = std::iter::once((&self.value, &self.origin))
+            .chain(self.disagreeing.iter().map(|(value, origin)| (value, origin)))
+            .map(|(value, origin)| format!("{} at {origin}", show(value)))
+            .collect();
+        let fixes = match self.origin.higher_source() {
             Some(higher) if higher_writes => format!(
-                "; make the values agree, make one of these packages use the other, or set the value in {higher}"
+                "make the values agree, make one of these packages use the other, or set the value in {higher}"
             ),
-            _ => String::from("; make the values agree, or make one of these packages use the other"),
+            _ => String::from("make the values agree, or make one of these packages use the other"),
         };
         Some(Problem {
             origin: Some(self.origin.clone()),
-            detail: format!(
-                "the packages that set {what} must agree on its value when none of them uses another, directly \
-                 or through other packages (the value of a package replaces those of the packages it uses), but {} \
-                 is set at {} and {}{settle}",
-                show(&self.value),
-                self.origin,
-                others.join(" and ")
-            ),
+            detail: format!("Conflicting values for {what} in several packages: {}; {fixes}", values.join(", ")),
         })
     }
 }
 
-/// The settings of one feature: every value each source wrote for each key, in
-/// the order written, combined when they are read (a value combined key by key
-/// is so by the marks of the feature's declaration alone).
+/// The values recorded in a [`Cascade`] for one feature. The values are
+/// combined when the settings are read.
 #[derive(Debug, Clone)]
 struct FeatureValues<O> {
+    /// The values recorded for each key, in the order recorded.
     keys: BTreeMap<String, Vec<SettingValue<O>>>,
-    /// Whether the feature is off, as each source that switches it off (`true`
-    /// here) or on (`false`) says, in the order recorded.
+    /// The switches recorded for the feature, in the order recorded: `true`
+    /// for a source that switches the feature off, `false` for a source that
+    /// switches it on.
     off: Vec<(bool, O)>,
-    /// The origin of every key and every switch recorded for the feature, in the
-    /// order recorded.
+    /// The origin of every value and every switch recorded for the feature,
+    /// in the order recorded.
     written: Vec<O>,
 }
 
@@ -391,31 +447,38 @@ impl<O> Default for FeatureValues<O> {
     }
 }
 
-/// Whether the origins `a` and `b` are of one source: of one rank, one peer and
-/// one workflow (see the [module
-/// documentation](self#a-feature-that-no-package-in-use-has)).
+/// Returns whether the origins `a` and `b` belong to the same source: they have
+/// the same rank, the same [`peer`](CascadeOrigin::peer) and the same
+/// [`workflow`](CascadeOrigin::workflow). [`Cascade::read`] uses this function
+/// to report one warning for each source that writes a feature that no package
+/// in use has.
 fn same_source<O: CascadeOrigin>(a: &O, b: &O) -> bool {
     a.rank() == b.rank() && a.peer() == b.peer() && a.workflow() == b.workflow()
 }
 
-/// The settings written in every source, each value with its origin, combined
-/// by the rule of the ranks when they are read. See the [module
-/// documentation](self).
+/// The values of the settings written in every source, each with its origin.
+/// The values are combined when the settings are read, by the rules that the
+/// [module documentation](self) describes.
 ///
-/// The host records every value written ([`set`](Cascade::set),
+/// The host records the values with [`set`](Cascade::set),
 /// [`switch_off`](Cascade::switch_off), [`switch_on`](Cascade::switch_on),
-/// [`set_parsing`](Cascade::set_parsing),
-/// [`add_workflow_fields`](Cascade::add_workflow_fields)), in any order, then
-/// reads the result with [`read`](Cascade::read),
-/// [`parsing`](Cascade::parsing) and [`workflows`](Cascade::workflows).
+/// [`set_parsing`](Cascade::set_parsing) and
+/// [`add_workflow_fields`](Cascade::add_workflow_fields). It then reads the
+/// combined settings with [`read`](Cascade::read),
+/// [`parsing`](Cascade::parsing) and [`workflows`](Cascade::workflows). The
+/// sources can be recorded in any order. Within a rank whose sources are not
+/// packages, however, the values must be recorded in the order written, since
+/// the value written last wins.
 #[derive(Debug, Clone)]
 pub struct Cascade<O: CascadeOrigin> {
     features: BTreeMap<String, FeatureValues<O>>,
     parsing: BTreeMap<String, Vec<(Value, O)>>,
-    /// The fields of workflows, by the workflow's name and then the field's; a
-    /// workflow a package writes with settings alone is here with no field.
+    /// The values recorded for the fields of each workflow, by the name of the
+    /// workflow and then by the name of the field. A workflow to which a
+    /// package gives settings only is present without fields.
     workflow_fields: BTreeMap<String, BTreeMap<String, Vec<(Value, O)>>>,
-    /// Which package reaches which, deciding between sources of one rank.
+    /// The packages that each package reaches, by which the cascade decides
+    /// between packages of the same rank.
     reach: Reach,
 }
 
@@ -430,36 +493,34 @@ impl<O: CascadeOrigin> Default for Cascade<O> {
     }
 }
 
-/// The settings once read through the features' declarations, as
-/// [`Cascade::read`] returns them, with the warnings found while reading them.
+/// The combined settings, read through the settings declarations of the
+/// features, as [`Cascade::read`] returns them, with the warnings found while
+/// reading them.
 #[derive(Debug, Clone)]
 pub struct ReadSettings<O> {
-    /// The settings each package is built from, by the package's name.
+    /// The settings from which each package is built, by the name of the
+    /// package.
     pub packages: BTreeMap<Name, PackageSettings>,
     /// The option values to set on the document.
     pub document: OptionValues,
-    /// The option values to set on the render request (the plan request's
-    /// render options).
+    /// The option values to set on the render request
+    /// ([`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options())).
     pub render: OptionValues,
-    /// The values accepted that may be mistakes, each with its kind and its
-    /// origin, in the order found: one for each source that writes a feature
-    /// that no package in use has (see the [module
-    /// documentation](self#a-feature-that-no-package-in-use-has)), and one for
-    /// each write of a key that an entry in force does not declare (see the
-    /// [module documentation](self#entries-that-another-feature-declares)).
-    /// The host reports each of them as a warning.
+    /// The warnings about values that the settings accept but that may be
+    /// mistakes, in the order found. [`WarningKind`] describes the kinds of
+    /// warnings.
     pub warnings: Vec<Warning<O>>,
 }
 
-/// The error of [`Cascade::read`] when the settings have problems: the problems,
-/// and the warnings found while reading them, which the host reports with the
-/// problems.
+/// The error that [`Cascade::read`] returns when the settings have problems.
+/// It contains the problems and the warnings found while reading the settings,
+/// so that the host can report both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadFailure<O> {
-    /// The problems, each at the origin of the value at fault; a problem
-    /// found in reading a feature that nothing is written for has no origin.
+    /// The problems, each with the origin of the value at fault when this
+    /// origin is known.
     pub errors: Vec<Problem<O>>,
-    /// The values accepted that may be mistakes, as in [`ReadSettings::warnings`].
+    /// The warnings, as in [`ReadSettings::warnings`].
     pub warnings: Vec<Warning<O>>,
 }
 
@@ -474,63 +535,68 @@ impl<O> Default for ReadSettings<O> {
     }
 }
 
-/// The settings of one feature in effect, as [`Cascade::in_effect`] returns
-/// them: whether a source switched the feature off, and the value in effect of
-/// each key that a source wrote, each with where it was written.
+/// The settings in effect of one feature, as [`Cascade::in_effect`] returns
+/// them: whether a source switches the feature off, and the value in effect of
+/// each key that a source writes, each with its origin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeatureInEffect<O> {
-    /// Where the feature was switched off, when the source that decides
-    /// whether it is off switches it off (see the [module
-    /// documentation](self#switching-a-feature-off)). None of the keys of a
-    /// feature switched off is in effect, so [`keys`](FeatureInEffect::keys) is
-    /// then empty.
+    /// The origin of the switch that turns the feature off, when the feature
+    /// is switched off (see [Switching a feature
+    /// off](self#switching-a-feature-off)). None of the keys of a feature that
+    /// is switched off is in effect; [`keys`](FeatureInEffect::keys) is then
+    /// empty.
     pub switched_off: Option<O>,
-    /// The value in effect of each key that a source wrote, by the key's name.
-    /// A key that no source wrote is absent.
+    /// The value in effect of each key that a source writes, by the name of
+    /// the key. A key that no source writes is absent, and so is a key whose
+    /// combined value is `null` and that has the mark
+    /// [`Mark::SetToDefaultWithNull`].
     pub keys: BTreeMap<String, KeyInEffect<O>>,
 }
 
-/// The value in effect of one key of a feature: the value combined from every
-/// source that wrote the key, by the rule of the ranks, with where it was
-/// written.
+/// The value in effect of one key of a feature, with its origin.
+///
+/// The value of a key combined key by key ([`Mark::MergeObjectKeyValues`]) is
+/// made of the values of several sources. For such a key,
+/// [`entry_origins`](KeyInEffect::entry_origins) and
+/// [`below`](KeyInEffect::below) give the origin of each key of the value, at
+/// every depth. [`origin_at`](KeyInEffect::origin_at) returns the origin of the
+/// value at a given place below the key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyInEffect<O> {
-    /// The value, as data, with every path that the feature marks as a path to
-    /// a file in the form its origin gives it ([`CascadeOrigin::resolve_path`]). For a key whose value is
-    /// combined key by key, the feature's own default combined with every
-    /// source's value, one key at a time, at every depth that the marks name
-    /// (see the [module documentation](self#values-combined-key-by-key)).
+    /// The value in effect, as JSON data, with each path to a file
+    /// ([`Mark::Path`]) resolved by its origin ([`CascadeOrigin::resolve_path`]).
+    /// For a key combined key by key, the value is the feature's default
+    /// combined with the values of all sources (see [Values combined key by
+    /// key](self#values-combined-key-by-key)).
     pub value: Value,
-    /// Where the value was written. For a key whose value is combined key by
-    /// key, the origin of the highest rank among those that wrote the key (of
-    /// several of that rank, the one recorded last); each key of the value has
-    /// its own origin in [`entry_origins`](KeyInEffect::entry_origins).
+    /// The origin of the value. For a key combined key by key, this is the
+    /// origin of the highest rank among the values written for the key, and
+    /// the one recorded last among several origins of this rank.
     pub origin: O,
-    /// For a key whose value is combined key by key: where each key of the
-    /// value that a source wrote was written, by its name (the origin of the
-    /// write that gives its value). A key of the feature's own default that no
-    /// source wrote has no origin here; a key that is left out of
-    /// [`value`](KeyInEffect::value) (its combined value is `false` in an
-    /// object marked [`Mark::RemoveKeyWhenValueIsFalse`], or `null` where
-    /// [`Mark::SetToDefaultWithNull`] stands) has one. Empty for any other
-    /// key.
+    /// For a key combined key by key, the origin of each key of the value that
+    /// a source writes, by the name of the key: the origin of the value that
+    /// gives the key its value. A key of the feature's default that no source
+    /// writes has no origin here. A key that is removed from
+    /// [`value`](KeyInEffect::value) still has an origin here: a key whose
+    /// combined value is `false` in a map marked
+    /// [`Mark::RemoveKeyWhenValueIsFalse`], or `null` with the mark
+    /// [`Mark::SetToDefaultWithNull`]. Empty for a key decided whole.
     pub entry_origins: BTreeMap<String, O>,
     /// For each key of the value that is itself combined key by key, the
-    /// origins of the values below it, in the same form, at every depth: the
-    /// levels below [`entry_origins`](KeyInEffect::entry_origins). A key
-    /// whose value no source writes below it is absent.
+    /// origins of the keys below it, in the same form, at every depth. A key
+    /// with no origin recorded below it is absent.
     pub below: BTreeMap<String, EntryOrigins<O>>,
 }
 
-/// Where the keys of a value combined key by key were written, one level of
-/// the origins that [`KeyInEffect`] gives below a key.
+/// The origins of the keys of a value combined key by key, at one level below
+/// a key of a feature ([`KeyInEffect::below`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntryOrigins<O> {
-    /// Where each key of the value that a source wrote was written, by its
-    /// name, as [`KeyInEffect::entry_origins`] gives them for a key.
+    /// The origin of each key of the value that a source writes, by the name
+    /// of the key, as in [`KeyInEffect::entry_origins`].
     pub entry_origins: BTreeMap<String, O>,
     /// For each key of the value that is itself combined key by key, the
-    /// origins of the values below it.
+    /// origins of the keys below it.
     pub below: BTreeMap<String, EntryOrigins<O>>,
 }
 
@@ -541,18 +607,19 @@ impl<O> Default for EntryOrigins<O> {
 }
 
 impl<O> EntryOrigins<O> {
-    /// Whether no origin is recorded at any depth.
+    /// Returns whether no origin is recorded, at any depth.
     fn is_empty(&self) -> bool {
         self.entry_origins.is_empty() && self.below.is_empty()
     }
 }
 
 impl<O> KeyInEffect<O> {
-    /// Returns where the value at `path` below the key was written (`path`
-    /// holds the names of the keys, outermost first): the origin of the write
-    /// that gives that value, or, for a value that no source wrote at that
-    /// place (a value of the feature's own default) or a place inside a value
-    /// decided whole, the origin of the closest value above it.
+    /// Returns the origin of the value at `path` below this key. `path`
+    /// contains the names of the keys, outermost first.
+    ///
+    /// For a place that no source writes (a value of the feature's default),
+    /// and for a place inside a value decided whole, returns the origin of the
+    /// closest value above the place.
     pub fn origin_at(&self, path: &[&str]) -> &O {
         let mut origin = &self.origin;
         let (mut origins, mut below) = (&self.entry_origins, &self.below);
@@ -570,64 +637,65 @@ impl<O> KeyInEffect<O> {
     }
 }
 
-/// One value that a source wrote at a place of the settings, as
-/// [`Cascade::writes_at`] lists them: the value at that place, as written, where
-/// it was written, and whether it is the value in effect there.
+/// A value that a source writes at one place of a setting, as
+/// [`Cascade::writes_at`] lists them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WriteAt<O> {
-    /// The value the write holds at the place, as written (a path marked
-    /// [`Mark::Path`] as written too).
+    /// The value at the place, as written. A path to a file ([`Mark::Path`])
+    /// is not resolved.
     pub value: Value,
-    /// Where the value was written.
+    /// The origin of the value.
     pub origin: O,
-    /// Whether this write gives the value in effect at the place, by the rule
-    /// of the ranks.
+    /// Whether this value is the value in effect at the place, by the rule of
+    /// the ranks.
     pub in_effect: bool,
 }
 
-/// The place decided whole that holds a place of the settings, as
-/// [`Cascade::decided_at`] finds it: how deep it lies, and what gives its
-/// value.
+/// The place decided whole that contains a given place of a setting, as
+/// [`Cascade::decided_at`] returns it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecidedAt<O> {
-    /// The number of names below the key that lead to the place (`0` for the
-    /// key itself).
+    /// The number of names below the key that lead to the place decided
+    /// whole: `0` for the key itself.
     pub depth: usize,
-    /// The origin of the write that gives the value there, by the rule of the
-    /// ranks; `None` when no source writes there, and the feature's own
-    /// default gives it.
+    /// The origin of the value that the cascade selects at the place by the
+    /// rule of the ranks, or `None` when no source writes the place and its
+    /// value comes from the feature's default.
     pub origin: Option<O>,
 }
 
-/// Returns the values `writes` of one key, in the order written, combined whole
-/// by the rule of the ranks, `reach` deciding between packages: the resulting
-/// value, and those its peers wrote that differ from it.
+/// Applies the rule of the ranks to `writes`, the values recorded for one key,
+/// with `reach` for the rule between packages. The value is decided whole,
+/// whatever the marks of the key. Returns `None` when `writes` is empty.
 fn whole<O: CascadeOrigin>(writes: &[SettingValue<O>], reach: &Reach) -> Option<Written<Value, O>> {
     Written::decide(writes.iter().map(|write| (&write.value, &write.origin)), reach)
 }
 
-/// Whether the path `pattern` of a mark ([`KeyMark`](crate::core::settings::KeyMark),
-/// `*` naming every key and every item) names the place `path`.
+/// Returns whether `pattern`, the path of a mark
+/// ([`KeyMark`](crate::core::settings::KeyMark)), matches the place `path`:
+/// both have the same number of segments, and each segment of `pattern` is `*`
+/// or the name at the same position in `path`.
 pub(super) fn names(pattern: &str, path: &[String]) -> bool {
     let segments: Vec<&str> = pattern.split('.').collect();
     segments.len() == path.len() && segments.iter().zip(path).all(|(segment, name)| *segment == "*" || segment == name)
 }
 
-/// The values the sources wrote at one place, each with its origin, in the
-/// order written.
+/// The values written at one place, each with its origin, in the order
+/// written.
 type Writes<'w, O> = Vec<(&'w Value, &'w O)>;
 
-/// A value combined from the sources' values at one place: the value, where it
-/// was written (for a value combined key by key, the origin of the highest
-/// rank among those written there) and the origins below it.
+/// The result of combining the values written at one place: the value, its
+/// origin, and the origins of the keys below it. For a value combined key by
+/// key, the origin is the one of the highest rank among the values written at
+/// the place.
 struct Combined<O> {
     value: Value,
     origin: O,
     below: EntryOrigins<O>,
 }
 
-/// Combines the sources' values of the settings of one feature by the marks
-/// of its declaration, and by the entries in force in it
+/// Combines the values written for the keys of one feature, by the marks of
+/// the feature's settings declaration and by the entries in force
 /// ([`SettingsDecl::entry_in_force`]).
 struct Combiner<'c> {
     feature: &'c str,
@@ -635,9 +703,7 @@ struct Combiner<'c> {
     reach: &'c Reach,
 }
 
-/// What combining finds beside the combined values: the problems, and the
-/// warnings (a key written under an entry in force that the entry does not
-/// declare).
+/// The problems and the warnings found while combining values.
 struct Found<O> {
     problems: Vec<Problem<O>>,
     warnings: Vec<Warning<O>>,
@@ -650,24 +716,28 @@ impl<O> Default for Found<O> {
 }
 
 impl Combiner<'_> {
-    /// Returns the place `path` as messages name it: the feature, then the
-    /// names joined by `.`.
+    /// Returns the place `path` as messages refer to it: the name of the
+    /// feature and the names of `path`, joined by `.`.
     fn dotted(&self, path: &[String]) -> String {
         format!("{}.{}", self.feature, path.join("."))
     }
 
-    /// Returns the values `writes` at the place `path` combined by the rule of
-    /// the ranks, `default` being the feature's own value there, or `None` when
-    /// no source writes the place. Where `path` carries
-    /// [`Mark::MergeObjectKeyValues`], the values are combined key by key, each
-    /// key by this rule one level down, over `default` (or the default entries
-    /// of the place's node) as the lowest source; elsewhere the value is
-    /// decided whole. Where `path` carries [`Mark::SortObjectKeys`], the keys
-    /// of the default and of each source are taken in the order of their
-    /// names. Under an entry in force, a key that the entry does not declare
-    /// is left out, with a warning at the origin of each write of it. The
-    /// problems found (a value that is not an object where it is combined key
-    /// by key, peers that disagree) and the warnings are added to `found`.
+    /// Combines `writes`, the values written at the place `path`, and returns
+    /// the result, or `None` when no source writes the place. `default` is the
+    /// value of the feature's default at the place, if there is one. Adds the
+    /// problems and the warnings found to `found`.
+    ///
+    /// Where the place has the mark [`Mark::MergeObjectKeyValues`], the values
+    /// are combined key by key: each key is combined by a recursive call, with
+    /// the default entries of the place as the lowest source. Elsewhere, the
+    /// method decides the value whole by the rule of the ranks, and applies to
+    /// it the marks that change a value
+    /// ([`apply_marks`](Combiner::apply_marks)). Under an entry in force, the
+    /// method removes each key that is not declared in the entry, with a
+    /// warning at the origin of the value that writes the key.
+    ///
+    /// The problems are the values of peers that differ, and a value that is
+    /// not a map at a place combined key by key.
     // A value decided whole is never merged below, so that it comes from one
     // source, which a problem can name.
     fn combine<O: CascadeOrigin>(
@@ -680,12 +750,7 @@ impl Combiner<'_> {
         let entry = self.decl.entry_in_force(&path.join("."));
         if !self.decl.is_marked(path, Mark::MergeObjectKeyValues) {
             let written = Written::decide(writes, self.reach)?;
-            let what = match path.split_last() {
-                Some((name, parent)) if !parent.is_empty() => {
-                    format!("the entry `{name}` of `{}`", self.dotted(parent))
-                }
-                _ => format!("`{}`", self.dotted(path)),
-            };
+            let what = format!("‘{}’", self.dotted(path));
             found.problems.extend(written.disagreement(&what, shown, true));
             let mut value = written.value;
             if let (Some(entry), Value::Object(map)) = (entry, &mut value) {
@@ -726,10 +791,7 @@ impl Combiner<'_> {
             let Value::Object(map) = value else {
                 found.problems.push(Problem {
                     origin: Some((*origin).clone()),
-                    detail: format!(
-                        "the value of `{}` must be a map from each entry's name to the entry",
-                        self.dotted(path)
-                    ),
+                    detail: format!("The value of ‘{}’ must be a map", self.dotted(path)),
                 });
                 continue;
             };
@@ -780,18 +842,20 @@ impl Combiner<'_> {
         Some(Combined { value: Value::Object(value), origin, below })
     }
 
-    /// The warning for the key `name`, written at `origin` under the entry in
-    /// force at `path`, which does not declare it.
+    /// Returns the warning for the key `name`, written at `origin` under the
+    /// entry in force at `path`, in which this key is not declared.
     fn undeclared<O: CascadeOrigin>(&self, path: &[String], name: &str, origin: &O) -> Warning<O> {
         let detail = format!("Unknown setting ‘{name}’ in ‘{}’", self.dotted(path));
         Warning { kind: WarningKind::UndeclaredKey, problem: Problem { origin: Some(origin.clone()), detail } }
     }
 
-    /// Applies, inside `value` (the value at the place `path`, decided whole),
-    /// the marks that change a value: leaves out each key whose value is
-    /// `false` in an object marked [`Mark::RemoveKeyWhenValueIsFalse`] and each
-    /// value `null` marked [`Mark::SetToDefaultWithNull`], and puts the keys of
-    /// each object marked [`Mark::SortObjectKeys`] in the order of their names.
+    /// Applies to `value`, the value decided whole at the place `path`, the
+    /// marks that change a value, at every depth. Removes each key of a map
+    /// whose value is `false` when the map has the mark
+    /// [`Mark::RemoveKeyWhenValueIsFalse`], removes each key of a map whose
+    /// value is `null` and has the mark [`Mark::SetToDefaultWithNull`], and
+    /// puts the keys of each map with the mark [`Mark::SortObjectKeys`] in the
+    /// order of their names.
     fn apply_marks(&self, path: &mut Vec<String>, value: &mut Value) {
         match value {
             Value::Object(map) => {
@@ -819,13 +883,13 @@ impl Combiner<'_> {
     }
 }
 
-/// Rewrites, in `combined` (the value of the key `key` of the feature that
-/// `decl` declares), every path at a place that `decl` marks as a path to a
-/// file ([`Mark::Path`]), as the origin of the value resolves it
-/// ([`CascadeOrigin::resolve_path`]), and adds to `problems` each path that
-/// the origin refuses, at the origin. A value combined key by key is resolved
-/// by the origin of each of its keys; the values of the feature's own default,
-/// written in no source, are left unchanged.
+/// Resolves each path to a file ([`Mark::Path`]) in `combined`, the value in
+/// effect of the key `key` of the feature whose settings declaration is `decl`,
+/// with the origin of the value ([`CascadeOrigin::resolve_path`]). Adds to
+/// `problems` a problem at the origin for each path for which `resolve_path`
+/// returns an error. In a value combined key by key, the function resolves each
+/// key with its own origin, and leaves unchanged the values of the feature's
+/// default, which no source writes.
 // Paths are resolved here, where the origin of each value is known, so that one
 // rule serves every feature and a path written in a file is relative to the
 // file's folder.
@@ -847,11 +911,12 @@ fn resolve_paths<O: CascadeOrigin>(
     }
 }
 
-/// Resolves, in `value` (the value at the place `path`, written at `origin`),
-/// every text at the place that `segments` designates below it, as
-/// [`resolve_at`] does; where `path` is combined key by key, each key by its
-/// own origin among `origins` (and the origins below it), a key that no source
-/// wrote left unchanged; adds to `problems` each path refused.
+/// Resolves the paths to files in `value`, the value at the place `path`
+/// written at `origin`, at the places given by `segments` below `path`
+/// ([`resolve_at`]). Where `path` is combined key by key, the function resolves
+/// each key with its own origin, taken from `origins`, and leaves unchanged a
+/// key that no source writes. Adds to `problems` a problem for each path for
+/// which [`CascadeOrigin::resolve_path`] returns an error.
 fn resolve_in<O: CascadeOrigin>(
     decl: &SettingsDecl,
     path: &mut Vec<String>,
@@ -881,9 +946,11 @@ fn resolve_in<O: CascadeOrigin>(
     }
 }
 
-/// Resolves, in `value`, every text at the place that `segments` designates
-/// below it ([`texts_at`]), as written at `origin`. A text that the origin
-/// refuses is left as written, and its problem added to `problems`.
+/// Resolves the paths to files in `value` at the places given by `segments`
+/// below it ([`texts_at`]), with `origin`. When
+/// [`CascadeOrigin::resolve_path`] returns an error for a path, the function
+/// leaves the path as written and adds to `problems` a problem at `origin`
+/// with the error message.
 fn resolve_at<O: CascadeOrigin>(value: &mut Value, segments: &[&str], origin: &O, problems: &mut Vec<Problem<O>>) {
     texts_at(value, segments, &mut |text| match origin.resolve_path(text) {
         Ok(Some(resolved)) => *text = resolved,
@@ -892,9 +959,9 @@ fn resolve_at<O: CascadeOrigin>(value: &mut Value, segments: &[&str], origin: &O
     });
 }
 
-/// Returns the value at `path` inside `value` (`path` holds the names of the
-/// keys, outermost first, and the positions of the items of a list), if
-/// `value` holds one there.
+/// Returns the value at `path` inside `value`, if there is one. `path`
+/// contains the names of the keys, outermost first, and the positions of list
+/// items.
 fn value_at<'v>(value: &'v Value, path: &[&str]) -> Option<&'v Value> {
     path.iter().try_fold(value, |value, name| match value {
         Value::Object(map) => map.get(*name),
@@ -903,23 +970,29 @@ fn value_at<'v>(value: &'v Value, path: &[&str]) -> Option<&'v Value> {
     })
 }
 
-/// Returns the factory among `factories` that holds the feature `feature`, if
-/// one does.
+/// Returns the first factory among `factories` that contains the feature
+/// `feature`, if there is one.
 fn holder<'f>(factories: &[&'f PackageFactory], feature: &str) -> Option<&'f PackageFactory> {
     factories.iter().copied().find(|factory| factory.features().iter().any(|entry| entry.name == feature))
 }
 
 /// Returns the settings declaration of the feature `feature` among
-/// `factories` (`None` when no factory holds it or it takes no settings),
-/// combined with the declarations of its entries in force
-/// ([`SettingsDecl::with_entries`]): those that the features of `factories`
-/// declare, each feature for which `off` answers `false`.
+/// `factories`, extended with the entries in force
+/// ([`SettingsDecl::with_entries`]). Returns `None` when no factory contains
+/// the feature, or when the feature has no settings declaration.
 ///
-/// This is the declaration by which the cascade combines and reads the
-/// feature's settings, `off` answering whether the settings switch a feature
-/// off; a host that describes the settings of the packages in use (a JSON
-/// Schema of a front matter) gives `off` that answers `false` for every
-/// feature.
+/// The entries in force are the entries of the feature's settings that are
+/// declared in the other features of `factories` ([`EntryDecl`]), except those
+/// declared in a feature for which `off` returns `true`. The function leaves
+/// out a declaration at a place that is not opened in the feature's settings
+/// declaration, and of two declarations of the same entry, it keeps the first
+/// one; [`Cascade::read`] reports both cases as problems.
+///
+/// The cascade combines and reads the settings of a feature with this
+/// declaration, with an `off` that returns whether a feature is switched off
+/// in the cascade. A host that describes the settings of the packages in use,
+/// for instance in a JSON Schema of the front matter, can pass an `off` that
+/// returns `false` for every feature.
 pub fn declaration_in_force<'f>(
     factories: &[&'f PackageFactory],
     feature: &str,
@@ -928,11 +1001,10 @@ pub fn declaration_in_force<'f>(
     entries_in_force(factories, feature, off, &mut Vec::new())
 }
 
-/// The declaration of [`declaration_in_force`], adding to `problems` the
-/// faults of the declarations of entries: an entry that two features declare
-/// (the problem names the entry by its label, [`EntryDecl::label`], and both
-/// features by their packages), and an entry at a place that the owner does
-/// not open ([`SettingsDecl::open_entries`]).
+/// Same as [`declaration_in_force`], but also adds to `problems` a message for
+/// each faulty declaration of an entry: an entry declared in two features, and
+/// an entry declared at a place that is not opened in the owner's settings
+/// declaration ([`SettingsDecl::open_entries`]).
 fn entries_in_force<'f>(
     factories: &[&'f PackageFactory],
     feature: &str,
@@ -978,55 +1050,65 @@ fn entries_in_force<'f>(
     Some(Cow::Owned(owner.with_entries(declared.into_iter().map(|(_, _, declaration)| declaration))))
 }
 
-/// Returns a value as a message shows it: its one-line JSON form, between
-/// backticks.
+/// Returns `value` as a message shows it: its one-line JSON form, in quotation
+/// marks.
 fn shown(value: &Value) -> String {
-    format!("`{value}`")
+    format!("‘{value}’")
 }
 
 impl<O: CascadeOrigin> Cascade<O> {
-    /// Returns an empty cascade in which no package reaches another, so that
-    /// every two packages are peers.
+    /// Returns an empty cascade in which no package reaches another. Any two
+    /// packages of the same rank are then peers. Use
+    /// [`with_reach`](Cascade::with_reach) to give the packages that each
+    /// package reaches.
     pub fn new() -> Cascade<O> {
         Cascade::default()
     }
 
     /// Returns an empty cascade in which the packages reach one another as
-    /// `reach` says: a package wins over the packages it reaches, for every
-    /// setting both write. See the [module
-    /// documentation](self#the-rule-between-packages).
+    /// given in `reach`. A package wins over the packages that it reaches, for
+    /// every setting that both write (see [the rule between
+    /// packages](self#the-rule-between-packages)).
     pub fn with_reach(reach: Reach) -> Cascade<O> {
         Cascade { reach, ..Cascade::default() }
     }
 
     /// Records `value` for the key `key` of the feature `feature`, written at
-    /// `origin`. Every value recorded is kept; the rule of the ranks decides
-    /// which one results when the settings are read, and
-    /// [`read`](Cascade::read) reports peers that disagree. It does not switch
-    /// the feature on.
+    /// `origin`.
+    ///
+    /// The cascade keeps every value recorded. When the settings are read, the
+    /// cascade selects the value in effect by the rule of the ranks, and
+    /// [`read`](Cascade::read) reports peers that write different values.
+    /// Recording a key does not switch the feature on
+    /// ([`switch_on`](Cascade::switch_on)).
     pub fn set(&mut self, feature: &str, key: &str, value: Value, origin: O) {
         let values = self.features.entry(feature.to_string()).or_default();
         values.written.push(origin.clone());
         values.keys.entry(key.to_string()).or_default().push(SettingValue { value, origin });
     }
 
-    /// Records that `origin` switches the feature `feature` off; the keys its
-    /// source sets for the feature are recorded apart, with [`Cascade::set`],
-    /// and are not read while the feature is off. The rule of the ranks decides
-    /// between the sources that switch the feature on or off.
+    /// Records that the source of `origin` switches the feature `feature` off.
+    ///
+    /// The cascade applies the rule of the ranks to the sources that switch the
+    /// feature off or on. While the feature is off, none of its keys is read,
+    /// including the keys that the same source records with
+    /// [`set`](Cascade::set).
     pub fn switch_off(&mut self, feature: &str, origin: O) {
         self.switch(feature, true, origin);
     }
 
-    /// Records that `origin` switches the feature `feature` on; the keys its
-    /// source sets for the feature are recorded apart, with [`Cascade::set`].
-    /// The rule of the ranks decides between the sources that switch the
-    /// feature on or off.
+    /// Records that the source of `origin` switches the feature `feature` on.
+    ///
+    /// The cascade applies the rule of the ranks to the sources that switch
+    /// the feature off or on. Call this method for each source that writes
+    /// settings for the feature without switching it off: the source can then
+    /// switch on a feature that a source of a lower rank switches off.
     pub fn switch_on(&mut self, feature: &str, origin: O) {
         self.switch(feature, false, origin);
     }
 
-    /// Records that `origin` switches the feature `feature` off (`off`) or on.
+    /// Records that `origin` switches the feature `feature` off (`off` is
+    /// `true`) or on (`off` is `false`).
     fn switch(&mut self, feature: &str, off: bool, origin: O) {
         let values = self.features.entry(feature.to_string()).or_default();
         values.written.push(origin.clone());
@@ -1034,18 +1116,21 @@ impl<O: CascadeOrigin> Cascade<O> {
     }
 
     /// Records `value` for the parsing setting `key` ([`FlmParsing`]), written
-    /// at `origin`; the parsing settings are combined key by key by the rule of
-    /// the ranks ([`parsing`](Cascade::parsing)).
+    /// at `origin`. The cascade applies the rule of the ranks to each parsing
+    /// setting separately ([`parsing`](Cascade::parsing)).
     pub fn set_parsing(&mut self, key: &str, value: Value, origin: O) {
         self.parsing.entry(key.to_string()).or_default().push((value, origin));
     }
 
     /// Records `fields`, the fields that a package writes for the workflow
-    /// `workflow`: each a field's name, its value and its origin. With no
-    /// field, it records the workflow alone (a package that gives the workflow
-    /// settings only). The rule of the ranks decides between the packages that
-    /// write one field, and [`read`](Cascade::read) reports peers that
-    /// disagree.
+    /// `workflow`. Each item of `fields` contains the name of a field, its
+    /// value and its origin.
+    ///
+    /// The cascade applies the rule between packages to each field, and
+    /// [`read`](Cascade::read) reports peers that write different values. When
+    /// `fields` is empty, the workflow is recorded without fields, so that
+    /// [`workflows`](Cascade::workflows) returns it. Use this for a package
+    /// that gives the workflow settings only.
     pub fn add_workflow_fields(&mut self, workflow: &str, fields: impl IntoIterator<Item = (String, Value, O)>) {
         let written = self.workflow_fields.entry(workflow.to_string()).or_default();
         for (field, value, origin) in fields {
@@ -1053,39 +1138,49 @@ impl<O: CascadeOrigin> Cascade<O> {
         }
     }
 
-    /// Returns the resulting value of the key `key` of the feature `feature`,
-    /// combined whole, with its origin, if a source wrote one. When peers
-    /// disagree, it is the first written. A value marked as combined key by key
-    /// is combined so only when the settings are [read](Cascade::read), which
-    /// has the feature's declaration.
+    /// Returns the value in effect of the key `key` of the feature `feature`,
+    /// with its origin, or `None` if no source writes the key.
+    ///
+    /// The method decides the value whole, even for a key with the mark
+    /// [`Mark::MergeObjectKeyValues`], since the marks are part of the
+    /// feature's settings declaration, which this method does not have. Use
+    /// [`in_effect`](Cascade::in_effect) for the values combined according to
+    /// the marks.
+    /// When peers write different values, the method returns the first value
+    /// written.
     pub fn value(&self, feature: &str, key: &str) -> Option<SettingValue<O>> {
         let written = whole(self.features.get(feature)?.keys.get(key)?, &self.reach)?;
         Some(SettingValue { value: written.value, origin: written.origin })
     }
 
-    /// Returns where the feature `feature` was switched off, if the source that
-    /// decides its switch switches it off.
+    /// Returns the origin of the switch that turns the feature `feature` off,
+    /// or `None` if the feature is not switched off. The method applies the
+    /// rule of the ranks to the sources that switch the feature (see
+    /// [Switching a feature off](self#switching-a-feature-off)).
     pub fn switched_off(&self, feature: &str) -> Option<O> {
         let off = self.decide(&self.features.get(feature)?.off)?;
         if off.value { Some(off.origin) } else { None }
     }
 
-    /// Returns the resulting value of the field `field` of the workflow
-    /// `workflow`, with its origin, if a package wrote one. When peers
-    /// disagree, it is the first written.
+    /// Returns the value in effect of the field `field` of the workflow
+    /// `workflow`, with its origin, or `None` if no package writes the field.
+    /// When peers write different values, the method returns the first value
+    /// written.
     pub fn workflow_field(&self, workflow: &str, field: &str) -> Option<SettingValue<O>> {
         let writes = self.workflow_fields.get(workflow)?.get(field)?;
         let written = self.decide(writes)?;
         Some(SettingValue { value: written.value, origin: written.origin })
     }
 
-    /// Returns every workflow that a package writes, with fields or with
-    /// settings only, by its name: its resulting fields, each with its name,
-    /// value and origin (none for a workflow written with settings only). The
-    /// host gives these to the library, once per workflow ([`workflow_def`],
-    /// then
-    /// [`RegistryBuilder::workflow_fields`](crate::core::registry::RegistryBuilder::workflow_fields)),
-    /// so they are the fields the workflow runs with.
+    /// Returns the fields in effect of each workflow that a package writes, by
+    /// the name of the workflow. Each field is returned with its name, its
+    /// value and its origin. A workflow to which a package gives settings only
+    /// has no fields.
+    ///
+    /// The host converts the fields of each workflow with [`workflow_def`],
+    /// and gives the result to the registry with
+    /// [`RegistryBuilder::workflow_fields`](crate::core::registry::RegistryBuilder::workflow_fields),
+    /// once per workflow.
     pub fn workflows(&self) -> BTreeMap<String, Vec<(String, SettingValue<O>)>> {
         self.workflow_fields
             .keys()
@@ -1099,11 +1194,11 @@ impl<O: CascadeOrigin> Cascade<O> {
             .collect()
     }
 
-    /// The declaration of the feature `feature` among `factories` by which its
-    /// settings are combined and read: with its entries in force, those that
-    /// the features of `factories` that are not switched off declare
-    /// ([`declaration_in_force`]). The faults of the declarations of entries
-    /// are added to `problems`.
+    /// Returns the settings declaration of the feature `feature` among
+    /// `factories`, extended with the entries in force
+    /// ([`declaration_in_force`]). An entry declared in a feature that this
+    /// cascade switches off is not in force. Adds to `problems` a message for
+    /// each faulty declaration of an entry.
     fn declaration<'f>(
         &self,
         factories: &[&'f PackageFactory],
@@ -1113,40 +1208,43 @@ impl<O: CascadeOrigin> Cascade<O> {
         entries_in_force(factories, feature, |name| self.switched_off(name).is_some(), problems)
     }
 
-    /// Returns the resulting value among `writes`, by the rule of the ranks and
-    /// the packages' reach.
+    /// Applies the rule of the ranks to `writes`, with the [`Reach`] of this
+    /// cascade ([`Written::decide`]).
     fn decide<T: PartialEq + Clone>(&self, writes: &[(T, O)]) -> Option<Written<T, O>> {
         Written::decide(writes.iter().map(|(value, origin)| (value, origin)), &self.reach)
     }
 
-    /// Returns the resulting parsing settings: each key as written by the
-    /// source of the highest rank that writes it, the others at their
-    /// defaults.
+    /// Returns the parsing settings ([`FlmParsing`]). Each parsing setting that
+    /// a source writes has the value that the method selects by the rule of the
+    /// ranks, and the other parsing settings have their defaults. A key that is
+    /// not a field of [`FlmParsing`] is ignored.
     ///
     /// # Errors
     ///
-    /// A [`Problem`] for each key to which peers give different values, and one
-    /// when the values cannot be read as the parsing settings' types.
+    /// Returns a [`Problem`] for each parsing setting for which peers write
+    /// different values. Otherwise, returns one [`Problem`] without origin
+    /// when a value cannot be read as the type of its parsing setting.
     pub fn parsing(&self) -> Result<FlmParsing, Vec<Problem<O>>> {
         let mut problems = Vec::new();
         let mut data = Map::new();
         for (key, writes) in &self.parsing {
             let Some(written) = self.decide(writes) else { continue };
-            problems.extend(written.disagreement(&format!("`parsing.{key}`"), shown, true));
+            problems.extend(written.disagreement(&format!("‘parsing.{key}’"), shown, true));
             data.insert(key.clone(), written.value.clone());
         }
         if !problems.is_empty() {
             return Err(problems);
         }
         serde_json::from_value(Value::Object(data)).map_err(|error| {
-            vec![Problem { origin: None, detail: format!("each parsing setting must hold a value of its type: {error}") }]
+            vec![Problem { origin: None, detail: format!("Invalid value for a parsing setting: {error}") }]
         })
     }
 
-    /// Returns the resulting value of each parsing setting that a source wrote,
-    /// by its key, with its origin: the value that
-    /// [`parsing`](Cascade::parsing) reads for the key. When peers disagree, it
-    /// is the first written. A key that no source wrote is absent.
+    /// Returns the value in effect of each parsing setting that a source
+    /// writes, by the name of the setting, with its origin. This is the value
+    /// that [`parsing`](Cascade::parsing) reads. When peers write different
+    /// values, the value in effect is the first value written. A parsing
+    /// setting that no source writes is absent.
     pub fn parsing_in_effect(&self) -> BTreeMap<String, SettingValue<O>> {
         self.parsing
             .iter()
@@ -1157,24 +1255,26 @@ impl<O: CascadeOrigin> Cascade<O> {
             .collect()
     }
 
-    /// Returns the settings in effect for the package factories `factories`,
-    /// by the feature's name: for each feature that a source wrote and that one
-    /// of the factories holds, whether it is switched off and where, and the
-    /// value in effect of each key written, combined from every source by the
-    /// rule of the ranks, with where it was written ([`FeatureInEffect`]). A
-    /// value marked as combined key by key is combined so, each key with its
-    /// origin, at every depth (see the [module
-    /// documentation](self#values-combined-key-by-key)), and relative paths are resolved (see the [module
-    /// documentation](self#reading-the-combined-settings)). This is the data
-    /// that [`read`](Cascade::read) reads through the features' settings
-    /// declarations, combined by the same code.
+    /// Returns the settings in effect of the features of the package factories
+    /// `factories`, by the name of the feature.
     ///
-    /// A host uses it to show each setting's value and where it was written.
-    /// Nothing is checked: a key that the feature does not declare is listed
-    /// like the others, and when peers disagree the value is the first written,
-    /// as for [`value`](Cascade::value); [`read`](Cascade::read) reports these
-    /// problems. A feature that no factory holds, and the keys of a feature
-    /// that takes no settings, are left out.
+    /// For each feature that a source writes and that belongs to one of the
+    /// factories, the result contains the origin of the switch that turns the
+    /// feature off, if the feature is switched off, and the value in effect of
+    /// each key written, with its origin ([`FeatureInEffect`]). The method
+    /// combines the values as [`read`](Cascade::read) combines them: by the
+    /// rule of the ranks, key by key where a value has the mark
+    /// [`Mark::MergeObjectKeyValues`] in the feature's declaration, and with
+    /// the paths to files resolved. These are the values that
+    /// [`read`](Cascade::read) reads through the settings declarations.
+    ///
+    /// A host uses this method to show the value of each setting and its
+    /// origin. The method reports no problem: a key that is not declared in the
+    /// feature's settings declaration is listed like the other keys, and when
+    /// peers write different values, the first value written is in effect.
+    /// [`read`](Cascade::read) reports these problems. A feature that no
+    /// factory contains is left out, and so are the keys of a feature that has
+    /// no settings declaration.
     pub fn in_effect(&self, factories: &[&PackageFactory]) -> BTreeMap<String, FeatureInEffect<O>> {
         // The problems and the warnings are those `read` reports; they are not returned here.
         let mut found = Found::default();
@@ -1188,27 +1288,37 @@ impl<O: CascadeOrigin> Cascade<O> {
             .collect()
     }
 
-    /// Returns every value that a source wrote at the place `path` below the
-    /// key `key` of the feature `feature` (`path` holds the names of the keys,
-    /// outermost first; empty for the key itself), lowest rank first and, within
-    /// a rank, in the order written: each write of the key that holds a value
-    /// at that place, with that value as written, its origin, and whether it
-    /// gives the value in effect there.
+    /// Returns every value that a source writes at the place `path` below the
+    /// key `key` of the feature `feature`, with its origin and whether it is
+    /// the value in effect at this place ([`WriteAt`]). `path` contains the
+    /// names of the keys below `key`, outermost first, and is empty for the key
+    /// itself. The values are listed lowest rank first, and in the order
+    /// written within a rank. A value of the key that contains no value at
+    /// `path` is left out.
     ///
-    /// The value in effect is decided as [`in_effect`](Cascade::in_effect)
-    /// decides it, by the marks of `decl`, the declaration in force of the
-    /// feature ([`declaration_in_force`], whose `off` answers whether this
-    /// cascade switches a feature off; `None` for a feature that takes no
-    /// settings or that no factory holds): down the path, through each place
-    /// combined key by key, to the first place decided whole, where the write
-    /// that the rule of the ranks chooses gives the value in effect when it
-    /// holds a value at `path`. No write is in effect at a place combined key
-    /// by key (its value is made of several writes), at a place that no source
-    /// writes (where the feature's own default is in effect), nor in a feature
-    /// switched off, without settings, or that no factory holds. When peers
-    /// disagree, the first written is in effect, as for
-    /// [`value`](Cascade::value). A host that lists the writes at several
-    /// places of one feature computes the declaration once.
+    /// `decl` is the settings declaration in force of the feature
+    /// ([`declaration_in_force`], with an `off` that returns whether this
+    /// cascade switches a feature off). It is `None` for a feature that has no
+    /// settings declaration or that no factory contains. A host that lists the
+    /// values at several places of one feature can compute the declaration
+    /// once.
+    ///
+    /// The value in effect is determined as in
+    /// [`in_effect`](Cascade::in_effect). Starting at the key, the method
+    /// follows `path` through the places combined key by key, down to the first
+    /// place decided whole ([`decided_at`](Cascade::decided_at)). At this
+    /// place, the method selects one of the values written, by the rule of the
+    /// ranks. This value is in effect at `path` if it contains a value at
+    /// `path`. When peers write different values, the method selects the first
+    /// value written.
+    ///
+    /// No value is in effect in the following cases:
+    ///
+    /// - at a place combined key by key, since its value is made of several
+    ///   values written;
+    /// - at a place that no source writes, where the feature's default is in
+    ///   effect;
+    /// - in a feature that is switched off, or when `decl` is `None`.
     pub fn writes_at(
         &self,
         decl: Option<&SettingsDecl>,
@@ -1235,19 +1345,22 @@ impl<O: CascadeOrigin> Cascade<O> {
             .collect()
     }
 
-    /// Returns the place decided whole that holds the place `path` below the
-    /// key `key` of the feature `feature` (as for
-    /// [`writes_at`](Cascade::writes_at), whose `decl` it takes too): the
-    /// first place, down the path through each place combined key by key, that
-    /// is not combined so, with the origin of the write that gives its value
-    /// by the rule of the ranks, or no origin when no source writes there (the
-    /// feature's own default then gives it, an entry of its default of the
-    /// value combined key by key above it when the place lies below the key).
-    /// The value at `path` lies at the place returned or inside it. There is
-    /// none when `path` is itself combined key by key or lies in such a place
-    /// along its names, and in a feature switched off, without settings, or
-    /// that no factory holds. [`writes_at`](Cascade::writes_at) lists the
-    /// writes there.
+    /// Returns the place decided whole that contains the place `path` below the
+    /// key `key` of the feature `feature`. `path` and `decl` are as for
+    /// [`writes_at`](Cascade::writes_at).
+    ///
+    /// Starting at the key, the method follows `path` through the places
+    /// combined key by key. The first place that is not combined key by key is
+    /// the place decided whole; the place `path` is this place or lies inside
+    /// it. The result contains the depth of this place, and the origin of the
+    /// value that the method selects there by the rule of the ranks
+    /// ([`DecidedAt`]). There is no origin when no source writes the place and
+    /// its value comes from the feature's default.
+    /// [`writes_at`](Cascade::writes_at) lists the values written at the place.
+    ///
+    /// Returns `None` when the place `path` and every place above it are
+    /// combined key by key, when the feature is switched off, and when `decl`
+    /// is `None`.
     pub fn decided_at(
         &self,
         decl: Option<&SettingsDecl>,
@@ -1262,9 +1375,9 @@ impl<O: CascadeOrigin> Cascade<O> {
         Some(DecidedAt { depth, origin: decided.map(|(at, _)| writes[at].origin.clone()) })
     }
 
-    /// Returns the position among `writes` (the writes of the key `key` of the
-    /// feature that `decl` declares) of the write that gives the value in
-    /// effect at `path` below the key, if one does (see
+    /// Returns the position in `writes`, the values written for the key `key`
+    /// of the feature whose settings declaration is `decl`, of the value in
+    /// effect at `path` below the key, if there is one (see
     /// [`writes_at`](Cascade::writes_at)).
     fn write_in_effect(
         &self,
@@ -1280,12 +1393,15 @@ impl<O: CascadeOrigin> Cascade<O> {
         value_at(value, &path[depth..]).map(|_| at)
     }
 
-    /// Returns the place decided whole that holds `path` below the key `key`
-    /// ([`decided_at`](Cascade::decided_at)), `writes` being the key's writes
-    /// and `decl` the declaration in force: the number of names of `path` that
-    /// lead to it, and the position among `writes` of the write that the rule
-    /// of the ranks chooses there with its value at that place, if a write
-    /// holds a value there.
+    /// Finds the place decided whole that contains `path` below the key `key`
+    /// ([`decided_at`](Cascade::decided_at)). `writes` are the values written
+    /// for the key, and `decl` is the declaration in force of the feature.
+    ///
+    /// Returns the number of names of `path` that lead to the place decided
+    /// whole. If a value written contains a value at this place, also returns
+    /// the position in `writes` of the value that the method selects there by
+    /// the rule of the ranks, with its value at this place. Returns `None` when
+    /// the place `path` and every place above it are combined key by key.
     fn decide_whole<'w>(
         &self,
         decl: &SettingsDecl,
@@ -1305,17 +1421,24 @@ impl<O: CascadeOrigin> Cascade<O> {
         Some((place.len() - 1, decided))
     }
 
-    /// Returns the settings in effect of the feature `feature`, from `values`,
-    /// what the sources wrote for it, read by `decl`, its settings declaration
-    /// (`None` for a feature that takes no settings, whose keys are then left
-    /// out): whether it is switched off and where, and, when it is not, each
-    /// key's value combined by the rule of the ranks, its paths resolved.
-    /// Adds to `found` the problems found on the way (peers that disagree on
-    /// whether the feature is off, on a key or on a value below one; a value
-    /// that is not an object where it is combined key by key; a key that a
-    /// workflow's settings set and that is not set per render request), and
-    /// the warnings (a key written under an entry in force that the entry does
-    /// not declare, left out).
+    /// Returns the settings in effect of the feature `feature`, combined from
+    /// `values`, the values recorded for the feature, with `decl`, its settings
+    /// declaration in force. `decl` is `None` for a feature that has no
+    /// settings declaration; the keys of the feature are then left out.
+    ///
+    /// The result contains the origin of the switch that turns the feature off,
+    /// if the feature is switched off. For a feature that is not switched off,
+    /// it contains the value in effect of each key, with its paths to files
+    /// resolved. Adds to `found` the problems found:
+    ///
+    /// - peers that write different values for the switch of the feature, for
+    ///   a key, or for a value below a key;
+    /// - a value that is not a map at a place combined key by key;
+    /// - a value from the settings of a workflow for a key that is not bound to
+    ///   the render request.
+    ///
+    /// Also adds to `found` a warning for each key that is written under an
+    /// entry in force and is not declared in this entry.
     fn combine(
         &self,
         feature: &str,
@@ -1325,8 +1448,8 @@ impl<O: CascadeOrigin> Cascade<O> {
     ) -> FeatureInEffect<O> {
         let mut in_effect = FeatureInEffect { switched_off: None, keys: BTreeMap::new() };
         if let Some(off) = self.decide(&values.off) {
-            let state = |off: &bool| String::from(if *off { "`false`" } else { "settings" });
-            found.problems.extend(off.disagreement(&format!("the feature `{feature}`"), state, true));
+            let state = |off: &bool| String::from(if *off { "‘false’" } else { "settings" });
+            found.problems.extend(off.disagreement(&format!("the feature ‘{feature}’"), state, true));
             // A feature switched off is absent: none of its keys is in effect, whatever
             // source wrote them.
             if off.value {
@@ -1341,7 +1464,7 @@ impl<O: CascadeOrigin> Cascade<O> {
                     if declared.bind != Bind::Render {
                         found.problems.push(Problem {
                             origin: Some(write.origin.clone()),
-                            detail: format!("the settings of the workflow `{workflow}` must not set `{feature}.{key}`: a workflow's settings may set only keys that are set per render request, and `{feature}.{key}` is not one"),
+                            detail: format!("Invalid setting ‘{feature}.{key}’ in the settings of the workflow ‘{workflow}’: a workflow may set only per-render settings"),
                         });
                     }
                 }
@@ -1368,47 +1491,51 @@ impl<O: CascadeOrigin> Cascade<O> {
     }
 
     /// Reads the combined settings through the settings declarations of the
-    /// package factories `factories`: every feature of a factory that declares
-    /// settings and is not switched off is read by its declaration, from the
-    /// data written for it, or from the empty map when nothing is written under
-    /// it (see [`SettingsDecl::read`] for the configuration read from the empty
-    /// map). Path values are resolved first (see the [module
-    /// documentation](self#reading-the-combined-settings)). The data read for
-    /// a feature that a source wrote is what [`in_effect`](Cascade::in_effect)
-    /// returns for it.
+    /// features of the package factories `factories`.
     ///
-    /// Every factory gets an entry in [`ReadSettings::packages`], which holds
-    /// the settings read of each of its features that declares settings,
-    /// written or not; a feature switched off is recorded as such in its
-    /// package's settings. What a source writes for a feature that no factory
-    /// holds is read by nothing: each source that writes such a feature gives
-    /// one warning ([`WarningKind::UnknownFeature`]), at the first origin
-    /// recorded for it, and nothing else (see the [module
-    /// documentation](self#a-feature-that-no-package-in-use-has)). A key
-    /// written under an entry in force that the entry does not declare is left
-    /// out of the combined settings, with one warning
-    /// ([`WarningKind::UndeclaredKey`]) at the origin of each write of it (see
-    /// the [module documentation](self#entries-that-another-feature-declares)).
-    /// The warnings are in [`ReadSettings::warnings`], or in
-    /// [`ReadFailure::warnings`] when the reading finds problems.
+    /// Every feature of `factories` that has a settings declaration and is not
+    /// switched off is read with its declaration ([`SettingsDecl::read`]): from
+    /// the values in effect that [`in_effect`](Cascade::in_effect) returns for
+    /// the feature, or from an empty map when no source writes settings for it.
+    /// Every factory has an entry in [`ReadSettings::packages`], which contains
+    /// the settings of each of its features that has a settings declaration.
+    /// A feature that is switched off is recorded as switched off in the
+    /// settings of its package ([`PackageSettings::switch_off`]). The option
+    /// values of all features are collected in [`ReadSettings::document`] and
+    /// [`ReadSettings::render`].
+    ///
+    /// The method also returns warnings, in [`ReadSettings::warnings`], or in
+    /// [`ReadFailure::warnings`] when it finds problems:
+    ///
+    /// - one for each source that writes settings for a feature that no factory
+    ///   contains ([`WarningKind::UnknownFeature`]);
+    /// - one for each value that writes a key under an entry in force, when the
+    ///   key is not declared in this entry ([`WarningKind::UndeclaredKey`]).
     ///
     /// # Errors
     ///
-    /// A [`ReadFailure`] with every problem found, each at the origin of the
-    /// value at fault, and the warnings found beside them. The problems: settings
-    /// written for a feature that takes no settings; peers that disagree on
-    /// a key, on a value below one, or on whether a feature is off; a value
-    /// that is not an object where the feature's declaration combines it key
-    /// by key ([`Mark::MergeObjectKeyValues`]); a key the feature does not
-    /// declare, or a value its declaration cannot read; a key that a workflow's
-    /// settings set and that is not set per render request; peers that disagree
-    /// on a field of a workflow; an entry that two features in use declare, and
-    /// a declaration of an entry at a place that the owner does not open
-    /// ([`SettingsDecl::open_entries`]); a path in a value marked
-    /// [`Mark::Path`] that its origin refuses
-    /// ([`CascadeOrigin::resolve_path`]). A problem found in reading a
-    /// feature nothing is written for (a configuration reader that refuses the
-    /// empty map), and a fault of the declarations of entries, have no origin.
+    /// Returns a [`ReadFailure`] with every problem found and with the
+    /// warnings. Each problem is reported at the origin of the value at fault,
+    /// when this origin is known. The problems are:
+    ///
+    /// - a key written for a feature that takes no settings;
+    /// - peers that write different values for a key, for a value below a key,
+    ///   for the switch of a feature, or for a field of a workflow;
+    /// - a value that is not a map at a place combined key by key
+    ///   ([`Mark::MergeObjectKeyValues`]);
+    /// - a key that is not declared in the feature's settings declaration, and
+    ///   a value that [`SettingsDecl::read`] cannot read;
+    /// - a value from the settings of a workflow for a key that is not bound to
+    ///   the render request ([`Bind::Render`]);
+    /// - a path to a file for which [`CascadeOrigin::resolve_path`] returns an
+    ///   error;
+    /// - an entry declared in two features in use, and an entry declared at a
+    ///   place that is not opened in the owner's settings declaration
+    ///   ([`SettingsDecl::open_entries`]).
+    ///
+    /// The problems of the last item have no origin. A problem found when a
+    /// feature for which nothing is written is read from an empty map has no
+    /// origin either.
     pub fn read(&self, factories: &[&PackageFactory]) -> Result<ReadSettings<O>, ReadFailure<O>> {
         let mut read = ReadSettings::default();
         for factory in factories {
@@ -1421,7 +1548,7 @@ impl<O: CascadeOrigin> Cascade<O> {
             .flat_map(|(workflow, fields)| fields.iter().map(move |(field, writes)| (workflow, field, writes)))
         {
             let Some(written) = self.decide(writes) else { continue };
-            let what = format!("the field `{field}` of the workflow `{workflow}`");
+            let what = format!("the field ‘{field}’ of the workflow ‘{workflow}’");
             problems.extend(written.disagreement(&what, shown, false));
         }
         // The features written, combined: each one not switched off whose declaration
@@ -1464,7 +1591,7 @@ impl<O: CascadeOrigin> Cascade<O> {
             } else if !values.keys.is_empty() {
                 problems.push(Problem {
                     origin: first_origin,
-                    detail: format!("the feature `{feature}` takes no settings, so nothing may be written under it"),
+                    detail: format!("Invalid settings for feature ‘{feature}’: this feature takes no settings"),
                 });
             }
         }
@@ -1511,13 +1638,18 @@ impl<O: CascadeOrigin> Cascade<O> {
     }
 }
 
-/// Returns the fields `fields` of the workflow `name` (each a field's name and
-/// its value as a package writes it) as the library holds them: a
-/// [`WorkflowDef`] with the fields given and the others unset. A field that the
-/// library does not declare is ignored.
+/// Returns the fields `fields` of the workflow `name` as a [`WorkflowDef`], in
+/// which the fields that `fields` does not contain are unset. Each item of
+/// `fields` contains the name of a field and its value as a package writes it.
 ///
-/// The host calls it with the resulting fields among every package that writes
-/// the workflow ([`Cascade::workflows`]), and registers the result through
+/// The fields `extends`, `outputs`, `demands`, `prefer` and `docs` are read,
+/// and a field of any other name is ignored. The values are not checked: a
+/// value of the wrong type is read as an empty value, and an item of a list
+/// that is not a text is ignored.
+///
+/// The host calls this function with the fields in effect that
+/// [`Cascade::workflows`] returns for the workflow, and gives the result to
+/// the registry with
 /// [`RegistryBuilder::workflow_fields`](crate::core::registry::RegistryBuilder::workflow_fields).
 pub fn workflow_def<'v>(name: &str, fields: impl IntoIterator<Item = (&'v str, &'v Value)>) -> WorkflowDef {
     let mut def = WorkflowDef::new(name);

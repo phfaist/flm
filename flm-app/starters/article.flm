@@ -1,0 +1,41 @@
+---
+# YAML front matter specifies document metadata and FLM options
+title: '@@NAME_YAML_SQ_ESCAPED@@'
+author:
+  - 'First Author'
+  - 'Second Author'
+date: '@@DATE_YAML_SQ_ESCAPED@@'
+flm:
+  features:
+    compose:
+      template:
+        html: article
+        latex-rendered: article
+      template_config:
+        latex-rendered:
+          article:
+            geometry: hmargin=1in,vmargin=1.5in
+---
+
+\section{Introduction}
+\label{sec:intro}
+
+The front matter at the top of this file holds the title, the author and the date of the
+article. The text of the article starts with this section, which \verbcode+\section+
+opens. A paragraph ends at an empty line; \emph{emphasis} is written with
+\verbcode+\emph+.
+
+\section{Equations}
+
+An equation is written in the environment \verbcode+equation+. Its label gives it a number,
+and \eqref{eq:energy} refers to it by that number:
+\begin{equation}\label{eq:energy}
+  E = m c^2
+\end{equation}
+Mathematics in the text is written between \verbcode+\(+ and \verbcode+\)+, as in \(a^2 + b^2 = c^2\).
+
+\section{Notes and references}
+
+A footnote is written where its mark stands.\footnote{Its text is shown at the foot of the
+page.} A reference to a section gives its number: this article begins with
+section~\ref{sec:intro}.

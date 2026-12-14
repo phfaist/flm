@@ -35,7 +35,8 @@
 //!   sectioning command: it runs the command and then makes the heading's
 //!   labels refer to the heading, by its number where the document class
 //!   numbered it and by its title where it did not. It takes a key-value
-//!   argument of its own with the keys `toc` and `alt` ([`heading_piece`]).
+//!   argument of its own with the keys `toc`, `alt` and `movable`
+//!   ([`heading_piece`]).
 //! - [`LABELS_COMMAND`] (`\flmLabels`), written around every group of labels:
 //!   it runs them in text and, on a line of a display-math environment, makes
 //!   every label after the first an alias of the first ([`labels_piece`]);
@@ -70,17 +71,20 @@
 //! - `href`: `flm.latex.def.href`, defining the three hyperlink hooks
 //!   `\flmHref{<address>}{<text>}`, `\flmUrl{<address>}` and
 //!   `\flmEmail{<address>}` over `hyperref`'s `\href`, the last two deriving
-//!   the displayed text from the address in LaTeX
+//!   the displayed text from the address in LaTeX, and
+//!   `flm.latex.def.href.bookmarks`, saying what `hyperref`'s `\url` and
+//!   `\nolinkurl` contribute to a PDF bookmark, for the hyperlinks written
+//!   without their hooks
 //!   ([`href::latex`](crate::stdlib::features::href::latex)).
-//! - `defterm`: `flm.latex.def.defterm`, defining the two hooks of a term
-//!   link, `\flmTerm{<label>}{<shown>}` over `\flmHyperref` and
+//! - `defterm`: `flm.latex.def.defterm`, which a term link or a term
+//!   definition written through the hooks requires (render option
+//!   `term_hooks`), defining the two hooks of a term link,
+//!   `\flmTerm{<label>}{<shown>}` over `\flmHyperref` and
 //!   `\flmTermInDefterm{<shown>}` for a term inside its own definition, and
-//!   requiring what a definition's recomposition uses: `hyperref` for
-//!   `\phantomsection`, and [`LABELS_WITH_DISPLAY_TEXT_COMMAND`] with its
-//!   reference type. The environment `defterm` itself is written into the
-//!   style file from the configured lead-in, as a definition of the feature's
-//!   rather than as a piece
-//!   ([`defterm::latex`](crate::stdlib::features::defterm::latex)).
+//!   requiring only the piece of `\flmHyperref` ([`hyperref_piece`]). The
+//!   environment `defterm` itself is written into the style file from the
+//!   configured lead-in, as a definition of the feature's rather than as a
+//!   piece ([`defterm::latex`](crate::stdlib::features::defterm::latex)).
 //! - `theorems`: `flm.latex.def.theorems`, defining `\noproofref` as nothing
 //!   where no package defined it first, and one piece per form of proof
 //!   back-reference, each defining the proof title hook `\flmProofTitle` with
@@ -88,7 +92,9 @@
 //!   (`phfthm` or `amsthm`, [`PHFTHM`](super::packages::PHFTHM),
 //!   [`AMSTHM`](super::packages::AMSTHM)); the render option
 //!   [`resolved_proof_refs`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::resolved_proof_refs)
-//!   chooses the form. The theorem-like environments themselves are declared
+//!   chooses the form. A theorem's rule requires the form's piece where the
+//!   render option `proof_title_hook` is on, and requests the form's package
+//!   directly where it is off. The theorem-like environments themselves are declared
 //!   in the style file as definitions of the feature's, each guarded on its
 //!   name ([`theorems::latex`](crate::stdlib::features::theorems::latex)).
 //! - `quote`: `flm.latex.def.quote`, defining the four hooks of a quotation's
@@ -107,28 +113,43 @@
 //!   ([`graphics::latex`](crate::stdlib::features::graphics::latex)).
 //! - `floats`: `flm.latex.def.floats`, defining the environment
 //!   `\begin{flmFloat}{<type>}{<case>}` that a float is written as, with
-//!   `\ProvideDocumentEnvironment`, and for each of the four cases the hooks
-//!   `\flmFloatSetUseConfig<case>` and `\flmFloatPlacementArgs<case>`, and
-//!   requiring the `caption` package ([`CAPTION`](super::packages::CAPTION));
-//!   each float type the document uses is declared as a `zref-clever`
+//!   `\ProvideDocumentEnvironment` (`<type>` is the LaTeX float environment,
+//!   starred, as `figure*`, for a float shown wider than the render option
+//!   `float_starred_past_width`), and for each of the four cases the hook
+//!   `\flmFloatSetUseConfig<case>`, and requiring the `caption` package
+//!   ([`CAPTION`](super::packages::CAPTION)); the defaults of the hooks
+//!   `\flmFloatPlacementArgs<case>` and `\flmFloatPreamble` are declared in
+//!   the style file by the float's rule, from the render options
+//!   `float_placement` and `float_preamble`, guarded on
+//!   `\flm@float@defaults`; each float type the document uses is declared as a `zref-clever`
 //!   reference type in the style file, as a definition of the feature's
 //!   ([`floats::latex`](crate::stdlib::features::floats::latex)).
-//! - `cells`: `flm.latex.def.cells`, defining the table hook
+//! - `cells`: three pieces ([`cells::latex`](crate::stdlib::features::cells::latex)).
+//!   `flm.latex.def.cells`, which every table requires, loads the
+//!   `booktabs` and `counter` libraries of `tabularray`, and requires the
+//!   `tabularray` package ([`TABULARRAY`](super::packages::TABULARRAY)).
+//!   `flm.latex.def.cells.styles`, which a table with a custom cell style
+//!   requires, defines the table command `\flmCellsSet{<name>}` of a cell's
+//!   custom style and the registration of a style's cell keys,
+//!   `\flmCellsStyleKeys{<name>}{<keys>}`, with the shipped colors
+//!   registered, and requires the `tabularray` and `xcolor` packages
+//!   ([`XCOLOR`](super::packages::XCOLOR)). `flm.latex.def.cells.table`,
+//!   which a table written through the hook requires (render option
+//!   `cells_hook`), defines the table hook
 //!   `\flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}` over the `tblr`
 //!   environment of `tabularray`, with the hooks `\flmCellsHeaderFont`,
-//!   `\flmCellsBeginCenter`, `\flmCellsEndCenter` and `\flmCellsMaxWidth`, the
-//!   table command `\flmCellsSet{<name>}` of a cell's custom style, and the
-//!   registration of a style's cell keys, `\flmCellsStyleKeys{<name>}{<keys>}`,
-//!   with the shipped colors registered; it requires the `tabularray` and
-//!   `xcolor` packages ([`TABULARRAY`](super::packages::TABULARRAY),
-//!   [`XCOLOR`](super::packages::XCOLOR);
-//!   [`cells::latex`](crate::stdlib::features::cells::latex)).
-//! - `citations`: `flm.latex.def.citations`, defining the three hooks of a
-//!   citation, `\flmCite[<note>]{<keys>}` over LaTeX's `\cite`,
-//!   `\flmCitePreSpace` as `\unskip~` and `\flmRefCite{<word>}{<citations>}` as
-//!   the word followed by the citations, and adding `\flmCite` to the kernel's
-//!   list of commands whose argument a change of case leaves unchanged; it
-//!   requires no package, since the list of cited works is LaTeX's own
+//!   `\flmCellsBeginCenter`, `\flmCellsEndCenter` and `\flmCellsMaxWidth`,
+//!   and requires the `tabularray` package.
+//! - `citations`: `flm.latex.def.citations`, which a citation written through
+//!   the hooks requires (render option `citation_hooks`), defining the hooks
+//!   `\flmCite[<note>]{<keys>}` over LaTeX's `\cite` and
+//!   `\flmRefCite{<word>}{<citations>}` as the word followed by the citations,
+//!   and adding `\flmCite` to the kernel's list of commands whose argument a
+//!   change of case leaves unchanged; the default of the hook
+//!   `\flmCitePreSpace` is declared in the style file by the rule of `\cite`,
+//!   from the render option `citation_pre_space`, guarded on
+//!   `\flm@cite@defaults`; it requires no package, since the list of cited
+//!   works is LaTeX's own
 //!   ([`citations::latex`](crate::stdlib::features::citations::latex)).
 //!
 //! One of the family's own pieces defines no command: [`tab_width_piece`]
@@ -708,11 +729,13 @@ pub fn piece_named<'s>(services: &'s Services, id: &str) -> Option<&'s LatexPrea
 /// The translation is made **here**, in the default definition, and nowhere
 /// in the code that writes the recomposed LaTeX. A user who redefines `\flmRef` therefore
 /// sees FLM's options as the document wrote them and maps them as their own
-/// reference command wants them; and the render option
+/// reference command wants them. With the render option
 /// [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
-/// off, which writes `\zcref[…]{…}` in place of the hook, hands FLM's options
-/// to `\zcref` untranslated — the options are then the user's to write in
-/// `zref-clever`'s vocabulary, as everything the hooks did is.
+/// off, the recomposed LaTeX writes a command in place of the hook and no
+/// option: the options select the command, `\ref` for `noprefix`, the
+/// capitalized command (`\zcref[S]` by default) for `S` and `capital`, and
+/// the reference command (`\zcref` by default) otherwise
+/// ([`stage_reference`](crate::stdlib::features::refs::stage_reference)).
 ///
 /// To send references somewhere else — another package, a different
 /// wording, no link — redefine `\flmRef`, before loading the style file or
@@ -1115,8 +1138,9 @@ pub fn labels_piece() -> LatexPreambleDef {
 /// heading, the labels are run as written and record its number, as they
 /// would without the hook. If it did not — a starred heading, or a level
 /// below the class's numbering depth — the labels are made to refer to the
-/// heading with its **title** as what a reference to them prints
-/// ([`label_display_text_piece`]), so that a reference reads "Introduction"
+/// heading with its **title** as what a reference to them prints (the value
+/// of the key `movable` where it was written, see below;
+/// [`label_display_text_piece`]), so that a reference reads "Introduction"
 /// instead of the number of the last numbered item.
 ///
 /// **How it knows, without patching anything.** Every LaTeX class numbers a
@@ -1138,7 +1162,7 @@ pub fn labels_piece() -> LatexPreambleDef {
 /// The hook takes a key-value list of its own, written **on the hook** and
 /// never on the sectioning command: `\flmHeading[alt={Short title}]`, a
 /// newline, `\section{A long and \emph{fancy} title}{\flmLabels{}}`. There are
-/// two keys.
+/// three keys.
 ///
 /// - **`toc`** — `true` or `false`: whether the heading is listed in the table
 ///   of contents. The recomposed LaTeX writes it on every heading. Absent, the
@@ -1147,7 +1171,8 @@ pub fn labels_piece() -> LatexPreambleDef {
 ///   itself never lists — the hook writes
 ///   `\addcontentsline{toc}{<level>}{<entry>}`, `<level>` the sectioning
 ///   command's own name (`section` for `\section`) and `<entry>` the
-///   alternative title where `alt` was written, else the title. Under
+///   alternative title where `alt` was written, else the value of `movable`
+///   where it was written, else the title. Under
 ///   `hyperref` the starred command has already placed its anchor, so the
 ///   contents line links to the title. On an **unstarred** heading `toc=false`
 ///   is not honored: the heading stays listed as LaTeX lists it, and the hook
@@ -1170,6 +1195,18 @@ pub fn labels_piece() -> LatexPreambleDef {
 ///   written on the hook, a starred and an unstarred heading have the same
 ///   form.
 ///
+/// - **`movable`** — the title *as shown again*: the title as it can be set a
+///   second time, away from the page, with what is tied to its place, such as
+///   a footnote, left out. `\flmHeading[toc=true,movable={Results}]`, a
+///   newline, `\section{Results\flmXNfootnote{…}}{\flmLabels{}}`. Where
+///   `alt` was not written, the hook relays it as the sectioning command's
+///   own optional argument on an unstarred heading, so the table of contents,
+///   the running head and the PDF bookmark do not hold the footnote; a
+///   starred heading written `toc=true` takes it as its line in the table of
+///   contents; and it is what a reference to a heading the class did not
+///   number prints. Where `alt` was written, `alt` stands for the first two
+///   and `movable` for the third.
+///
 /// **What counts is whether the key was written, not what it holds.**
 /// `\flmHeading[alt={Short}]` relays `[Short]`; `\flmHeading[alt={}]` relays
 /// `[]`, which is LaTeX's own way of asking for an *empty* table-of-contents
@@ -1179,23 +1216,29 @@ pub fn labels_piece() -> LatexPreambleDef {
 /// without a value is LaTeX's own error, the key being declared as requiring
 /// one.
 ///
-/// An **unnumbered** heading's labels still take the *full* title as what a
-/// reference to them prints, not the alternative one: `alt` is what the
-/// sectioning command's optional argument does and nothing else, and that
-/// argument never reaches a label's display text. So a reference to an
-/// unnumbered heading reads what the page reads.
+/// An **unnumbered** heading's labels take the value of `movable` as what a
+/// reference to them prints where it was written, and the *full* title
+/// otherwise, never the alternative one: `alt` is what the sectioning
+/// command's optional argument does and nothing else, and that argument never
+/// reaches a label's display text. So a reference to an unnumbered heading
+/// reads what the page reads, without what is tied to the title's place.
 ///
 /// The list is read with the key-value machinery of LaTeX's own programming
-/// layer; the values and the record that `alt` was written are cleared at
-/// every call, so one heading's keys never reach the next. A key this piece
-/// does not define is LaTeX's own error, reported at the heading that wrote
-/// it; nothing in this library checks the list.
+/// layer; the values and the record that `alt` or `movable` was written are
+/// cleared at every call, so one heading's keys never reach the next.
+/// Writing `movable` without a value is LaTeX's own error, as for `alt`. The
+/// optional argument relayed to the sectioning command is braced, so that a
+/// `]` inside it does not end it. A key this piece does not define is LaTeX's
+/// own error, reported at the heading that wrote it; nothing in this library
+/// checks the list.
 ///
 /// The recomposed LaTeX writes `alt` where the heading was given an
-/// alternative title (the heading key `alt=`), as it writes `toc`; both keys
-/// are also there for a document written by hand over a recomposed style file
-/// and for a user who redefines the hook. FLM does not build a plain-text form
-/// of the title for the PDF bookmark.
+/// alternative title (the heading key `alt=`), and `movable` where the title
+/// is not [movable content](crate::lang::movable), as it writes `toc`; the
+/// keys are also there for a document written by hand over a recomposed
+/// style file and for a user who redefines the hook. A heading written
+/// without `movable` is set as with the first two keys alone. FLM does not
+/// build a plain-text form of the title for the PDF bookmark.
 ///
 /// Redefine `\flmHeading` to change what a heading does. The render option
 /// [`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::heading_hook)
@@ -1222,8 +1265,8 @@ pub fn heading_piece() -> LatexPreambleDef {
 % optional argument, and giving one to \\section* is not an error, it is
 % silently wrong -- \\section*[Short]{Long} takes one token as its heading,
 % so the opening bracket alone becomes the heading and Short, the closing
-% bracket and Long all run together into the following paragraph. Two keys
-% are defined:
+% bracket and Long all run together into the following paragraph. Three
+% keys are defined:
 %
 %   toc=true|false     whether the heading is listed in the table of contents.
 %                      Absent, it is listed as LaTeX lists it. After a starred
@@ -1231,20 +1274,27 @@ pub fn heading_piece() -> LatexPreambleDef {
 %                      lists, \\addcontentsline{toc}{<level>}{<entry>} adds it:
 %                      <level> is the command's own name (section for
 %                      \\section), <entry> the alternative title if alt was
-%                      written, else the title; under hyperref the starred
-%                      command has already placed the anchor the line links
-%                      to. On an unstarred heading toc=false is not honored:
-%                      the heading stays listed and a warning says so.
+%                      written, else movable if it was written, else the
+%                      title; under hyperref the starred command has already
+%                      placed the anchor the line links to. On an unstarred
+%                      heading toc=false is not honored: the heading stays
+%                      listed and a warning says so.
 %
 %   alt={Short title}  an alternative title: what goes into the table of
 %                      contents, the running head and the PDF bookmark, while
 %                      the page keeps the full title. It is handed to the
 %                      sectioning command as its own optional argument, so it
 %                      does what \\section[Short title]{Full title} does, and
-%                      nothing else: a reference to an unnumbered heading still
-%                      prints the full title. A starred heading does not hand
+%                      nothing else: a reference to an unnumbered heading
+%                      does not print it. A starred heading does not hand
 %                      it to the sectioning command; where it is written
 %                      toc=true, alt is its line in the table of contents.
+%
+%   movable={Title}    the title as shown again: the title with what is tied
+%                      to its place, such as a footnote, left out. Where alt
+%                      is not written, it does what alt does. A reference to
+%                      an unnumbered heading prints it where it is written,
+%                      and the full title where it is not.
 %
 % What counts is whether the key was written, not what it holds. alt={} is an
 % empty alternative title and is handed over as \\section[]{Full title}, which
@@ -1252,17 +1302,20 @@ pub fn heading_piece() -> LatexPreambleDef {
 % at all, and an empty one ([]), hand nothing over and leave the sectioning
 % command exactly as it was. Writing alt with no value is LaTeX's own error,
 % as is a key that is not defined here, and a value of toc other than true or
-% false. The values and the record that alt was written are cleared at every
-% call, so one heading's keys never reach the next. The recomposed LaTeX writes
-% toc on every heading and alt where the heading was given an alternative
-% title; both keys are also there for a document written by hand and for a
-% user who redefines the hook.
+% false; the same holds for movable. The values and the record that alt or
+% movable was written are cleared at every call, so one heading's keys never
+% reach the next. The optional argument handed to the sectioning command is
+% braced, so that a ] in it does not end it. The recomposed LaTeX writes toc
+% on every heading, alt where the heading was given an alternative title, and
+% movable where the title holds something tied to its place; the keys are
+% also there for a document written by hand and for a user who redefines the
+% hook.
 %
 % Redefine \\flmHeading to change what a heading does. The block below uses
 % expl3, LaTeX's programming layer, which is part of the format and needs no
 % package; its names read only between \\ExplSyntaxOn and \\ExplSyntaxOff.
 % \\keys_define:nn declares the keys and \\keys_set:nn reads a list of them;
-% \\bool_if:NTF asks whether the key was written. The three declarations are
+% \\bool_if:NTF asks whether the key was written. The five declarations are
 % guarded on their own names, as every declaration in this file is, so that two
 % of these style files can be loaded in one LaTeX run. The macros with @ in
 % their names are internals, not a customization point: redefine \\flmHeading,
@@ -1271,13 +1324,18 @@ pub fn heading_piece() -> LatexPreambleDef {
 \\ifcsname flm@heading@alt\\endcsname\\else\\tl_new:N \\flm@heading@alt\\fi
 \\ifcsname flm@heading@given\\endcsname\\else\\bool_new:N \\flm@heading@given\\fi
 \\ifcsname flm@heading@toc\\endcsname\\else\\tl_new:N \\flm@heading@toc\\fi
+\\ifcsname flm@heading@movable\\endcsname\\else\\tl_new:N \\flm@heading@movable\\fi
+\\ifcsname flm@heading@movable@given\\endcsname\\else\\bool_new:N \\flm@heading@movable@given\\fi
 \\keys_define:nn {flm/heading}
   {alt .code:n = {\\tl_set:Nn \\flm@heading@alt {#1}
                   \\bool_set_true:N \\flm@heading@given} ,
    alt .value_required:n = true ,
+   movable .code:n = {\\tl_set:Nn \\flm@heading@movable {#1}
+                      \\bool_set_true:N \\flm@heading@movable@given} ,
+   movable .value_required:n = true ,
    toc .choices:nn = {true, false} {\\tl_set_eq:NN \\flm@heading@toc \\l_keys_choice_tl} ,
    toc .value_required:n = true}
-\\def\\flm@heading@withalt#1#2#3{#2[#1]{#3}}
+\\def\\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}
 % The contents line of a starred heading: <level> then <entry>.
 \\def\\flm@heading@addtoc#1#2{\\addcontentsline{toc}{#1}{#2}}
 % toc=false on an unstarred heading: the heading stays listed.
@@ -1287,6 +1345,8 @@ pub fn heading_piece() -> LatexPreambleDef {
 \\ProvideDocumentCommand\\flmHeading{O{} m s m m}{%
   \\tl_clear:N \\flm@heading@alt
   \\bool_set_false:N \\flm@heading@given
+  \\tl_clear:N \\flm@heading@movable
+  \\bool_set_false:N \\flm@heading@movable@given
   \\tl_clear:N \\flm@heading@toc
   \\keys_set:nn {flm/heading} {#1}%
   \\def\\@currentcounter{}%
@@ -1296,22 +1356,29 @@ pub fn heading_piece() -> LatexPreambleDef {
        {\\edef\\flm@heading@level{\\cs_to_str:N #2}%
         \\bool_if:NTF \\flm@heading@given
           {\\exp_args:NVV \\flm@heading@addtoc \\flm@heading@level \\flm@heading@alt}
-          {\\exp_args:NV \\flm@heading@addtoc \\flm@heading@level {#4}}}}
+          {\\bool_if:NTF \\flm@heading@movable@given
+             {\\exp_args:NVV \\flm@heading@addtoc \\flm@heading@level \\flm@heading@movable}
+             {\\exp_args:NV \\flm@heading@addtoc \\flm@heading@level {#4}}}}}
     {\\str_if_eq:VnT \\flm@heading@toc {false} {\\flm@heading@notoc{#2}}%
      \\bool_if:NTF \\flm@heading@given
        {\\exp_args:NV \\flm@heading@withalt \\flm@heading@alt #2{#4}}
-       {#2{#4}}}%
+       {\\bool_if:NTF \\flm@heading@movable@given
+          {\\exp_args:NV \\flm@heading@withalt \\flm@heading@movable #2{#4}}
+          {#2{#4}}}}%
   \\ifx\\@currentcounter\\@empty
-    \\flmLabelsWithDisplayText{#4}{#5}%
+    \\bool_if:NTF \\flm@heading@movable@given
+      {\\exp_args:NV \\flmLabelsWithDisplayText \\flm@heading@movable {#5}}
+      {\\flmLabelsWithDisplayText{#4}{#5}}%
   \\else
     #5%
   \\fi}
 \\ExplSyntaxOff
 ",
-        "`\\flmHeading[toc=...,alt={...}]`, the LaTeX hook written before every sectioning \
-         command: makes a reference to an unnumbered heading print its title, lists a starred \
-         heading written with `toc=true` in the table of contents, and takes an alternative \
-         title for the table of contents and the PDF bookmark; needed by every heading",
+        "`\\flmHeading[toc=...,alt={...},movable={...}]`, the LaTeX hook written before every \
+         sectioning command: makes a reference to an unnumbered heading print its title, lists \
+         a starred heading written with `toc=true` in the table of contents, and takes an \
+         alternative title and the title as shown again for the table of contents, the running \
+         head and the PDF bookmark; needed by every heading",
     )
     .requires([LABELS, LABEL_DISPLAY_TEXT, ZREF_CLEVER_TYPE])
 }
@@ -1348,12 +1415,12 @@ pub fn heading_piece() -> LatexPreambleDef {
 ///   before loading the style file to replace it.
 ///
 ///   The recomposed LaTeX **always writes the optional argument**, `[<lang>]` or
-///   `[]`, never leaving it out. LaTeX looks for an optional argument by
-///   reading ahead past spaces, and the line end after
-///   `\begin{flmVerbatimCode}` is one: without the brackets that lookahead
-///   swallows it, and `fancyvrb`, which needs the verbatim content to begin
-///   on the next line, stops with "Extraneous input … between
-///   \begin{flmVerbatimCode}[<key=value>] and line end". Because the
+///   `[]` (always `[]` for `flmVerbatimText`), never leaving it out. LaTeX
+///   looks for an optional argument by reading ahead past spaces, and the
+///   line end after `\begin{flmVerbatimCode}` is one: without the brackets
+///   that lookahead swallows it, and `fancyvrb`, which needs the verbatim
+///   content to begin on the next line, stops with "Extraneous input …
+///   between \begin{flmVerbatimCode}[<key=value>] and line end". Because the
 ///   brackets are always written, every block has the same form, and a
 ///   user's own `flmVerbatimCode`, defined the natural way with an optional
 ///   argument, works too.
@@ -1365,10 +1432,14 @@ pub fn heading_piece() -> LatexPreambleDef {
 ///   segment, each segment in the encoding `\EscVerb` reads. The command
 ///   un-escapes each segment with `fvextra`'s own un-escaper, joins the
 ///   segments of a line with a tab and the lines with a line feed, and hands
-///   `\begin{<environment>}[<options>]` … `\end{<environment>}` to
+///   `\begin{<environment>}[<options>]` … `\end{<environment>}`, the
+///   brackets written only where the call gives `<options>`, to
 ///   `\scantokens`, which offers that text to TeX as if it were a file: the
 ///   environment is entered for real and `fancyvrb` reads its lines as it
-///   reads them out of any file. The `latex-recomposed` output writes a block
+///   reads them out of any file. The `latex-recomposed` output gives
+///   `<options>` exactly where the block's environment takes an optional
+///   argument: always for `flmVerbatimCode`, `flmVerbatimText` and
+///   `lstlisting`, never for `verbatim`. It writes a block
 ///   this way wherever the block reaches LaTeX inside a group LaTeX reads as
 ///   tokens — a value group of a call, the body a body-grabbing environment
 ///   hands over, a definition's own body — and writes it out in full
@@ -1408,8 +1479,9 @@ pub fn verbatim_piece() -> LatexPreambleDef {
         "\
 % Verbatim content. Inline content is written as
 %   \\EscVerb[fontfamily=\\flmVRBFamily,formatcom=\\flmFmtVRB{<kind>}]{<escaped content>}
-% and block content as the flmVerbatimCode environment. \\EscVerb comes with
-% fvextra 1.5 (2022) and later, which this file requires.
+% and a code block as the flmVerbatimCode environment, or as the environment
+% the settings select where code blocks are written without that hook.
+% \\EscVerb comes with fvextra 1.5 (2022) and later, which this file requires.
 % \\flmVRBFamily, the font family of the surrounding text, is given to fancyvrb
 % as fontfamily: fancyvrb keeps that family, and each kind's hook alone sets the
 % font. It is expandable, as fancyvrb's fontfamily needs.
@@ -1438,9 +1510,7 @@ pub fn verbatim_piece() -> LatexPreambleDef {
   {\\end{Verbatim}}
 % flmVerbatimText[<lang>]: a block of plain verbatim text, set with the
 % verbtext hook in the font family of the surrounding text. It takes the same
-% optional argument as flmVerbatimCode and ignores it, so that one command
-% (\\flmVerbatimBlock below), which always writes the brackets, serves either
-% environment.
+% optional argument as flmVerbatimCode and ignores it.
 \\ProvideDocumentEnvironment{flmVerbatimText}{O{}}{%
   \\VerbatimEnvironment
   \\begin{Verbatim}[fontfamily=\\flmVRBFamily,formatcom=\\flmFmtVRB{verbtext}]}%
@@ -1451,9 +1521,13 @@ pub fn verbatim_piece() -> LatexPreambleDef {
 % body-grabbing environment hands over, inside a definition's own body -- where
 % LaTeX has read the characters long before anything can say they are verbatim.
 % The three arguments:
-%   <options>     the block environment's own optional argument, always
-%                 written, [<lang>] or [];
-%   <environment> the environment's name, flmVerbatimCode for a code block;
+%   <options>     the block environment's own optional argument, given
+%                 exactly where the environment takes one ([<lang>] or [] for
+%                 flmVerbatimCode, [language=<lang>] or [] for lstlisting) and
+%                 not at all for one that takes none (verbatim);
+%   <environment> the environment's name: flmVerbatimCode for a code block,
+%                 or the environment the settings select where code blocks
+%                 are written without that hook (verbatim or lstlisting);
 %   <lines>       one brace group per line of the block, and inside each line
 %                 one brace group per tab-separated segment, every segment
 %                 written in the encoding \\EscVerb reads (a backslash before
@@ -1465,10 +1539,11 @@ pub fn verbatim_piece() -> LatexPreambleDef {
 %                 brace groups survive both.
 % The command un-escapes every segment with fvextra's own un-escaper, joins the
 % segments of a line with a tab and the lines with a line feed, and hands
-% \\begin{<environment>}[<options>] ... \\end{<environment>} to \\scantokens,
-% which offers that text to TeX as if it were a file: the environment is
-% entered for real, and fancyvrb reads its lines the way it reads them out of
-% any file. This is the only place this file uses \\scantokens, and it is the
+% \\begin{<environment>}[<options>] ... \\end{<environment>}, the brackets
+% written only where the command received <options>, to \\scantokens, which
+% offers that text to TeX as if it were a file: the environment is entered
+% for real, and fancyvrb reads its lines the way it reads them out of any
+% file. This is the only place this file uses \\scantokens, and it is the
 % whole mechanism -- nothing is saved anywhere, no name is made up, nothing
 % outlives the call. The \\begin and the \\end are written as plain characters
 % (\\string\\begin\\string{...) because \\scantokens puts a space after every
@@ -1490,13 +1565,14 @@ pub fn verbatim_piece() -> LatexPreambleDef {
 \\endgroup
 \\let\\flm@vrb@stop\\relax
 \\let\\flm@vrb@leave\\relax
-\\ProvideDocumentCommand\\flmVerbatimBlock{O{} m m}{%
+\\ProvideDocumentCommand\\flmVerbatimBlock{o m m}{%
   \\ifhmode\\let\\flm@vrb@leave\\leavevmode\\else\\let\\flm@vrb@leave\\relax\\fi
   \\begingroup
     \\gdef\\flm@vrb@acc{}\\def\\flm@vrb@lsep{}%
+    \\IfValueTF{#1}{\\def\\flm@vrb@opt{[#1]}}{\\let\\flm@vrb@opt\\@empty}%
     \\flm@vrb@lines#3\\flm@vrb@stop
     \\xdef\\flm@vrb@src{%
-      \\string\\begin\\string{#2\\string}[#1]\\flm@vrb@nl
+      \\string\\begin\\string{#2\\string}\\flm@vrb@opt\\flm@vrb@nl
       \\flm@vrb@acc\\flm@vrb@nl\\string\\end\\string{#2\\string}}%
   \\endgroup
   \\edef\\flm@vrb@restorenl{\\newlinechar=\\the\\newlinechar\\relax}%
@@ -1529,11 +1605,13 @@ pub fn verbatim_piece() -> LatexPreambleDef {
 % and no separator between the lines. The two definitions are in a hook that
 % runs when the document begins and does nothing where hyperref is absent, so
 % this file neither requires hyperref nor cares whether it is loaded before or
-% after it.
+% after it. A bookmark is made by expansion alone, so the block's definition
+% there is an expandable command, which reads the optional argument where the
+% call gives one.
 \\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands
   \\pdfstringdefDisableCommands{%
     \\def\\EscVerb[#1]#2{#2}%
-    \\def\\flmVerbatimBlock[#1]#2#3{#3}%
+    \\DeclareExpandableDocumentCommand\\flmVerbatimBlock{o m m}{#3}%
   }\\fi}
 ",
         "`\\flmFmtVRB` and its per-kind LaTeX hooks, the environments `flmVerbatimCode` and \
@@ -2271,10 +2349,10 @@ mod tests {
             .contains(&format!("countertype={{{INTERNAL_REF_COUNTER}={INTERNAL_REF_TYPE}}}")));
     }
 
-    /// The heading hook's key-value argument: two keys, read on the hook, and
-    /// never given to a starred sectioning command.
+    /// The heading hook's key-value argument: three keys, read on the hook,
+    /// and never given to a starred sectioning command.
     #[test]
-    fn the_heading_hook_takes_two_keys_and_never_stars_an_optional_argument() {
+    fn the_heading_hook_takes_three_keys_and_never_stars_an_optional_argument() {
         let heading = definitions(&heading_piece().content);
         // The keys are declared once, under the family's own key path, and the
         // key's own code records both the value and the fact that the key was
@@ -2287,19 +2365,25 @@ mod tests {
         assert!(heading.contains("\\tl_clear:N \\flm@heading@alt"));
         assert!(heading.contains("\\bool_set_false:N \\flm@heading@given"));
         assert!(heading.contains("\\tl_clear:N \\flm@heading@toc"));
-        // `alt` and `toc` are the two keys, and both require a value: nothing
-        // else is declared, and nothing else is read. `toc` takes `true` or
-        // `false` and nothing else. A third key would have to be added here
-        // and to the comment block the style file carries.
-        assert_eq!(heading.matches(".code:n").count(), 1);
+        assert!(heading.contains("movable .code:n = {\\tl_set:Nn \\flm@heading@movable {#1}"));
+        assert!(heading.contains("\\bool_set_true:N \\flm@heading@movable@given"));
+        assert!(heading.contains("\\tl_clear:N \\flm@heading@movable"));
+        assert!(heading.contains("\\bool_set_false:N \\flm@heading@movable@given"));
+        // `alt`, `movable` and `toc` are the three keys, and all require a
+        // value: nothing else is declared, and nothing else is read. `toc`
+        // takes `true` or `false` and nothing else. A fourth key would have
+        // to be added here and to the comment block the style file carries.
+        assert_eq!(heading.matches(".code:n").count(), 2);
         assert_eq!(heading.matches(".choices:nn").count(), 1);
         assert_eq!(heading.matches("\\keys_define:nn").count(), 1);
         assert!(heading.contains("alt .value_required:n = true"));
+        assert!(heading.contains("movable .value_required:n = true"));
         assert!(heading.contains("toc .choices:nn = {true, false}"));
         assert!(heading.contains("toc .value_required:n = true"));
         // A starred heading written `toc=true` is added to the contents under
         // the sectioning command's own name, with the alternative title where
-        // one was written; `toc=false` on an unstarred heading is a warning.
+        // one was written, else the title as shown again where it was
+        // written; `toc=false` on an unstarred heading is a warning.
         assert!(heading.contains("\\def\\flm@heading@addtoc#1#2{\\addcontentsline{toc}{#1}{#2}}"));
         assert!(heading.contains("\\edef\\flm@heading@level{\\cs_to_str:N #2}"));
         assert!(heading.contains("\\str_if_eq:VnT \\flm@heading@toc {true}"));
@@ -2309,19 +2393,33 @@ mod tests {
         // branch hands it no optional argument: a starred sectioning command
         // takes none, and giving it one is silently wrong rather than an
         // error. The unstarred branch relays the alternative title where the
-        // key was written and writes the plain call where it was not.
+        // key was written, else the title as shown again where that key was
+        // written, braced, and writes the plain call where neither was.
         assert!(heading.contains("{#2*{#4}%"));
         assert!(!heading.contains("#2*["));
         assert!(heading.contains("{#2{#4}}"));
-        assert!(heading.contains("\\def\\flm@heading@withalt#1#2#3{#2[#1]{#3}}"));
+        assert!(heading.contains("\\def\\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}"));
+        assert!(heading.contains("\\exp_args:NV \\flm@heading@withalt \\flm@heading@alt #2{#4}"));
+        assert!(heading.contains("\\exp_args:NV \\flm@heading@withalt \\flm@heading@movable #2{#4}"));
+        assert!(heading.contains("\\exp_args:NVV \\flm@heading@addtoc \\flm@heading@level \\flm@heading@movable"));
+        // A reference to a heading the class did not number prints the title
+        // as shown again where it was written, and the full title otherwise.
+        assert!(heading.contains("\\exp_args:NV \\flmLabelsWithDisplayText \\flm@heading@movable {#5}"));
+        assert!(heading.contains("{\\flmLabelsWithDisplayText{#4}{#5}}"));
         // What decides the relay is whether the key was written, never what
         // its value holds: an empty `alt` is an empty alternative title.
         assert!(heading.contains("\\bool_if:NTF \\flm@heading@given"));
         assert!(!heading.contains("\\tl_if_empty:NTF \\flm@heading@alt"));
-        // Both declarations are guarded on their own names, so two of these
+        // The five declarations are guarded on their own names, so two of these
         // style files load in one LaTeX run; `\tl_new:N` and `\bool_new:N`
         // both stop with an error on a name already taken.
-        for name in ["flm@heading@alt", "flm@heading@given", "flm@heading@toc"] {
+        for name in [
+            "flm@heading@alt",
+            "flm@heading@given",
+            "flm@heading@toc",
+            "flm@heading@movable",
+            "flm@heading@movable@given",
+        ] {
             assert!(
                 heading.contains(&format!("\\ifcsname {name}\\endcsname\\else")),
                 "the declaration of {name} is not guarded: {heading}"
@@ -2355,7 +2453,7 @@ mod tests {
             content.contains(&format!("\\ProvideDocumentEnvironment{{{VERBATIM_TEXT_ENVIRONMENT}}}"))
         );
         assert!(
-            content.contains(&format!("\\ProvideDocumentCommand\\{VERBATIM_BLOCK_COMMAND}{{O{{}} m m}}"))
+            content.contains(&format!("\\ProvideDocumentCommand\\{VERBATIM_BLOCK_COMMAND}{{o m m}}"))
         );
         // `\EscVerb` comes from `fvextra`; the piece neither defines it nor
         // tests for it. The one line that names it is the PDF-string hook,
@@ -2381,8 +2479,13 @@ mod tests {
         // the lines. Both definitions must be expandable: `hyperref` removes
         // an unexpandable token from a PDF string and warns, so a walk over
         // the line groups (which would need `\@ifnextchar`) is not an option.
+        // The block's is an expandable document command, which reads the
+        // optional argument only where the call gives one (`verbatim` gets
+        // none).
         assert!(content.contains(&format!("\\def\\{ESCVERB}[#1]#2{{#2}}")));
-        assert!(content.contains(&format!("\\def\\{VERBATIM_BLOCK_COMMAND}[#1]#2#3{{#3}}")));
+        assert!(content.contains(&format!(
+            "\\DeclareExpandableDocumentCommand\\{VERBATIM_BLOCK_COMMAND}{{o m m}}{{#3}}"
+        )));
         assert!(content.contains("\\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands"));
         // The hook is the only place the piece asks what is installed.
         assert_eq!(content.matches("\\ifdefined").count(), 1);

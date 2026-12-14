@@ -209,7 +209,9 @@ html[data-bp-smooth-scroll='on'] { scroll-behavior: smooth; }
 .flm-pres-block--heading:hover > .bp-heading-link, .bp-heading-link:focus-visible { opacity: 1; }
 :root[data-bp-heading-accent='on'] .bp-content .flm-pres-block--heading[data-flm-level='1']::before { transition: width 320ms ease; }
 :root[data-bp-heading-accent='on'] .bp-content .flm-pres-block--heading[data-bp-reading][data-flm-level='1']::before { width: 64px; }
-.bp-content .flm-math-formula[data-flm-display='display'] { display: block; max-width: 100%; margin-block: 1.5em; overflow-x: auto; overflow-y: hidden; }
+/* A displayed formula; only a span is made a block, since a math element (a formula written as MathML) would lose its math layout. */
+.bp-content span.flm-math-formula[data-flm-display='display'] { display: block; }
+.bp-content .flm-math-formula[data-flm-display='display'] { max-width: 100%; margin-block: 1.5em; overflow-x: auto; overflow-y: hidden; }
 .bp-content mjx-labels { color: var(--bp-ink); font-family: var(--bp-text); font-size: 1em; }
 .bp-content .flm-quote:not([data-flm-kind~='address']) { margin: 48px 0; padding: 0; border: 0; background: none; color: var(--bp-ink); }
 .bp-content .flm-quote[data-flm-kind~='blockquote'] { font-family: var(--bp-serif); font-size: 1.65em; font-style: italic; line-height: 1.35; letter-spacing: -.025em; text-align: center; }
@@ -221,7 +223,6 @@ html[data-bp-smooth-scroll='on'] { scroll-behavior: smooth; }
 /* The surface and the renderer's paired token colors use the same scheme. */
 .bp-content .flm-pres-verbatim, .bp-copy { color-scheme: var(--bp-code-scheme); }
 .bp-content .flm-pres-verbatim[data-flm-kind='code'][data-flm-display='block'] { color: var(--bp-code-ink); border: 1px solid var(--bp-code-rule); line-height: 1.9; overflow-wrap: normal; }
-.bp-content .flm-pres-verbatim code { font: inherit; }
 .bp-content .flm-pres-verbatim[data-flm-kind='code'][data-flm-display='inline'] { color: var(--bp-code-ink); }
 .bp-code { position: relative; margin-block: var(--flm-verbatim-block-spacing); }
 .bp-code > .flm-pres-verbatim[data-flm-display='block'] { margin: 0; padding-right: 54px; }

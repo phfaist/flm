@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.8373b971.sty
+% flm: style file flmrecomposed.58dd52f4.sty
 \flmIncludeGraphics{figures/x.png}
 
 
@@ -15,9 +15,9 @@
 \begin{flmFloat}{figure}{Bare}\flmIncludeGraphics{figures/w.png}\flmLabels{\label{ref1}}\end{flmFloat}
 
 See \flmRef{ref1}.%%
-% ===== latex-recomposed:style flmrecomposed.8373b971.sty =====
+% ===== latex-recomposed:style flmrecomposed.58dd52f4.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.8373b971}
+\ProvidesPackage{flmrecomposed.58dd52f4}
 % --- packages ---
 % flm.latex.pkg.adjustbox
 \RequirePackage[export]{adjustbox}
@@ -41,21 +41,23 @@ See \flmRef{ref1}.%%
 % written as \begin{flmFloat}{<type>}{<case>} <content> \caption{<caption>}
 % <labels> \end{flmFloat}, <case> being NumCap (numbered, with a caption),
 % NumOnly (numbered, no caption: an empty \caption{} shows the number),
-% CapOnly (a caption, no number) or Bare (neither).
+% CapOnly (a caption, no number) or Bare (neither). <type> is the LaTeX float
+% environment: the type's name, with a star (figure*) for a float set
+% across both columns of a two-column page.
 % \flmFloatSetUseConfig<case>{<type>}{<placement>}: how a float of the case is
 %   set. By default a numbered float is set in the environment <type> at
 %   <placement>, and an unnumbered one where it is written, in a center
-%   environment in which \caption works as in the float <type>; a CapOnly
-%   float's caption is set with no number (\caption* of the caption package).
-% \flmFloatPlacementArgs<case>: the placement of a float of the case, [tbph]
-%   for the numbered cases and [h] for the others.
-% The content is centered. Redefine these commands to set floats differently.
-\providecommand\flmFloatPlacementArgsNumCap{[tbph]}
-\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}
-\providecommand\flmFloatPlacementArgsCapOnly{[h]}
-\providecommand\flmFloatPlacementArgsBare{[h]}
+%   environment in which \caption works as in the float <type> without its
+%   star; a CapOnly float's caption is set with no number (\caption* of the
+%   caption package).
+% \flmFloatPlacementArgs<case>: the placement of a float of the case, and
+% \flmFloatPreamble: the LaTeX that begins the content of every float. Their
+%   defaults are declared further down, from the render options of the
+%   recomposed LaTeX (by default [tbph] for every case, and \centering).
+% Redefine these commands to set floats differently.
 \def\flm@float@infloat#1#2{\edef\flm@float@begin{\noexpand\begin{#1}#2}\def\flm@float@end{\end{#1}}}
-\def\flm@float@incenter#1{\def\flm@float@begin{\begin{center}\def\@captype{#1}}\def\flm@float@end{\end{center}}}
+\def\flm@float@unstarred#1*#2\@nil{#1}
+\def\flm@float@incenter#1{\edef\flm@float@begin{\noexpand\begin{center}\def\noexpand\@captype{\flm@float@unstarred#1*\@nil}}\def\flm@float@end{\end{center}}}
 \def\flm@float@starcaption{\let\flm@float@caption\caption\def\caption{\flm@float@caption*}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumCap{m m}{\flm@float@infloat{#1}{#2}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumOnly{m m}{\flm@float@infloat{#1}{#2}}
@@ -64,7 +66,7 @@ See \flmRef{ref1}.%%
 \ProvideDocumentEnvironment{flmFloat}{m m}{%
   \edef\flm@float@placement{\csname flmFloatPlacementArgs#2\endcsname}%
   \csname flmFloatSetUseConfig#2\endcsname{#1}{\flm@float@placement}%
-  \flm@float@begin\centering}{\flm@float@end}
+  \flm@float@begin\flmFloatPreamble}{\flm@float@end}
 % flm.latex.def.refs
 % \flmRef[<options>]{<label>}: a reference that gives the name of its target
 % ("Section 2"), set by \zcref of the zref-clever package.
@@ -163,9 +165,11 @@ See \flmRef{ref1}.%%
   \ifcsname Z@R@#2\endcsname
     \global\expandafter\let\csname Z@R@#1\expandafter\endcsname\csname Z@R@#2\endcsname
   \fi}
-% --- definitions written from the configuration of FLM features ---
-% flm@float@reftype@figure (the floats feature's, written from its configuration): declared unless \flm@float@reftype@figure is already defined, so a definition made earlier under that name is kept
+% --- definitions written from the settings of FLM features ---
+% flm@float@defaults (the floats feature's, written from the settings): declared unless \flm@float@defaults is already defined, so a definition made earlier under that name is kept
+\ifcsname flm@float@defaults\endcsname\else\providecommand\flmFloatPlacementArgsNumCap{[tbph]}\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}\providecommand\flmFloatPlacementArgsCapOnly{[tbph]}\providecommand\flmFloatPlacementArgsBare{[tbph]}\providecommand\flmFloatPreamble{\centering}\def\flm@float@defaults{}\fi
+% flm@float@reftype@figure (the floats feature's, written from the settings): declared unless \flm@float@reftype@figure is already defined, so a definition made earlier under that name is kept
 \ifcsname flm@float@reftype@figure\endcsname\else\zcRefTypeSetup{figure}{Name-sg={Figure},name-sg={Fig.},Name-pl={Figures},name-pl={Figs.}}\def\flm@float@reftype@figure{}\fi
-% flm@float@reftype@diagram (the floats feature's, written from its configuration): declared unless \flm@float@reftype@diagram is already defined, so a definition made earlier under that name is kept
+% flm@float@reftype@diagram (the floats feature's, written from the settings): declared unless \flm@float@reftype@diagram is already defined, so a definition made earlier under that name is kept
 \ifcsname flm@float@reftype@diagram\endcsname\else\zcRefTypeSetup{diagram}{Name-sg={Diagram},name-sg={Diagram},Name-pl={Diagrams},name-pl={Diagrams}}\def\flm@float@reftype@diagram{}\fi
 \endinput

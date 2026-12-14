@@ -2,6 +2,9 @@
 prototypes/*/target
 flm-ext/tests/wasm/*/target
 flm-ext/tests/wasm/*/*.wasm
+# The desktop app's build folder, and the folder that Tauri generates in it
+/flm-app/target/
+/flm-app/gen/
 # The npm workspace's installation, and its members' build folders
 /npm/node_modules/
 /npm/*/target/

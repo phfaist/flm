@@ -319,9 +319,9 @@ flm:
 \section{Protecting information against noise}
 ```
 
-Without `root_heading_level: 0`, the render stops with the error "a heading's level must
-be at least the root heading level 1 (the render option `root_heading_level`); this
-heading's level is 0", placed at the part's heading. The text output has a root heading
+Without `root_heading_level: 0`, the render stops with the error "Heading level 0 must be
+at least the root heading level 1 (render option ‘root_heading_level’)",
+placed at the part's heading. The text output has a root heading
 level of its own: a text render (`-p text`) of a document with parts sets
 `text: {root_heading_level: 0}` in the same way.
 
@@ -365,7 +365,7 @@ setting `css` also brings in a stylesheet of the document's folder, written into
   written as they are;
 - downloaded from an address and written as it is, with `{{
   include_raw("https://example.org/my.css") }}`. The program keeps the downloaded file in
-  its cache for seven days.
+  its cache, and downloads it again once the kept copy is old.
 
 The text of `css` is written in the front matter, not read from a file, so it has no
 folder of its own: every path written in it begins with a root, such as `doc:` for the

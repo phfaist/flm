@@ -6,7 +6,7 @@ use super::*;
 impl Emitter<'_> {
     pub(super) fn macro_call(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexMacroPayload>(node) else {
-            return self.unexpected(node, "a macro construct without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         self.inline();
         self.put("\\");
@@ -60,7 +60,7 @@ impl Emitter<'_> {
 
     pub(super) fn environment(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexEnvironmentPayload>(node) else {
-            return self.unexpected(node, "an environment construct without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         self.begin_block();
         self.put(&format!("\\begin{{{}}}", payload.name));
@@ -83,7 +83,7 @@ impl Emitter<'_> {
 
     pub(super) fn raw(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexRawPayload>(node) else {
-            return self.unexpected(node, "a raw construct without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         self.inline();
         self.put_raw(node, &LatexRaw::from_raw_payload(payload));
@@ -93,7 +93,7 @@ impl Emitter<'_> {
     /// written nowhere in the flow.
     pub(super) fn definition(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexDefinitionPayload>(node) else {
-            return self.unexpected(node, "a definition construct without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         let name = match payload.kind {
             LatexDefinitionKind::Macro => format!("\\{}", payload.name),

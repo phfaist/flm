@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.6b6a41b1.sty
+% flm: style file flmrecomposed.90f91b75.sty
 \flmCellsTable{cc}{X[-1]X[-1]}{hspan=minimal,
   cell{1}{1}={}{m, font={\flmCellsHeaderFont}},
   cell{1}{2}={}{m, font={\flmCellsHeaderFont}},
@@ -10,17 +10,22 @@ Cell&A table of cells is a grid of rows and columns in which each cell occupies 
 \bottomrule
 }
 %%
-% ===== latex-recomposed:style flmrecomposed.6b6a41b1.sty =====
+% ===== latex-recomposed:style flmrecomposed.90f91b75.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.6b6a41b1}
+\ProvidesPackage{flmrecomposed.90f91b75}
 % --- packages ---
 % flm.latex.pkg.tabularray
 \RequirePackage{tabularray}
-% flm.latex.pkg.xcolor
-\RequirePackage{xcolor}
 % --- commands and environments the library defines for the document ---
 % flm.latex.def.cells
-% Tables of cells. A table is written
+% Tables of cells. A table is set in the tblr environment of the tabularray
+% package, its rows between \toprule and \bottomrule of tabularray's booktabs
+% library. tabularray's counter library restores LaTeX's counters after the
+% passes in which tabularray sets a cell only to measure it.
+\UseTblrLibrary{booktabs}
+\UseTblrLibrary{counter}
+% flm.latex.def.cells.table
+% Tables of cells through a hook. A table is written
 % \flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}: <natural> and
 % <fitted> are two column specifications of the tblr environment of the
 % tabularray package (<natural> has c for each column, <fitted> has X[-1]
@@ -35,19 +40,7 @@ Cell&A table of cells is a grid of rows and columns in which each cell occupies 
 % at its natural width, where no paragraph can begin. A header cell is set
 % in \flmCellsHeaderFont. Redefine \flmCellsTable to set tables another way,
 % or one of the four other commands to change one part of it.
-% A cell's custom style <name> is written \flmCellsSet{<name>} at the start
-% of the cell's text: a tabularray table command that applies the tabularray
-% cell keys held in \flmCellsKeys<name>. \flmCellsStyleKeys{<name>}{<keys>}
-% sets those keys unless keys are already set for <name>: define
-% \flmCellsKeys<name> before loading this file, or redefine it after, to
-% change how a style looks. The shipped styles green, blue, yellow and red
-% set the background colors flmCellsColor<name>, which you can define before
-% loading this file.
-% tabularray's counter library restores LaTeX's counters after the passes in
-% which tabularray sets a cell only to measure it.
 % The macros with @ in their names are internals, not a customization point.
-\UseTblrLibrary{booktabs}
-\UseTblrLibrary{counter}
 \providecommand\flmCellsHeaderFont{\bfseries}
 \providecommand\flmCellsBeginCenter{\begin{center}}
 \providecommand\flmCellsEndCenter{\end{center}}
@@ -59,25 +52,9 @@ Cell&A table of cells is a grid of rows and columns in which each cell occupies 
     {\leavevmode\box0}
     {\begin{tblr}{width=\flmCellsMaxWidth,colspec={#2},#3}#4\end{tblr}}}
 \long\def\flm@cells@iflr#1#2{\mode_if_horizontal:TF {\mode_if_inner:TF {#1} {#2}} {#2}}
-\def\flm@cells@set#1{\ifcsname flmCellsKeys#1\endcsname
-  \exp_args:Nnv \tblr_set_cell:nn {} {flmCellsKeys#1}\fi}
 \ExplSyntaxOff
 \ProvideDocumentCommand\flmCellsTable{+m +m +m +m}{%
   \flm@cells@iflr
     {\flm@cells@fit{#1}{#2}{#3}{#4}}%
     {\flmCellsBeginCenter\flm@cells@fit{#1}{#2}{#3}{#4}\flmCellsEndCenter}}
-\ProvideDocumentCommand\flmCellsStyleKeys{m m}{%
-  \expandafter\providecommand\csname flmCellsKeys#1\endcsname{#2}}
-\ifcsname flmCellsSet\endcsname\else
-  \NewTableCommand\flmCellsSet[1]{\flm@cells@set{#1}}
-  \ProvideDocumentCommand\flmCellsSet{m}{}
-\fi
-\providecolor{flmCellsColorgreen}{RGB}{200,255,200}
-\providecolor{flmCellsColorblue}{RGB}{200,220,255}
-\providecolor{flmCellsColoryellow}{RGB}{255,255,200}
-\providecolor{flmCellsColorred}{RGB}{255,200,200}
-\flmCellsStyleKeys{green}{bg=flmCellsColorgreen}
-\flmCellsStyleKeys{blue}{bg=flmCellsColorblue}
-\flmCellsStyleKeys{yellow}{bg=flmCellsColoryellow}
-\flmCellsStyleKeys{red}{bg=flmCellsColorred}
 \endinput

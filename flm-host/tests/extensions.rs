@@ -962,13 +962,13 @@ fn two_outputs_shipping_one_file_hand_it_once_per_output_in_one_delivery() {
 fn two_outputs_writing_different_files_at_one_path_write_nothing() {
     let (files, chosen, sink) = pair("other.css");
     let built = build(&prepared(files, chosen).expect("prepared"), &Scope::none()).expect("built");
-    let failed: Vec<&str> = built
+    let failed: Vec<Option<&str>> = built
         .diagnostics
         .iter()
         .filter_map(|diagnostic| diagnostic.data().downcast_ref::<flm_host::stdpkg::write::WriteFailed>())
-        .map(|failed| failed.output.as_str())
+        .map(|failed| failed.output.as_deref())
         .collect();
-    assert_eq!(failed, ["text"], "{:?}", built.diagnostics);
+    assert_eq!(failed, [Some("text")], "{:?}", built.diagnostics);
     assert!(sink.0.lock().unwrap().is_empty());
 }
 

@@ -233,18 +233,18 @@ impl HtmlAllowedUrlSchemes {
     /// refused address gives them
     /// ([`AddressRefused`](super::emit::AddressRefused)).
     pub(super) fn allowed_addresses(&self) -> String {
-        const PICTURE: &str = "for an image, `data:image/…`";
+        const PICTURE: &str = "‘data:image/…’ for an image";
         let HtmlAllowedUrlSchemes::Listed(schemes) = self else {
             return String::from("every address");
         };
-        let names: Vec<String> = schemes.iter().map(|scheme| format!("`{scheme}`")).collect();
+        let names: Vec<String> = schemes.iter().map(|scheme| format!("‘{scheme}’")).collect();
         match names.split_last() {
-            None => format!("those without a scheme and, {PICTURE}"),
-            Some((last, [])) => {
-                format!("those with the scheme {last}, those without a scheme, and, {PICTURE}")
-            }
+            None => format!("addresses without a scheme, and {PICTURE}"),
+            Some((last, [])) => format!(
+                "addresses with the scheme {last}, addresses without a scheme, and {PICTURE}"
+            ),
             Some((last, others)) => format!(
-                "those with the scheme {} or {last}, those without a scheme, and, {PICTURE}",
+                "addresses with the scheme {} or {last}, addresses without a scheme, and {PICTURE}",
                 others.join(", ")
             ),
         }

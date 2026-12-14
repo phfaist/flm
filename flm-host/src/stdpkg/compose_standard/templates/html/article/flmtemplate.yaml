@@ -1,0 +1,27 @@
+# A complete page that looks like an article typeset with LaTeX, in one column: the title,
+# the authors and the date centered at the top, justified paragraphs with an indented first
+# line, and the Latin Modern fonts. The page holds its fonts (the folder `latin-modern/`),
+# so it is one file that needs no font from the network or from the reader's system.
+name: article
+output: html
+engine: minijinja
+main: article.html
+accepts: all
+
+# Override with, for example:
+# -O 'compose.template_config={html: {article: {font_size: 20px, text_width: medium}}}'
+settings:
+  type: object
+  properties:
+    font_size:
+      type: string
+      default: "18px"
+      description: "The font size of the body, as a CSS length (18px); the other sizes, the width of the text and the column of notes beside it follow it."
+    text_width:
+      type: string
+      default: "narrow"
+      description: "The width of the text: ‘narrow’ (34 times the font size, about the width of LaTeX's article), ‘medium’ (40), ‘wide’ (48), ‘xwide’ (58), or a CSS length (720px). The notes beside the text stand in a column to its right when the window is wide enough for both; in that condition, an em or a rem of a length given here is the browser's font size, not the page's."
+    contents_title:
+      type: string
+      default: "Contents"
+      description: "The title of the table of contents; empty for none."

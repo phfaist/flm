@@ -269,6 +269,11 @@ pub struct DuplicateLabelCondition {
 pub struct LabelTypeNotAccepted {
     /// The label as written.
     pub label: String,
+    /// The labeled construct as the author wrote it: an environment's name,
+    /// such as `proof`, or a command with its escape character, such as
+    /// `\section`. `None` when the labeled node has no name; the message then
+    /// names the reference kind.
+    pub construct: Option<String>,
     /// The reference kind of the labeled reference point, such as `section`.
     pub kind: String,
     /// The label types that the reference point accepts, in the order of its
@@ -278,18 +283,14 @@ pub struct LabelTypeNotAccepted {
 
 impl std::fmt::Display for LabelTypeNotAccepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let labeled = self.construct.as_deref().unwrap_or(&self.kind);
         if self.accepted.is_empty() {
-            return write!(
-                f,
-                "Invalid label ‘{}’: ‘{}’ accepts no label",
-                self.label, self.kind
-            );
+            return write!(f, "Invalid label ‘{}’: ‘{labeled}’ accepts no label", self.label);
         }
         write!(
             f,
-            "Invalid label ‘{}’: ‘{}’ labels must be of the form {}",
+            "Invalid label ‘{}’: ‘{labeled}’ labels must be of the form {}",
             self.label,
-            self.kind,
             self.accepted.iter().map(|prefix| format!("‘{prefix}:…’")).collect::<Vec<_>>().join(", ")
         )
     }
@@ -433,7 +434,7 @@ pub struct DisplayUnavailable {
 /// position in the document. When a stage cannot access a table or an option
 /// type that it reads, it stops and writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.refs.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.refs.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage.
     pub stage: String,
@@ -947,6 +948,7 @@ impl Stage for CheckLabels {
             out.diags.push(Diagnostic::error(
                 LabelTypeNotAccepted {
                     label: refusal.label.to_string(),
+                    construct: refusal.construct.clone(),
                     kind: refusal.kind.to_string(),
                     accepted: refusal.accepted.clone(),
                 },

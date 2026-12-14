@@ -48,6 +48,7 @@ fn program() -> ProgramInfo {
         commands: vec![ProgramCommand {
             name: String::from("info"),
             help: String::from("Describe the environment {packages, features & more}"),
+            details: String::new(),
             options: vec![
                 ProgramOption { names: vec![], value_name: Some(String::from("PATH")), help: String::from("A page's path"), default: None },
                 ProgramOption {

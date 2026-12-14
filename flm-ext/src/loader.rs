@@ -47,8 +47,8 @@ use crate::engine::{Engine, ExtensionIdentity, LoadError};
 use crate::entry::{Locator, UseEntry};
 use crate::manifest::{Manifest, FLM_VERSION};
 use crate::host::{HostCaller, HostService};
-use crate::paths::{ExtensionsByName, SharedFiles};
-use crate::source::{ExtensionFiles, ExtensionSource, PlaceOf};
+use crate::paths::ExtensionsByName;
+use crate::source::{ExtensionFiles, ExtensionSource, PlaceOf, SharedFiles};
 
 /// A loaded package's block, for the host's cascade: the factory's name (the
 /// package source's identity in the cascade), the extension, the block.

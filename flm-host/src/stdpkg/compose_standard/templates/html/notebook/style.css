@@ -134,11 +134,12 @@
 .nb-metadata :is(.flm-metadata-author, .flm-metadata-date) { color: var(--nb-muted); margin-inline: 0; }
 .nb-paper [id] { scroll-margin-top: 2rem; }
 .nb-content { overflow-wrap: break-word; }
-/* Long display equations scroll within the paper on narrow screens. */
-.nb-content .flm-math-formula[data-flm-display="display"] { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+/* Long display equations scroll within the paper on narrow screens.  Only a span is made a block,
+   since a math element (a formula written as MathML) would lose its math layout. */
+.nb-content span.flm-math-formula[data-flm-display="display"] { display: block; }
+.nb-content .flm-math-formula[data-flm-display="display"] { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .nb-content .flm-heading-number { font: inherit; color: inherit; }
 .nb-content .flm-pres-verbatim[data-flm-kind="code"][data-flm-display="block"] { border: 0; line-height: 1.7; overflow-wrap: normal; }
-.nb-content .flm-pres-verbatim code { font: inherit; }
 .nb-code { margin-block: var(--flm-verbatim-block-spacing); border: 1px solid var(--nb-rule); border-radius: 3px; background: var(--nb-code-background); }
 .nb-code > summary { padding: .5625rem .9375rem; color: var(--nb-muted); cursor: pointer; font-size: .8125rem; }
 .nb-code[open] > summary { border-bottom: 1px solid var(--nb-rule); }

@@ -213,7 +213,7 @@ fn letter_structure_reports_duplicate_misplaced_and_nested_fields() {
 fn template_options_reject_invalid_types_lengths_and_geometry() {
     let invalid = [
         json!({"style": "other"}), json!({"paper": "legal"}), json!({"letterhead": "other"}),
-        json!({"logo": false}), json!({"logo": ""}),
+        json!({"logo": false}),
         json!({"font_size": "0pt"}), json!({"font_size": "1em"}), json!({"font_size": ["11pt"]}),
         json!({"font_size": {"size": "11pt"}}), json!({"line_spacing": true}),
         json!({"line_spacing": "0"}), json!({"line_spacing": "0.5"}), json!({"line_spacing": "Infinity"}), json!({"line_spacing": "6"}),
@@ -232,6 +232,23 @@ fn template_options_reject_invalid_types_lengths_and_geometry() {
             assert!(!output.status.success(), "{profile}: {config}");
             assert!(common::diagnostics(&output).0.contains(&common::reported("error", "flm.compose.template-failed")), "{config}: {}", String::from_utf8_lossy(&output.stderr));
         }
+    }
+}
+
+#[test]
+fn an_empty_path_of_a_file_option_is_refused_where_it_is_written() {
+    for profile in ["html", "latex-rendered"] {
+        let dir = folder(&format!("empty-path-{profile}"));
+        let output = write_and_render(&dir, profile, json!({"logo": ""}), BARE);
+        assert!(!output.status.success(), "{profile}");
+        // The path is refused when the setting is read, before the template: a problem
+        // at the place of the setting in the document, and no failure of the template.
+        let records = common::records(&output);
+        let problems: Vec<&Value> = records.iter().filter(|record| record["kind"] == "problem").collect();
+        assert_eq!(problems.len(), 1, "{profile}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(problems[0]["severity"], "error");
+        assert_eq!(common::place(problems[0]).0, "source/letter.flm");
+        assert!(common::diagnostics_of(&output, "flm.compose.template-failed").is_empty());
     }
 }
 

@@ -429,9 +429,12 @@ fn a_label_of_a_type_not_accepted_and_a_label_on_a_proof_are_refused() {
     assert_eq!(identifiers_but_missing_proof(&run), ["flm.refs.label-type-not-accepted"]);
     let run = check_with(&std(), "\\begin{proof}\\label{x:pf}Q.\\end{proof}\n");
     assert_eq!(identifiers_but_missing_proof(&run), ["flm.refs.label-type-not-accepted"]);
-    // A proof accepts no label at all.
+    // A proof accepts no label at all; the report names the environment as
+    // written beside its reference kind.
     flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.refs.label-type-not-accepted")
-        .data(serde_json::json!({ "label": "x:pf", "kind": "theorem", "accepted": [] }))
+        .data(serde_json::json!({
+            "label": "x:pf", "construct": "proof", "kind": "theorem", "accepted": []
+        }))
         .once();
     assert_eq!(anchor_of(&run, "x:pf"), None);
 }

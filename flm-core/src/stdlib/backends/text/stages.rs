@@ -334,27 +334,32 @@ impl TextRenderOptions {
     }
 }
 
-/// Condition `flm.text.stage-failed`: a stage of the text backend could not
-/// complete. A [condition](crate::guide::concepts_overview#diagnostics) is the
-/// typed body of a diagnostic.
+/// The error that is reported when a stage of the text backend fails (id
+/// `flm.text.stage-failed`).
 ///
-/// A stage reports it, at error severity, when it cannot read or write a
-/// table or an option it declared (the plan it runs in does not match its
-/// declarations), and the final stage reports it when its entry artifact
-/// cannot be added to the artifact set
-/// ([`ArtifactSet::insert_entry_with`](crate::core::artifact::ArtifactSet::insert_entry_with)
-/// returns an error); the other problems of the set are reported as
-/// conditions of their own.
-/// Recovery: the stage writes no output.
+/// A document cannot cause this error; it indicates a fault in the library or
+/// in an extension. The emit stage [`TextEmitStage`], the regions stage
+/// [`TextRegionsStage`] and the final stage [`TextFinalStage`] report it in
+/// the following cases:
+///
+/// - The stage accesses a table or an option that it did not declare, or
+///   accesses a table with a value type that differs from the declared one
+///   (see [`AccessError`](crate::core::data::store::AccessError)).
+/// - The final stage cannot add the text document to its set of output files
+///   ([`ArtifactSet`]).
+///
+/// The error is reported at no position in the document. In each case, the
+/// run produces no text document.
 #[derive(Debug, Clone, PartialEq, Eq, techy::error::DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.stage-failed",
-    message = "the stage `{stage}` failed: {detail}"
+    message = "{detail} [in stage ‘{stage}’]"
 )]
 pub struct StageFailed {
-    /// The stage's name.
+    /// The name of the stage: `flm.text.emit`, `flm.text.regions` or
+    /// `flm.text.final`.
     pub stage: String,
-    /// The error, as text.
+    /// The description of the failure.
     pub detail: String,
 }
 

@@ -4,7 +4,7 @@ paragraph.]
 
 A formula holds blocks:
   \begin{equation}
-  x \text{where a note stands[2The formula’s first paragraph. The formula’s second paragraph.]}
-  \tag*{(1)}\end{equation}
+  x \text{ where a note stands[²The formula’s first paragraph. The formula’s second paragraph.]}\tag*{(1)}
+  \end{equation}
 
 A note refers nowhere.[³See fn:nowhere.]

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the checks of the repository: the tests, clippy, the documentation build, the
 # minimum supported Rust versions, the builds with features turned off, the WebAssembly
-# builds, and the test suites that need an outside program (LaTeX, Chrome, Node).
+# builds, the test suites that need an outside program (LaTeX, Chrome, Node), and the
+# tests and clippy of the desktop app (`flm-app/`, a crate outside the workspace).
 #
 #     scripts/check.sh [OPTIONS] [PART ...]
 #
@@ -47,7 +48,13 @@
 #   not found on it;
 # - `browser`: Google Chrome or Chromium (the variable FLM_TESTS_CHROME may give its path),
 #   and MathJax's files, installed by `npm ci` in `npm/`;
-# - `npm`: Node 22 or later, and the npm workspace's dependencies (`npm ci` in `npm/`).
+# - `npm`: Node 22 or later, and the npm workspace's dependencies (`npm ci` in `npm/`);
+# - `app`: Rust 1.94 or later (the floor of the app's dependencies), and, on Linux, the
+#   libraries of the web view and the windows with their development files (on Debian and
+#   Ubuntu, the packages libwebkit2gtk-4.1-dev, libgtk-3-dev, libsoup-3.0-dev,
+#   libjavascriptcoregtk-4.1-dev, librsvg2-dev, libayatana-appindicator3-dev and
+#   libxdo-dev). The app builds in its own folder, `flm-app/target/` (or
+#   $CARGO_TARGET_DIR when that variable is set).
 #
 # A test whose program is missing passes after writing a line beginning `skipped:`; the
 # summary lists these lines. With --strict, such a command counts as failed: the
@@ -60,9 +67,10 @@
 # documentation tests (NAME-doc), then the integration tests, 50 programs at a time
 # (NAME-1, NAME-2, ...). After each command, the test programs that cargo linked are
 # deleted from its build folder (the `build_directory` of `cargo metadata`: `target/` of the
-# checkout, or $CARGO_TARGET_DIR, unless cargo's `build.build-dir` names another). The same
-# tests run, and the compiled libraries stay: no dependency is compiled twice. When a
-# command ran test programs and none was found to delete, the summary says so.
+# checkout, `flm-app/target/` for the part `app`, or $CARGO_TARGET_DIR, unless cargo's
+# `build.build-dir` names another). The same tests run, and the compiled libraries stay: no
+# dependency is compiled twice. When a command ran test programs and none was found to
+# delete, the summary says so.
 #
 # In GitHub Actions, each command's output is folded into a group, a failed command is
 # reported as an error annotation, and the summary is added to the job summary.
@@ -73,9 +81,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root" || exit 2
 
 # The parts, in the order they run.
-parts_all="test clippy docs msrv features wasm latex browser npm"
+parts_all="test clippy docs msrv features wasm latex browser npm app"
 parts_quick="test clippy docs msrv"
-# The parts a machine without the LaTeX programs, a browser and the older toolchains can run.
+# The parts a machine without the LaTeX programs, a browser, the older toolchains and the
+# libraries of the desktop app can run.
 parts_cloud="test clippy docs features wasm npm"
 
 # The floors of the minimum supported Rust versions (each crate's `rust-version`).
@@ -95,7 +104,7 @@ usage() {
 
 describe() { # describe <part>
     case "$1" in
-        test)     echo "the lock files of the crates the tests build apart, the version written in each crate and output header, the tests of the workspace, of flm-info without its optional feature, and of the guest client without the feature native" ;;
+        test)     echo "the lock files of the crates outside the workspace, the version written in each crate and output header, the tests of the workspace, of flm-info without its optional feature, and of the guest client without the feature native" ;;
         clippy)   echo "clippy with warnings denied, on the workspace and on the guest client without the feature native" ;;
         docs)     echo "the API documentation with warnings denied" ;;
         msrv)     echo "the crates build with the oldest Rust versions they declare" ;;
@@ -104,6 +113,7 @@ describe() { # describe <part>
         latex)    echo "the tests that compile the generated LaTeX documents" ;;
         browser)  echo "the tests of the live preview's page in Chrome without a window" ;;
         npm)      echo "the tests that run the tools of the npm workspace (npm/)" ;;
+        app)      echo "the tests of the desktop app (flm-app/), and clippy on it with warnings denied" ;;
     esac
 }
 
@@ -170,13 +180,22 @@ if [ -z "$logdir" ]; then
     logdir="$target_dir/check"
 fi
 summary="$logdir/summary.txt"
-# Cargo's build folder, where --on-tight-disk-space deletes the test programs.
-build_dir=$target_dir
-if [ "$tight" = 1 ] && [ "$dry" = 0 ]; then
-    reported=$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
-        | sed -n 's/.*"build_directory":"\([^"]*\)".*/\1/p')
-    [ -n "$reported" ] && build_dir=$reported
-fi
+# Prints cargo's build folder, where --on-tight-disk-space deletes the test programs, for
+# the manifest given by the options after the first argument (with no option, the
+# workspace's manifest). The folder is the `build_directory` that `cargo metadata` reports,
+# or the first argument when cargo reports none or when the programs are not deleted.
+cargo_build_dir() {
+    local dir=$1 reported
+    shift
+    if [ "$tight" = 1 ] && [ "$dry" = 0 ]; then
+        reported=$(cargo metadata --format-version 1 --no-deps "$@" 2>/dev/null \
+            | sed -n 's/.*"build_directory":"\([^"]*\)".*/\1/p')
+        [ -n "$reported" ] && dir=$reported
+    fi
+    printf '%s\n' "$dir"
+}
+# Cargo's build folder of the workspace.
+build_dir=$(cargo_build_dir "$target_dir")
 in_actions=0
 [ "${GITHUB_ACTIONS:-}" = true ] && in_actions=1
 
@@ -313,13 +332,15 @@ part() { # part <name>: the heading of a part
 # --locked, and the test api_surface of flm-ext). This checks the other places: every crate
 # of the workspace has that one version, and every header of an output written in the
 # repository's files (`"kind": ..., "flm": VERSION`, as in the guides' examples) names it.
+# The desktop app, outside the workspace, writes the version again in its Cargo.toml.
 check_versions() {
     local crates versions version stale
     crates=$(cargo tree $locked --workspace --depth 0 --prefix none --format '{p}') || return 1
+    crates+=$'\n'$(cargo tree $locked --manifest-path flm-app/Cargo.toml --depth 0 --prefix none --format '{p}') || return 1
     versions=$(printf '%s\n' "$crates" | awk 'NF { print $2 }' | LC_ALL=C sort -u)
     case $versions in
         *$'\n'*)
-            echo "The crates of the workspace have different versions:"
+            echo "The crates of the workspace and the desktop app have different versions:"
             printf '%s\n' "$crates" | awk 'NF { print "    " $1 " " $2 }'
             return 1
             ;;
@@ -331,16 +352,16 @@ check_versions() {
         printf '%s\n' "$stale" | sed 's/^/    /'
         return 1
     fi
-    echo "Every crate of the workspace and every output header has the version $version."
+    echo "Every crate of the workspace, the desktop app and every output header have the version $version."
 }
 
 if selected test; then
     part test
-    # The crates that the tests build apart from the workspace (the guest crates of
-    # flm-ext/tests/) each have a lock file of their own, which a change of the workspace's
-    # dependencies leaves out of date. `cargo tree --locked` refuses such a lock file and
-    # builds nothing. It is given --locked whatever the options, since that refusal is the
-    # check.
+    # The crates outside the workspace (the guest crates of flm-ext/tests/, which the tests
+    # build, and the desktop app flm-app/) each have a lock file of their own, which a change
+    # of the workspace's dependencies leaves out of date. `cargo tree --locked` refuses such
+    # a lock file and builds nothing. It is given --locked whatever the options, since that
+    # refusal is the check.
     while IFS= read -r lock; do
         crate=$(dirname "$lock")
         run "lock-$(basename "$crate")" cargo tree --locked --depth 0 --manifest-path "$crate/Cargo.toml"
@@ -477,6 +498,16 @@ if selected npm; then
     # The committed bundle of the watch client is the one its sources build (this test also
     # runs in the part `test`, where it is skipped when the npm workspace is not installed).
     run npm-watchclient        cargo test $locked -p flm-host --test watch_client --no-fail-fast -- --nocapture
+fi
+
+if selected app; then
+    part app
+    # The app's own build folder, where --on-tight-disk-space deletes its test programs.
+    workspace_build_dir=$build_dir
+    build_dir=$(cargo_build_dir "${CARGO_TARGET_DIR:-$root/flm-app/target}" --manifest-path flm-app/Cargo.toml)
+    run app-test               cargo test $locked --manifest-path flm-app/Cargo.toml --no-fail-fast
+    run app-clippy             cargo clippy $locked --manifest-path flm-app/Cargo.toml --all-targets -- -D warnings
+    build_dir=$workspace_build_dir
 fi
 
 if [ "$dry" = 1 ]; then

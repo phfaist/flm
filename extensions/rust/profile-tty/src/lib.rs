@@ -7,18 +7,18 @@
 //! carries it compiled in (the engine `native`); `extensions/rust/build-wasm.sh` builds the
 //! same code as a WebAssembly module (the engine `wasm`).
 //!
-//! Its package `_` declares the workflow `tty` (extending `text`, with the
-//! output `tty` in place of `text`, so that it runs every check and every lowering choice of
-//! `text`, and with the settings `text.table_frame=box` and `text.heading_rules=unicode`,
-//! which frame the tables and draw the rules under the headings with box-drawing
-//! characters, the setting `text.link_addresses=false`, which leaves out the address the
-//! text output prints after a link's content, since the painter writes the link as a
-//! hyperlink that carries it (`-O text.link_addresses=true` prints it), and the graphics
-//! feature's strategy `content` for the text output, with a conversion of `svg` and `pdf`
-//! images to `png`), and holds the feature `tty`. The workflow, the feature and the output are named
-//! after the profile, and the names of the table and the stage begin with `tty.`: the
-//! extension layer lets an extension whose stem is `profile-X` declare its names under `X`
-//! as well as under its stem. The feature declares:
+//! Its package `_` declares the workflow `tty` (extending `text`, with the output `tty` in
+//! place of `text`, so that it runs every check and every lowering choice of `text`, and
+//! with the settings `text.table_frame=box` and `text.heading_rules=unicode`, which frame
+//! the tables and draw the rules under the headings with box-drawing characters, the
+//! setting `text.link_addresses=false`, which leaves out the address the text output prints
+//! after a link's content, since the painter writes the link as a hyperlink that carries it
+//! (`-O text.link_addresses=true` prints it), and the graphics feature's strategy `content`
+//! for the text output, with a conversion of `svg` and `pdf` images to `png`), and holds
+//! the feature `tty`. The workflow, the feature and the output are named after the profile,
+//! and the names of the table and the stage begin with `tty.`: the extension layer lets an
+//! extension whose stem is `profile-X` declare its names under `X` as well as under its
+//! stem. The feature declares:
 //!
 //! - the option type `tty.render`, set on a render request (`-O tty.KEY=VALUE`) or by a
 //!   workflow's settings, with the key `colors`: `none`, `standard` (the default) or
@@ -44,9 +44,9 @@
 //! The text backend lays the text out and records which ranges of it are bold, italic,
 //! links and so on; the extension only writes those ranges with escape sequences, so the
 //! layout of the output `tty` is the layout of the output `text`, set by the same render
-//! options (`text.width`, `text.link_addresses`, `text.table_frame`, `text.heading_rules`). The workflow `tty` extends `text` and the
-//! stage needs the table `flm.output.text`, so a document that uses the extension cannot
-//! switch the feature `text` off.
+//! options (`text.width`, `text.link_addresses`, `text.table_frame`, `text.heading_rules`).
+//! The workflow `tty` extends `text` and the stage needs the table `flm.output.text`, so a
+//! document that uses the extension cannot switch the feature `text` off.
 
 use std::sync::Arc;
 
@@ -281,9 +281,9 @@ impl Stage for Paint {
     }
 }
 
-/// The value of the setting `tty.colors` in `options`, the value of [`RENDER`] for this render: the default when it is not set;
-/// for a value that is none of the three, [`Colors::None`](paint::Colors::None), after
-/// reporting it.
+/// The value of the setting `tty.colors` in `options`, the value of [`RENDER`] for this
+/// render: the default when it is not set; for a value that is none of the three,
+/// [`Colors::None`](paint::Colors::None), after reporting it.
 fn colors(options: &Value, out: &mut StageOut) -> Result<paint::Colors, ExtError> {
     let given = match options.get(COLORS) {
         None | Some(Value::Null) => return Ok(paint::Colors::default()),
@@ -319,10 +319,12 @@ fn cell_size(options: &Value) -> (graphics::CellSize, Vec<(&'static str, String)
     (cell, invalid)
 }
 
-/// The error for a table `flm.output.text` that is not read as the printed text and its
-/// style marks.
+/// The error for a table `flm.output.text` that is not read as the printed text with its
+/// style marks and its position marks.
 fn not_the_text_output() -> ExtError {
-    ExtError::Value { detail: format!("the table `{TEXT_OUTPUT}` must be read as a printed text and its style marks") }
+    ExtError::Value {
+        detail: format!("The table ‘{TEXT_OUTPUT}’ must be read as a printed text with its style marks and position marks"),
+    }
 }
 
 /// The entry artifact of the output `tty`, holding `painted`.

@@ -50,7 +50,8 @@
 //! | `subtree` | the placed tree's lowered blocks, printed at this node |
 //! | `text.ruled` ([`RULED`]) | its body as a run of blocks, with a rule line above it and one under it as its payload asks (see below) |
 //! | `flm.container`, `flm.group`, `flm.opaque-wrapper` | their children: as a run of blocks when a block of a run is among their descendants, otherwise as inline content filled with the text around them |
-//! | `flm.comment`, `flm.parbreak` | nothing; the blocks on either side of them are separate |
+//! | `flm.comment` | nothing; the content on either side of it is filled together |
+//! | `flm.parbreak` | nothing; the blocks on either side of it are separate |
 //!
 //! The rows that need more room:
 //!
@@ -108,7 +109,7 @@
 //! | `runin-heading` | its content, with a style mark; the payload is dropped |
 //! | `link` | its content, with a style mark, then ` <address>` for a link to an address outside the document, as the render options say (below) |
 //! | `math-passthrough` (inline) | one atom, `\(source\)`, each run of whitespace replaced by one space |
-//! | `math-passthrough` (display) | on lines of its own, the source inside `\[…\]` (or `\begin{env}…\end{env}` for an environment), indented by two columns |
+//! | `math-passthrough` (display) | on lines of its own, the source inside `\[…\]` (or `\begin{env}…\end{env}` for an environment, `\end{env}` on a line of its own at the indentation of `\begin{env}` when the source spans several lines, the whitespace that ends the source not printed), indented by two columns |
 //! | `verbatim` (inline) | one atom; content holding a newline or a tab is printed as a block instead |
 //! | `deco-mark` | the decoration, printed at its decoration mark (see below) |
 //! | `text.flush-right` ([`FLUSH_RIGHT`]) | its content on one line, ending at the last column of the line width where the columns already on its line, a gap of [`FLUSH_RIGHT_GAP`] columns and the content fit there; otherwise, and where the line has no width, the gap and then the content after what precedes it ([`DocBuf::flush_right`]); content that cannot print on one line is reported ([`FlushRightLines`]) and printed where the node stands |
@@ -675,100 +676,117 @@ pub const TEXT_OUTPUT: TableName<TextOutput> = TableName::new("flm.output.text")
 
 // --- conditions ---------------------------------------------------------------------------
 
-/// Condition `flm.text.flush-right-lines`: the content of a
-/// [`flm.pres.text.flush-right`](super::construct::FLUSH_RIGHT) node prints on
-/// more than one line, so it cannot be set at the right edge of one line.
+/// The error that is reported when the content of a
+/// `flm.pres.text.flush-right` node does not fit on one line (id
+/// `flm.text.flush-right-lines`).
 ///
-/// Content takes several lines when it holds a line break: two blocks of a
-/// run, for instance, or verbatim content of several lines. The lowering rule
-/// that staged the node gave it that content, so this condition reports a
-/// mistake in a feature rather than in a document. Reported at error severity, at the
-/// node. Recovery: the content is printed where the node stands, as the
-/// content of a span is, and nothing is set at the right edge.
+/// The text emitter sets the content of a `flm.pres.text.flush-right` node
+/// ([`FLUSH_RIGHT`]) at the right edge of its line, for instance the number of
+/// an equation. This is possible only for content that prints on one line. A
+/// lowering rule for the text backend stages the node with its content, and
+/// this lowering rule must give the node content that fits on one line.
+///
+/// Reported by [`emit()`] at the position of the node. The content is then
+/// printed at the position of the node, as ordinary inline content, and
+/// nothing is set at the right edge of the line.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.flush-right-lines",
-    message = "Misconfigured element ‘flm.pres.text.flush-right’: its content must fit on \
-               one line (it takes {lines} lines)"
+    message = "Content of ‘flm.pres.text.flush-right’ node must fit on one line \
+               (it takes {lines} lines)"
 )]
 pub struct FlushRightLines {
-    /// The number of lines the content prints on when printed alone, with no
-    /// line width.
+    /// The number of lines that the content takes when it is printed alone,
+    /// without a line width.
     pub lines: usize,
 }
 
-/// Condition `flm.text.missing-subtree`: a `flm.pres.subtree` node places a
-/// tree that has no lowered form for the text backend, because its lowering
-/// failed or because the document has no tree with that identifier.
+/// The error that is reported when a document tree placed inside another tree
+/// has no lowered form for the text backend (id `flm.text.missing-subtree`).
 ///
-/// A `flm.pres.subtree` node stands for a tree placed inside another one (a
-/// fragment placed inside another fragment); the emitter prints the placed
-/// tree at that node. Reported at error severity, at the node. Recovery:
-/// nothing is printed for the node.
+/// A `flm.pres.subtree` node
+/// ([`SUBTREE`](crate::stdlib::backends::pres::SUBTREE)) places a document
+/// tree at its position. For instance, the lowering rule of `\input` creates
+/// such a node for a heading input (see the [`input`
+/// feature](crate::stdlib::features::input)). The text emitter prints the
+/// placed tree at the position of the node, from the [lowered
+/// form](crate::guide::concepts_overview#backends-lowering-and-outputs) of the
+/// tree for the text backend. A tree has no lowered form when its lowering
+/// failed, which another condition reports, or when no tree has the
+/// identifier given in the node.
+///
+/// Reported by [`emit()`] at the position of the node. Nothing is printed at
+/// the position of the node.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.missing-subtree",
-    message = "the document tree `{tree}` is placed inside another tree, but it has no text to \
-               print there: no tree has that identifier, or that tree could not be converted to \
-               text"
+    message = "Missing text output for document tree ‘{tree}’ placed inside \
+               another tree"
 )]
 pub struct MissingSubtree {
-    /// The placed tree's identifier.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.text.subtree-cycle`: a `flm.pres.subtree` node places a
-/// tree that is being printed already, because it contains this node,
-/// directly or through other placed trees (a cycle of placements).
+/// The error that is reported when a document tree is placed inside itself
+/// (id `flm.text.subtree-cycle`).
 ///
-/// Reported at error severity, at the node. Recovery: nothing is printed for
-/// the node; every tree of the cycle is still printed once.
+/// A `flm.pres.subtree` node places a document tree at its position (see
+/// [`MissingSubtree`]). This error is reported when the node is inside the
+/// tree that it places, either directly or through other placed trees. Such
+/// trees place each other in a cycle.
+///
+/// Reported by [`emit()`] at the position of the node. Nothing is printed at
+/// the position of the node. Each tree of the cycle is still printed once.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.subtree-cycle",
-    message = "the document tree `{tree}` must not be placed inside itself, but it is, \
-               directly or through other trees"
+    message = "Document tree ‘{tree}’ may not be placed inside itself (directly \
+               or through other trees)"
 )]
 pub struct SubtreeCycle {
-    /// The placed tree's identifier.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.text.piece-placement`: a `flm.pres.subtree` node is inside
-/// a piece.
+/// The error that is reported when a piece places a document tree (id
+/// `flm.text.piece-placement`).
 ///
-/// A piece ([`Piece`](crate::core::piece::Piece)) is a document-level value
-/// that a backend places before or after the document's content (the title,
-/// the list of footnotes); it is never placed inside a tree, and it must not
-/// place a tree inside itself. Reported at error severity, at the node.
-/// Recovery: nothing is printed for the node.
+/// A [piece](crate::core::piece::Piece) is a document-level value that is
+/// printed before or after the content of the document, such as the title or
+/// a list of notes. A piece may not contain a `flm.pres.subtree` node, which
+/// places a document tree (see [`MissingSubtree`]).
+///
+/// Reported by [`emit()`] at the position of the node. Nothing is printed at
+/// the position of the node, and the rest of the piece is printed as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.piece-placement",
-    message = "the document tree `{tree}` cannot be placed inside `{piece}`, which the text \
-               output places beside the document's content"
+    message = "Document tree ‘{tree}’ may not be placed inside piece \
+               ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The piece's name.
+    /// The name of the piece, e.g. `flm.toc`.
     pub piece: String,
-    /// The identifier of the tree the node places.
+    /// The identifier of the tree that the node places.
     pub tree: String,
 }
 
-/// Condition `flm.text.worker-thread-unavailable`: the emitter could not run
-/// on a worker thread, so it was not run.
+/// The error that is reported when the operating system fails to create a
+/// worker thread for writing the text output (id
+/// `flm.text.worker-thread-unavailable`).
 ///
-/// A worker thread is a thread marked with the size of its stack
-/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
-/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack, when
-/// the calling thread is not one (see [the recursion guard and worker
-/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)). The emitter
-/// needs one because its walk recurses as deeply as the trees nest, and its
-/// depth limit is read from the stack that the thread declares. The
-/// calling thread was not a worker thread, and the operating system refused to
-/// create one. Reported at error severity, with no position in the document.
-/// Recovery: the run has no text output.
+/// The text emitter walks the trees recursively, so [`emit()`] runs the walk
+/// on a worker thread, a thread that declared the size of its stack (see [the
+/// recursion guard and worker
+/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+/// When the calling thread is not a worker thread, [`emit()`] creates one with
+/// a stack of [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE)
+/// bytes. This error is reported when the operating system fails to create
+/// this thread.
+///
+/// Reported by [`emit()`] at no position in the document. [`emit()`] then
+/// returns no text output: [`Emitted::output`] is `None`.
 // The emitter creates the worker thread itself rather than requiring the
 // caller to run it on one, so that a deeply nested document never crashes the
 // process. The refusal is the operating system's and cannot be provoked without
@@ -777,11 +795,11 @@ pub struct PiecePlacement {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.worker-thread-unavailable",
-    message = "printing the text output needs a thread with a large stack, and the operating \
-               system refused to create one: {detail}"
+    message = "Failed to create a thread with a sufficiently large stack for writing the \
+               text output: {detail}"
 )]
 pub struct NoWorkerThread {
-    /// The operating system's error message.
+    /// The error message of the operating system.
     pub detail: String,
 }
 
@@ -794,29 +812,28 @@ pub struct NoWorkerThread {
 /// estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// Condition `flm.text.nesting-too-deep`: a lowered tree, counting the trees
-/// it places, nests deeper than the emitter's depth limit, which the walk
-/// reads when it starts from the stack that remains on its thread (see the
-/// [module documentation](self)). The detail gives the limit, in levels.
+/// The error that is reported when a lowered tree is nested too deeply to be
+/// written as text (id `flm.text.nesting-too-deep`).
 ///
-/// A tree that came from a parsed document never comes near the limit on a
-/// thread of the library, since the parse refuses far shallower nesting. A
-/// lowered tree can, when its lowering rules stage (build into the lowered
-/// tree) levels of their own, or when placed trees form a long chain; the
-/// levels of the placed trees count toward the depth of the tree that places
-/// them.
+/// The text emitter limits the depth of its recursive walk of the trees. The
+/// limit is computed when the walk starts, from the stack that remains on the
+/// worker thread (see [the module
+/// documentation](self#further-rules-of-the-mapping)). The depth of a tree
+/// includes the depth of the trees that `flm.pres.subtree` nodes place inside
+/// it. The other recursive walks of a tree in the library report conditions
+/// of their own, for instance `flm.lowering.nesting-too-deep` for the
+/// lowering.
 ///
-/// Every recursive walk of a tree in this library is bounded in this way, and
-/// each reports its own condition, so a diagnostic tells which step reached
-/// its limit. Reported at error severity, once, at the root of the top-level
-/// tree (or piece). Recovery: that tree prints nothing.
+/// Reported by [`emit()`] once, at the root of the outermost tree, that is,
+/// the tree or the piece that is not placed inside another tree. Nothing is
+/// printed for the outermost tree, including the trees placed inside it.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.text.nesting-too-deep",
-    message = "the content nests too deeply to be printed as text: {detail}"
+    message = "Content too deeply nested to be written as text ({detail})"
 )]
 pub struct NestingTooDeep {
-    /// The limit that was exceeded, as text.
+    /// The limit that was exceeded, in the form `more than N levels`.
     pub detail: String,
 }
 
@@ -1327,6 +1344,23 @@ fn normalized(text: &str) -> String {
     text.split(is_breakable_space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// The argument of a text command as written on the text output: `words`, the
+/// argument's content as printed on one line, with one space at each edge
+/// where `written`, the text of the argument's nodes ([`plain_text`]), begins
+/// or ends with breakable whitespace: in TeX, the spaces at the edges of the
+/// argument are part of the text set. An argument whose content prints
+/// nothing and that holds whitespace at an edge gives one space.
+fn edged(written: &str, words: &str) -> String {
+    let before = written.starts_with(is_breakable_space);
+    let after = written.ends_with(is_breakable_space);
+    if words.is_empty() {
+        return if before || after { " ".to_string() } else { String::new() };
+    }
+    let before = if before { " " } else { "" };
+    let after = if after { " " } else { "" };
+    format!("{before}{words}{after}")
+}
+
 /// How this backend prints a decoration of the element `element`: the text to
 /// print, what goes before it, and whether a breakable space goes after it.
 ///
@@ -1577,7 +1611,12 @@ impl<'t> Emitter<'t> {
             }
         };
         for node in nodes {
-            if is_inert(node) {
+            // A comment prints nothing and ends no run; a paragraph break
+            // ends the run of inline content before it.
+            if node.is_comment() {
+                continue;
+            }
+            if is_element(node, structural::PARBREAK) {
                 flush(self, &mut inline, &mut parts);
                 continue;
             }
@@ -1920,20 +1959,18 @@ impl<'t> Emitter<'t> {
     /// each text node among them ([`flm.pres.math-text`](pres::MATH_TEXT))
     /// written as the command it was written with, around its content on one
     /// line, and nothing at all for one with no content (a link target, which
-    /// shows nothing).
+    /// shows nothing). The content is printed as this emitter prints the same
+    /// inline content in a paragraph, decorations and constructs included
+    /// (mathematics inside it with its delimiters), then flattened to one line
+    /// with one space between words; it keeps one space at each edge where it
+    /// begins or ends with whitespace ([`edged`]).
     ///
     /// A text node of this kind is one of the direct nodes of the body, where
     /// the rule that puts text inside mathematics stages (builds) it. Such a
     /// node reached anywhere else is printed by this emitter's ordinary inline
     /// path, which writes its content without the command: outside a formula,
     /// the command means nothing this backend can print.
-    ///
-    /// The content is flattened into one line of text here, so a construct
-    /// inside it contributes its text alone: mathematics inside it loses its
-    /// delimiters on this path. No rule of the standard features stages that
-    /// nesting on this backend, and a backend that renders formulas reads the
-    /// content's nodes rather than this string.
-    fn math_body(&self, body: &[NodeRef<'_, Flm>]) -> String {
+    fn math_body(&mut self, body: &[NodeRef<'_, Flm>]) -> String {
         let mut out = String::new();
         let mut source: Vec<NodeRef<'_, Flm>> = Vec::new();
         for node in body {
@@ -1945,7 +1982,16 @@ impl<'t> Emitter<'t> {
             source.clear();
             let content: Vec<NodeRef<'_, Flm>> =
                 node.body().map(|b| b.iter().collect()).unwrap_or_default();
-            let content = normalized(&plain_text(content.iter().copied()));
+            // The source of a formula is written unchanged inside a
+            // superscript or subscript span, its text arguments included.
+            let script = self.script.take();
+            let toks = self.inline_run(node, &content);
+            self.script = script;
+            let words = match self.fill(toks) {
+                Some(doc) => normalized(&print(&self.buf, doc, &Profile::new(None))),
+                None => String::new(),
+            };
+            let content = edged(&plain_text(content.iter().copied()), &words);
             if content.is_empty() {
                 continue;
             }
@@ -1958,14 +2004,21 @@ impl<'t> Emitter<'t> {
         out
     }
 
-    /// The source of a math node, with its delimiters.
-    fn math_text(&self, node: &NodeRef<'_, Flm>) -> (MathDisplay, String) {
+    /// The source of a math node, with its delimiters. For an environment
+    /// whose source spans several lines, the whitespace that ends the source
+    /// is not printed and `\end{env}` is on a line of its own, at the
+    /// indentation of `\begin{env}`.
+    fn math_text(&mut self, node: &NodeRef<'_, Flm>) -> (MathDisplay, String) {
         let body: Vec<NodeRef<'_, Flm>> =
             node.body().map(|b| b.iter().collect()).unwrap_or_default();
         let source = self.math_body(&body);
         let payload = payload_of::<MathPassthroughPayload>(node);
         let display = payload.map_or(MathDisplay::Inline, |payload| payload.display);
         let text = match (display, payload.and_then(|payload| payload.env.as_deref())) {
+            (_, Some(env)) if source.contains('\n') => {
+                let source = source.trim_end_matches([' ', '\t', '\n']);
+                format!("\\begin{{{env}}}{source}\n\\end{{{env}}}")
+            }
             (_, Some(env)) => format!("\\begin{{{env}}}{source}\\end{{{env}}}"),
             (MathDisplay::Inline, None) => format!("\\({source}\\)"),
             (MathDisplay::Display, None) => format!("\\[{source}\\]"),

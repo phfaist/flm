@@ -179,7 +179,7 @@ pub fn build_list(
 ) -> Result<Arc<NodeTree<Flm>>, String> {
     let spec = |name: &str| match registry.element_value(name) {
         Ok(Some(element)) => Ok(Arc::new(FlmSynthesizedSpec::new(Arc::clone(element)))),
-        Ok(None) => Err(format!("missing element ‘{name}’ in the registry")),
+        Ok(None) => Err(format!("Missing element ‘{name}’ in the registry")),
         Err(error) => Err(error.to_string()),
     };
     let (list_spec, entry_spec) = (spec(BIBLIOGRAPHY)?, spec(BIBLIOGRAPHY_ENTRY)?);

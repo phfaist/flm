@@ -1,14 +1,14 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.c1cabb31.sty
+% flm: style file flmrecomposed.4e055d4b.sty
 \begin{defterm}{Entropy}\phantomsection\flmLabelsWithDisplayText{Entropy}{\flmLabels{\label{ref1}}}\ignorespaces
 A measure.
 \end{defterm}
 
 \flmTerm{ref1}{this term} \flmTerm{ref-v1}{this term}
 %%
-% ===== latex-recomposed:style flmrecomposed.c1cabb31.sty =====
+% ===== latex-recomposed:style flmrecomposed.4e055d4b.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.c1cabb31}
+\ProvidesPackage{flmrecomposed.4e055d4b}
 % --- packages ---
 % flm.latex.pkg.hyperref
 \RequirePackage{hyperref}
@@ -18,12 +18,12 @@ A measure.
 % flm.latex.def.defterm
 % Defined terms. A term definition is written as the environment defterm,
 % whose one argument is the term. This file defines the environment further
-% below, in the part headed "definitions written from the configuration of
-% FLM features"; the environment's opening text is the lead-in that the
+% below, in the part headed "definitions written from the settings of FLM
+% features"; the environment's opening text is the lead-in that the
 % document was recomposed with. The body of a term definition opens with
 % \phantomsection, so that a link to the term definition leads to it, and
-% with \flmLabelsWithDisplayText, so that a reference to one of its labels
-% prints the term.
+% with its labels; where they are written in \flmLabelsWithDisplayText, a
+% reference to one of them prints the term.
 % \flmTerm{<label>}{<shown>}: <shown>, a link to the definition of a term,
 %   <label> being a label of that definition, as \flmHyperref takes it.
 % \flmTermInDefterm{<shown>}: <shown> written inside the definition of its
@@ -153,7 +153,7 @@ A measure.
   \ifcsname Z@R@#2\endcsname
     \global\expandafter\let\csname Z@R@#1\expandafter\endcsname\csname Z@R@#2\endcsname
   \fi}
-% --- definitions written from the configuration of FLM features ---
-% defterm (the defterm feature's, written from its configuration): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
+% --- definitions written from the settings of FLM features ---
+% defterm (the defterm feature's, written from the settings): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
 \ProvideDocumentEnvironment{defterm}{+m}{#1: }{}
 \endinput

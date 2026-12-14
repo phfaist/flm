@@ -31,11 +31,12 @@
 //!   `hyperref_target`, `reference_targets`, `ref_element`, `ref_args`,
 //!   `hyperref_element`, `hyperref_args`: the parts of `\ref` and
 //!   `\hyperref` themselves, which an extension does not declare again.
-//! - `stage_spelling`, `stage_ref_options`, `stage_labels_with_display_text`,
+//! - `stage_spelling`, `stage_ref_options`, `stage_reference`,
+//!   `stage_hyperref`, `stage_labels_with_display_text`,
 //!   `reference_type_words`, `stage_reference_type_setup`, `label_spelling`,
 //!   `target_spelling`, `read_target_at_lowering`: the parts of the `\ref`
-//!   rule; [`stage_label`] and [`stage_label_group`] are the two a
-//!   construct calls.
+//!   and `\hyperref` rules; [`stage_label`] and [`stage_label_group`] are the
+//!   two a construct calls.
 //! - the stages' names and the condition types: nothing an extension
 //!   declares.
 

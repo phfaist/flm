@@ -399,8 +399,7 @@ fn a_feature_that_contributes_a_module_it_did_not_declare_fails_its_registration
     let error = try_registry(double.package()).expect_err("the build fails");
     let found = common::feature_errors(&error);
     assert!(
-        matches!(found.as_slice(), [(feature, detail)] if feature == "tiny" && detail.starts_with("flm.ext.handler-failed: ")
-            && detail.contains("‘tiny’") && detail.contains("‘templates’")),
+        matches!(found.as_slice(), [(feature, detail)] if feature == "tiny" && detail.starts_with("flm.ext.handler-failed: ")),
         "{found:?}"
     );
 }

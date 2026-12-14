@@ -1,64 +1,55 @@
-//! `\ensuremath{…}`: mathematics wherever it is written.
+//! This module defines the command `\ensuremath{…}`, which marks its argument
+//! as mathematics in text mode and in math mode, as in LaTeX. In text mode,
+//! `\ensuremath{x^2}` is an inline formula, like `\(x^2\)`. In math mode, the
+//! command stands for its argument, so that `\(a + \ensuremath{b}\)` means
+//! `\(a + b\)`. A user definition whose template contains `\ensuremath`
+//! therefore produces mathematics whether it is used in text or inside a
+//! formula.
 //!
-//! LaTeX's `\ensuremath{X}` typesets `X` as mathematics: in text it is an
-//! inline formula, and inside a formula it is `X` itself. The `math` feature
-//! declares the command in both parsing modes, with one element type,
-//! [`ENSUREMATH`] (`flm.math.ensuremath`), and one default rule on every
-//! backend, [`RULE`].
+//! The command is declared once for each mode, and both declarations have the
+//! element type [`ENSUREMATH`] (`flm.math.ensuremath`). Its lowering rule
+//! [`RULE`] is the default on every backend, and lowers the content of the
+//! argument. The [language guide](crate::guide::language_syntax#ensuremath)
+//! describes the command for authors.
 //!
-//! # In text: an inline formula
+//! # In text mode
 //!
-//! In text mode, `\ensuremath{X}` is read as the inline formula `\(X\)`. Its
-//! one argument must be written in braces, and the braces delimit a **math
-//! group**: a node of the structural element
-//! [`flm.math`](crate::lang::structural::MATH), inline
-//! ([`MathGroupForm::Inline`]), whose content `X` is parsed in math mode, as
-//! the content of `\(…\)` is. The group is the argument's content
-//! ([`argument_content_nodes`](techy::core::node::NodeRef::argument_content_nodes)
-//! answers it alone); the `\ensuremath` node around it holds nothing else.
+//! In text mode, the argument of `\ensuremath` must be written in braces. The
+//! braces delimit a *math group*, a node of the structural element
+//! [`flm.math`](crate::lang::structural::MATH) with the inline form
+//! [`MathGroupForm::Inline`], whose content is parsed in math mode. This math
+//! group is the only content node of the argument. If no `{` follows the
+//! command, the parser reports a missing argument.
 //!
-//! A feature that processes mathematics therefore meets this formula as it
-//! meets `\(X\)`: the same element, the same form (not displayed, so no
-//! number), the same content, with its text commands. Its rule for `flm.math`
-//! lowers the group, reached through [`RULE`], which lowers the argument; its
-//! stages find the group among the tree's descendants. The one difference is
-//! the delimiters written in the source: the group's delimiters are `{` and
-//! `}` (what [`group_delimiters`](techy::core::node::NodeRef::group_delimiters)
-//! answers), so an output that writes a formula's delimiters takes them from
-//! the group's form, as every output of the standard backends does, not from
-//! the source.
+//! A processing feature ([processing
+//! mathematics](super#processing-mathematics)) therefore handles
+//! `\ensuremath{X}` in text mode as it handles `\(X\)`. The formula is a math
+//! group of the same form, and its lowering rule for `flm.math` lowers the
+//! math group when [`RULE`] lowers the argument. Only the delimiters differ:
+//! the delimiters of the math group are `{` and `}`
+//! ([`group_delimiters`](techy::core::node::NodeRef::group_delimiters)). A
+//! program that writes the delimiters of a formula must therefore derive them
+//! from the form of the math group, and not copy them from the source.
+//! [`math-passthrough`](crate::math_passthrough) does so.
 //!
-//! The recomposed LaTeX writes this formula as written, `\ensuremath{X}`:
-//! [`group_opening`](super::latex::group_opening) and
-//! [`group_closing`](super::latex::group_closing), which a processing
-//! feature's rule for `flm.math` calls on that backend, write `\ensuremath{`
-//! and `}` for it in place of `\(` and `\)`. The command keeps the formula
-//! valid LaTeX where it ends up inside another formula: a kept user
-//! definition whose template writes `\ensuremath`, used inside a formula, or
-//! an argument that a template places in mathematics.
+//! The recomposed LaTeX writes such a formula as `\ensuremath{X}`, and not as
+//! `\(X\)` ([`group_opening`](super::latex::group_opening) and
+//! [`group_closing`](super::latex::group_closing)). In LaTeX, the formula can
+//! end up inside another formula, where `\(` is not allowed. For instance, a
+//! user definition whose template contains `\ensuremath` can be kept as a
+//! LaTeX definition and used inside a formula.
 //!
-//! Without braces (`\ensuremath x`) the argument is missing, an Error.
+//! # In math mode
 //!
-//! # In mathematics: the argument in its place
-//!
-//! In math mode, `\ensuremath{X}` stands for `X` as if `X` were written in its
-//! place. The command takes one mandatory argument, read in math mode like the
-//! formula around it. [`RULE`] lowers the argument's content, so a formula
-//! lowered node by node writes `X`. A writer that writes a formula's TeX from
-//! its nodes for a renderer writes the argument's content and leaves out the
-//! command: the source walk of
-//! [`math-passthrough`](crate::math_passthrough), whose TeX reaches the HTML
-//! page's MathJax, does, and so does the `math-mathjax` extension. The
-//! recomposed LaTeX writes a formula as the author wrote it, so it keeps the
-//! command, which LaTeX defines, as it does in text.
-//!
-//! # The element and its rule
-//!
-//! The two declarations share the element type [`ENSUREMATH`]; the parsing
-//! mode of the node tells them apart. [`RULE`]
-//! (`flm.math.ensuremath.lower.default`) is the default rule on every backend:
-//! it lowers the argument's content through the rules, the inline formula in
-//! text mode, `X` in math mode.
+//! In math mode, `\ensuremath` takes one mandatory argument, which is parsed
+//! in math mode like the formula around it. [`RULE`] lowers the content of the
+//! argument, so that `\ensuremath{X}` is lowered like `X`. A program that
+//! writes the TeX source of a formula from its nodes writes the content of the
+//! argument and leaves out the command, as the functions of the
+//! [`tex`](super::tex) module and the source walk of
+//! [`math-passthrough`](crate::math_passthrough) do. The `latex-recomposed`
+//! backend writes a formula as the author wrote it, including the command
+//! `\ensuremath`.
 
 // The command is this feature's, the owner of math mode, so that no formula
 // renderer needs to know it: in text it is a math group whose delimiters are the
@@ -88,35 +79,37 @@ use crate::model::element::ElementSpec;
 use crate::model::names::FeatureName;
 use crate::stdlib::backends::lowering::lower_arg_or_nothing;
 
-/// The command's name, `ensuremath`, written without the leading backslash.
+/// The name of the command `\ensuremath`, without the backslash.
 pub const COMMAND: &str = "ensuremath";
 
-/// The name of the element type of `\ensuremath`, `flm.math.ensuremath`, in
-/// both parsing modes.
+/// The name of the element type of `\ensuremath` in both modes,
+/// `flm.math.ensuremath`.
 pub const ENSUREMATH: &str = "flm.math.ensuremath";
 
-/// The name of the default lowering rule of [`ENSUREMATH`] on every backend,
-/// `flm.math.ensuremath.lower.default`, whose body is [`EnsureMathRule`].
+/// The name of the lowering rule of `\ensuremath`,
+/// `flm.math.ensuremath.lower.default`, which is the default on every backend.
+/// The rule is implemented by [`EnsureMathRule`].
 pub const RULE: &str = "flm.math.ensuremath.lower.default";
 
-/// The name of the command's only argument, `formula` in text mode and in
-/// math mode alike.
+/// The name of the argument of `\ensuremath` in both modes, `formula`.
 pub const FORMULA_ARG: &str = "formula";
 
-/// The argument parser of `\ensuremath` in text mode: a `{…}` group read as an
-/// inline math group.
+/// The argument parser of `\ensuremath` in text mode, which reads a `{…}`
+/// group as an inline math group.
 ///
-/// The group opens at a `{` of the content class and closes at its matching
-/// `}`. It is staged as a group of the class
-/// [`FlmGroupType::Math`] ([`MathGroupForm::Inline`]), so its content is
-/// parsed in math mode, and the group itself is the argument's content. When
-/// no `{` follows the command (after whitespace and comments), the argument is
-/// missing and reported as a mandatory argument is.
+/// The parser skips whitespace and comments, and expects a `{` that opens a
+/// content group. It parses the group up to the matching `}` as a group of the
+/// type [`FlmGroupType::Math`] with the form [`MathGroupForm::Inline`], so
+/// that the content of the group is parsed in math mode. The math group is the
+/// only content node of the argument. If no `{` follows, the parser delegates
+/// to a parser of a braced argument, which reports the missing argument.
 #[derive(Debug)]
 struct FormulaArgument {
-    /// The rule of the math group: `{` and `}`, the inline math class.
+    /// The group rule of the math group: the delimiters `{` and `}`, and the
+    /// group type of inline math.
     rule: Arc<GroupRule<Flm>>,
-    /// The parser that reports a missing argument when no `{` follows.
+    /// The parser of a braced argument that reports the missing argument when
+    /// no `{` follows the command.
     missing: GroupArgumentParser<Flm>,
 }
 
@@ -186,12 +179,13 @@ impl FlmArgumentParser for FormulaArgument {
     }
 }
 
-/// The element value of `\ensuremath` in the parsing mode `mode`, inline (the
-/// default block role).
+/// Returns a new element value of `\ensuremath` for the parsing mode `mode`.
+/// The element has the element type [`ENSUREMATH`] and the default block role,
+/// which is inline content.
 fn element(mode: Mode) -> Arc<ElementSpec> {
     let docs = match mode {
-        Mode::Text => "`\\ensuremath{…}` in text: an inline formula, as `\\(…\\)`.",
-        _ => "`\\ensuremath{…}` inside mathematics: its argument, as if written in its place.",
+        Mode::Text => "An `\\ensuremath{…}` in text mode, which is an inline formula.",
+        _ => "An `\\ensuremath{…}` in math mode, which stands for its argument.",
     };
     Arc::new(
         ElementSpec::new(ENSUREMATH)
@@ -200,8 +194,9 @@ fn element(mode: Mode) -> Arc<ElementSpec> {
     )
 }
 
-/// The declaration of `\ensuremath` in text mode: a macro whose one argument
-/// is an inline formula ([`FormulaArgument`]).
+/// Returns the declaration of `\ensuremath` in text mode, for the feature named
+/// `owner`. The command has one argument, an inline formula in braces, which
+/// [`FormulaArgument`] parses.
 fn text_def(owner: &FeatureName) -> ElementDef {
     ElementDef::new(
         owner.clone(),
@@ -211,40 +206,47 @@ fn text_def(owner: &FeatureName) -> ElementDef {
                 FORMULA_ARG,
                 Arc::new(FormulaArgument::new()) as Arc<dyn FlmArgumentParser>,
             )
-            .docs("The formula, in braces: its content is mathematics.")],
+            .docs("The formula, written in braces. Its content is parsed in math mode.")],
         },
         element(Mode::Text),
     )
     .modes([Mode::Text])
     .docs(
-        "Writes an inline formula, as `\\(…\\)` does. The braces are required; their \
-         content is read in math mode.",
+        "Writes an inline formula, like `\\(…\\)`. The formula must be written in braces, as \
+         in `\\ensuremath{x^2}`.",
     )
 }
 
-/// The declaration of `\ensuremath` in math mode: a macro with one mandatory
-/// argument, read in math mode.
+/// Returns the declaration of `\ensuremath` in math mode, for the feature named
+/// `owner`. The command has one mandatory argument, which is parsed in math
+/// mode.
 fn math_def(owner: &FeatureName) -> ElementDef {
     ElementDef::new(
         owner.clone(),
         [COMMAND],
         SyntaxDef::Macro {
             args: vec![ArgDef::named(FORMULA_ARG, ArgStdKind::Mandatory)
-                .docs("The mathematics, as if written in place of the command.")],
+                .docs("The mathematics that the command stands for.")],
         },
         element(Mode::Math),
     )
     .modes([Mode::Math])
-    .docs("Inside mathematics, writes its argument as if it were written in place of the command.")
+    .docs("Stands for its argument, as if the argument were written in place of the command.")
 }
 
-/// The body of [`RULE`]: it lowers the argument's content through the rules,
-/// the inline formula in text mode and the mathematics in math mode, and
-/// stages nothing of its own.
+/// The implementation of the lowering rule [`RULE`] of `\ensuremath`.
 ///
-/// When the argument is missing (a parse recovery left it absent and the
-/// parse reported it), the rule produces nothing. It returns a [`LowerError`]
-/// when the argument's content could not be lowered.
+/// The rule lowers the content of the argument and adds no node of its own.
+/// In text mode, the content is the math group of the inline formula. In math
+/// mode, the content is the mathematics of the argument.
+///
+/// If the argument is missing, the rule produces nothing. The parser has
+/// already reported the missing argument.
+///
+/// # Errors
+///
+/// Returns a [`LowerError`] when the content of the argument cannot be
+/// lowered.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnsureMathRule;
 
@@ -259,21 +261,25 @@ impl Lower for EnsureMathRule {
     }
 }
 
-/// Registers `\ensuremath` in both parsing modes and its default lowering
-/// rule, as part of the `math` feature.
+/// Registers `\ensuremath` with the feature builder `b` of the `math`
+/// feature: the declarations of the command in text mode and in math mode,
+/// the description of the element type [`ENSUREMATH`], and the lowering rule
+/// [`RULE`].
 ///
 /// # Errors
 ///
-/// Returns the [`BuildError`] the feature builder raises, for instance for a
-/// rule already registered under the same name.
+/// Returns the [`BuildError`] of a method of the feature builder that fails.
+/// The methods called here never fail: a problem with these declarations,
+/// such as a duplicate name, is reported when the registry is built.
 pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
     let owner: FeatureName = b.feature().clone();
     b.element(text_def(&owner))?;
     b.element(math_def(&owner))?;
     b.element_type_text(
         ENSUREMATH,
-        "Mathematics that holds whether `\\ensuremath` is written in text or inside a formula: \
-         in text, an inline formula; inside mathematics, the mathematics it holds.",
+        "The command `\\ensuremath{…}`, which marks its argument as mathematics in text mode \
+         and in math mode. In text mode, it is an inline formula. In math mode, it stands for \
+         its argument.",
     )?;
     b.lowering_rule(
         LoweringRule::new(
@@ -284,8 +290,8 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
             DefaultMark::Everywhere,
         )
         .docs(
-            "`\\ensuremath` lowers to its argument lowered through the rules: in text an inline \
-             formula, inside mathematics the mathematics it holds",
+            "an `\\ensuremath` lowers to the lowered content of its argument: an inline formula \
+             in text mode, and the mathematics of the argument in math mode",
         ),
     )?;
     Ok(())

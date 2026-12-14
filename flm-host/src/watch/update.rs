@@ -46,10 +46,10 @@
 //!   regions. An output that is not a page (plain text, LaTeX) has no regions, and its
 //!   entry file is one of the compared files.
 //!
-//! A build that did not hand over its output (it stopped at the preparation, failed as a
-//! program, or its output could not be produced) gives [`PageChange::Absent`]: the page
-//! stays as it is, and the next build is compared with the last output a build handed
-//! over. A build of a profile that declares no output (`check`) hands over the *output
+//! A build that did not hand over its output (it stopped at the preparation or at the
+//! document's errors, failed as a program, or its output could not be produced) gives
+//! [`PageChange::Absent`]: the page stays as it is, and the next build is compared with the
+//! last output a build handed over. A build of a profile that declares no output (`check`) hands over the *output
 //! without files* ([`BuildOutput::default`]), which has no entry file; it is compared as
 //! any output is, and it replaces the last output.
 //!
@@ -138,8 +138,9 @@ pub enum PageChange {
     Regions(Vec<ComposedRegion>),
     /// Load the page anew.
     Reload,
-    /// The build did not hand over its output (it stopped at the preparation, failed as a
-    /// program, or its output could not be produced): the page stays as it is.
+    /// The build did not hand over its output (it stopped at the preparation or at the
+    /// document's errors, failed as a program, or its output could not be produced): the
+    /// page stays as it is.
     Absent,
 }
 

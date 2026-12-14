@@ -291,7 +291,7 @@ impl SingletonTable for Xnotes {
 /// If the stage that builds the list of an xnote kind fails, the list of this
 /// kind has no content, so the list does not appear in the output.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.xnotes.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.xnotes.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage: `flm.xnotes.collect`, or
     /// `flm.xnotes.build-list.<kind>` for the stage that builds the list of
@@ -535,7 +535,7 @@ impl ListBuilder {
                 .frozen_tree(record.point.addr.tree)
                 .and_then(|tree| tree.get(record.point.addr.node))
             else {
-                stage_failed(out, stage.as_str(), "missing node of a recorded xnote in the document");
+                stage_failed(out, stage.as_str(), "Missing node of a recorded xnote in the document");
                 return None;
             };
             nodes.push(node);
@@ -598,7 +598,7 @@ impl ListBuilder {
     fn specs(&self, cx: &StageCx<'_>) -> Result<ListSpecs, String> {
         let spec = |name: &str| match cx.registry().element_value(name) {
             Ok(Some(element)) => Ok(Arc::new(FlmSynthesizedSpec::new(Arc::clone(element)))),
-            Ok(None) => Err(format!("missing element ‘{name}’ in the registry")),
+            Ok(None) => Err(format!("Missing element ‘{name}’ in the registry")),
             Err(error) => Err(error.to_string()),
         };
         Ok(ListSpecs {

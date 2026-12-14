@@ -131,7 +131,7 @@
 //!
 //! The sheet holds facts only. The percentage of a build is an estimate, made
 //! by the host with two functions that keep no memory and read no clock:
-//! [`estimate`] weighs the rows of a snapshot by a table of expected durations
+//! [`estimate`](fn@estimate) weighs the rows of a snapshot by a table of expected durations
 //! ([`Expected`]), which [`measure`] reads from the last snapshot of an
 //! earlier build.
 

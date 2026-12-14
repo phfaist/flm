@@ -15,6 +15,8 @@
 //! | no lead-in | `\ProvideDocumentEnvironment{defterm}{+m}{}{}` |
 //! | `\term{entropy}`, `\term[entropy]{the entropy}` | `\flmTerm{ref1}{entropy}`, `\flmTerm{ref1}{the entropy}` |
 //! | `\term{Entropy}` inside the definition of `Entropy` | `\flmTermInDefterm{Entropy}` |
+//! | `\term{entropy}`, with the render option `term_hooks` off | `\flmHyperref{ref1}{entropy}`, or `\hyperref[ref1]{entropy}` with `label_hooks` off too |
+//! | `\term{Entropy}` inside the definition of `Entropy`, with `term_hooks` off | `\emph{Entropy}` |
 //!
 //! The rules use the LaTeX family's vocabulary: a **LaTeX hook** is a macro
 //! that the recomposed LaTeX writes and the style file defines with a plain
@@ -86,10 +88,16 @@
 //! code is a template lowered through the rules.
 //!
 //! The feature's definition piece ([`definition_piece`],
-//! `flm.latex.def.defterm`) requires what the recomposed term definition
-//! uses: the `hyperref` package, which defines `\phantomsection`; the labels
-//! hook; the display-text hook; and the `zref-clever` reference type that
-//! makes a reference to such a label print its text alone. A recomposed
+//! `flm.latex.def.defterm`) requires only what its own text uses, the
+//! definition piece of `\flmHyperref`; the rules require it where the render
+//! option
+//! [`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+//! is on. The rule requires what the term
+//! definition it writes uses: the `hyperref` package, which defines
+//! `\phantomsection`; and, through the functions of the references feature
+//! that write them, the labels hook, the display-text hook and the
+//! `zref-clever` reference type that makes a reference to such a label print
+//! its text alone. A recomposed
 //! document that holds a term definition therefore loads `hyperref`, as one
 //! that holds a hyperlink does; a document that loads it itself, with options
 //! of its own, lists it in the render option
@@ -118,6 +126,20 @@
 //! characters, markup included, never reach a label name, and LaTeX reports
 //! an undefined reference. A term link whose term is empty is reported as on
 //! every other output ([`EmptyTerm`]) and written with an empty label.
+//!
+//! With the render option
+//! [`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+//! off, a term link is written as the references feature writes a reference
+//! that shows the author's text ([`refs::stage_hyperref`]), the form the
+//! default `\flmTerm` runs: `\flmHyperref{<label>}{<shown>}` while the render
+//! option
+//! [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
+//! is on, and `\hyperref[<label>]{<shown>}`, with the `hyperref` package
+//! requested, while it is off. Inside the definition of its own term, it is
+//! written `\emph{<shown>}`, the default of `\flmTermInDefterm`. The feature's
+//! definition piece is then not required: the style file holds no definition
+//! of the two hooks. The environment `defterm` is not a hook, and is written
+//! and defined in both forms.
 //!
 //! A user definition whose template holds a term link with a placeholder in
 //! its term (`\term[#1]{…}`, `\term{#1}`, `\term[\emph{#1}]{…}`) is not kept
@@ -207,6 +229,12 @@ pub const TERM_COMMAND: &str = "flmTerm";
 /// its own term, `flmTermInDefterm`: `\flmTermInDefterm{<shown>}`.
 pub const TERM_IN_DEFTERM_COMMAND: &str = "flmTermInDefterm";
 
+/// The command that a term link is written as inside the definition of its
+/// own term with the render option
+/// [`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+/// off, `emph`: `\emph{<shown>}`, the default of [`TERM_IN_DEFTERM_COMMAND`].
+pub const NOHOOK_IN_DEFTERM_COMMAND: &str = "emph";
+
 /// The name of the feature's definition piece, `defterm`; its identifier is
 /// `flm.latex.def.defterm` ([`PIECE`]).
 pub const PIECE_NAME: &str = "defterm";
@@ -220,16 +248,16 @@ pub const PIECE: &str = "flm.latex.def.defterm";
 /// (by default `\flmHyperref{#1}{#2}`) and `\flmTermInDefterm{<shown>}` (by
 /// default `\emph{#1}`), each with `\ProvideDocumentCommand`, so that a
 /// definition the user made first is kept; and what each hook contributes to
-/// a PDF bookmark: its text alone. It requires what the hooks and a term
-/// definition use: the `\flmHyperref` definition piece ([`preamble::HYPERREF`]); the
-/// `hyperref` package ([`packages::HYPERREF`]), for `\phantomsection`; the
-/// labels hook ([`preamble::LABELS`]); the display-text hook
-/// ([`preamble::LABEL_DISPLAY_TEXT`]); and the `zref-clever` reference type
-/// that makes a reference to such a label print its text alone
-/// ([`preamble::ZREF_CLEVER_TYPE`]). The environment `defterm` itself is not
+/// a PDF bookmark: its text alone. It requires only what its own text uses,
+/// the `\flmHyperref` definition piece ([`preamble::HYPERREF`]), which the
+/// default `\flmTerm` runs; the rule of a term definition requires what that
+/// definition writes ([`DEFINITION_LATEX_RULE`]). The environment `defterm` itself is not
 /// in the definition piece: the style file defines it from the configured lead-in (see
 /// [the LaTeX definition of the
-/// environment](self#the-latex-definition-of-the-environment)).
+/// environment](self#the-latex-definition-of-the-environment)). The rules
+/// require the piece where the render option
+/// [`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+/// is on.
 ///
 /// Redefine a hook, before loading the style file or after it, to write term
 /// links another way.
@@ -239,12 +267,12 @@ pub fn definition_piece() -> LatexPreambleDef {
         "\
 % Defined terms. A term definition is written as the environment defterm,
 % whose one argument is the term. This file defines the environment further
-% below, in the part headed \"definitions written from the configuration of
-% FLM features\"; the environment's opening text is the lead-in that the
+% below, in the part headed \"definitions written from the settings of FLM
+% features\"; the environment's opening text is the lead-in that the
 % document was recomposed with. The body of a term definition opens with
 % \\phantomsection, so that a link to the term definition leads to it, and
-% with \\flmLabelsWithDisplayText, so that a reference to one of its labels
-% prints the term.
+% with its labels; where they are written in \\flmLabelsWithDisplayText, a
+% reference to one of them prints the term.
 % \\flmTerm{<label>}{<shown>}: <shown>, a link to the definition of a term,
 %   <label> being a label of that definition, as \\flmHyperref takes it.
 % \\flmTermInDefterm{<shown>}: <shown> written inside the definition of its
@@ -262,15 +290,9 @@ pub fn definition_piece() -> LatexPreambleDef {
   }\\fi}
 ",
         "`\\flmTerm{label}{shown}` and `\\flmTermInDefterm{shown}`: the LaTeX hooks of a term \
-         link; and the package and definition pieces that a term definition requires",
+         link",
     )
-    .requires([
-        preamble::HYPERREF,
-        packages::HYPERREF,
-        preamble::LABELS,
-        preamble::LABEL_DISPLAY_TEXT,
-        preamble::ZREF_CLEVER_TYPE,
-    ])
+    .requires([preamble::HYPERREF])
 }
 
 /// The lowering rule [`DEFINITION_LATEX_RULE`], the default on the
@@ -294,7 +316,13 @@ impl Lower for DefinitionLatexRule {
         if term.is_none_or(|content| spelling_identity(content.iter()).is_empty()) {
             lw.error(EmptyTerm { what: String::from("defterm") }, node.span().clone());
         }
-        lw.require(&Name::from(PIECE));
+        let render = lw.option::<LatexRecomposedRenderOptions>()?;
+        let (hooks, term_hooks) = (render.label_hooks, render.term_hooks);
+        if term_hooks {
+            lw.require(&Name::from(PIECE));
+        }
+        // `\phantomsection` is the `hyperref` package's.
+        lw.require(&Name::from(packages::HYPERREF));
         let definition = environment_definition(&self.lead_in, &node, cx, lw)?;
         // Every label of the point, in its order: the computed ones, then the
         // written ones, each under its safe key.
@@ -305,7 +333,6 @@ impl Lower for DefinitionLatexRule {
         for written in refs::label_uses(&node) {
             labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
         }
-        let hooks = lw.option::<LatexRecomposedRenderOptions>()?.label_hooks;
         let labels = refs::stage_label_group(cx, lw, labels, true)?;
         let phantom = lw.pres_slots_with(
             cx,
@@ -395,7 +422,9 @@ fn definition_latex_rule(lead_in: Arc<LeadIn>) -> LoweringRule {
 /// `latex-recomposed` backend: `\flmTerm` around the safe label of the label
 /// the term link targets and the text written for it, or
 /// `\flmTermInDefterm` around that text inside the definition of its own
-/// term. See the [module documentation](self#a-term-link).
+/// term; with the render option `term_hooks` off, the reference that shows
+/// that text ([`refs::stage_hyperref`]), or `\emph` around it. See the
+/// [module documentation](self#a-term-link).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TermLatexRule;
 
@@ -416,33 +445,45 @@ impl Lower for TermLatexRule {
             // An empty term names nothing: reported, and written as a
             // reference naming nothing is, with an empty label.
             lw.error(EmptyTerm { what: String::from("\\term") }, node.span().clone());
-            return Ok(Lowering::Emit(vec![term_hook(cx, lw, Vec::new(), shown)?]));
+            return Ok(Lowering::Emit(vec![term_link(cx, lw, Vec::new(), shown)?]));
         };
         if decision.in_own_definition {
-            lw.require(&Name::from(PIECE));
-            let hook = lw.pres_slots_with(
+            let hooks = lw.option::<LatexRecomposedRenderOptions>()?.term_hooks;
+            let command = if hooks {
+                lw.require(&Name::from(PIECE));
+                TERM_IN_DEFTERM_COMMAND
+            } else {
+                NOHOOK_IN_DEFTERM_COMMAND
+            };
+            let link = lw.pres_slots_with(
                 cx,
                 &ElementName::from(MACRO),
-                LatexMacroPayload::new(TERM_IN_DEFTERM_COMMAND, [LatexArgShape::Mandatory]),
+                LatexMacroPayload::new(command, [LatexArgShape::Mandatory]),
                 vec![(String::from(ARG_SLOT), shown)],
             )?;
-            return Ok(Lowering::Emit(vec![hook]));
+            return Ok(Lowering::Emit(vec![link]));
         }
         let target = decision.target;
         let spelling = target_spelling(lw, &target.to_string(), Some(&target))?;
         let key = stage_spelling(cx, lw, &spelling)?;
-        Ok(Lowering::Emit(vec![term_hook(cx, lw, key, shown)?]))
+        Ok(Lowering::Emit(vec![term_link(cx, lw, key, shown)?]))
     }
 }
 
-/// Stages `\flmTerm{<key>}{<shown>}`, `key` being the safe label, and
-/// requires the definition piece that defines the hook.
-fn term_hook(
+/// Stages a term link outside the definition of its own term, `key` being
+/// the safe label: with the render option `term_hooks` on,
+/// `\flmTerm{<key>}{<shown>}`, requiring the definition piece that defines
+/// the hook; with it off, the reference that shows the author's text that
+/// the references feature writes ([`refs::stage_hyperref`]).
+fn term_link(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     key: Vec<BuildId>,
     shown: Vec<BuildId>,
 ) -> Result<BuildId, LowerError> {
+    if !lw.option::<LatexRecomposedRenderOptions>()?.term_hooks {
+        return refs::stage_hyperref(cx, lw, key, shown);
+    }
     lw.require(&Name::from(PIECE));
     lw.pres_slots_with(
         cx,
@@ -461,6 +502,7 @@ fn term_latex_rule() -> LoweringRule {
         LoweringDecl::new()
             .reads_opt(SAFE_LABELS)
             .reads_opt(VALUE_SAFE_LABELS)
+            .option::<LatexRecomposedRenderOptions>()
             .produces(MACRO)
             .produces(RAW),
         Arc::new(TermLatexRule),
@@ -468,7 +510,10 @@ fn term_latex_rule() -> LoweringRule {
     )
     .docs(
         "a term link lowers to `\\flmTerm` around its target's safe label and its text, or, \
-         inside the definition of its own term, to `\\flmTermInDefterm` around its text",
+         inside the definition of its own term, to `\\flmTermInDefterm` around its text; with \
+         the latex-recomposed backend's render option `term_hooks` off, to the reference that \
+         shows its text, `\\flmHyperref` (or `\\hyperref` with `label_hooks` off), or, inside \
+         the definition of its own term, to `\\emph`",
     )
 }
 
@@ -570,14 +615,11 @@ mod tests {
     use crate::stdlib::backends::latex::preamble::piece_id;
 
     #[test]
-    fn the_piece_is_named_as_its_identifier_says_and_requests_what_a_definition_uses() {
+    fn the_piece_is_named_as_its_identifier_says_and_requires_what_its_text_uses() {
         let piece = definition_piece();
         assert_eq!(piece.id, piece_id(PIECE_NAME));
         assert_eq!(piece.id.as_str(), PIECE);
-        assert!(piece.requires.contains(&Name::from(packages::HYPERREF)));
-        assert!(piece.requires.contains(&Name::from(preamble::LABEL_DISPLAY_TEXT)));
-        assert!(piece.requires.contains(&Name::from(preamble::ZREF_CLEVER_TYPE)));
-        assert!(piece.requires.contains(&Name::from(preamble::HYPERREF)));
+        assert_eq!(piece.requires, [Name::from(preamble::HYPERREF)]);
         for hook in [TERM_COMMAND, TERM_IN_DEFTERM_COMMAND] {
             assert!(piece.content.contains(&format!("\\ProvideDocumentCommand\\{hook}")));
         }

@@ -173,7 +173,7 @@ pub struct PointerRefused {
 /// Reported with no position in the source. The check stage then stops, and
 /// reports no other condition for the document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.theorems.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.theorems.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage, `flm.theorems.check-proofs`.
     pub stage: String,

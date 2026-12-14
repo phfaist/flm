@@ -356,7 +356,7 @@ pub(super) fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToS
 /// - If the stage [`BUILD_BIBLIOGRAPHY`](super::BUILD_BIBLIOGRAPHY) fails, the
 ///   list of cited works has no content and does not appear in the output.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.citations.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.citations.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage: `flm.citations.collect`,
     /// `flm.citations.retrieve`, `flm.citations.check` or

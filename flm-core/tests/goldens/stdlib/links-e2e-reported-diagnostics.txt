@@ -25,3 +25,4 @@ Warning flm.run.unchecked-output {"feature":"math-passthrough","backend":"latex-
 Error flm.refs.unresolved {"label":"defterm:nothing"} — at `\term{nothing}`
 Error flm.refs.unresolved {"label":"defterm:\\emph{no} such term"} — at `\term{\emph{no} such term}`
 Error flm.refs.unresolved {"label":"sec:nowhere"} — at `\ref{sec:nowhere}`
+Error flm.lowering.rule-failed {"backend":"latex-recomposed","rule":"flm.heading.lower.latex-recomposed","element":"flm.heading","detail":"content generated during processing must not state a fact about the whole document, such as a label, but stage `flm.refpoints.scan` stated one in `flm.refpoints` when it ran over that content"} — at `\section{A title defines \begin{defterm}{title term}Defined `

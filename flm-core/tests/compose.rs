@@ -4,7 +4,8 @@
 //! no plan request prefers it (why the feature is not among the standard features), a
 //! registry without the feature, which assembles each output as the backend's final
 //! stage does, and a piece declared off by default that a compose template requires,
-//! which the selection of pieces places (`select_pieces`).
+//! which the selection of pieces places (`select_pieces`) where the compose template
+//! accepts it, and for which the composer warns where it does not.
 
 mod common;
 
@@ -23,7 +24,7 @@ use flm_core::stdlib::backends::html::{self, DefinitionOverride, HtmlRenderOptio
 use flm_core::stdlib::backends::pieces::{self, PiecesRenderOptions};
 use flm_core::stdlib::features::compose::{
     Accepts, CONTENT_ONLY, ComposeFeature, ComposeOptions, Delimiters, ENGINES_SLOT, HTML_REGIONS,
-    TEMPLATES_SLOT, Template, TemplateArtifact, TemplateChoice, TemplateEngine, TemplateFailed,
+    RequiredPieceNotAccepted, TEMPLATES_SLOT, Template, TemplateArtifact, TemplateChoice, TemplateEngine, TemplateFailed,
     TemplateShipper, region_id, select_pieces, served_output, stage_name,
 };
 use flm_core::stdlib::{StdlibConfig, add_features};
@@ -726,9 +727,11 @@ fn a_folder_a_template_cannot_ship_is_refused() {
 // --- a required piece is placed ----------------------------------------------------------------
 
 /// A feature of another package that contributes the compose template `needs`, for HTML,
-/// applied by the engine `content-only`, which requires the piece `required`.
+/// applied by the engine `content-only`, which requires the piece `required` and accepts
+/// the pieces `accepts` (a value of the key `accepts` of a description).
 struct RequiringTemplate {
     required: String,
+    accepts: Value,
 }
 
 impl FlmFeature for RequiringTemplate {
@@ -740,7 +743,7 @@ impl FlmFeature for RequiringTemplate {
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         let template = Template::from_data(
             "test",
-            json!({ "name": "needs", "output": "html", "engine": CONTENT_ONLY, "accepts": "all", "requires": [self.required] }),
+            json!({ "name": "needs", "output": "html", "engine": CONTENT_ONLY, "accepts": self.accepts, "requires": [self.required] }),
             &no_text,
             &no_files,
             &no_folders,
@@ -757,7 +760,7 @@ fn a_piece_off_by_default_that_the_compose_template_requires_is_placed() {
     let piece = TestPiece::before("contents", Content::Source("Contents.")).off();
     let registry = registry_with(vec![
         Arc::new(ComposeFeature::new()),
-        Arc::new(RequiringTemplate { required: piece.name() }),
+        Arc::new(RequiringTemplate { required: piece.name(), accepts: json!("all") }),
         Arc::new(TestFeature { pieces: vec![piece.clone()] }),
     ]);
     let template = registry
@@ -803,3 +806,43 @@ fn a_piece_off_by_default_that_the_compose_template_requires_is_placed() {
     assert!(placed(accepted_only).is_empty());
 }
 
+#[test]
+fn a_required_piece_the_compose_template_does_not_accept_is_a_warning() {
+    let piece = TestPiece::before("contents", Content::Source("Contents.")).off();
+    let registry = registry_with(vec![
+        Arc::new(ComposeFeature::new()),
+        Arc::new(RequiringTemplate { required: piece.name(), accepts: json!([]) }),
+        Arc::new(TestFeature { pieces: vec![piece.clone()] }),
+    ]);
+    let template = registry
+        .services()
+        .services_named::<Template>(TEMPLATES_SLOT)
+        .find(|template| template.name == "needs")
+        .expect("the template is contributed");
+    let served = served_output(&registry, "html").expect("the composer serves the HTML output");
+    let mut selection = PiecesRenderOptions::default();
+    select_pieces(&registry, template, served, &mut selection);
+    let compose = ComposeOptions { template: TemplateChoice::Name(String::from("needs")), ..ComposeOptions::default() };
+    let overrides = Overrides {
+        prefer: vec![stage_name("html").into()],
+        render_options: OptionValues::new().with(compose).with(selection),
+        ..Overrides::none()
+    };
+    let run = run_workflow(&registry, html::WORKFLOW, &["Body.\n"], &overrides);
+
+    let warnings: Vec<_> = run
+        .diagnostics()
+        .iter()
+        .filter_map(|d| d.data().downcast_ref::<RequiredPieceNotAccepted>().map(|data| (d.severity(), d.identifier().to_string(), data.clone())))
+        .collect();
+    assert_eq!(
+        warnings,
+        [(
+            Severity::Warning,
+            String::from("flm.compose.required-piece-not-accepted"),
+            RequiredPieceNotAccepted { template: "needs".into(), output: "html".into(), piece: piece.name() },
+        )]
+    );
+    // The output is still made.
+    assert!(run.diagnostics().iter().all(|d| d.severity() != Severity::Error), "{:?}", run.diagnostics());
+}

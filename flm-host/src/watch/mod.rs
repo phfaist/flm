@@ -15,15 +15,16 @@
 //! | Item | What it does | Compiled |
 //! |---|---|---|
 //! | [`Watch`] (the *watch loop*), with [`Event`], [`Built`], [`Preparation`], [`FailedPreparation`], [`Handle`] | builds the document through [`crate::session`], waits for a change or a call to [`Handle::build_again`], builds again, and hands each event to its caller | cargo feature `watch` |
-//! | [`build_settings`] | the settings the watch loop adds to every build | always |
+//! | [`build_settings`], [`source_spans_setting`], [`required_definitions_setting`] | the settings of a page served by the preview, which a host gives the watch loop | always |
 //! | [`update`] | compares the outputs of two builds, and gives what an open page must change, as a value and as the message the page script (below) reads | always; it reads and writes nothing |
 //! | [`snapshot`] | gives what the preview's pages need of the last processed document: the problems of the last build, the sources by name, the headings, the labels and the constructs written in each file | always; it reads and writes nothing |
 //! | [`watcher`] | reports which files of a set changed on the disk, after a short delay | cargo feature `watch` |
 //! | [`server`] | serves the last output and the tools page from memory to a browser on this machine, with a stream of messages to every open page | cargo feature `watch` |
 //! | [`editor`] | finds the editors on this machine, and the editor of the author's own command, and opens a file in one of them at a line and a column | cargo feature `watch` |
-//! | [`viewer`] | reads and writes the viewer settings, the author's own file `.flm/watch.json` in the home folder | cargo feature `watch` |
-//! | [`export`] | builds the document as `flm render -o` builds it, between two builds of the preview, and writes it beside the document or gives its files | cargo feature `watch` |
-//! | [`services`] | the trait through which the program running the preview gives the server what only it knows, such as the help pages | cargo feature `watch` |
+//! | [`viewer`] | reads and writes the viewer settings, keys of the author's settings file ([`crate::author_settings`]) | cargo feature `watch` |
+//! | [`export`] | builds the document as `flm render -o` builds it, between two builds of the preview, and writes it beside the document or at a place the author chose, or gives its files | cargo feature `watch` |
+//! | [`written`] | writes the files of each build that hands over its output at a place on disk, after checking them against the files the build read, when the watch loop is set to ([`Watch::writing_to`]) | cargo feature `watch` |
+//! | [`services`] | the trait through which the program running the preview gives the server what only it knows, such as the help pages or the place of an export | cargo feature `watch` |
 //! | [`settings`] and [`front_matter`] | give the settings state of the document for the server's requests of settings, and write the changes of one request into the document's [front matter](crate::seed) in place | cargo feature `watch` |
 //!
 //! The page script and its stylesheet, which keep the page in the browser up to date, are
@@ -50,30 +51,35 @@
 //!   ([`Prepared::is_current`](crate::session::Prepared::is_current)); otherwise builds
 //!   over the last preparation, so that its registry and plan are reused from one build to
 //!   the next;
-//! - continues through the document's errors, so that the output shows the document as it
-//!   is now, with the HTML backend's error marks (what the page shows in place of
-//!   something that could not be rendered: an element the backend cannot write, a command
-//!   or environment that no feature handles, the mark a rule leaves where it dropped
-//!   content; their stylesheet is
-//!   [`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS));
-//! - writes each element's place in its source into the page (the HTML backend's render
-//!   option `source_spans`), so that the page script can lead from an element to its
-//!   source;
-//! - requires three style and script definitions
-//!   ([`StyleDef`](flm_core::core::registry::StyleDef)) for the page as a whole, through
-//!   the HTML backend's render option `required_definitions`: the preview's page script
-//!   and its stylesheet, and the HTML backend's stylesheet of the error marks. The page
-//!   therefore carries the style of the error marks whether the document has an error or
-//!   not, and an error that appears or disappears changes only the output regions it is
-//!   in (an output region is one named part of an output's entry artifact, such as the
-//!   document's content: [`Regions`](flm_core::core::region::Regions));
-//!   [`build_settings`] lists the settings;
+//! - continues through the document's errors when the session request says so
+//!   ([`Request::continue_with_errors`](crate::session::Request::continue_with_errors)),
+//!   so that the output shows the document as it is now, with the HTML backend's error
+//!   marks (what the page shows in place of something that could not be rendered: an
+//!   element the backend cannot write, a command or environment that no feature handles,
+//!   the mark a rule leaves where it dropped content; their stylesheet is
+//!   [`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS)).
+//!   Otherwise a build of a document with errors stops at the library's error gate and
+//!   hands over no output;
+//! - gives the settings of the preview, when its caller gave them
+//!   ([`Watch::preview_settings`]), before the session request's own. Those of a page
+//!   served by the preview ([`build_settings`]) write each element's place in its source
+//!   into the page (the HTML backend's render option `source_spans`), so that the page
+//!   script can lead from an element to its source, and require three style and script
+//!   definitions ([`StyleDef`](flm_core::core::registry::StyleDef)) for the page as a
+//!   whole, through the HTML backend's render option `required_definitions`: the
+//!   preview's page script and its stylesheet, and the HTML backend's stylesheet of the
+//!   error marks. The page then carries the style of the error marks whether the document
+//!   has an error or not, and an error that appears or disappears changes only the output
+//!   regions it is in (an output region is one named part of an output's entry artifact,
+//!   such as the document's content: [`Regions`](flm_core::core::region::Regions));
 //! - produces every output of the workflow, and shows the *leading output*, the first of
 //!   them ([`Prepared::outputs`](crate::session::Prepared::outputs)): its entry file is
 //!   the page, and the files of the other outputs are served by path beside it; a
 //!   profile that declares no output (`check`) gives the *output without files*, which has
 //!   no entry file and replaces the last output as any output does;
-//! - writes no file: the outputs' named files are handed to the watch loop in memory.
+//! - writes no file while it runs: the outputs' named files are handed to the watch loop in
+//!   memory. A watch loop set to write its files ([`Watch::writing_to`]) writes them at its
+//!   place once the build has ended and handed over its output ([`written`]).
 //!
 //! **The progress of a build.** Each build reports on a progress sheet of its own
 //! ([`flm_core::progress`]), whose log lines go to the log sink of the session request
@@ -131,8 +137,9 @@
 //! packages as [`crate::session::document_packages`] finds them ([`FailedPreparation`]),
 //! found on that thread too. It ends when its caller asks through a [`Handle`], which can
 //! also ask for a build now. When a build does not hand over its output (it stops at the
-//! preparation, fails as a program, or its output cannot be produced), the output before it
-//! stays current, and the next build is compared with it. A build of a profile that
+//! preparation or at the document's errors, fails as a program, or its output cannot be
+//! produced), the output before it stays current, and the next build is compared with it. A
+//! build of a profile that
 //! declares no output hands over the output without files, which becomes the current
 //! output.
 //!
@@ -178,49 +185,65 @@ pub mod update;
 pub mod viewer;
 #[cfg(feature = "watch")]
 pub mod watcher;
+#[cfg(feature = "watch")]
+pub mod written;
 
 #[cfg(feature = "watch")]
 pub use running::{BuildProgress, Built, Event, FailedPreparation, Handle, Preparation, Watch};
 
 use crate::settings::CommandLineSetting;
 
-/// Returns the two command-line settings that the watch loop ([`Watch`]) adds to every
-/// build, after the settings of its session request ([`Request`](crate::session::Request)),
-/// in this order:
+/// Returns the command-line setting `html.source_spans=true` (`on`) or
+/// `html.source_spans=false`: the HTML backend writes each element's place in its source
+/// into the page, or does not
+/// ([`source_spans`](flm_core::stdlib::backends::html::HtmlRenderOptions::source_spans)).
+/// The page script of the preview leads from an element of the page to its place in the
+/// source through these places.
 ///
-/// 1. `html.source_spans=true`: the HTML backend writes each element's place in its source
-///    into the page
-///    ([`source_spans`](flm_core::stdlib::backends::html::HtmlRenderOptions::source_spans));
-/// 2. `html.required_definitions=[flm.preview.script, flm.preview.style,
-///    flm.html.style.errors]`: the page as a whole requires the preview's page script and
-///    its stylesheet (declared by the feature [`preview`](crate::stdpkg::preview) of the
-///    package `std`) and the HTML backend's stylesheet of the error marks
-///    ([`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS))
-///    ([`required_definitions`](flm_core::stdlib::backends::html::HtmlRenderOptions::required_definitions)).
+/// The setting's label, which a diagnostic about the setting quotes, is `the preview's`
+/// followed by the setting.
+pub fn source_spans_setting(on: bool) -> CommandLineSetting {
+    preview_setting(format!("html.source_spans={on}"))
+}
+
+/// Returns the command-line setting `html.required_definitions=[flm.preview.script,
+/// flm.preview.style, flm.html.style.errors]`: the page as a whole requires the preview's
+/// page script and its stylesheet (declared by the feature [`preview`](crate::stdpkg::preview)
+/// of the package `std`) and the HTML backend's stylesheet of the error marks
+/// ([`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS))
+/// ([`required_definitions`](flm_core::stdlib::backends::html::HtmlRenderOptions::required_definitions)).
 ///
-/// Without the second setting, the stylesheet of the error marks
-/// ([`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS): what
-/// the page shows in place of something that could not be rendered) is required only by
-/// the elements that carry an error mark, so a page that `flm render` writes holds it only
-/// while its document has such a mark. The preview's page requires it always: the page's
-/// head then stays the same when the document's first error mark appears or its last one
-/// disappears, and the page can be brought up to date in place ([`update`]) instead of
-/// being loaded anew.
+/// Without this setting, the stylesheet of the error marks (what the page shows in place
+/// of something that could not be rendered) is required only by the elements that carry
+/// an error mark, so a page that `flm render` writes holds it only while its document has
+/// such a mark. A page of the preview requires it always: the page's head then stays the
+/// same when the document's first error mark appears or its last one disappears, and the
+/// page can be brought up to date in place ([`update`]) instead of being loaded anew.
 ///
-/// Each setting's label, which a diagnostic about that setting quotes, is `the preview's`
-/// followed by the setting. This function is available whether or not the cargo feature
+/// The setting's label, which a diagnostic about the setting quotes, is `the preview's`
+/// followed by the setting.
+pub fn required_definitions_setting() -> CommandLineSetting {
+    use crate::stdpkg::preview::{SCRIPT, STYLE};
+    use flm_core::stdlib::backends::html::conventions::STYLE_ERRORS;
+    preview_setting(format!("html.required_definitions=[{SCRIPT}, {STYLE}, {STYLE_ERRORS}]"))
+}
+
+/// Returns the settings of a page served by the preview: [`source_spans_setting`] with
+/// `true`, then [`required_definitions_setting`]. A host gives them to the watch loop
+/// ([`Watch::preview_settings`]), before the settings of its own session request, so that
+/// a setting of the request wins over them.
+///
+/// This function, like the two it calls, is available whether or not the cargo feature
 /// `watch` is enabled, so that a host can build a document with the same settings, and
 /// compare two such builds ([`update`]), without the watch loop.
 pub fn build_settings() -> Vec<CommandLineSetting> {
-    use crate::stdpkg::preview::{SCRIPT, STYLE};
-    use flm_core::stdlib::backends::html::conventions::STYLE_ERRORS;
-    [String::from("html.source_spans=true"), format!("html.required_definitions=[{SCRIPT}, {STYLE}, {STYLE_ERRORS}]")]
-        .into_iter()
-        .map(|setting| {
-            let label = format!("the preview's `{setting}`");
-            CommandLineSetting::new(setting, label)
-        })
-        .collect()
+    vec![source_spans_setting(true), required_definitions_setting()]
+}
+
+/// The command-line setting `setting`, labeled as a setting of the preview.
+fn preview_setting(setting: String) -> CommandLineSetting {
+    let label = format!("the preview's `{setting}`");
+    CommandLineSetting::new(setting, label)
 }
 
 #[cfg(feature = "watch")]
@@ -233,17 +256,19 @@ mod running {
     use flm_core::lang::FlmDiagnostic;
     use flm_core::progress::{Expected, Kind, Observer, Scope, Sheet, Task, measure};
 
-    use super::export::{ExportError, ExportOrder, Exported, Exports, Job};
+    use super::export::{ExportError, ExportOrder, ExportPlace, Exported, Exports, Job};
     use super::snapshot::{Processed, Snapshot};
     use super::update::{BuildOutput, Update};
     use super::watcher::{Seen, WatchCondition, WatchError, Watcher};
+    use super::written::{Destination, WriteError, Written};
     use crate::files::{BuildFiles, FileRead, Files};
-    use crate::output::{NamedFile, OutputError, OutputFolder, Sink};
+    use crate::output::{DiskSink, NamedFile, Naming, OutputError, OutputFolder, Sink};
     use crate::report::{ContentOffsets, Reported, expected_durations};
     use crate::session::{
         BUILD_KIND, DocumentPackages, Input, PrepareError, PrepareErrorKind, Prepared, Request, build, document_packages,
         prepare,
     };
+    use crate::settings::CommandLineSetting;
 
     /// The kind of the root row of the progress sheet of each build of the watch loop,
     /// `flm.watch.build`, with no title.
@@ -317,10 +342,10 @@ mod running {
         /// included.
         pub update: Update,
         /// The current output: this build's output, or, when this build did not hand over
-        /// its output (it stopped at the preparation, failed as a program, or its output
-        /// could not be produced), the last output a build handed over; `None` until a
-        /// build hands one over. A build of a profile that declares no output hands over
-        /// the output without files: it has no entry file.
+        /// its output (it stopped at the preparation or at the document's errors, failed as
+        /// a program, or its output could not be produced), the last output a build handed
+        /// over; `None` until a build hands one over. A build of a profile that declares no
+        /// output hands over the output without files: it has no entry file.
         pub output: Option<Arc<BuildOutput>>,
         /// The document snapshot ([`Snapshot`]): the build's problems, each as data, and
         /// what the run of the build that gave the current output knows of the document
@@ -353,6 +378,12 @@ mod running {
         /// How long the build took: from its start, preparation included, to the end of its
         /// comparison with the last output.
         pub duration: Duration,
+        /// What became of the build's files on disk, when the watch loop writes them
+        /// ([`Watch::writing_to`]): the files written ([`Written`]), or why they were not
+        /// all written ([`WriteError`]). `None` when the watch loop writes no file, and when
+        /// the build wrote nothing: it did not hand over its output, or its build type
+        /// declares no output.
+        pub written: Option<Result<Written, WriteError>>,
     }
 
     /// The preparation of a build ([`Built::preparation`]). Whatever the preparation, a
@@ -445,8 +476,9 @@ mod running {
     /// clone and can be used from any thread. Once the watch loop has ended,
     /// [`stop`](Handle::stop), [`build_again`](Handle::build_again) and
     /// [`set_profile`](Handle::set_profile) do nothing, [`progress`](Handle::progress)
-    /// returns `None`, and [`export_name`](Handle::export_name) and
-    /// [`export`](Handle::export) return [`ExportError::Ended`].
+    /// returns `None`, and [`export_name`](Handle::export_name),
+    /// [`export_place`](Handle::export_place) and [`export`](Handle::export) return
+    /// [`ExportError::Ended`].
     #[derive(Debug, Clone)]
     pub struct Handle {
         signals: Sender<Signal>,
@@ -495,9 +527,10 @@ mod running {
 
         /// Returns the name of the export of the build type `profile`, `STEM.EXT` ([module
         /// documentation of `export`](super::export)): the watch loop prepares the build
-        /// type, between two builds, and keeps the preparation for the export. Waits until
-        /// the watch loop answers, after the build under way, if any; never call it from
-        /// the function given to [`Watch::run`], which the watch loop waits for.
+        /// type, between two builds, and keeps the preparation for the export, unless a
+        /// current preparation of the build type is kept already. Waits until the watch
+        /// loop answers, after the build under way, if any; never call it from the function
+        /// given to [`Watch::run`], which the watch loop waits for.
         ///
         /// # Errors
         ///
@@ -505,17 +538,34 @@ mod running {
         /// when the build type gives no name, and [`ExportError::Ended`] once the watch
         /// loop has ended.
         pub fn export_name(&self, profile: impl Into<String>) -> Result<String, ExportError> {
+            self.export_place(profile).map(|place| place.name)
+        }
+
+        /// Returns the place of *Save as sibling* of the build type `profile`: the
+        /// document's folder, resolved against the program's current folder when the
+        /// session request gives it, and the export's name `STEM.EXT`, as
+        /// [`export_name`](Handle::export_name) prepares it. Waits as `export_name` waits;
+        /// never call it from the function given to [`Watch::run`].
+        ///
+        /// # Errors
+        ///
+        /// As [`export_name`](Handle::export_name).
+        pub fn export_place(&self, profile: impl Into<String>) -> Result<ExportPlace, ExportError> {
             let (reply, answer) = channel();
-            let _ = self.signals.send(Signal::Export(Job::Name { profile: profile.into(), reply }));
+            let _ = self.signals.send(Signal::Export(Job::Place { profile: profile.into(), reply }));
             answer.recv().unwrap_or(Err(ExportError::Ended))
         }
 
         /// Carries out the export `order` ([module documentation of
-        /// `export`](super::export)): the watch loop builds the document as `flm render -o
-        /// STEM.EXT` builds it, between two builds of the preview, and writes the files
-        /// beside the document or gives them. Waits until the export is done, after the
-        /// build under way, if any; never call it from the function given to
-        /// [`Watch::run`], which the watch loop waits for.
+        /// `export`](super::export)). The watch loop builds the document as `flm render -o`
+        /// builds it, between two builds of the preview. The action of the order
+        /// ([`ExportAction`](super::export::ExportAction)) decides where the files go: into
+        /// the document's folder, at the path that the order gives, or back to the caller,
+        /// which receives them in the returned [`Exported`].
+        ///
+        /// This method waits until the export is done, after the build under way, if any.
+        /// Never call it from the function given to [`Watch::run`], which the watch loop
+        /// waits for.
         ///
         /// # Errors
         ///
@@ -528,25 +578,25 @@ mod running {
         }
     }
 
-    /// The sink of the watch loop's builds: it keeps the files of the last output handed
-    /// to it until the watch loop takes them after a build, so that a build that did not
-    /// hand over its output is told apart from one that handed the same files again. A
-    /// build of a profile that declares no output hands nothing to the sink; the watch loop
-    /// gives it the output without files.
+    /// The sink of the watch loop's builds: it keeps the deliveries of the build under way,
+    /// in the order handed to it, until the watch loop takes them after the build, so that a
+    /// build that did not hand over its output is told apart from one that handed the same
+    /// files again. A build of a profile that declares no output hands nothing to the sink;
+    /// the watch loop gives it the output without files.
     #[derive(Debug, Default)]
     struct Received {
-        files: Mutex<Option<Vec<NamedFile>>>,
+        deliveries: Mutex<Option<Vec<Vec<NamedFile>>>>,
     }
 
     impl Received {
-        fn take(&self) -> Option<Vec<NamedFile>> {
-            self.files.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+        fn take(&self) -> Option<Vec<Vec<NamedFile>>> {
+            self.deliveries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
         }
     }
 
     impl Sink for Received {
         fn receive(&self, files: &[NamedFile], _progress: &Scope) -> Result<(), Vec<OutputError>> {
-            *self.files.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(files.to_vec());
+            self.deliveries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_or_insert_default().push(files.to_vec());
             Ok(())
         }
     }
@@ -567,6 +617,8 @@ mod running {
         compiled: Vec<PackageFactory>,
         received: Arc<Received>,
         exports: Exports,
+        /// The place at which the files of each build are written ([`Watch::writing_to`]).
+        destination: Option<Destination>,
         watching: bool,
         signals: Sender<Signal>,
         incoming: Receiver<Signal>,
@@ -584,24 +636,23 @@ mod running {
         /// reading its files through `files`; `compiled` lists the packages compiled into
         /// the program, as [`crate::session::prepare`] takes them.
         ///
-        /// The watch loop changes four fields of `request`: it replaces the sink by one of
-        /// its own (the output stays in memory), sets `output_folder` to its default (an
+        /// The watch loop changes two fields of `request`: it replaces the sink by one of
+        /// its own (the output stays in memory), and sets `output_folder` to its default (an
         /// output in memory is read from the current folder, and a file it refers to keeps
         /// the path the build gives it, absolute or relative to the current folder:
-        /// [`OutputFolder::address_of`]), sets `continue_with_errors`, and appends the
-        /// settings of [`build_settings`](super::build_settings) to `options`. At each
-        /// call to [`Handle::set_profile`], it also replaces `profile` by the name given
-        /// and clears `format`. Every other field is used as the caller set it. The exports
-        /// ([`Handle::export`]) start from `request` as given, its `output_folder`'s current
-        /// folder included. The watch loop watches no file until [`Watch::watching_files`]
-        /// is called.
+        /// [`OutputFolder::address_of`]); a watch loop that writes its files sets it to their
+        /// place ([`Watch::writing_to`]). At each call to [`Handle::set_profile`], it also
+        /// replaces `profile` by the name given and clears `format`. Every other field is
+        /// used as the caller set it, `continue_with_errors` and `options` among them: the
+        /// settings of a page served by the preview are given with
+        /// [`Watch::preview_settings`]. The exports ([`Handle::export`]) start from
+        /// `request` as given, its `output_folder`'s current folder included. The watch loop
+        /// watches no file until [`Watch::watching_files`] is called.
         pub fn new(mut request: Request, files: Arc<dyn Files>, compiled: Vec<PackageFactory>) -> Watch {
             let exports = Exports::new(request.clone(), Arc::clone(&files), compiled.clone());
             let received = Arc::new(Received::default());
             request.sink = Some(Arc::clone(&received) as Arc<dyn Sink>);
             request.output_folder = OutputFolder::default();
-            request.continue_with_errors = true;
-            request.options.extend(super::build_settings());
             let (signals, incoming) = channel();
             let asked = request.profile.clone();
             Watch {
@@ -611,11 +662,43 @@ mod running {
                 compiled,
                 received,
                 exports,
+                destination: None,
                 watching: false,
                 signals,
                 incoming,
                 under_way: UnderWay::default(),
             }
+        }
+
+        /// Returns the same watch loop, whose builds give `settings` before the settings of
+        /// the session request ([`Request::options`]), so that a setting of the request,
+        /// such as one of the command line, wins over them: the settings of a page served
+        /// by the preview ([`build_settings`](super::build_settings)), or those of a host
+        /// that serves no page. The exports ([`Handle::export`]) leave them out: an export
+        /// is built as `flm render -o` builds it. Without this call, the builds give the
+        /// request's settings alone.
+        pub fn preview_settings(mut self, settings: Vec<CommandLineSetting>) -> Watch {
+            self.request.options.splice(0..0, settings);
+            self
+        }
+
+        /// Returns the same watch loop, set to write the files of each build that hands over
+        /// its output at the place of `sink` and `naming`, the pair that
+        /// [`disk_destination`](crate::output::disk_destination) gives for a path, as `flm
+        /// render -o` writes them ([`written`](super::written)). The builds name their files
+        /// by `naming`, the builds of every profile set through [`Handle::set_profile`]
+        /// included, and their output folder is the folder of `sink`, with the current
+        /// folder of the session request given to [`Watch::new`], so that the address of a
+        /// file outside the output is computed from that folder, as `flm render -o` computes
+        /// it ([`OutputFolder::address_of`]). The outcome of each write comes with its build
+        /// ([`Built::written`]). The exports are unchanged. Without this call, the watch loop
+        /// writes no file.
+        pub fn writing_to(mut self, sink: DiskSink, naming: Naming) -> Watch {
+            let current = self.exports.current().to_owned();
+            self.request.output_folder = OutputFolder::new(sink.location()).with_current(current.clone());
+            self.request.naming = naming;
+            self.destination = Some(Destination { sink, current });
+            self
         }
 
         /// Returns the same watch loop, set to watch on the disk the files each build
@@ -827,11 +910,20 @@ mod running {
             };
             build_task.finish();
             root.finish();
+            let deliveries = if declares_none { None } else { self.received.take() };
             let output = if declares_none {
                 Some(Arc::new(BuildOutput::default()))
             } else {
-                self.received.take().map(|files| Arc::new(BuildOutput::of_build(&built.run, &leading, files)))
+                deliveries
+                    .as_ref()
+                    .map(|deliveries| Arc::new(BuildOutput::of_build(&built.run, &leading, deliveries.iter().flatten().cloned())))
             };
+            // Written once the build has ended, from what it handed over.
+            let written = self
+                .destination
+                .as_ref()
+                .zip(deliveries.as_ref())
+                .map(|(destination, deliveries)| destination.write(deliveries, &built.files_read));
             state.watched = self.watched_set(&built.files_read);
             let problems: Vec<Reported> = built.diagnostics.iter().map(|entry| Reported::of_diagnostic(entry, &built.content_offsets)).collect();
             let update = Update::new(state.count, state.last.as_deref(), output.as_deref());
@@ -851,6 +943,7 @@ mod running {
                 files_read: built.files_read,
                 content_offsets: built.content_offsets,
                 duration: started.elapsed(),
+                written,
             }))
         }
 
@@ -901,6 +994,7 @@ mod running {
                 files_read,
                 content_offsets: ContentOffsets::new(),
                 duration: started.elapsed(),
+                written: None,
             })
         }
 

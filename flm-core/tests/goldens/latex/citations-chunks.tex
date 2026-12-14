@@ -1,14 +1,14 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.2e4a131e.sty
+% flm: style file flmrecomposed.69a9ede4.sty
 A chunk with notes\flmCitePreSpace\flmCite[Thm 4]{a,b}\flmCite{c}.
 
 Written with no space: text\flmCitePreSpace\flmCite{a}. Written with one: text \flmCitePreSpace\flmCite{a}.
 
 Keys as typed\flmCitePreSpace\flmCite{arxiv:1234_5,knuth_84}; through a definition\flmUDknuth.
 %%
-% ===== latex-recomposed:style flmrecomposed.2e4a131e.sty =====
+% ===== latex-recomposed:style flmrecomposed.69a9ede4.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.2e4a131e}
+\ProvidesPackage{flmrecomposed.69a9ede4}
 % --- commands and environments the library defines for the document ---
 % flm.latex.def.citations
 % Citations, written as the document wrote them. The list of the cited works
@@ -18,8 +18,9 @@ Keys as typed\flmCitePreSpace\flmCite{arxiv:1234_5,knuth_84}; through a definiti
 %   commas, and its note where it has one; by default LaTeX's \cite. To show
 %   the entries in place, redefine it, with biblatex's \fullcite for instance.
 % \flmCitePreSpace: written before citations attached to the text before
-%   them; by default \unskip~, a space that does not break. For superscript
-%   citations, redefine it to \unskip.
+%   them. Its default is declared further down, from the render options of
+%   the recomposed LaTeX (by default \unskip~, a space that does not break).
+%   For superscript citations, redefine it to \unskip.
 % \flmRefCite{<word>}{<citations>}: citations used as a noun of the sentence,
 %   with the word written before them (refs.~, Refs.~, or nothing); by
 %   default the word, then the citations.
@@ -28,7 +29,6 @@ Keys as typed\flmCitePreSpace\flmCite{arxiv:1234_5,knuth_84}; through a definiti
 % first brace group after the command, so where the note holds one
 % ([{...}], \emph{...}) the keys are changed too.
 \ProvideDocumentCommand\flmCite{o m}{\IfValueTF{#1}{\cite[{#1}]{#2}}{\cite{#2}}}
-\ProvideDocumentCommand\flmCitePreSpace{}{\unskip~}
 \ProvideDocumentCommand\flmRefCite{m m}{#1#2}
 % What a citation contributes to a PDF bookmark: nothing. The \AtBeginDocument
 % block below runs when the document begins, so that it also applies where
@@ -46,6 +46,9 @@ Keys as typed\flmCitePreSpace\flmCite{arxiv:1234_5,knuth_84}; through a definiti
 \ExplSyntaxOn
 \tl_if_in:NnF \l_text_case_exclude_arg_tl { \flmCite } { \tl_put_right:Nn \l_text_case_exclude_arg_tl { \flmCite } }
 \ExplSyntaxOff
+% --- definitions written from the settings of FLM features ---
+% flm@cite@defaults (the citations feature's, written from the settings): declared unless \flm@cite@defaults is already defined, so a definition made earlier under that name is kept
+\ifcsname flm@cite@defaults\endcsname\else\ProvideDocumentCommand\flmCitePreSpace{}{\unskip~}\def\flm@cite@defaults{}\fi
 % --- user definitions ---
 % \flmUDknuth (the document's \knuth): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \renewcommand after loading this file changes it
 \providecommand\flmUDknuth{\flmCitePreSpace\flmCite{knuth_84}}

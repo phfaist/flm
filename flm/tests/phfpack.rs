@@ -8,7 +8,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output};
+use std::process::{Command, ExitCode};
 
 /// The package `shout` that the example `own_package` carries, from the example's
 /// own folder.
@@ -30,11 +30,13 @@ fn write(dir: &Path, path: &str, text: &str) {
 
 /// Whether `text` holds the replacements, the text output's line breaks
 /// read as spaces.
+#[cfg(feature = "bundled-extensions")]
 fn holds_replacements(text: &str) -> bool {
     text.split_whitespace().collect::<Vec<_>>().join(" ").contains(REPLACED)
 }
 
-fn flm(cwd: &Path, args: &[&str]) -> Output {
+#[cfg(feature = "bundled-extensions")]
+fn flm(cwd: &Path, args: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flm"));
     command.args(args).current_dir(cwd).env("HOME", cwd).env_remove("FLMPATH").env_remove("USERPROFILE");
     command.output().unwrap()
@@ -43,10 +45,13 @@ fn flm(cwd: &Path, args: &[&str]) -> Output {
 /// A document that uses the package, declares one macro in its front matter
 /// and uses a package written in YAML that declares another, under the
 /// program's default list of packages.
+#[cfg(feature = "bundled-extensions")]
 const PAPER: &str = "---\nflm:\n  use: [phfpack, norms]\n  features:\n    phfqit:\n      macro_definitions:\n        opnorm:\n          delimited_args: ['{']\n          content: '#[\\lVert]{DelimLeft}{#1}#[\\rVert]{DelimRight}_\\infty'\n---\nLet \\(\\ket{\\psi}\\), \\(\\opnorm`\\Big{A}\\) and \\(\\onenorm*{B}\\).\n";
 
+#[cfg(feature = "bundled-extensions")]
 const NORMS: &str = "flm:\n  features:\n    phfqit:\n      macro_definitions:\n        onenorm:\n          delimited_args: ['{']\n          content: '#[\\lVert]{DelimLeft}{#1}#[\\rVert]{DelimRight}_1'\n";
 
+#[cfg(feature = "bundled-extensions")]
 const REPLACED: &str = r"Let \(\lvert{\psi}\rangle\), \(\Bigl \lVert{A}\Bigr \rVert_\infty\) and \(\mathopen{}\left \lVert{B}\right \rVert\mathclose{}_1\).";
 
 #[cfg(feature = "bundled-extensions")]
@@ -201,7 +206,7 @@ fn run_in_process(dir: &Path, packages: Vec<flm_core::core::registry::PackageFac
         .chain([dir.as_os_str().to_owned(), OsString::from("-o"), out.as_os_str().to_owned()])
         .chain([dir.join("paper.flm").into_os_string()])
         .collect();
-    flm::run(args, flm::Carried { packages, bundled: flm::shipped_extensions() })
+    flm::run(args, flm::Carried { packages, bundled: flm::shipped_extensions(), works_with_app: false })
 }
 
 /// A document that uses the package `shout` of the example `own_package`.

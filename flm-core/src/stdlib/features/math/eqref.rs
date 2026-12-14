@@ -1,80 +1,65 @@
-//! `\eqref{eq:euler}`: a reference to an equation line that shows its number and
-//! nothing else, `(13)` where `\ref{eq:euler}` shows `Eq.~(13)`.
+//! This module defines the command `\eqref`, a reference to an equation line
+//! that displays the number of the line without a prefix. By default,
+//! `\eqref{eq:euler}` displays `(3)` where `\ref{eq:euler}` displays
+//! `Eq. (3)`. The parentheses and the prefix `Eq.` are set in the counter
+//! style of equation lines, which a host program can replace with
+//! [`NumberingConfig`](crate::stdlib::features::numbering::NumberingConfig).
 //!
-//! The command belongs to the [`math`](super) feature because what it refers to,
-//! one line of a display-math environment, belongs to that feature. It takes
-//! **one** label, whose label type (the part before the colon; see [reference
-//! points, labels and
-//! anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors))
-//! must be `eq` ([`TARGET_TYPE`]), the label type that an equation line accepts
-//! ([`LABEL_TYPES`]). A label of any other type is an Error at the command
-//! ([`NotAnEquation`], `flm.math.eqref-not-an-equation`), and the command then
-//! shows the label's text, unlinked, as an unresolved reference does.
+//! An `\eqref` takes one label, which must have the label type `eq`
+//! ([`TARGET_TYPE`]), as in `\eqref{eq:euler}`. This is the label type of
+//! equation lines ([equation lines and their
+//! numbers](super#equation-lines-and-their-numbers)). A label of another type
+//! is reported as an error ([`NotAnEquation`]). The command is defined in the
+//! [`math`](super) feature, together with the equation lines that it refers
+//! to. The [language
+//! guide](crate::guide::language_syntax#inside-a-display-math-environment)
+//! describes `\eqref` for authors.
 //!
-//! # What the command shows
+//! # What `\eqref` displays
 //!
-//! An `\eqref` shows what `\ref[noprefix]` shows for the same label: the number
-//! the document gave the line, between the parentheses of the equation counter
-//! style ([`COUNTER_STYLE`](super::COUNTER_STYLE)) and without the prefix words;
-//! for a line with a `\tag`, the tag's content; and when the label refers to no
-//! equation line, or the references feature is not registered, the label as
-//! written, unlinked. The default rule [`RULE`] does not decide this itself: it
-//! calls the references feature's function for reference commands,
-//! [`lower_reference`], so that `\eqref` and `\ref` always show a label the same
-//! way. Unlike a `\ref` with one label, an `\eqref` adds none of the texts that
-//! [`RefsConfig`](crate::stdlib::features::refs::RefsConfig) writes around a
-//! single reference (`one_pre`, `one_post`): it shows the number and nothing
-//! else.
+//! An `\eqref` displays what `\ref[noprefix]` displays for the same label:
+//!
+//! - For a numbered line, the number of the line in the counter style of
+//!   equation lines ([`COUNTER_STYLE`](super::COUNTER_STYLE)), without the
+//!   prefix of this counter style, as in `(3)`.
+//! - For a line with a `\tag`, the content of the tag.
+//! - For a label that is not defined in the document, the label as written,
+//!   without a link and marked as unresolved. The references feature reports
+//!   such a label as an error (`flm.refs.unresolved`).
+//!
+//! The number and the tag are displayed as a link to the equation line. The
+//! lowering rule [`RULE`] calls [`lower_reference`], the function with which
+//! the references feature lowers a `\ref`, so that `\eqref` and `\ref` display
+//! a label in the same way. Unlike a `\ref` with one label, an `\eqref` does
+//! not add the texts `one_pre` and `one_post` that are configured with
+//! [`RefsConfig`](crate::stdlib::features::refs::RefsConfig).
 //!
 //! # Recomposing to LaTeX
 //!
-//! On the `latex-recomposed` backend, [`LATEX_RULE`] writes `\eqref{…}` around
-//! the label's safe label, the key under which the recomposed LaTeX writes every
-//! label ([`SafeLabels`](crate::stdlib::features::refs::SafeLabels)), and
-//! requests the LaTeX package `amsmath`, which defines `\eqref`. The numbering is
-//! LaTeX's there, so the compiled document shows the number LaTeX gave the
-//! equation, not the one FLM computed.
+//! On the `latex-recomposed` backend, the lowering rule [`LATEX_RULE`] writes
+//! the LaTeX command `\eqref` with the *safe label* of the label, as in
+//! `\eqref{ref1}`. A safe label is the key with which the recomposed LaTeX
+//! writes an FLM label
+//! ([`SafeLabels`](crate::stdlib::features::refs::SafeLabels)), so the
+//! `\label` of the equation line has the same key. The rule also requests the
+//! LaTeX package `amsmath`, which defines `\eqref`. The number that `\eqref`
+//! displays in the compiled document is computed by LaTeX.
 //!
-//! An `\eqref` whose label no equation line carries is written under the safe
-//! label assigned to that label, as every reference to a missing label is, and
-//! LaTeX reports it as an undefined reference. A label of a type other than `eq`
-//! is the same Error as on every other backend, and the label is written as the
-//! document wrote it, never as the safe label of the construct that carries that label, so
-//! a recomposed `\eqref` never points at a heading.
+//! A label of a type other than `eq` is reported as on every other backend
+//! ([`NotAnEquation`]). The `\eqref` is then written with the label as the
+//! author wrote it, and not with its safe label. With the safe label, LaTeX
+//! would display the number of the construct that has this label, such as a
+//! section.
 //!
-//! The label is read as characters first, as a `\ref`'s is
-//! ([`read_target_at_lowering`]). A label that holds a placeholder of a user
-//! definition's template cannot be read that way; the uses of such a definition
-//! are then expanded instead of written as calls, and the label of an expanded
-//! use is written through [`target_spelling`]. That function also handles a
-//! label that appears only inside a [synthesized
-//! value](crate::guide::concepts_overview#synthesized-values) (a small tree that
-//! a stage builds during a run): it reads the label's name from the references
-//! feature's value names table ([`ValueSafeLabels`], `flm.labels.safe.value`).
+//! # Registries without the references feature
 //!
-//! # Without the references feature
-//!
-//! The rules read the tables of the references feature optionally, under peer
-//! declarations ([`PeerName`](crate::core::registry::PeerName)): when that
-//! feature is registered, the stages that write the tables run before the rules;
-//! when it is not, the command shows its label as the document wrote it,
-//! unlinked. A registry with mathematics and without references therefore
-//! renders an `\eqref` instead of refusing the plan.
-//!
-//! Rendering reports nothing about the missing references feature; the registry
-//! build has already reported one Note for each unresolved peer declaration. The
-//! check of the label type reads what the author wrote, before any table is read, so
-//! `\eqref{eq:euler}` in such a registry shows `eq:euler` unlinked and reports
-//! nothing, and only a label of another type is an Error.
-//!
-//! # Map of the module
-//!
-//! - [`EQREF`], [`element`], [`EqrefElement`], [`args`] — the element, its only
-//!   element value and its arguments; [`eqref_target`] reads the label of a node.
-//! - [`RULE`], [`EqrefRule`], [`LATEX_RULE`], [`EqrefLatexRule`], [`rules`] — the
-//!   two lowering rules and their bodies.
-//! - [`NotAnEquation`] — the condition of a label of the wrong type.
-//! - [`register`] — registers the element, the rules and the peer declarations.
+//! The lowering rules of `\eqref` read the tables of the references feature
+//! and of the numbering feature only if the registry contains these features
+//! (see [`rules`]). A registry that contains the `math` feature and not the
+//! references feature therefore builds. In such a registry, an `\eqref`
+//! expands to its label as written, without a link and marked as unresolved.
+//! No error is reported for the `\eqref`, unless its label has a type other
+//! than `eq` ([`NotAnEquation`]).
 
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -108,45 +93,52 @@ use crate::stdlib::features::refs::{
 
 use super::LABEL_TYPES;
 
-/// The name of the element of `\eqref`, `flm.math.eqref`. Its element value
-/// carries an [`EqrefElement`], which is also the element's [`Referencing`]
-/// aspect.
+/// The name of the element type of `\eqref`, `flm.math.eqref`.
 pub const EQREF: &str = "flm.math.eqref";
 
-/// The name of the default lowering rule of [`EQREF`] on every backend,
-/// `flm.math.eqref.lower.default`, whose body is [`EqrefRule`].
+/// The name of the default lowering rule of `\eqref`,
+/// `flm.math.eqref.lower.default`. The rule is implemented by [`EqrefRule`].
+/// On the `latex-recomposed` backend, [`LATEX_RULE`] takes precedence.
 pub const RULE: &str = "flm.math.eqref.lower.default";
 
-/// The name of the recomposition rule of [`EQREF`] for the `latex-recomposed`
-/// backend, `flm.math.eqref.lower.latex-recomposed`, whose body is
-/// [`EqrefLatexRule`].
+/// The name of the default lowering rule of `\eqref` on the
+/// `latex-recomposed` backend, `flm.math.eqref.lower.latex-recomposed`. The
+/// rule is implemented by [`EqrefLatexRule`].
 pub const LATEX_RULE: &str = "flm.math.eqref.lower.latex-recomposed";
 
-/// The LaTeX command that the recomposed LaTeX writes, `eqref`: the `amsmath`
-/// package's reference to an equation, which prints the number in
-/// parentheses.
+/// The name of the LaTeX command that [`EqrefLatexRule`] writes, `eqref`,
+/// without the backslash. The LaTeX package `amsmath` defines this command,
+/// which prints the number of an equation in parentheses.
 pub const LATEX_COMMAND: &str = "eqref";
 
-/// The label type that the label of an `\eqref` must have, `eq`: the type of
-/// the labels an equation line accepts.
+/// The label type that the label of an `\eqref` must have: `eq`, the label
+/// type of equation lines ([`LABEL_TYPES`]).
 pub const TARGET_TYPE: &str = LABEL_TYPES[0];
 
-/// The data of the element value of `flm.math.eqref`, and the element's
-/// [`Referencing`] aspect: it declares the reference site
-/// ([`RefSite`]) of an `\eqref` node, a place that refers to a reference
-/// point.
+/// The data of the element of `\eqref` ([`element`]).
+///
+/// This type implements two aspects of the element. The method
+/// [`sites`](Referencing::sites) of the [`Referencing`] aspect returns the
+/// reference site of an `\eqref` node, which the references feature
+/// resolves. The [`ApartFromText`] aspect excludes the
+/// label from the text of the content around the command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EqrefElement;
 
-/// The label of an `\eqref` node: its argument read as characters, trimmed of
-/// the whitespace around it, and parsed when the text has the form
-/// `type:label`. `None` when `node` is not an `\eqref`, or when its argument
-/// holds a placeholder of a user definition's template that was not expanded:
-/// such an argument has no characters to read, declares no reference site,
-/// and nothing is reported for it.
+/// Returns the label of the `\eqref` node `node`.
 ///
-/// The text is **not** split at commas: an `\eqref` takes one label, and a
-/// comma in the text is part of that label.
+/// The returned [`RefTargetText`] contains the characters of the argument
+/// [`TARGET_ARG`] without the whitespace around them, and the parsed
+/// [`Label`] if these characters have the form `type:label`. If the argument
+/// is missing or does not consist of characters, the text is empty and there
+/// is no label. The text is not split at commas, unlike the targets of a
+/// `\ref`: an `\eqref` takes one label, and a comma is part of this label.
+///
+/// Returns `None` if `node` is not an `\eqref` node. Also returns `None` if
+/// the argument contains a placeholder of a user definition's template, whose
+/// characters are known only when the definition is used. In this case, the
+/// method [`sites`](Referencing::sites) of [`EqrefElement`] returns no
+/// reference site for the `\eqref`.
 pub fn eqref_target(node: &NodeRef<'_, Flm>) -> Option<RefTargetText> {
     element_value::<EqrefElement>(node)?;
     let text = match node.argument_content_nodes_named(TARGET_ARG) {
@@ -161,22 +153,25 @@ pub fn eqref_target(node: &NodeRef<'_, Flm>) -> Option<RefTargetText> {
     Some(RefTargetText { text, label })
 }
 
-/// Whether `target` is a label that an `\eqref` accepts: one of the form
-/// `type:label` whose type is [`TARGET_TYPE`].
+/// Returns whether `target` is a label that an `\eqref` accepts, that is, a
+/// label of the form `eq:label` ([`TARGET_TYPE`]).
 ///
-/// Both the reference site that the element declares and the Error that the
-/// rules report use this function, so the two always agree.
+/// The method [`sites`](Referencing::sites) of [`EqrefElement`] returns a
+/// reference site only for such a label, and the lowering rules report
+/// [`NotAnEquation`] for every other label. Both call this function, so that
+/// they always agree.
 fn names_an_equation(target: &RefTargetText) -> bool {
     target.label.as_ref().is_some_and(|label| label.ref_type == TARGET_TYPE)
 }
 
 impl Referencing for EqrefElement {
-    /// The reference site of an `\eqref` whose label has the type `eq`, with
-    /// the display options of `\ref[noprefix]`: no prefix words before the
-    /// number, and no variant.
+    /// Returns one reference site for an `\eqref` whose label has the form
+    /// `eq:label`. The site has the display options of `\ref[noprefix]`: no
+    /// prefix before the number, and no wording variant.
     ///
-    /// A label of any other type declares no site: the rules report it as an
-    /// Error at the command, and nothing resolves it.
+    /// Returns no site for any other label. The references feature therefore
+    /// does not resolve or report such a label; the lowering rules of
+    /// `\eqref` report it as [`NotAnEquation`].
     fn sites(&self, node: &NodeRef<'_, Flm>) -> Vec<RefSite> {
         let Some(target) = eqref_target(node).filter(names_an_equation) else {
             return Vec::new();
@@ -191,7 +186,8 @@ impl Referencing for EqrefElement {
 }
 
 /// The label of an `\eqref`, its argument [`TARGET_ARG`], is not part of the
-/// text around the command, as a `\ref`'s label is not.
+/// text of the content around the command. The label of a `\ref` is excluded
+/// from the text in the same way.
 impl ApartFromText for EqrefElement {
     fn apart_from_text(&self, _node: &NodeRef<'_, Flm>) -> Vec<ContentRef> {
         vec![ContentRef::ArgumentNamed(TARGET_ARG.to_string())]
@@ -201,7 +197,10 @@ impl ApartFromText for EqrefElement {
 static EQREF_ELEMENT: LazyLock<Arc<ElementSpec>> = LazyLock::new(|| {
     Arc::new(
         ElementSpec::new(EQREF)
-            .docs("A reference to an equation line that shows its number in parentheses.")
+            .docs(
+                "A reference to an equation line, which displays the number of the line \
+                 without a prefix, by default in parentheses.",
+            )
             .with::<dyn BlockRoleAspect>(Arc::new(FixedBlockRole(BlockRole::DEFAULT)))
             .with::<dyn ApartFromText>(Arc::new(EqrefElement))
             .with::<dyn Referencing>(Arc::new(EqrefElement))
@@ -209,46 +208,71 @@ static EQREF_ELEMENT: LazyLock<Arc<ElementSpec>> = LazyLock::new(|| {
     )
 });
 
-/// The element value of every `\eqref` node. It is one shared value, so that no
-/// second element value named `flm.math.eqref` is ever created.
+/// Returns the element of every `\eqref` node, of the element type [`EQREF`].
+///
+/// Every call returns the same element value. An element is identified by its
+/// element value and not by its type name ([`ElementSpec::same_value`]), so a
+/// second element value would be a different element.
 pub fn element() -> Arc<ElementSpec> {
     Arc::clone(&EQREF_ELEMENT)
 }
 
-/// The arguments of `\eqref`: its one label. There are no display options,
-/// because an `\eqref` always shows the number alone.
+/// Returns the arguments of `\eqref`: one group of characters, the label
+/// [`TARGET_ARG`], with the argument role [`TARGET_ARG_ROLE`] of the
+/// references feature.
+///
+/// Unlike `\ref`, `\eqref` has no optional argument for display options; it
+/// always displays the number without a prefix.
 pub fn args() -> Vec<ArgDef> {
     vec![
         ArgDef::named(TARGET_ARG, ArgStdKind::CharsGroup)
-            .docs("The equation's label, `eq:label`.")
+            .docs("The label of an equation line, of the form `eq:label`, as in `eq:euler`.")
             .role(TARGET_ARG_ROLE),
     ]
 }
 
-/// Condition `flm.math.eqref-not-an-equation` (an Error): the label of an
-/// `\eqref` does not have the label type `eq`.
+/// The error that is reported when the label of an `\eqref` does not have the
+/// form `eq:label` (`flm.math.eqref-not-an-equation`).
 ///
-/// Both rules report it at the command, on every backend. The recovery: the
-/// command shows the label's text, unlinked, as an unresolved reference does,
-/// and the recomposed LaTeX writes the label as the document wrote it.
+/// `\eqref` refers to equation lines, so its label must have the label type
+/// `eq` ([`TARGET_TYPE`]), as in `\eqref{eq:euler}`.
+///
+/// Reported by the lowering rule of `\eqref` when it is invoked: by
+/// [`EqrefRule`], and by [`EqrefLatexRule`] on the `latex-recomposed`
+/// backend. The error is reported also in a registry without the references
+/// feature. The `\eqref` expands to its label as written, without a link and
+/// marked as unresolved. In the recomposed LaTeX, the `\eqref` is written with
+/// the label as written, and not with a safe label.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.math.eqref-not-an-equation",
-    message = "`\\eqref` refers to equations: the label `{label}` must begin with `{expected}:`"
+    message = "Invalid label ‘{label}’ for ‘\\eqref’: ‘\\eqref’ \
+               requires a label of the form ‘{expected}:…’"
 )]
 pub struct NotAnEquation {
-    /// The label as the document wrote it.
+    /// The label, as written in the document.
     pub label: String,
-    /// The label type the label must have, `eq`.
+    /// The label type that the label must have: `eq` ([`TARGET_TYPE`]).
     pub expected: String,
 }
 
-/// The body of [`RULE`]: it shows the line's number through the references
-/// feature's [`lower_reference`], and reports [`NotAnEquation`] for a label of
-/// another type. See the module documentation, *What the command shows*.
+/// The implementation of the lowering rule [`RULE`], the default lowering rule
+/// of `\eqref`.
 ///
-/// The rule returns a [`LowerError`] when the node is not an `\eqref`, when a
-/// table cannot be read, or when the reference could not be lowered.
+/// The rule lowers an `\eqref` as `\ref[noprefix]` is lowered, with the
+/// function [`lower_reference`] of the references feature, and does not add
+/// the texts `one_pre` and `one_post` ([what `\eqref`
+/// displays](self#what-eqref-displays)). If the label does not have the form
+/// `eq:label`, the rule reports [`NotAnEquation`] at the command. If the label
+/// does not have this form, or if the registry does not contain the references
+/// feature, the `\eqref` expands to its label as written, without a link and
+/// marked as unresolved.
+///
+/// # Errors
+///
+/// Returns a [`LowerError`] when the node is not an `\eqref` node, when its
+/// label contains a placeholder of a user definition's template, when a table
+/// cannot be read, or when [`lower_reference`] fails.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EqrefRule;
 
@@ -260,7 +284,12 @@ impl Lower for EqrefRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let mut target = eqref_target(&node)
-            .ok_or_else(|| LowerError::structure("an `\\eqref` without its element's data"))?;
+            .ok_or_else(|| {
+                LowerError::structure(
+                    "missing ‘EqrefElement’ data on the element of the node, or a \
+                     template placeholder in the label of the node",
+                )
+            })?;
         // The condition is read from what the author wrote, before any table
         // is consulted, so that a correct target is never reported because a
         // registry holds no feature to resolve it.
@@ -288,13 +317,25 @@ impl Lower for EqrefRule {
     }
 }
 
-/// The body of [`LATEX_RULE`]: `\eqref` around the label's safe label, and a
-/// request for the LaTeX package `amsmath`. See the module documentation,
-/// *Recomposing to LaTeX*.
+/// The implementation of the lowering rule [`LATEX_RULE`], the default
+/// lowering rule of `\eqref` on the `latex-recomposed` backend.
 ///
-/// The rule returns a [`LowerError`] when the label holds a placeholder of a
-/// template ([`read_target_at_lowering`]), when a table cannot be read, or when
-/// a node could not be staged.
+/// The rule writes the LaTeX command `\eqref` with the safe label of the
+/// label, as in `\eqref{ref1}`, and requests the LaTeX package `amsmath`
+/// ([recomposing to LaTeX](self#recomposing-to-latex)). The safe label is
+/// looked up with [`target_spelling`]. If the label does not have the form
+/// `eq:label`, the rule reports [`NotAnEquation`] at the command, and writes
+/// the label as written.
+///
+/// # Errors
+///
+/// Returns [`LowerError::PlaceholderCharacters`] when the label contains a
+/// placeholder of a user definition's template. The user-definitions feature
+/// then expands the uses of this definition instead of writing calls of it
+/// ([a target that holds a template
+/// placeholder](crate::stdlib::features::refs::latex#a-target-that-holds-a-template-placeholder)).
+/// Returns another [`LowerError`] when a table cannot be read, or when a node
+/// cannot be staged.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EqrefLatexRule;
 
@@ -331,7 +372,8 @@ impl Lower for EqrefLatexRule {
     }
 }
 
-/// Stages the macro construct `\eqref` around `key`, the staged label.
+/// Stages the LaTeX macro construct `\eqref{…}` with the staged label `key` as
+/// its argument, and returns the staged node.
 fn eqref_command(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
@@ -345,16 +387,20 @@ fn eqref_command(
     )
 }
 
-/// The two rules of `\eqref`, ready to be registered: [`RULE`], the default on
-/// every backend, and [`LATEX_RULE`], the default on the `latex-recomposed`
-/// backend only.
+/// Returns the two lowering rules of `\eqref`, ready to be registered:
 ///
-/// [`RULE`] reads the resolutions table of the references feature and the
-/// counter table of the numbering feature, both optionally: when the registry
-/// holds the feature that writes a table, the plan runs that stage before the
-/// rule; when it does not, the command shows the label as the document wrote
-/// it. [`LATEX_RULE`] reads the safe labels and the value names of the
-/// references feature in the same way.
+/// - [`RULE`], the default on every backend. It reads the resolutions table
+///   of the references feature ([`REF_RESOLUTIONS`]) and the counter table of
+///   the numbering feature ([`COUNTERS`]).
+/// - [`LATEX_RULE`], the default on the `latex-recomposed` backend, where it
+///   takes precedence over [`RULE`]. It reads the safe labels
+///   ([`SAFE_LABELS`]) and the value names ([`VALUE_SAFE_LABELS`]) of the
+///   references feature.
+///
+/// Both rules read these tables optionally. If the registry contains the
+/// feature that writes a table, the stage that writes the table runs before
+/// the rule. If the registry does not contain this feature, the rule runs
+/// without the table, and an `\eqref` expands to its label as written.
 pub fn rules() -> Vec<LoweringRule> {
     vec![
         LoweringRule::new(
@@ -370,7 +416,8 @@ pub fn rules() -> Vec<LoweringRule> {
         )
         .docs(
             "an `\\eqref` lowers to what `\\ref[noprefix]` lowers to for the same label: the \
-             line's number in parentheses, inside a link to the equation line",
+             line's number without a prefix (by default in parentheses), inside a link to the \
+             equation line",
         ),
         LoweringRule::new(
             LATEX_RULE,
@@ -387,21 +434,28 @@ pub fn rules() -> Vec<LoweringRule> {
     ]
 }
 
-/// Registers `\eqref`: peer declarations
-/// ([`PeerName`](crate::core::registry::PeerName)) of the references feature's
-/// resolutions table and value names, the element and its element type's
-/// text, and its two rules.
+/// Registers `\eqref` with the feature builder `b`, as a command of the
+/// feature named `owner`: the declaration of the command in text mode, the
+/// description of the element type [`EQREF`], and the two lowering rules
+/// ([`rules`]).
 ///
-/// The peer declarations that the recomposition rule also needs (the
-/// `latex-recomposed` backend and the macro and raw constructs) are made by
-/// the feature's [`latex`](super::latex) module, so a registry without the
-/// LaTeX features sets this rule aside (excludes it from rule selection) with
-/// the others.
+/// The function also makes peer declarations
+/// ([`PeerName`](crate::core::registry::PeerName)) of the tables
+/// [`REF_RESOLUTIONS`] and [`VALUE_SAFE_LABELS`] and of the argument role
+/// [`TARGET_ARG_ROLE`], which are declared in the references feature. With
+/// these peer declarations, the registry builds without the references
+/// feature; each peer declaration that is not resolved adds a note to the
+/// build diagnostics of the registry. The peer declarations that
+/// [`LATEX_RULE`] needs for the `latex-recomposed` backend are made in
+/// [`latex::register`](super::latex::register). In a registry without the
+/// LaTeX features, [`LATEX_RULE`] is therefore set aside: it is never
+/// selected by a plan.
 ///
 /// # Errors
 ///
-/// Returns the [`BuildError`] the feature builder raises, for instance for an
-/// element or a rule already registered under the same name.
+/// Returns the [`BuildError`] of a method of the feature builder that fails.
+/// The methods called here never fail: a problem with these declarations,
+/// such as a duplicate name, is reported when the registry is built.
 pub fn register(b: &mut FeatureBuilder<'_>, owner: &FeatureName) -> Result<(), BuildError> {
     // The resolutions table belongs to the references feature, and the rule
     // reads it optionally: where that feature is registered the declaration
@@ -421,7 +475,8 @@ pub fn register(b: &mut FeatureBuilder<'_>, owner: &FeatureName) -> Result<(), B
     b.peer_table::<ValueSafeLabels>(
         VALUE_SAFE_LABELS.name(),
         "the references feature's value names table (`flm.labels.safe.value`), which the \
-         `\\eqref` recomposition rule reads for the safe label of a label that appears only inside a synthesized value",
+         `\\eqref` recomposition rule reads for the value name of a label that is mentioned \
+         only inside a synthesized value",
     )?;
     // The label an `\eqref` holds is a reference's target, the role the
     // references feature declares; declared as a peer, so that a registry
@@ -430,13 +485,15 @@ pub fn register(b: &mut FeatureBuilder<'_>, owner: &FeatureName) -> Result<(), B
     b.element(
         ElementDef::new(owner.clone(), ["eqref"], SyntaxDef::Macro { args: args() }, element())
             .docs(
-                "Refers to an equation line and shows its number in parentheses. The label has \
-                 the label type `eq`.",
+                "Refers to an equation line and displays the number of the line without a \
+                 prefix. By default, the number is displayed in parentheses, as in `(3)`. The \
+                 label must have the form `eq:label`.",
             ),
     )?;
     b.element_type_text(
         EQREF,
-        "A reference to an equation line, shown as the line's number in parentheses.",
+        "A reference to an equation line, written with `\\eqref`. It displays the number of \
+         the line without a prefix such as `Eq.`, by default in parentheses.",
     )?;
     for rule in rules() {
         b.lowering_rule(rule)?;

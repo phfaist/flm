@@ -1231,8 +1231,13 @@ address is read as raw text in a document, as there. The differences:
   typeset it with `\nolinkurl`, where the Python recomposer's `\url` shows the
   whole address. Every argument is an ordinary LaTeX argument, with `#`, `%`
   and `\` written `\#`, `\%` and `\\`, so the hooks work inside a heading's
-  title. The Python feature's `map_macros` option, which renamed the commands
-  written, has no counterpart: redefining a hook does what renaming did.
+  title. With the render option
+  [`href_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::href_hooks)
+  off, the commands are written with those of `hyperref`, `\href{address}{text}`,
+  `\url{address}` and `\href{mailto:address}{\nolinkurl{address}}`, and `\url`
+  shows the whole address. The Python feature's `map_macros` option, which
+  renamed the commands written, has no counterpart: redefining a hook does what
+  renaming did.
 - **The commands are fixed.** The settings of the Python command class have no
   counterpart: `command_arguments`, which chose the arguments a command takes,
   because the three commands are fixed here and a host that wants another adds a
@@ -1290,8 +1295,11 @@ The differences:
   see [`SafeLabels`](crate::stdlib::features::refs::SafeLabels)), and a term
   inside the definition of its own term is `\flmTermInDefterm{<shown>}`, the
   term being defined set apart with no link, for which the Python
-  implementation has no form. The environment `defterm` is defined from the
-  configured lead-in.
+  implementation has no form. With the render option
+  [`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+  off, a term link is written as a `\hyperref` is, and inside the definition of
+  its own term as `\emph{<shown>}`. The environment `defterm` is defined from
+  the configured lead-in.
 
 ## Theorems
 
@@ -1584,7 +1592,9 @@ recomposed LaTeX's default of an image kept within the line's width
   takes the vector factor. The size is computed once, by the `graphics`
   feature, for every output. The recomposer's `width_scale` and
   `set_max_width` options have no counterpart: a LaTeX author who wants
-  another default redefines the LaTeX hook `\flmIncludeGraphics`.
+  another default redefines the LaTeX hook `\flmIncludeGraphics`, and the
+  render option `image_hook` off writes `\includegraphics` itself, with no
+  maximum width.
 - **An image of unknown size is reported.** An image given neither `width=`
   nor `height=` whose file was not measured (no inspector, a failed
   inspection, a web address) is reported with the Warning
@@ -1757,11 +1767,23 @@ default: `\label{figure:x}`). The differences:
   package, which the style file requests, so the PDF shows what FLM's other
   outputs show. A reference to such a float prints its caption (its `alt` where
   one is written), and each float type the document uses declares its words for
-  `zref-clever`, the package behind the LaTeX hook `\flmRef`. The Python
-  recomposer's float options `keep_as_is` and `captioncmd_for_num_only` have no
-  counterpart: a numbered float with no caption is written with an empty
-  `\caption{}`, the default of that option, and a float is set another way by
-  redefining `\flmFloatSetUseConfig<Case>`.
+  `zref-clever`, the package behind the LaTeX hook `\flmRef`, where references
+  are that package's. The Python recomposer's float options `keep_as_is` and
+  `captioncmd_for_num_only` have no counterpart: a numbered float with no
+  caption is written with an empty `\caption{}`, the default of that option,
+  and a float is set another way by redefining `\flmFloatSetUseConfig<Case>`.
+- **Render options give the defaults of the float hooks, and turn the
+  environment off.** The four `\flmFloatPlacementArgs<Case>` default to one
+  placement, the render option `float_placement` (`tbph`), and the content of
+  every float begins with the LaTeX hook `\flmFloatPreamble`, whose default is
+  the render option `float_preamble` (`\centering`). Where the render option
+  `float_starred_past_width` is set, a float whose content is shown wider is
+  written with the starred environment of its type, `figure*`, as the first
+  argument of `flmFloat`. With the render option `float_hook` off, a float is
+  written in LaTeX's float environment of its type, with the placement and the
+  preamble written in place. A document thus gets the float LaTeX it wants
+  from its settings alone ([Floats in the recomposed
+  LaTeX](crate::guide::rendering#floats-in-the-recomposed-latex)).
 - **A configured float type is numbered and named as the standard ones are.**
   The Python implementation numbers a float type it does not ship in capital
   roman numerals and names it by its type as written (`diagram`). Here every
@@ -1886,7 +1908,9 @@ each with its reason:
   the call is written in the document, the single method belongs to the style
   file, and the width is the LaTeX macro `\flmCellsMaxWidth`, so that a LaTeX
   user changes everything in LaTeX: redefine `\flmCellsTable` to set tables
-  another way, or `\flmCellsMaxWidth` for another width. The other two methods
+  another way, or `\flmCellsMaxWidth` for another width. With the render
+  option `cells_hook` off, a table is written as that default sets it at its
+  natural width, a `tblr` environment, not centered. The other two methods
   have no counterpart. A table placed where LaTeX sets a single line, as in
   another table's cell, is set without the centering, which cannot be used
   there. A rule at the right edge (`rvert`) of a cell that spans columns is
@@ -2032,8 +2056,11 @@ the author wrote it, through three LaTeX hooks that the style file defines
 `\cite[Thm 4]{a,b}\cite{c}` becomes
 `\flmCitePreSpace\flmCite[Thm 4]{a,b}\flmCite{c}`, and `\R[S]\cite{a,b}`
 becomes `\flmRefCite{Refs.~}{\flmCite{a,b}}`, the keys as typed. `\flmCite`
-defaults to `\cite`, `\flmCitePreSpace` to `\unskip~`, and `\flmRefCite` to the
-word followed by the citations. In place of the `\NoCaseChange{\protect …}`
+defaults to `\cite`, `\flmCitePreSpace` to the render option
+`citation_pre_space` (`\unskip~`), and `\flmRefCite` to the word followed by the
+citations. With the render option `citation_hooks` off, each call is written
+as that default runs it, `\unskip~\cite[Thm 4]{a,b}\cite{c}` and
+`Refs.~\cite{a,b}`. In place of the `\NoCaseChange{\protect …}`
 wrapper, the style file adds `\flmCite` to the LaTeX kernel's list of commands
 whose argument a change of letter case leaves alone, as the kernel does for
 `\cite`: in a heading set in capitals the keys stay as written and the note is
@@ -2134,8 +2161,9 @@ the recomposed LaTeX differs.
 | `recomposer.safe_label_ref_types[domain][type]` | [`RefsRecomposeOptions::safe_label_types`](crate::stdlib::features::refs::RefsRecomposeOptions): per label type, `Safe` or `Raw`; the only domain is `ref` |
 | `refs.protect_surround` | [`protect`](crate::stdlib::features::refs::RefsRecomposeOptions): the wrapper is `\NoCaseChange{\protect …}` as there, and the style file requests the `textcase` package; **off by default** here (the Python implementation wraps every reference by default) |
 | `refs.emit_flm_macro` | none: its behavior is the default. Every reference is written through a LaTeX hook that the style file defines (`\flmRef` over `\zcref`, and `\flmHyperref` for a `\hyperref`), so a user who wants one macro to redefine already has it, defined rather than left to the user |
-| — | none for `ref_command` and `label_command`, which do not exist here: the reference command is written in one place, the definition of `\flmRef` in the style file, and a user redefines that macro instead of rendering the document again |
-| — | [`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions), [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions): the hooks, both on by default; with both off, headings, labels and references are written as the Python implementation writes them |
+| — | none for `ref_command` and `label_command`, which do not exist here: with the label hooks, the reference command is written in one place, the definition of `\flmRef` in the style file, and a user redefines that macro instead of rendering the document again; with `label_hooks` off, the render options [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions) and [`ref_nohook_command_capitalized`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions) give the commands written (unset, `\zcref` and `\zcref[S]`) |
+| — | [`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions), [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions): the hooks, both on by default; with both off, headings, labels and references are written in ordinary LaTeX, close to what the Python implementation writes (difference 13) |
+| — | the other switches of the LaTeX hooks, all on by default, and the options that go with them: [`image_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions), `float_hook`, `float_placement`, `float_preamble`, `float_starred_past_width`, `xnote_hooks`, `href_hooks`, `code_block_hook`, `code_block_nohook_environment`, `cells_hook`, `citation_hooks`, `citation_pre_space`, `term_hooks`, `proof_title_hook`: new here; a switch off writes its construct in ordinary LaTeX ([the switches of the LaTeX hooks](crate::guide::rendering#the-switches-of-the-latex-hooks)) |
 | — | [`drop_math_labels_without_refs`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions): new here, off by default. When it is on, and only in a registry built without the references feature, the labels of an equation line are written nowhere at all; with that feature registered it does nothing. The Python implementation has no counterpart, and no registry without its references feature either |
 | `math.surround_display_math` | [`MathRecomposeOptions::surround_display_math`](crate::stdlib::features::math::MathRecomposeOptions) |
 | `math.emit_flm_math_environment_macro` | [`MathRecomposeOptions::emit_flm_math_environment_macro`](crate::stdlib::features::math::MathRecomposeOptions); the style file defines `\flmMathEnvironment` |
@@ -2353,7 +2381,10 @@ the recomposed LaTeX differs.
     receives, is written as the single call
     `\flmVerbatimBlock[<lang>]{<env>}{<lines>}`, which the style file defines
     and which rebuilds the block where it is; a code block in the document's own
-    text is written out in full, as before.
+    text is written out in full, as before. A code block is written in the
+    environment `flmVerbatimCode`, or, with the render option `code_block_hook`
+    off, in LaTeX's `verbatim` or in the `lstlisting` of the `listings`
+    package, as the render option `code_block_nohook_environment` selects.
 
     **Inside mathematics the same holds.** For example, `Test \(\calN(\rho)\)`,
     with `\calN` declared for mathematics mode, gives `\(\mathcal{N}(\rho)\)` in
@@ -2381,11 +2412,21 @@ the recomposed LaTeX differs.
     second `\label` on one line of a display-math environment is lost with an
     `amsmath` error. `\flmHeading` gives an unnumbered heading its title as what
     a reference prints, and `\flmLabels` makes every label on a line resolve to
-    that line. The render options `heading_hook` and `label_hooks` turn the
-    hooks off; with both off, headings, labels and references are written as the
-    Python implementation writes them, and what the hooks did is then left to
-    the user. The reference hook also keeps FLM's own reference options in the
-    recomposed document (difference 19).
+    that line. A title that is not movable content, because it holds a node
+    tied to its place (see [Standalone fragments and movable
+    content](#standalone-fragments-and-movable-content)), is also written as
+    `\flmHeading`'s key `movable`, the title as shown again (for a title that
+    holds a footnote, the title without the footnote), which the hook gives to
+    the table of contents, the running head and what a reference prints. The
+    render options `heading_hook` and `label_hooks` turn the hooks off, and
+    what the hooks did is then left to the user. With both off, a heading is
+    the sectioning command followed by bare `\label` commands, as the Python
+    implementation writes it, except that an unstarred command takes as its
+    optional argument the alternative title the author wrote, or else, where
+    the title is not movable content, the title as shown again; a reference is
+    written with no option, as `\zcref{ref1}`, as `\zcref[S]{ref1}` for `S` or
+    `capital`, or as `\ref{ref1}` for `noprefix`. The reference hook also keeps
+    FLM's own reference options in the recomposed document (difference 19).
 
     The fourth hook is `\flmHyperref{ref1}{my text}`, for a reference that shows
     the author's own words. The Python implementation writes
@@ -2510,14 +2551,16 @@ the recomposed LaTeX differs.
     rather than stopping the compilation. A `zref-clever` key that a Python
     document writes in a `\ref` (`\ref[cap=true]{…}`, `range`) is therefore
     dropped too; FLM's other outputs already report it as an undeclared wording
-    variant ([Labels and references](#labels-and-references)), and with
-    `label_hooks` off it still reaches `\zcref`. The translation is in the
-    hook's default and nowhere else, so redefining `\flmRef` gives back FLM's
-    options as the document wrote them; with the render option `label_hooks`
-    off there is no hook, and the options reach `\zcref` untranslated, as they
-    do in the Python output. The [rendering
-    chapter](crate::guide::rendering#references-and-safe-labels) holds the
-    table of the translation.
+    variant ([Labels and references](#labels-and-references)). The translation
+    is in the hook's default and nowhere else, so redefining `\flmRef` gives
+    back FLM's options as the document wrote them. With the render option
+    `label_hooks` off there is no hook and no option is written: `noprefix`
+    selects LaTeX's `\ref`, `S` and `capital` select the capitalized command
+    (`\zcref[S]` by default), every other reference is `\zcref`, and the render
+    options `ref_nohook_command` and `ref_nohook_command_capitalized` give
+    commands of another package, such as `cleveref`'s `\cref` and `\Cref`.
+    The [rendering chapter](crate::guide::rendering#references-and-safe-labels)
+    holds the table of the translation.
 20. **A list's own label is written for the `enumitem` package.** The Python
     implementation writes a list's bracket back as the document wrote it,
     `\begin{enumerate}[(${alph})]`, which no LaTeX list environment reads. Here
@@ -2549,7 +2592,9 @@ the recomposed LaTeX differs.
     by default to the LaTeX command that the kind's `latex_command` gives. An
     author who wants the notes set another way redefines the command before or
     after loading the style file; an xnote kind shown in place on the other
-    outputs is written the same way here.
+    outputs is written the same way here. With the render option `xnote_hooks`
+    off, the note is written as that default runs, `\footnote{…}` with the
+    labels first in its argument.
 22. **Theorems are declared in the style file, and a proof's back-reference
     may be resolved into the proof title hook.** The Python implementation
     writes a theorem's environment as written (`\begin{theorem}[{My Theorem}]`,
@@ -2576,7 +2621,10 @@ the recomposed LaTeX differs.
     between a proof and the statement it proves as LaTeX source that a person
     can read and edit, and the package can act on it (a statement's heading can
     point to its proof). A host that compiles where that package is not
-    installed sets `resolved_proof_refs`, which `amsthm` alone compiles.
+    installed sets `resolved_proof_refs`, which `amsthm` alone compiles. With
+    the render option `proof_title_hook` off, a proof's title is the optional
+    argument itself, as the hook's default runs: `[Sketch]`, or
+    `[\proofname\space (Sketch)]` in the resolved form.
 
 ## The LaTeX output for LuaLaTeX
 
@@ -2769,17 +2817,25 @@ differences:
   uses](crate::guide::command_line#the-packages-a-document-uses)). The program's default
   processor is not guaranteed to stay the same, so a document that needs a stable result
   writes its processor.
-- **`flm FILE` is the live preview**, which the Python program's `flm -W FILE`
-  was; what the Python program's `flm FILE` did is `flm render FILE`.
-  `flm paper.flm > out.html` becomes `flm render paper.flm > out.html`,
-  `flm -o out.html paper.flm` becomes `flm render -o out.html paper.flm`, and
-  `flm -V -o out.html paper.flm` becomes `flm render -V -o out.html paper.flm`
-  (the preview refuses `-o`, `-V`, `-c` and `-`, and its message gives the
-  `flm render` command). There is no `-W`. `-V`, which opens the written output
-  with the system's default application, belongs to `flm render` and needs
-  `-o`, as in the Python program.
-- **The preview opens the browser.** The preview (`flm paper.flm`, or
-  `flm watch paper.flm`) opens the default browser on its address unless
+- **What the Python program's `flm FILE` did is `flm render FILE`.**
+  `flm paper.flm > out.html` becomes `flm render paper.flm > out.html`, and
+  `flm -V -o out.html paper.flm` becomes `flm render -V -o out.html paper.flm`.
+  `flm -o out.html paper.flm` still renders: the short form `flm FILE`, with
+  `-o`, runs `flm render`. Without `-o`, the short form opens the document in
+  FLM's desktop application or in the live preview, as the key `open_in` of the
+  settings file `.flm/settings.json` in the home folder chooses (see [the short
+  form](crate::guide::command_line#the-short-form-flm-input)). The short form
+  accepts the options `-p`, `-O` and `-o` alone.
+- **The live preview is `flm watch FILE`**, which the Python program's
+  `flm -W FILE` was. There is no `-W`. `flm watch` refuses `-V`, `-c`, `-` and
+  `-o -`, and its message gives the `flm render` command. `-V`, which opens the
+  written output with the system's default application, belongs to `flm render`
+  and needs `-o`, as in the Python program. `flm watch -o OUTPUT` writes the
+  files of each build at OUTPUT, as `flm render -o OUTPUT` writes them (see
+  [watching a
+  document](crate::guide::command_line#watching-a-document-the-live-preview)).
+- **The preview opens the browser.** The preview (`flm watch paper.flm`) opens
+  the default browser on its address unless
   `--no-browser` is given, where the Python program opens nothing; the
   environment variable `BROWSER`, when it is set, gives the browser to open
   instead. It serves at port 18910 or the next free port, as the Python program
@@ -2787,8 +2843,9 @@ differences:
 - **The preview watches every file the document read**: the files brought in,
   the manifests and files of the extensions, the images, the bibliography files. The Python
   program watches the file given on the command line alone.
-- **The preview starts and continues although the document has errors**,
-  showing the document as it is now. The Python program stops at a first build
+- **The preview starts and continues although the document has errors**, by
+  default, showing the document as it is now (`--no-continue-with-errors` stops
+  each build at the errors, as `flm render` does). The Python program stops at a first build
   that fails, and keeps showing the last version that built. Every problem of
   the build is listed, and the elements it occurs in are marked on the page,
   where the Python program shows the first problem.
@@ -2817,8 +2874,8 @@ differences:
   Python program, is left to the browser: `\ref{LABEL}` is copied from the *Outline*
   tab, or from the card that *Inspect* shows for an element.
 - **The editor is a viewer setting.** The *Viewer* tab lists every editor found, and
-  the choice is written into the file `.flm/watch.json` of the home folder, so that it
-  holds for every document and every later run. `--editor NAME` chooses
+  the choice is written into the settings file `.flm/settings.json` of the home
+  folder, so that it holds for every document and every later run. `--editor NAME` chooses
   the editor for one run, and `--editor-command` (or the key `editor_command` of that
   file) gives the command of an editor of your own, with `{file}`, `{line}` and
   `{column}` (see [opening the source in an
@@ -2987,8 +3044,8 @@ differences:
   one file only: write `-o paper.tex` (which also writes
   `paper-flmrecomposed.1a2b3c4d.sty`) or `-o paper/`. The Python program
   printed one LaTeX file with the definitions in its preamble.
-- **New**: `flm check`, `--continue-with-errors`, `-O`, `--layout inline`,
-  `-o DIR/`, which writes into a folder, a workflow of several outputs, all
+- **New**: `flm check`, `flm app`, `--continue-with-errors`, `--source-spans`,
+  `-O`, `--layout inline`, `-o DIR/`, which writes into a folder, a workflow of several outputs, all
   written by one command under one stem (`-o paper.html` writes `paper.html`
   and `paper.txt` for the outputs `html` and `text`), and a compose template
   that an extension provides, given with `-t`, which may ship files of its own

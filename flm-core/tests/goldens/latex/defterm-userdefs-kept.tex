@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.850ee6cb.sty
+% flm: style file flmrecomposed.5bd1619f.sty
 \begin{defterm}{Entropy}\phantomsection\flmLabelsWithDisplayText{Entropy}{\flmLabels{\label{ref1}}}\ignorespaces
 A measure.
 \end{defterm}
@@ -10,9 +10,9 @@ A process.
 
 \flmUDseeentropy{x} \flmTerm{ref1}{this term} \flmTerm{ref1}{Entropy} \flmTerm{ref2}{it}
 %%
-% ===== latex-recomposed:style flmrecomposed.850ee6cb.sty =====
+% ===== latex-recomposed:style flmrecomposed.5bd1619f.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.850ee6cb}
+\ProvidesPackage{flmrecomposed.5bd1619f}
 % --- packages ---
 % flm.latex.pkg.hyperref
 \RequirePackage{hyperref}
@@ -22,12 +22,12 @@ A process.
 % flm.latex.def.defterm
 % Defined terms. A term definition is written as the environment defterm,
 % whose one argument is the term. This file defines the environment further
-% below, in the part headed "definitions written from the configuration of
-% FLM features"; the environment's opening text is the lead-in that the
+% below, in the part headed "definitions written from the settings of FLM
+% features"; the environment's opening text is the lead-in that the
 % document was recomposed with. The body of a term definition opens with
 % \phantomsection, so that a link to the term definition leads to it, and
-% with \flmLabelsWithDisplayText, so that a reference to one of its labels
-% prints the term.
+% with its labels; where they are written in \flmLabelsWithDisplayText, a
+% reference to one of them prints the term.
 % \flmTerm{<label>}{<shown>}: <shown>, a link to the definition of a term,
 %   <label> being a label of that definition, as \flmHyperref takes it.
 % \flmTermInDefterm{<shown>}: <shown> written inside the definition of its
@@ -157,8 +157,8 @@ A process.
   \ifcsname Z@R@#2\endcsname
     \global\expandafter\let\csname Z@R@#1\expandafter\endcsname\csname Z@R@#2\endcsname
   \fi}
-% --- definitions written from the configuration of FLM features ---
-% defterm (the defterm feature's, written from its configuration): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
+% --- definitions written from the settings of FLM features ---
+% defterm (the defterm feature's, written from the settings): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
 \ProvideDocumentEnvironment{defterm}{+m}{#1: }{}
 % --- user definitions ---
 % \flmUDseeentropy (the document's \seeentropy): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \renewcommand after loading this file changes it

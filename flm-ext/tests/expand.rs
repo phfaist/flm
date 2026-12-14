@@ -411,7 +411,7 @@ fn a_failure_of_the_pass_inside_instantiate_ends_the_pass_though_the_hook_recove
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     assert_eq!(diagnostics[0], "wc.outer.failed: the template failed");
     assert!(diagnostics[1].starts_with("flm.userdefs.expansion-failed"), "{diagnostics:?}");
-    assert!(diagnostics[1].ends_with("boom"), "{diagnostics:?}");
+    assert!(diagnostics[1].contains("boom"), "{diagnostics:?}");
 }
 
 #[test]

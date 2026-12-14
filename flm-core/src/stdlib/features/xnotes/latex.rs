@@ -1,7 +1,8 @@
 //! The lowering rules of the [`xnotes`](super) feature for the
 //! `latex-recomposed` backend (its recomposition rules): each xnote is written back as a LaTeX command
 //! of its xnote kind's own, `\flmXN<kind>`, which the style file defines and a
-//! LaTeX author may redefine.
+//! LaTeX author may redefine, or, with the render option `xnote_hooks` off,
+//! as the kind's own LaTeX command ([without the hooks](#without-the-hooks)).
 //!
 //! | written | LaTeX |
 //! |---|---|
@@ -44,6 +45,34 @@
 //! The refused content of the optional argument
 //! ([`BadLabelArgument`](super::BadLabelArgument)) and an empty xnote
 //! ([`Empty`](super::Empty)) are reported as on every output.
+//!
+//! # Without the hooks
+//!
+//! With the render option
+//! [`xnote_hooks`](LatexRecomposedRenderOptions::xnote_hooks) off, an xnote
+//! is written as what the default definition of its command runs: the kind's
+//! [`latex_command`](XnoteKind::latex_command) with one argument, the labels
+//! first, in the form that
+//! [`label_hooks`](LatexRecomposedRenderOptions::label_hooks) selects, then
+//! the content.
+//!
+//! | written | LaTeX |
+//! |---|---|
+//! | `\footnote{Except the empty one.}` | `\footnote{Except the empty one.}` |
+//! | `\footnote[\label{fn:a}]{See the appendix.}` | `\footnote{\flmLabels{\label{ref1}}See the appendix.}` |
+//!
+//! The kind's definition piece is not required. [`stage_latex`] makes the
+//! choice, so that it holds for an xnote that another feature's rule writes.
+//! The command is written as the kind names it: where it is fragile, as
+//! LaTeX's own `\footnote` is, an xnote in an argument that LaTeX writes to
+//! an auxiliary file stops the compilation, which the robust hook avoids. A
+//! heading's title and a float's caption are not such arguments: the
+//! heading's rule and the float's rule write the title or the caption as
+//! shown again, in which the xnote stands as nothing, for the places that
+//! LaTeX writes to an auxiliary file
+//! ([`headings::latex`](crate::stdlib::features::headings::latex),
+//! [`floats::latex`](crate::stdlib::features::floats::latex)), with or
+//! without their hooks.
 //!
 //! # Nested xnotes and xnotes in synthesized values
 //!
@@ -97,8 +126,9 @@
 //! Every xnote kind has a **definition piece** of its own,
 //! `flm.latex.def.xnotes.<kind>` ([`definition_piece`]): a unit of LaTeX
 //! definitions that a feature registers under an identifier
-//! ([`LatexPreambleDef`]). The rule requires it, so the style file holds it
-//! exactly when the document holds an xnote of that kind. For the kind
+//! ([`LatexPreambleDef`]). The rule requires it while the hooks are on, so
+//! the style file holds it exactly when the document holds an xnote of that
+//! kind written through its hook. For the kind
 //! `footnote` it reads
 //!
 //! ```latex
@@ -117,9 +147,10 @@
 //! piece offers a user ([how a piece is
 //! written](crate::stdlib::backends::latex::preamble#how-a-piece-is-written)),
 //! so a definition the author made before loading the style file takes
-//! precedence. The command is robust, so an xnote inside a heading's title
-//! survives being written to the table of contents, and `+` lets its argument
-//! hold a paragraph break.
+//! precedence. The command is robust, so that an xnote survives in an
+//! argument that LaTeX writes to an auxiliary file (a heading's title does not
+//! bring it there; see [without the hooks](#without-the-hooks)), and `+` lets
+//! its argument hold a paragraph break.
 //!
 //! The piece requests no LaTeX package: the author decides which LaTeX
 //! command sets a kind, and a kind whose command needs a package (an
@@ -145,7 +176,8 @@
 //! render places anyway writes nothing, and because a plan checks that its
 //! backend can lower every element the registry holds; so do the content
 //! pointer that the lists hold ([`PointerLatexRule`]) and the node that
-//! represents an xnote in content shown again ([`MarkOfLatexRule`]).
+//! represents an xnote in content shown again ([`MarkOfLatexRule`]), which
+//! the title of a heading and the caption of a float as shown again hold.
 //!
 //! # Registration
 //!
@@ -220,7 +252,8 @@ pub fn list_rule_name(kind: &str) -> RuleName {
 /// The piece defines one macro, `\flmXN<kind>[<labels>]{<note>}`, with
 /// `\ProvideDocumentCommand`: guarded, so that the author's own definition
 /// made before the style file is loaded takes precedence; robust, so that it
-/// survives in a heading's title; and with long arguments (`+`), so that a
+/// survives in an argument that LaTeX writes to an auxiliary file; and with
+/// long arguments (`+`), so that a
 /// note may hold a paragraph break. Its default is
 /// `\<latex_command>{#1#2}`. It requires nothing: the LaTeX command to which a
 /// kind is passed is the author's, loaded through the author's own preamble
@@ -254,7 +287,14 @@ pub fn definition_piece(kind: &XnoteKind) -> LatexPreambleDef {
 /// the render option `label_hooks` is off) where there is a label,
 /// and a mandatory argument holding the xnote's content lowered through the
 /// ordinary rules. It requires (records as a requirement of the output) the
-/// kind's definition piece ([`definition_piece_name`]).
+/// kind's definition piece ([`definition_piece_name`]). With the render
+/// option
+/// [`xnote_hooks`](LatexRecomposedRenderOptions::xnote_hooks) off, it
+/// writes what that piece's default definition runs: the kind's
+/// [`latex_command`](XnoteKind::latex_command) with one argument holding the
+/// labels, in the same form, followed by the content
+/// (`\footnote{\flmLabels{\label{ref1}}See the appendix.}`), and requires
+/// nothing.
 ///
 /// It is the only function that writes an xnote on this backend: the rule of
 /// an author's `\footnote` calls it, and so does the recomposition rule of an
@@ -319,26 +359,34 @@ pub fn stage_latex(
     // definition kept as a call is lowered as one into the style file, and
     // the note must reach the page wherever the call stands.
     report_empty(lw, node, kind, nth)?;
-    let mut shapes = Vec::new();
-    let mut slots = Vec::new();
+    let mut group = Vec::new();
     if !labels.is_empty() {
         let mut staged = Vec::new();
         for label in labels {
             staged.push(refs::stage_label(cx, lw, &label.text, label.label.as_ref())?);
         }
-        shapes.push(LatexArgShape::Optional);
-        slots.push((ARG_SLOT.to_string(), refs::stage_label_group(cx, lw, staged, false)?));
+        group = refs::stage_label_group(cx, lw, staged, false)?;
     }
     let content = lower_run(cx, lw, Content::of(node, kind, nth).nodes())?;
-    shapes.push(LatexArgShape::Mandatory);
-    slots.push((ARG_SLOT.to_string(), content));
-    lw.require(&definition_piece_name(kind.name.as_str()));
-    let command = lw.pres_slots_with(
-        cx,
-        &ElementName::from(MACRO),
-        LatexMacroPayload::new(command_name(kind.name.as_str()), shapes),
-        slots,
-    )?;
+    let (command, shapes, slots) = if lw.option::<LatexRecomposedRenderOptions>()?.xnote_hooks {
+        lw.require(&definition_piece_name(kind.name.as_str()));
+        let mut shapes = Vec::new();
+        let mut slots = Vec::new();
+        if !group.is_empty() {
+            shapes.push(LatexArgShape::Optional);
+            slots.push((ARG_SLOT.to_string(), group));
+        }
+        shapes.push(LatexArgShape::Mandatory);
+        slots.push((ARG_SLOT.to_string(), content));
+        (command_name(kind.name.as_str()), shapes, slots)
+    } else {
+        // What the default definition runs: the kind's own command, the
+        // labels first inside its argument.
+        group.extend(content);
+        (kind.latex_command.clone(), vec![LatexArgShape::Mandatory], vec![(ARG_SLOT.to_string(), group)])
+    };
+    let command =
+        lw.pres_slots_with(cx, &ElementName::from(MACRO), LatexMacroPayload::new(command, shapes), slots)?;
     Ok(vec![command])
 }
 
@@ -437,15 +485,22 @@ pub const MARK_OF_LATEX_RULE: &str = "flm.xnotes.mark-of.lower.latex-recomposed"
 /// again ([`MARK_OF`]) on the `latex-recomposed` backend,
 /// [`MARK_OF_LATEX_RULE`]: it writes nothing and reports nothing.
 ///
-/// No rule of the standard features lowers content shown again on this
-/// backend, so no such node reaches it: a reference is written back as `\ref`
-/// for LaTeX to resolve; the title that a reference to a heading shows is the
-/// one LaTeX reuses through `\flmHeading`; and the display text of a float or
-/// a defined term is written as the element's own words, with an xnote there
-/// written as its command. Printing the mark of the xnote the node represents
-/// would need a key by which LaTeX knows that xnote, and the backend assigns
-/// no such key to any xnote. The rule exists because a plan checks that its
-/// backend can lower every element the registry holds.
+/// Of the rules of the standard features on this backend, the heading's and
+/// the float's lower content shown again: the title of a heading that holds
+/// an xnote, written again for the table of contents, the running head, the
+/// PDF bookmark and what a reference to an unnumbered heading prints
+/// ([`headings::latex`](crate::stdlib::features::headings::latex)), and the
+/// caption of a float that holds an xnote, written again for the list of
+/// figures and what a reference to an unnumbered float prints
+/// ([`floats::latex`](crate::stdlib::features::floats::latex)). There the
+/// xnote stands as nothing, so that its note is set once, where the title or
+/// the caption is written, and no copy shows a mark. Elsewhere no such node
+/// reaches the backend: a reference is written back as `\ref` for LaTeX to
+/// resolve, and the display text of a defined term is written as the
+/// element's own words, with an xnote there written as its command.
+/// Printing the mark of the xnote the node represents would need a key by
+/// which LaTeX knows that xnote, and the backend assigns no such key to any
+/// xnote.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MarkOfLatexRule;
 
@@ -472,8 +527,9 @@ pub fn mark_of_latex_rule() -> LoweringRule {
         DefaultMark::OnBackends(vec![BACKEND.into()]),
     )
     .docs(
-        "the mark of an xnote in content shown again lowers to nothing: no rule of the standard \
-         package lowers content shown again on the recomposed LaTeX",
+        "the mark of an xnote in content shown again lowers to nothing: a heading's title and a \
+         float's caption as shown again, which the standard package lowers on the recomposed \
+         LaTeX, hold no mark of their notes",
     )
 }
 
@@ -494,7 +550,9 @@ pub fn latex_rule() -> LoweringRule {
     .docs(
         "an xnote lowers to `\\flmXN<kind>`, with its labels as the optional argument where it \
          has any (in the LaTeX hook `\\flmLabels` unless the render option `label_hooks` is \
-         off), and its content, lowered through the rules, as the mandatory argument",
+         off), and its content, lowered through the rules, as the mandatory argument; with the \
+         render option `xnote_hooks` off, to the kind's LaTeX command, its argument holding the \
+         labels and then the content",
     )
 }
 

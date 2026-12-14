@@ -519,8 +519,9 @@ impl DeclaredServices {
             WrittenPath::Own(own) => return read_extension_file(self.files.as_ref(), &own, bytes, host_error),
             WrittenPath::Bare(bare) => {
                 return Err(host_error(format!(
-                    "Missing root in the path ‘{bare}’: write ‘self:{bare}’ for a file of the extension, ‘doc:{bare}’ \
-                     for a file of the document's folder"
+                    "Missing root in the path ‘{bare}’: write ‘self:’ and the path from the extension's folder for a \
+                     file of the extension (in a script, ‘path(import.meta, \"{bare}\")’ for a file beside the \
+                     module), ‘doc:{bare}’ for a file of the document's folder"
                 )));
             }
             WrittenPath::Qualified(qualified) => qualified,
@@ -536,8 +537,7 @@ impl DeclaredServices {
             }
             Root::Https => {
                 return Err(host_error(format!(
-                    "Unsupported path ‘{path}’ for the host service ‘files’: an ‘https’ address is read through the \
-                     host service ‘download’"
+                    "Unsupported path ‘{path}’: an ‘https’ address is read through the host service ‘download’"
                 )));
             }
             Root::Std | Root::Doc | Root::Cwd => {}

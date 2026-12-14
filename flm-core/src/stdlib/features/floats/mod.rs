@@ -158,7 +158,12 @@
 //!   the recomposed LaTeX writes and the style file defines with a plain
 //!   default, which a user redefines in the document's preamble ([LaTeX
 //!   hooks](crate::stdlib::backends::latex::preamble)). The feature's
-//!   definition piece defines it ([`latex`]).
+//!   definition piece defines it ([`latex`]). With the render option
+//!   [`float_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_hook)
+//!   off, the rule writes the float in LaTeX's float environment of its
+//!   type's name, starred where its content is shown wider than the render
+//!   option
+//!   [`float_starred_past_width`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_starred_past_width).
 //! - **The settings.** The configuration [`FloatsConfig`] holds the float
 //!   types. A feature's configuration is the plain Rust value the feature is
 //!   constructed from; it is fixed when the registry is built and cannot vary
@@ -274,7 +279,9 @@ pub use config::{
     CELLS_HANDLER, CELLS_PACKAGE, FloatNumbering, FloatType, FloatsConfig, INCLUDEGRAPHICS_HANDLER,
     INCLUDEGRAPHICS_PACKAGE,
 };
-pub use content::{AnyContent, FloatContentHandler, Handlers, Verdict};
+pub use content::{
+    AnyContent, ContentProperties, ContentPropertiesReads, FloatContentHandler, Handlers, Verdict,
+};
 pub use diagnostics::{
     CaptionMissingValue, CaptionRepeated, CaptionRepeatedKey, CaptionUnknownKey, ContentRefused,
     LabelWithoutRefs, MissingHandler, NoNumbering, NonumberWithoutEffect, StageFailed,

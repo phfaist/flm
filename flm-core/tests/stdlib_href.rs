@@ -357,6 +357,49 @@ fn a_document_that_loads_hyperref_itself_skips_the_request() {
     common::latex::assert_golden("href-skip-hyperref.tex", &run);
 }
 
+/// The document of the golden of the form without the hooks: each command
+/// in a heading's title and in a paragraph, and addresses holding `%`, `#`
+/// and a backslash.
+const NO_HOOK_DOCUMENT: &str = "\\section{See \\href{https://example.com/docs/}{the docs}, \\url{https://x.org/a%20b#top} \
+     or \\email{someone@example.com}}\n\n\
+     Visit \\href{https://example.com}{the \\emph{example} site}, \\url{https://example.com/} \
+     or write to \\email{someone@example.com}.\n\n\
+     An address holding specials: \\url{https://x.org/a%20b_c~d/?q=1#top} and \
+     \\href{https://x.org/~user/a%2Fb#sec_2}{a link}, \\href{https://x.org/back\\slash}{a backslash}.\n";
+
+#[test]
+fn without_the_href_hooks_each_command_is_written_with_the_commands_of_hyperref() {
+    let options = LatexRecomposedRenderOptions { href_hooks: false, ..LatexRecomposedRenderOptions::default() };
+    let overrides =
+        Overrides { render_options: OptionValues::new().with(options), ..Overrides::none() };
+    let run = render(&std(), latex_recomposed::WORKFLOW, NO_HOOK_DOCUMENT, &overrides);
+    assert_only_unchecked_output(&run);
+    let body = common::latex::output(&run);
+    for expected in [
+        "\\section{See \\href{https://example.com/docs/}{the docs}, \\url{https://x.org/a\\%20b\\#top} or \\href{mailto:someone@example.com}{\\nolinkurl{someone@example.com}}}",
+        "\\href{https://example.com}{the \\emph{example} site}",
+        "\\url{https://example.com/} or",
+        "\\href{mailto:someone@example.com}{\\nolinkurl{someone@example.com}}",
+        "\\url{https://x.org/a\\%20b_c~d/?q=1\\#top} and",
+        "\\href{https://x.org/~user/a\\%2Fb\\#sec_2}{a link}",
+        "\\href{https://x.org/back\\\\slash}{a backslash}",
+    ] {
+        assert!(body.contains(expected), "no {expected} in:\n{body}");
+    }
+    for hook in ["flmHref", "flmUrl", "flmEmail"] {
+        assert!(!body.contains(hook), "{body}");
+    }
+    // The rule requests the package itself; the hooks' piece is not
+    // required, and the declaration of what `\url` and `\nolinkurl`
+    // contribute to a PDF bookmark is.
+    let (style, _) = common::latex::style(&run);
+    assert!(style.contains("\\RequirePackage{hyperref}"), "{style}");
+    assert!(!style.contains("flmUrl"), "{style}");
+    assert!(style.contains("% flm.latex.def.href.bookmarks"), "{style}");
+    assert!(style.contains("\\def\\nolinkurl#1{#1}%"), "{style}");
+    common::latex::assert_golden("href-no-hook.tex", &run);
+}
+
 /// The addresses whose display the recomposed LaTeX leaves to its hooks, each
 /// with the hook it is written as: the scheme prefixes, the trailing run of
 /// `/`, `#` and `?`, the characters `%`, `#`, `~` and `_`, a backslash, braces

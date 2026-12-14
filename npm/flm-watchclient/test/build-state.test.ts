@@ -4,12 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Hello, Update } from '../src/shared/protocol';
 import type { BuildEvent, BuildState } from '../src/tools/state/build';
-import { INITIAL, buildLine, duration, shortName, step } from '../src/tools/state/build';
+import { INITIAL, buildLine, duration, profileGroups, shortName, step } from '../src/tools/state/build';
 
 function helloData(fields: Partial<Hello> = {}): Hello {
   return {
     server: 's', document: 'paper.flm', build: 1, building: false, problems: [], references: null,
-    mediaType: 'text/html', earlierOutput: false, durationMs: 400, profile: 'html', defaultProfile: 'html', profiles: ['html', 'text'], ...fields,
+    mediaType: 'text/html', earlierOutput: false, durationMs: 400, profile: 'html', defaultProfile: 'html', profiles: ['html', 'text'], extensionProfiles: [], ...fields,
   };
 }
 
@@ -22,7 +22,7 @@ function update(fields: Partial<Update> = {}): BuildEvent {
     type: 'update',
     update: {
       build: 2, page: 'regions', regions: [], files: [], problems: [], references: null,
-      mediaType: 'text/html', earlierOutput: false, durationMs: 180, profile: 'html', defaultProfile: 'html', profiles: ['html', 'text'], ...fields,
+      mediaType: 'text/html', earlierOutput: false, durationMs: 180, profile: 'html', defaultProfile: 'html', profiles: ['html', 'text'], extensionProfiles: [], ...fields,
     },
   };
 }
@@ -119,4 +119,20 @@ test('the status bar names the document by its short name, without the folders',
   assert.equal(shortName('paper.flm'), 'paper.flm');
   assert.equal(shortName('notes/2026/paper.flm'), 'paper.flm');
   assert.equal(shortName('C:\\notes\\paper.flm'), 'paper.flm');
+});
+
+test('a selector of the build type lists html, pdf-latex and text first, then the build types of extensions, then the others', () => {
+  const profiles = ['check', 'draft', 'html', 'latex-rendered', 'pdf-latex', 'text', 'tty'];
+  const extensionProfiles = ['draft', 'pdf-latex', 'tty'];
+  assert.deepEqual(profileGroups(run([hello({ profiles, extensionProfiles })]), 'html'), [
+    ['html', 'pdf-latex', 'text'],
+    ['draft', 'tty'],
+    ['check', 'latex-rendered'],
+  ]);
+  // The build type of the selector is listed when the server does not list it; a group can be empty.
+  assert.deepEqual(profileGroups(run([hello({ profiles: ['check', 'text'], extensionProfiles: [] })]), 'nosuch'), [
+    ['text'],
+    [],
+    ['check', 'nosuch'],
+  ]);
 });

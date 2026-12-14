@@ -238,7 +238,8 @@ fn failure(error: RestageError<ExpandError>, at: FlmSpan) -> ExpandFailure {
             ExpandFailure::NestingTooDeep(Diagnostic::error(NestingTooDeep::new(detail), at))
         }
         None => {
-            ExpandFailure::Failed(Diagnostic::error(ExpansionFailed::new(error.to_string()), at))
+            let detail = ExpandError::from(error).to_string();
+            ExpandFailure::Failed(Diagnostic::error(ExpansionFailed::new(detail), at))
         }
     }
 }

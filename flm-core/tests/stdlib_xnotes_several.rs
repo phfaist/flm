@@ -25,6 +25,8 @@ use flm_core::lang::Flm;
 use flm_core::lang::mint::{ArgDef, ElementDef, SyntaxDef};
 use flm_core::model::aspects::{RefPoint, Referenceable};
 use flm_core::model::element::ElementSpec;
+use flm_core::model::options::OptionValues;
+use flm_core::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions;
 use flm_core::stdlib::backends::{html, latex_recomposed, text};
 use flm_core::stdlib::features::xnotes::{
     self, XNOTES, XnoteKind, XnoteOf, XnotePlacement, XnoteSource, XnotesConfig,
@@ -129,6 +131,17 @@ fn on_the_recomposed_latex_each_note_is_a_command_of_its_own() {
         body.contains("A\\flmXNfootnote{one}\\flmXNfootnote{two} B\\flmXNfootnote{three} C"),
         "{body}"
     );
+}
+
+#[test]
+fn without_the_xnote_hooks_each_note_of_another_feature_is_the_kind_s_command() {
+    let render = LatexRecomposedRenderOptions { xnote_hooks: false, ..LatexRecomposedRenderOptions::default() };
+    let overrides = Overrides { render_options: OptionValues::new().with(render), ..Overrides::none() };
+    let run = run_workflow(&listed(), latex_recomposed::WORKFLOW, &[TWO], &overrides);
+    assert_only_unchecked_output(&run);
+    let body = common::latex::output(&run);
+    assert!(body.contains("A\\footnote{one}\\footnote{two} B\\footnote{three} C"), "{body}");
+    assert!(!body.contains("flmXN"), "{body}");
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -43,17 +43,19 @@ use flm_core::model::names::{ElementName, Name};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::latex::UnicodeMode;
-use flm_core::stdlib::backends::pres::{self, DroppedPayload};
-use flm_core::stdlib::backends::latex::construct::{DEFINITION, RAW};
+use flm_core::stdlib::backends::pres::{self, DroppedPayload, VerbatimDisplay, VerbatimKind, VerbatimPayload};
+use flm_core::stdlib::backends::latex::construct::{ARG_SLOT, DEFINITION, MACRO, RAW};
 use flm_core::stdlib::backends::latex::{
-    ExtraPreamble, LatexDefinitionKind, LatexDefinitionPayload, LatexPackageDef, LatexRawPayload,
+    ExtraPreamble, LatexArgShape, LatexDefinitionKind, LatexMacroPayload, LatexDefinitionPayload, LatexPackageDef, LatexRawPayload,
     packages, preamble,
 };
 use flm_core::stdlib::backends::latex_recomposed::{
-    self, BACKEND, LatexRecomposedRenderOptions, OUTPUT_TABLE, StyleFile, WORKFLOW,
+    self, BACKEND, CodeBlockNohookEnvironment, LatexRecomposedRenderOptions, LatexText, OUTPUT_TABLE, StyleFile, WORKFLOW,
 };
 use flm_core::stdlib::features::headings::HeadingsConfig;
 use flm_core::stdlib::features::math::MathRecomposeOptions;
+use flm_core::stdlib::features::numbering::{PluralWords, PrefixWords};
+use flm_core::stdlib::features::theorems::{TheoremKind, TheoremsConfig};
 use flm_core::stdlib::features::refs::{
     NO_PREFIX_KEY, RefsRecomposeOptions, SAFE_LABELS, SafeLabelMode,
 };
@@ -629,16 +631,32 @@ See \\ref{sec:long}.
     let text = body(&run);
     assert!(text.contains("\\flmHeading[toc=true,alt={Spaced}]\n\\section{T}{\\flmLabels{}}\n"), "{text}");
 
-    // Without the hook nothing carries the key, as nothing carries `toc`.
+    // Without the hook, the alternative title of an unstarred heading is the
+    // sectioning command's optional argument, braced whole where it holds a
+    // command; a starred heading has none, and `toc` is not written.
     let run = recompose(&registry(), &[document], &backend_options(LatexRecomposedRenderOptions {
         heading_hook: false,
         ..LatexRecomposedRenderOptions::default()
     }));
     assert_only_unchecked_output(&run);
     let text = body(&run);
-    assert!(text.contains("\\section{A long and \\emph{fancy} title}\\flmLabels{\\label{ref1}}\n"), "{text}");
+    assert!(
+        text.contains(
+            "\\section[{Short \\emph{title}}]{A long and \\emph{fancy} title}\\flmLabels{\\label{ref1}}\n"
+        ),
+        "{text}"
+    );
     assert!(text.contains("\\subsection*{A starred long title}\n"), "{text}");
-    assert!(!text.contains("Short") && !text.contains("alt="), "{text}");
+    assert!(text.contains("\\section{No alternative}\n"), "{text}");
+    assert!(!text.contains("Starred short") && !text.contains("toc") && !text.contains("alt="), "{text}");
+    assert_golden("headings-no-hook-alt.tex", &run);
+
+    // A plain value is written in the optional argument as it is.
+    let run = recompose(&registry(), &["\\section[toc=false, alt= {Spaced} ]{T}\n"], &backend_options(
+        LatexRecomposedRenderOptions { heading_hook: false, ..LatexRecomposedRenderOptions::default() },
+    ));
+    assert_only_unchecked_output(&run);
+    assert!(body(&run).contains("\\section[Spaced]{T}\n"), "{}", body(&run));
 }
 
 // --- the style file only where it is needed ------------------------------------------------
@@ -819,19 +837,188 @@ fn flms_own_reference_options_are_written_as_the_document_wrote_them() {
     // an undefined-reference-free run.
     assert_only_unchecked_output(&run);
     assert_golden("refs-options-translated.tex", &run);
+}
 
-    // With the hooks off there is no hook to translate anything: the same
-    // option bytes are written, around `\zcref` instead of `\flmRef`, which
-    // is what that option's "you own this" covers.
-    let plain = recompose(&registry(), &[REFS_FLM_OPTIONS_DOCUMENT], &backend_options(
+// --- references without the label hooks -----------------------------------------------------
+
+/// The registry of the references written without the label hooks: the
+/// spine's, with the rich set of theorem kinds, in which a lemma declares the
+/// variants `capital`, `lowercase` and `abbreviated`, and an exercise kind
+/// whose configuration declares the variant `short`.
+fn registry_with_variants() -> Arc<FlmRegistry> {
+    let exercise = TheoremKind::new(
+        "definitionlike",
+        PrefixWords::new("Exercise", "Exercises").with_variant("short", PluralWords::new("Ex.", "Exs.")),
+    );
+    common::stdlib::registry(
+        common::spine::config().theorems(TheoremsConfig::richset().kind("exercise", exercise)),
+    )
+}
+
+/// A document whose references carry every kind of option: none,
+/// `noprefix` to several targets, `S`, `capital` to several targets,
+/// `abbreviated`, and `short`, a variant that a configuration declares; with
+/// a float and a proof referring back to its lemma.
+const REFS_NO_HOOK_DOCUMENT: &str = "\
+\\section{A}\\label{sec:a}
+
+\\begin{lemma}\\label{lem:v}
+A lemma.
+\\end{lemma}
+
+\\begin{proof}[*lem:v]
+A proof.
+\\end{proof}
+
+\\begin{exercise}\\label{x:v}
+An exercise.
+\\end{exercise}
+
+\\begin{figure}
+\\includegraphics[width=3cm]{figures/a.png}
+\\caption{A caption}\\label{figure:f}
+\\end{figure}
+
+See \\ref{sec:a}, \\ref[noprefix]{sec:a,lem:v,figure:f}, \\ref[S]{lem:v}, \\ref[capital]{lem:v,x:v}, \\ref[abbreviated]{lem:v}, \\ref[S,abbreviated]{x:v} and \\ref[short]{x:v}.
+";
+
+#[test]
+fn without_the_label_hooks_the_options_select_one_of_three_commands_and_are_not_written() {
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(
         LatexRecomposedRenderOptions { label_hooks: false, ..LatexRecomposedRenderOptions::default() },
     ));
-    let text = body(&plain);
+    let text = body(&run);
+    // `\\ref` for `noprefix`, one per target; `\\zcref[S]` for `S` and
+    // `capital`, wherever it stands; `\\zcref` otherwise, the other options
+    // having no effect.
     assert!(
-        text.contains("See \\zcref{ref1}, \\zcref[noprefix]{ref1} and \\zcref[S]{ref1}."),
+        text.contains(
+            "See \\zcref{ref1}, \\ref{ref1}, \\ref{ref2}, \\ref{ref4}, \\zcref[S]{ref2}, \\zcref[S]{ref2,ref3}, \\zcref{ref2}, \\zcref[S]{ref3} and \\zcref{ref3}."
+        ),
         "{text}"
     );
     assert!(!text.contains("\\flmRef"), "{text}");
+    // References are `zref-clever`'s: the package is requested and the
+    // reference types of the float type and the theorem kinds are declared.
+    let (style, _) = style(&run);
+    assert!(style.contains("\\RequirePackage{zref-clever}"), "{style}");
+    assert!(style.contains("\\zcRefTypeSetup{figure}"), "{style}");
+    assert!(style.contains("\\zcRefTypeSetup{lemma}"), "{style}");
+    assert!(style.contains("\\zcsetup{countertype="), "{style}");
+    // Nothing is reported but the image's size, which its key `width` sets.
+    assert_eq!(identifiers(&run), [UNCHECKED_OUTPUT, "flm.graphics.resized"]);
+    assert_golden("refs-no-hook.tex", &run);
+}
+
+/// The render options of a document whose references are `cleveref`'s: no
+/// label hook and no heading hook, `\\cref` and `\\Cref`, the package loaded
+/// through the style file's own requests after `hyperref`, which `cleveref`
+/// must follow, and the resolved form of a proof's back-reference.
+fn cleveref_options() -> LatexRecomposedRenderOptions {
+    LatexRecomposedRenderOptions {
+        label_hooks: false,
+        heading_hook: false,
+        resolved_proof_refs: true,
+        ref_nohook_command: Some(LatexText::new("\\cref").expect("LaTeX text")),
+        ref_nohook_command_capitalized: Some(LatexText::new("\\Cref").expect("LaTeX text")),
+        extra_packages: vec![
+            LatexPackageDef::new("hyperref", "loaded before cleveref"),
+            LatexPackageDef::new("cleveref", "the author's reference commands"),
+        ],
+        ..LatexRecomposedRenderOptions::default()
+    }
+}
+
+#[test]
+fn a_reference_command_of_the_user_s_is_written_and_nothing_is_set_up_for_zref_clever() {
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(cleveref_options()));
+    let text = body(&run);
+    assert!(
+        text.contains(
+            "See \\cref{ref1}, \\ref{ref1}, \\ref{ref2}, \\ref{ref4}, \\Cref{ref2}, \\Cref{ref2,ref3}, \\cref{ref2}, \\Cref{ref3} and \\cref{ref3}."
+        ),
+        "{text}"
+    );
+    // The proof's back-reference is written by the same function.
+    assert!(text.contains("\\begin{proof}[{\\flmProofTitle{\\cref{ref2}}}]"), "{text}");
+    let (style, _) = style(&run);
+    assert!(!style.contains("zref-clever"), "{style}");
+    assert!(!style.contains("\\zcRefTypeSetup"), "{style}");
+    assert!(!style.contains("\\zcsetup"), "{style}");
+    assert!(style.contains("\\RequirePackage{cleveref}"), "{style}");
+    // Nothing is reported but the image's size, which its key `width` sets.
+    assert_eq!(identifiers(&run), [UNCHECKED_OUTPUT, "flm.graphics.resized"]);
+    assert_golden("refs-no-hook-cleveref.tex", &run);
+}
+
+#[test]
+fn an_unset_capitalized_command_follows_the_reference_command() {
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(
+        LatexRecomposedRenderOptions {
+            ref_nohook_command_capitalized: None,
+            ..cleveref_options()
+        },
+    ));
+    let text = body(&run);
+    assert!(text.contains("\\cref{ref2}, \\cref{ref2,ref3}, \\cref{ref2}, \\cref{ref3} and"), "{text}");
+    // A capitalized command alone leaves references `zref-clever`'s.
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(
+        LatexRecomposedRenderOptions {
+            label_hooks: false,
+            ref_nohook_command_capitalized: Some(LatexText::new("\\zcref[S, noname]").expect("LaTeX text")),
+            ..LatexRecomposedRenderOptions::default()
+        },
+    ));
+    let text = body(&run);
+    assert!(text.contains("See \\zcref{ref1}, \\ref{ref1}, \\ref{ref2}, \\ref{ref4}, \\zcref[S, noname]{ref2}"), "{text}");
+    let (style, _) = style(&run);
+    assert!(style.contains("\\RequirePackage{zref-clever}"), "{style}");
+}
+
+#[test]
+fn with_the_label_hooks_on_the_reference_commands_have_no_effect() {
+    let render = LatexRecomposedRenderOptions { label_hooks: true, ..cleveref_options() };
+    assert!(render.references_are_zref_clever());
+    let run = recompose(&registry(), &[REFS_FLM_OPTIONS_DOCUMENT], &backend_options(render));
+    let text = body(&run);
+    assert!(
+        text.contains("See \\flmRef{ref1}, \\flmRef[noprefix]{ref1} and \\flmRef[S]{ref1}."),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_default_heading_hook_with_a_reference_command_of_the_user_s_is_reported_once() {
+    // The heading hook on, the label hooks off and a reference command set:
+    // the default `\\flmHeading` assumes `zref-clever`'s references, so the
+    // render reports one warning, with no position in the source.
+    let render = LatexRecomposedRenderOptions { heading_hook: true, ..cleveref_options() };
+    assert!(!render.references_are_zref_clever());
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(render));
+    expect(run.diagnostics().iter(), "flm.latex-recomposed.default-hook-option")
+        .severity(Severity::Warning)
+        .data(json!({
+            "hook": "\\flmHeading",
+            "option": "ref_nohook_command",
+            "switch": "heading_hook",
+        }))
+        .once();
+    // The recomposed LaTeX is written as for any other document.
+    assert!(body(&run).contains("\\flmHeading[toc=true]\n\\section{A}{\\label{ref1}}\n"), "{}", body(&run));
+
+    // With the reference command unset, references are `zref-clever`'s and
+    // nothing is reported.
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(
+        LatexRecomposedRenderOptions { label_hooks: false, ..LatexRecomposedRenderOptions::default() },
+    ));
+    expect_none(run.diagnostics().iter(), "flm.latex-recomposed.default-hook-option");
+    // Nor is anything reported with the heading hook off, or where no heading
+    // requires the hook's definition.
+    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(cleveref_options()));
+    expect_none(run.diagnostics().iter(), "flm.latex-recomposed.default-hook-option");
+    let render = LatexRecomposedRenderOptions { heading_hook: true, ..cleveref_options() };
+    let run = recompose(&registry_with_variants(), &["\\begin{lemma}\\label{lem:v}\nA lemma.\n\\end{lemma}\n\nSee \\ref{lem:v}.\n"], &backend_options(render));
+    expect_none(run.diagnostics().iter(), "flm.latex-recomposed.default-hook-option");
 }
 
 #[test]
@@ -1452,7 +1639,9 @@ fn a_body_reported_as_malformed_is_recomposed_as_written() {
         "\\begin{align}\n  a &= 1 \\\\\n  \\\\\n  b &= 2\n\\end{align}\n\n\\begin{align*}\n  c \\label{eq:c}\n\\end{align*}\n",
     );
     let text = body(&run);
-    assert!(text.contains("\\begin{align}\n  a &= 1 \\\\\n  \\\\\n  b &= 2\n\\end{align}\n"), "{text}");
+    // The empty line's content, only whitespace, is the run that ends it, so
+    // its `\\` follows the first line's on the same line.
+    assert!(text.contains("\\begin{align}\n  a &= 1 \\\\\\\\\n  b &= 2\n\\end{align}\n"), "{text}");
     // A line of a starred environment will carry no number, so the environment
     // turns it into a point that keeps no label, and the safe-labels stage
     // allocates no key for `eq:c`: the rule writes it as it was written, which
@@ -1586,6 +1775,166 @@ no language
     let padded = body(&padded);
     assert!(padded.contains("\\begin{flmVerbatimCode}[python]\nf(x)\n"), "{padded}");
     assert!(padded.contains("\\begin{flmVerbatimCode}[]\ng(x)\n"), "{padded}");
+}
+
+/// The document of the goldens of a code block without its LaTeX hook: inline
+/// content, a block with a language whose first line begins with `[`, a block
+/// without a language, and a block inside a footnote's argument.
+const CODE_BLOCK_NO_HOOK_DOCUMENT: &str = "\
+Inline \\verbcode[python]+f(x)+ and \\verbtext{a {b}} text.
+
+\\begin{verbatimcode}[python]
+[1, 2]
+def f(x):
+    return {x} % 2
+\\end{verbatimcode}
+
+\\begin{verbatimcode}
+no language
+\\end{verbatimcode}
+
+A note.\\footnote{In a note: \\begin{verbatimcode}[c]
+int x = 1;
+\\end{verbatimcode}done.}
+";
+
+/// [`CODE_BLOCK_NO_HOOK_DOCUMENT`] recomposed with `code_block_hook` off and
+/// the environment `environment`.
+fn code_block_no_hook(environment: CodeBlockNohookEnvironment) -> Run {
+    let render = LatexRecomposedRenderOptions {
+        code_block_hook: false,
+        code_block_nohook_environment: environment,
+        ..LatexRecomposedRenderOptions::default()
+    };
+    recompose(&registry(), &[CODE_BLOCK_NO_HOOK_DOCUMENT], &backend_options(render))
+}
+
+#[test]
+fn without_the_code_block_hook_a_block_is_written_in_latex_s_verbatim() {
+    let run = code_block_no_hook(CodeBlockNohookEnvironment::Verbatim);
+    assert_only_unchecked_output(&run);
+    let text = body(&run);
+    // Inline content keeps `\EscVerb`.
+    assert!(text.contains("Inline \\EscVerb[fontfamily=\\flmVRBFamily,formatcom=\\flmFmtVRB{verbcode}]{f\\(x\\)}"), "{text}");
+    // The language is not written, and `verbatim` takes no optional argument.
+    assert!(text.contains("\\begin{verbatim}\n[1, 2]\ndef f(x):\n    return {x} % 2\n\\end{verbatim}\n"), "{text}");
+    assert!(text.contains("\\begin{verbatim}\nno language\n\\end{verbatim}\n"), "{text}");
+    // Inside an argument, the escaped call with the environment, and no
+    // optional argument.
+    assert!(text.contains("\\flmVerbatimBlock{verbatim}{{{int\\ x\\ \\=\\ 1\\;}}}done."), "{text}");
+    assert!(!text.contains("flmVerbatimCode"), "{text}");
+    let (style, _) = style(&run);
+    // `fvextra` and the verbatim piece stay, for the inline content and the
+    // escaped call; nothing is requested for `verbatim` itself.
+    assert!(style.contains("\\RequirePackage{fvextra}"), "{style}");
+    assert!(style.contains("\\ProvideDocumentCommand\\flmVerbatimBlock{o m m}"), "{style}");
+    assert!(!style.contains("listings"), "{style}");
+    assert_golden("verbatim-no-hook.tex", &run);
+}
+
+#[test]
+fn without_the_code_block_hook_a_block_can_be_written_in_lstlisting() {
+    let run = code_block_no_hook(CodeBlockNohookEnvironment::Lstlisting);
+    assert_only_unchecked_output(&run);
+    let text = body(&run);
+    assert!(text.contains("\\begin{lstlisting}[language=python]\n[1, 2]\n"), "{text}");
+    // The brackets are written, empty, for a block without a language.
+    assert!(text.contains("\\begin{lstlisting}[]\nno language\n\\end{lstlisting}\n"), "{text}");
+    assert!(text.contains("\\flmVerbatimBlock[language=c]{lstlisting}{{{int\\ x\\ \\=\\ 1\\;}}}done."), "{text}");
+    let (style, _) = style(&run);
+    assert!(style.contains("\\RequirePackage{listings}"), "{style}");
+    assert!(style.contains("\\RequirePackage{fvextra}"), "{style}");
+    assert_golden("verbatim-no-hook-lstlisting.tex", &run);
+}
+
+#[test]
+fn a_document_with_only_code_blocks_in_verbatim_needs_no_style_file() {
+    // `verbatim` needs neither a package nor a definition: a block written out
+    // in full requires nothing.
+    let render = LatexRecomposedRenderOptions { code_block_hook: false, ..LatexRecomposedRenderOptions::default() };
+    let run = recompose(
+        &registry(),
+        &["\\begin{verbatimcode}[python]\nf(x)\n\\end{verbatimcode}\n"],
+        &backend_options(render),
+    );
+    assert_only_unchecked_output(&run);
+    assert_eq!(output(&run), "\\begin{verbatim}\nf(x)\n\\end{verbatim}\n%%\n");
+}
+
+#[test]
+fn a_bare_verbatim_block_follows_the_form_of_a_code_block() {
+    // A verbatim block node that no feature's rule handled, built by hand:
+    // a block of code takes the environment that the render options select,
+    // in full and inside an argument; a block of text keeps `flmVerbatimText`,
+    // with its optional argument written empty in both places, so that
+    // LaTeX's lookahead for it does not swallow the line end after the begin
+    // line, where `fancyvrb` would stop with "Extraneous input".
+    let registry = registry();
+    let build = |site: &mut PresSite| {
+        let mut nodes = Vec::new();
+        for (kind, lang) in [(VerbatimKind::Code, Some("c")), (VerbatimKind::Code, None), (VerbatimKind::Text, None)] {
+            let payload = VerbatimPayload { kind, display: VerbatimDisplay::Block, lang: lang.map(String::from) };
+            let line = site.text("x = 1\n");
+            nodes.push(site.pres(pres::VERBATIM, payload.clone(), vec![line]));
+            let line = site.text("y\n");
+            let inner = site.pres(pres::VERBATIM, payload, vec![line]);
+            nodes.push(site.pres_attached(
+                MACRO,
+                LatexMacroPayload::new("emph", [LatexArgShape::Mandatory]),
+                Vec::new(),
+                vec![(ARG_SLOT, inner)],
+            ));
+        }
+        nodes
+    };
+    let emit = |render: LatexRecomposedRenderOptions| {
+        let mut site = PresSite::new(&registry);
+        let nodes = build(&mut site);
+        let tree = site.finish(nodes);
+        let emitted = latex_recomposed::emit_tree(&tree, &render, None);
+        expect_none(emitted.diags.iter(), "flm.latex-recomposed.stage-failed");
+        emitted.fragment.expect("the tree emits")
+    };
+    let text_block = "\\begin{flmVerbatimText}[]\nx = 1\n\\end{flmVerbatimText}\
+                      \\emph{\\flmVerbatimBlock[]{flmVerbatimText}{{{y}}}}";
+
+    let hook = emit(LatexRecomposedRenderOptions::default());
+    assert_eq!(
+        hook.text,
+        format!(
+            "\\begin{{flmVerbatimCode}}[c]\nx = 1\n\\end{{flmVerbatimCode}}\
+             \\emph{{\\flmVerbatimBlock[c]{{flmVerbatimCode}}{{{{{{y}}}}}}}}\
+             \\begin{{flmVerbatimCode}}[]\nx = 1\n\\end{{flmVerbatimCode}}\
+             \\emph{{\\flmVerbatimBlock[]{{flmVerbatimCode}}{{{{{{y}}}}}}}}{text_block}"
+        )
+    );
+
+    let no_hook = LatexRecomposedRenderOptions { code_block_hook: false, ..LatexRecomposedRenderOptions::default() };
+    let verbatim = emit(no_hook.clone());
+    assert_eq!(
+        verbatim.text,
+        format!(
+            "\\begin{{verbatim}}\nx = 1\n\\end{{verbatim}}\
+             \\emph{{\\flmVerbatimBlock{{verbatim}}{{{{{{y}}}}}}}}\
+             \\begin{{verbatim}}\nx = 1\n\\end{{verbatim}}\
+             \\emph{{\\flmVerbatimBlock{{verbatim}}{{{{{{y}}}}}}}}{text_block}"
+        )
+    );
+    let listings = emit(LatexRecomposedRenderOptions {
+        code_block_nohook_environment: CodeBlockNohookEnvironment::Lstlisting,
+        ..no_hook
+    });
+    assert_eq!(
+        listings.text,
+        format!(
+            "\\begin{{lstlisting}}[language=c]\nx = 1\n\\end{{lstlisting}}\
+             \\emph{{\\flmVerbatimBlock[language=c]{{lstlisting}}{{{{{{y}}}}}}}}\
+             \\begin{{lstlisting}}[]\nx = 1\n\\end{{lstlisting}}\
+             \\emph{{\\flmVerbatimBlock[]{{lstlisting}}{{{{{{y}}}}}}}}{text_block}"
+        )
+    );
+    assert!(listings.requires.contains(&Name::from(packages::LISTINGS)), "{:?}", listings.requires);
+    assert!(!verbatim.requires.contains(&Name::from(packages::LISTINGS)), "{:?}", verbatim.requires);
 }
 
 // --- unattributed callables and accepted holes ---------------------------------------------

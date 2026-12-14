@@ -283,8 +283,10 @@
 //!   ([`html::STYLE`]), which on the `html` backend names the stylesheet, so
 //!   a page holding no citation does not carry it.
 //!   On the `latex-recomposed` backend, rules ([`latex`]) that write a
-//!   citation as the author wrote it through three LaTeX hooks, and write
-//!   nothing for the list. The rendering guide shows the output on each
+//!   citation as the author wrote it through three LaTeX hooks (as LaTeX's
+//!   `\cite` with the render option
+//!   [`citation_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::citation_hooks)
+//!   off), and write nothing for the list. The rendering guide shows the output on each
 //!   backend ([Citations](crate::guide::rendering#citations), [Citations in
 //!   HTML](crate::guide::rendering#citations-in-html), [Citations in the
 //!   recomposed LaTeX](crate::guide::rendering#citations-in-the-recomposed-latex)).

@@ -1,21 +1,23 @@
 // The status bar, across the bottom of the window, always shown. At its left: the
 // document's name, the selector of the build type, Build again, and the build state. At
-// its right: Inspect, the problems, the shorthands of the tabs (in a wide window), and the
-// panel button.
+// its right: Edit, Export, Inspect, the problems, the shorthands of the tabs (but at phone
+// width), and the panel button.
 
 import { Icon } from './controls/icon';
+import { DEFAULT_MARK, ProfileOptions } from './controls/profiles';
+import { EditButton } from './edit';
 import { InspectButton } from './inspect';
 import { offeredTabs } from './panel';
 import { chooseProfile, rebuild } from './requests';
-import { buildLine, counts, shortName } from './state/build';
+import { buildLine, counts, countsText, shortName } from './state/build';
 import { focusTab, panel, preview } from './state/store';
 
-/** `count` and the word for it, `word` or its plural; the word hidden at phone width. */
+/** `count` and the word for it, `word` or its plural; the word shown in a wide window alone. */
 function Count({ count, word }: { count: number; word: string }) {
   return (
     <span>
       {count}
-      <span class="flm-words"> {count === 1 ? word : `${word}s`}</span>
+      <span class="flm-words flm-words-wide"> {count === 1 ? word : `${word}s`}</span>
     </span>
   );
 }
@@ -58,24 +60,42 @@ function Counts() {
 
 /**
  * The problems: a click opens the panel on the Problems tab, or shows that tab, and moves
- * the focus into it. Nothing before the first build has finished.
+ * the focus into it. The tooltip says the counts in words, which a narrow window hides.
+ * Nothing before the first build has finished.
  */
 function Problems() {
   if (preview.value.durationMs === null) return null;
+  const title = `${countsText(counts(preview.value.problems))} – Show the problems`;
   return (
-    <button type="button" class="flm-problems-button" title="Show the problems" onClick={() => focusTab('problems')}>
+    <button type="button" class="flm-problems-button" title={title} onClick={() => focusTab('problems')}>
       <Counts />
     </button>
   );
 }
 
 /**
- * The shorthands of the tabs other than Problems and those at the end of the tab row: a
- * click on one opens the panel on its tab, or shows that tab, and moves the focus into it.
- * The stylesheet shows them in a wide window alone.
+ * Export: a click opens the panel on the Export tab, or shows that tab, and moves the focus
+ * into it.
+ */
+function ExportButton() {
+  return (
+    <button type="button" class="flm-export-button" title="Open the Export tab" onClick={() => focusTab('export')}>
+      <Icon name="download" size={14} />
+      <span class="flm-words">Export</span>
+    </button>
+  );
+}
+
+/** The tabs that a button of the status bar of their own opens: the problems, and Export. */
+const OWN_BUTTONS: readonly string[] = ['problems', 'export'];
+
+/**
+ * The shorthands of the tabs other than those of `OWN_BUTTONS` and those at the end of the
+ * tab row: a click on one opens the panel on its tab, or shows that tab, and moves the focus
+ * into it. The stylesheet hides them at phone width.
  */
 function Shorthands() {
-  const tabs = offeredTabs().filter((each) => each.id !== 'problems' && !each.end);
+  const tabs = offeredTabs().filter((each) => !OWN_BUTTONS.includes(each.id) && !each.end);
   return (
     <span class="flm-shorthands">
       {tabs.map((tab) => (
@@ -110,27 +130,22 @@ export function togglePanel(): void {
   panel.value = { ...panel.value, open: !panel.value.open };
 }
 
-/** The mark after the name of the default build type in the selector of the build type. */
-const DEFAULT_MARK = '★';
-
 /**
- * The selector of the build type: the build types the server reports, on the one in use,
- * the default build type marked (`DEFAULT_MARK`). A choice asks the server to build with
- * it; the selector then shows what the server reports, and goes back to the build type in
- * use when the request fails. Nothing before the server names a build type.
+ * The selector of the build type: the build types the server reports (`ProfileOptions`), on
+ * the one in use, the default build type marked. A choice asks the server to build with it;
+ * the selector then shows what the server reports, and goes back to the build type in use
+ * when the request fails. Nothing before the server names a build type.
  */
 function BuildType({ disabled }: { disabled: boolean }) {
   const { profile, defaultProfile, profiles } = preview.value;
   if (profile === null && profiles.length === 0) return null;
-  // The build type in use is listed even when the server cannot prepare it.
-  const names = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
   const choose = async (event: Event) => {
     const select = event.currentTarget as HTMLSelectElement;
     if (!(await chooseProfile(select.value))) select.value = preview.value.profile ?? '';
   };
   return (
     <label class="flm-build-type">
-      <span class="flm-words">Showing</span>
+      <span class="flm-words flm-words-wide">Showing</span>
       <select
         aria-label="Build type shown"
         title={`${DEFAULT_MARK} marks the default build type, the one built when none is chosen`}
@@ -138,12 +153,7 @@ function BuildType({ disabled }: { disabled: boolean }) {
         disabled={disabled}
         onChange={choose}
       >
-        {profile === null && <option value="" disabled />}
-        {names.map((name) => (
-          <option key={name} value={name}>
-            {name === defaultProfile ? `${name} ${DEFAULT_MARK}` : name}
-          </option>
-        ))}
+        <ProfileOptions profile={profile} marked={defaultProfile} />
       </select>
     </label>
   );
@@ -169,10 +179,13 @@ export function StatusBar() {
       >
         <Icon name="rotate-cw" size={14} />
       </button>
-      <span class="flm-build-state" data-tone={line?.tone} role="status">
+      {/* The tooltip holds the whole line, which a narrow window cuts. */}
+      <span class="flm-build-state" data-tone={line?.tone} role="status" title={line?.text}>
         {line?.text ?? ''}
       </span>
       <div class="flm-status-end">
+        <EditButton />
+        <ExportButton />
         <InspectButton />
         <Problems />
         <Shorthands />

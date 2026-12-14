@@ -1,19 +1,20 @@
-//! `flm cache`: lists the instances of the program's cache, and removes them.
+//! This module implements the command `flm cache`, which lists and removes the data stored
+//! in the program's cache.
 //!
-//! The cache is the one that `flm render`, `flm check` and `flm watch` use, in the folder
-//! that `--cache-dir`, the environment variables and the system give, in that order
-//! ([`crate::cache`]). Each cache in it, under its name (`flm.graphics-files.magick.converted`),
-//! has *instances*, each with its own data, selected by an *instance key*, a JSON value (a
-//! cache per document has one instance per document).
+//! The program's cache is the folder in which `flm render`, `flm check` and `flm watch`
+//! store the results of expensive work from one run to the next. This folder is given with
+//! the option `--cache-dir`, or else found from the environment variables and the system
+//! ([`crate::cache`]). The data in the cache folder is organized in *caches*, each
+//! identified by a name, such as `flm.graphics-files.magick.converted`. The data of a cache
+//! is divided into *instances*. Each instance is identified by its *instance key*, a JSON
+//! value. For example, a cache whose data is kept per document has one instance for each
+//! document.
 //!
-//! - `flm cache list` prints the cache's folder, then one line per instance: the cache's
-//!   name, its version, the instance key as JSON text, the instance's size, its last use
-//!   (in UTC), and `damaged` for an instance whose data cannot be read. The instances are in
-//!   the order of their caches' names, then of their keys.
-//! - `flm cache clean NAME…` removes every instance of each cache named, and
-//!   `flm cache clean --all` every instance of every cache; then it prints the number of
-//!   instances removed and their total size. An instance that a running program uses is
-//!   left in place, with a warning.
+//! The command has two subcommands ([`CacheAction`]):
+//!
+//! - `flm cache list` prints the cache folder, then one line for each instance ([`list`]).
+//! - `flm cache clean NAME…` removes every instance of the caches given, and
+//!   `flm cache clean --all` removes every instance of every cache ([`remove`]).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -27,22 +28,26 @@ use flm_host::cache::cachette::{
 
 use crate::{CANNOT_START, DOCUMENT_ERRORS, DONE, PROGRAM_FAILURE, ProgramLog, reporter};
 
-/// The arguments of `flm cache`: what to do with the program's cache.
+/// The arguments of `flm cache`, the command that lists and removes the data in the
+/// program's cache. The only argument is the subcommand ([`CacheAction`]).
 #[derive(Debug, Args)]
 pub struct CacheArgs {
-    /// What to do.
+    /// The subcommand, with its arguments.
     #[command(subcommand)]
     pub action: CacheAction,
 }
 
-/// What `flm cache` does.
+/// A subcommand of `flm cache`, with its arguments. The documentation comment of each
+/// variant is the description of the subcommand that `flm cache --help` prints, and that
+/// `flm info program` writes on its page: the first paragraph as the summary of the
+/// subcommand, the others as its details.
 #[derive(Debug, Subcommand)]
 pub enum CacheAction {
-    /// Print the cache's folder, then one line per instance of a cache: the cache's name, its
-    /// version, the instance key as JSON text, the size, the last use (UTC), and `damaged`
-    /// for an instance whose data cannot be read.
+    /// Print the cache folder, then one line for each instance of a cache, with the name of
+    /// the cache, its version, the instance key as JSON text, the size of the instance, the
+    /// time of its last use (in UTC), and `damaged` for an instance whose data cannot be read.
     List(CacheListArgs),
-    /// Remove every instance of each cache named, or of every cache with `--all`, and print
+    /// Remove every instance of the caches given, or of every cache with `--all`, and print
     /// the number of instances removed and their total size.
     Clean(CacheCleanArgs),
 }
@@ -50,9 +55,12 @@ pub enum CacheAction {
 /// The arguments of `flm cache list`.
 #[derive(Debug, Args)]
 pub struct CacheListArgs {
-    /// The folder of the cache. Default: as for `flm render`, the folder of the environment
-    /// variable `FLM_CACHE_DIR`; else the folder `flm` of `XDG_CACHE_HOME`, when that
-    /// variable holds an absolute path; else the system's folder of caches.
+    /// The cache folder.
+    ///
+    /// Default: the same folder as for `flm render`. This is the folder given by the
+    /// environment variable `FLM_CACHE_DIR`; else the subfolder `flm` of the folder given by
+    /// `XDG_CACHE_HOME`, if this variable contains an absolute path; else the cache folder
+    /// of the system.
     #[arg(long = "cache-dir", value_name = "DIR")]
     pub cache_dir: Option<PathBuf>,
 }
@@ -66,16 +74,28 @@ pub struct CacheCleanArgs {
     /// Remove every instance of every cache.
     #[arg(long = "all")]
     pub all: bool,
-    /// The folder of the cache. Default: as for `flm cache list`.
+    /// The cache folder.
+    ///
+    /// Default: the same folder as for `flm render`. This is the folder given by the
+    /// environment variable `FLM_CACHE_DIR`; else the subfolder `flm` of the folder given by
+    /// `XDG_CACHE_HOME`, if this variable contains an absolute path; else the cache folder
+    /// of the system.
     #[arg(long = "cache-dir", value_name = "DIR")]
     pub cache_dir: Option<PathBuf>,
 }
 
-/// Runs `flm cache` with `args`, and returns the exit status: 0 when the command did what
-/// was asked, also when it left an instance in use in place; 1 when the cache cannot be
-/// read or an instance cannot be removed; 2 when no folder of the cache is given or found,
-/// its path is not valid Unicode text, or a name is not a cache's name; 3 when standard
-/// output cannot be written.
+/// Runs the command `flm cache` with `args`, and returns the exit status.
+///
+/// The command works on the cache folder given with `--cache-dir`, or else on the folder
+/// found as for `flm render` ([`crate::cache::environment_root`]). It prints its result on
+/// standard output. The exit status is:
+///
+/// - 0 when the command did what was asked, also when it left in place an instance in use;
+/// - 1 when the cache cannot be read, an instance cannot be removed, or another program is
+///   cleaning the cache or carrying out its maintenance;
+/// - 2 when no cache folder is given or found, the path of the cache folder is not valid
+///   Unicode text, or a name given to `flm cache clean` is not a valid cache name;
+/// - 3 when standard output cannot be written.
 pub(crate) fn run(args: &CacheArgs) -> u8 {
     let cache_dir = match &args.action {
         CacheAction::List(list) => list.cache_dir.as_deref(),
@@ -97,19 +117,25 @@ pub(crate) fn run(args: &CacheArgs) -> u8 {
     match done {
         Ok(text) => print(&text),
         Err(Failure::Manager(error)) => failed(&error),
-        Err(Failure::Busy) => {
+        Err(Failure::Busy { removed }) => {
+            let printed = removed.as_deref().map_or(DONE, print);
             reporter().error("Failed to clean the cache: another program is cleaning it or doing its maintenance");
-            DOCUMENT_ERRORS
+            if printed == DONE { DOCUMENT_ERRORS } else { printed }
         }
     }
 }
 
-/// Why `flm cache` stopped.
+/// An error that stops `flm cache list` or `flm cache clean`.
 enum Failure {
-    /// The manager returned an error.
+    /// The cache manager returned an error.
     Manager(ManagerError),
-    /// Another program holds the root for its maintenance or a cleaning.
-    Busy,
+    /// Another program is cleaning the cache or carrying out its maintenance
+    /// ([`CleaningStatus::Busy`]).
+    Busy {
+        /// The text that `flm cache clean` prints for the instances removed before the
+        /// refusal ([`remove`]); `None` when the first cleaning was refused.
+        removed: Option<String>,
+    },
 }
 
 impl From<ManagerError> for Failure {
@@ -118,8 +144,10 @@ impl From<ManagerError> for Failure {
     }
 }
 
-/// Reports `error`, which the manager returned, and returns the exit status: 2 for an
-/// error of the configuration (a path or a name that cachette refuses), 1 for every other.
+/// Reports `error`, an error returned by the cache manager, and returns the exit status. The
+/// status is 2 for an error of the kind [`ManagerErrorKind::Configuration`], such as an
+/// invalid cache name or a path of the cache folder that is not valid Unicode text, and 1
+/// for every other error.
 fn failed(error: &ManagerError) -> u8 {
     reporter().error(error.message());
     if error.kind() == ManagerErrorKind::Configuration { CANNOT_START } else { DOCUMENT_ERRORS }
@@ -138,17 +166,22 @@ fn print(text: &str) -> u8 {
     }
 }
 
-/// One instance as `flm cache` shows it: what the listing states, and its size, or `None`
-/// when its folder was removed after the listing or it cannot be measured.
+/// An instance of a cache, as `flm cache` lists it.
 struct Shown {
+    /// The information on the instance that the cache manager returns in its listing.
     info: InstanceInfo,
+    /// The size of the instance in bytes, or `None` when the size cannot be determined or
+    /// the folder of the instance was removed after the listing.
     size: Option<u64>,
 }
 
-/// The instances under the root of `manager` that `selected` accepts, given the name of
-/// their cache, with their sizes, in the order of their caches' names, then of their keys
-/// (an instance without a readable key first), then of their versions. An instance that
-/// cannot be measured is warned about and shown with no size.
+/// Returns the instances in the cache folder of `manager` whose cache name `selected`
+/// accepts, with their sizes. The instances are sorted by the name of their cache, then by
+/// their key (an instance without a readable key comes first), then by version. When the
+/// size of an instance cannot be determined, the function prints a warning, and the size
+/// of the instance is `None`.
+///
+/// Returns the error of the cache manager when the instances cannot be listed.
 fn instances(manager: &Manager, selected: impl Fn(&str) -> bool) -> Result<Vec<Shown>, ManagerError> {
     let mut shown = Vec::new();
     for info in manager.instances()?.into_iter().filter(|info| selected(&info.cache)) {
@@ -157,7 +190,7 @@ fn instances(manager: &Manager, selected: impl Fn(&str) -> bool) -> Result<Vec<S
             Err(error) => {
                 let key = info.key.as_ref().map_or("-", |key| key.as_json());
                 reporter().warning(&format!(
-                    "Failed to measure instance ‘{key}’ of cache ‘{}’: {}",
+                    "Failed to determine the size of instance ‘{key}’ of cache ‘{}’: {}",
                     info.cache,
                     error.message()
                 ));
@@ -176,8 +209,12 @@ fn instances(manager: &Manager, selected: impl Fn(&str) -> bool) -> Result<Vec<S
     Ok(shown)
 }
 
-/// The text of `flm cache list` for the cache of `manager`, whose folder is `root`: the
-/// folder, then one line per instance, its columns aligned.
+/// Returns the text that `flm cache list` prints for the cache of `manager`, whose folder
+/// is `root`. The text begins with the line `Cache folder: ROOT`, followed by one line for
+/// each instance, in the order of [`instances`]. The columns of these lines are aligned.
+/// They contain the name of the cache, its version, the instance key as JSON text, the
+/// size of the instance, the time of its last use in UTC, and `damaged` for an instance
+/// marked as damaged ([`InstanceInfo::damaged`]). A value that is not known is written `-`.
 fn list(manager: &Manager, root: &Path) -> Result<String, Failure> {
     let rows: Vec<[String; 6]> = instances(manager, |_| true)?
         .into_iter()
@@ -211,11 +248,22 @@ fn list(manager: &Manager, root: &Path) -> Result<String, Failure> {
     Ok(text)
 }
 
-/// Removes the instances of the cache of `manager` that `args` selects, once every name it
-/// gives is checked (an invalid name removes nothing), warns about each selected instance
-/// that a running program uses, and returns the text that tells the number of instances
-/// removed and their total size, a lower bound (`at least`) when a removed instance has no
-/// known size.
+/// Removes from the cache of `manager` the instances that the person running
+/// `flm cache clean` selects with the arguments `args`: every instance of the caches given
+/// by name, or of every cache with `--all`. Returns the text that `flm cache clean` prints,
+/// `Removed N instances (SIZE)`. When the size of a removed instance is not known, the text
+/// gives the total size as `at least SIZE`.
+///
+/// The function checks every name in `args` before it removes any instance, so that an
+/// invalid name leaves the cache unchanged. The function leaves in place an instance that a
+/// running program uses, and prints a warning for it, which names the instance's key and
+/// cache as the listing made before the removal gives them, or else its folder and the
+/// cache given by name.
+///
+/// Returns [`Failure::Busy`] when another program is cleaning the cache or carrying out its
+/// maintenance, with the text for the instances removed before, when the caches of earlier
+/// names were cleaned; and [`Failure::Manager`] for an invalid cache name or another error
+/// of the cache manager.
 fn remove(manager: &Manager, args: &CacheCleanArgs) -> Result<String, Failure> {
     // Every name is checked before any instance is removed, so that an invalid name stops
     // the command with nothing removed. A manager that keeps nothing only checks the name.
@@ -225,16 +273,18 @@ fn remove(manager: &Manager, args: &CacheCleanArgs) -> Result<String, Failure> {
     let selected = |cache: &str| args.all || args.names.iter().any(|name| name == cache);
     let known: HashMap<String, Shown> =
         instances(manager, selected)?.into_iter().map(|shown| (shown.info.folder.clone(), shown)).collect();
-    let selections: Vec<InstanceSelection<'_>> = if args.all {
-        vec![InstanceSelection::All]
+    // Each cleaning with the name of its cache, when it removes the instances of one cache.
+    let selections: Vec<(Option<&str>, InstanceSelection<'_>)> = if args.all {
+        vec![(None, InstanceSelection::All)]
     } else {
-        args.names.iter().map(|name| InstanceSelection::Cache(name)).collect()
+        args.names.iter().map(|name| (Some(name.as_str()), InstanceSelection::Cache(name))).collect()
     };
     let (mut count, mut size, mut unmeasured) = (0usize, 0u64, false);
-    for selection in selections {
+    for (done, (cache, selection)) in selections.into_iter().enumerate() {
         let outcome = manager.remove_instances(selection)?;
         if outcome.status == CleaningStatus::Busy {
-            return Err(Failure::Busy);
+            let removed = (done > 0).then(|| removed_text(count, size, unmeasured));
+            return Err(Failure::Busy { removed });
         }
         for folder in &outcome.removed {
             count += 1;
@@ -244,19 +294,35 @@ fn remove(manager: &Manager, args: &CacheCleanArgs) -> Result<String, Failure> {
             }
         }
         for folder in &outcome.in_use {
-            let (cache, key) = known.get(folder).map_or(("", "-"), |shown| {
-                (shown.info.cache.as_str(), shown.info.key.as_ref().map_or("-", |key| key.as_json()))
-            });
-            reporter().warning(&format!("Instance ‘{key}’ of cache ‘{cache}’ not removed: the instance is in use"));
+            let message = match (known.get(folder), cache) {
+                (Some(shown), _) => format!(
+                    "Instance ‘{}’ of cache ‘{}’ not removed: the instance is in use",
+                    shown.info.key.as_ref().map_or("-", |key| key.as_json()),
+                    shown.info.cache
+                ),
+                (None, Some(cache)) => {
+                    format!("Instance of cache ‘{cache}’ in folder ‘{folder}’ not removed: the instance is in use")
+                }
+                (None, None) => format!("Instance in folder ‘{folder}’ not removed: the instance is in use"),
+            };
+            reporter().warning(&message);
         }
     }
-    let instances = if count == 1 { "instance" } else { "instances" };
-    let bound = if unmeasured { "at least " } else { "" };
-    Ok(format!("Removed {count} {instances} ({bound}{})\n", size_text(size)))
+    Ok(removed_text(count, size, unmeasured))
 }
 
-/// The size `bytes` for a person: in bytes below 1 KiB, otherwise in KiB, MiB, GiB or TiB,
-/// the powers of 1024, with one decimal (`1.5 MiB`).
+/// Returns the text that `flm cache clean` prints for `count` instances removed, of total
+/// size `size` in bytes, `Removed N instances (SIZE)`: `at least SIZE` when the size of an
+/// instance removed is not known (`unmeasured`).
+fn removed_text(count: usize, size: u64, unmeasured: bool) -> String {
+    let instances = if count == 1 { "instance" } else { "instances" };
+    let bound = if unmeasured { "at least " } else { "" };
+    format!("Removed {count} {instances} ({bound}{})\n", size_text(size))
+}
+
+/// Returns the size `bytes` in a form for a person to read: in bytes below 1 KiB
+/// (`512 B`), and otherwise in KiB, MiB, GiB or TiB (powers of 1024) with one decimal
+/// (`1.5 MiB`).
 fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
     if bytes < 1024 {
@@ -271,8 +337,8 @@ fn size_text(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-/// The time `millis`, in milliseconds since the Unix epoch, as a date and a time of UTC to
-/// the minute (`2026-11-24 13:05`).
+/// Returns the time `millis`, given in milliseconds since the Unix epoch, as a date and a
+/// time in UTC, to the minute, as in `2026-11-24 13:05`.
 fn utc_text(millis: i64) -> String {
     let minutes = millis.div_euclid(60_000);
     let (days, minute) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));

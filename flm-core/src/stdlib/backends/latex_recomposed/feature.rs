@@ -128,9 +128,10 @@ use crate::stdlib::backends::latex::construct;
 use crate::stdlib::backends::latex::{ExtraPreamble, LatexPackageDef, UnicodeMode};
 use crate::stdlib::backends::lowering::{LoweredTrees, lowered_table_name};
 use crate::stdlib::backends::pieces::{LoweredPieces, PiecesStage, lowered_pieces_table_name};
-use crate::stdlib::backends::pres;
+use crate::stdlib::backends::pres::{self, PhysicalLength};
 
 use super::rules::rules;
+use super::values::{CodeBlockNohookEnvironment, FloatPlacement, LatexText};
 use super::stages::{
     ARTIFACTS, DOCUMENT, EXTENSION, LatexRecomposedRegionsStage, MEDIA_TYPE, OUTPUT_TABLE, STYLE_FILE,
     PACKAGES_TABLE, PREAMBLE_TABLE, REGIONS, WORKFLOW, stages,
@@ -165,12 +166,57 @@ fn settings() -> SettingsDecl {
             written where packages to request always or LaTeX text to write into it are given); \
             whether headings are written through the LaTeX hook `\\flmHeading`, and labels \
             and references through the LaTeX hooks `\\flmLabels`, \
-            `\\flmLabelsWithDisplayText` and `\\flmRef` (both on by default); whether the \
+            `\\flmLabelsWithDisplayText` and `\\flmRef` (both on by default; without the \
+            label hooks, labels are bare `\\label` commands and a reference is a command \
+            followed by the keys of its targets, `\\ref` for the option `noprefix`; without the \
+            heading hook, a heading's key `toc` is not written, and its key `alt` is the \
+            optional argument of an unstarred sectioning command and is not written on a \
+            starred one; without `alt`, an unstarred heading whose title holds something tied \
+            to its place, such as a footnote, has the title as shown again, without it, as \
+            its optional argument); the commands \
+            that write a reference with the label hooks off, the reference command (unset \
+            by default, which is `\\zcref` of the `zref-clever` package) and the capitalized \
+            command, for the options `S` and `capital` (unset by default, which is \
+            `\\zcref[S]` while the reference command is unset and the reference command \
+            otherwise; the default `\\flmHeading` assumes `zref-clever`'s references, and a \
+            reference command set with the heading hook on and the label hooks off is \
+            reported with a warning where a heading is written); whether the \
             labels of an equation line are left out of the recomposed LaTeX in a registry \
             without the references feature (off by default; no effect where that feature is \
-            registered); and whether a proof's back-reference is written as the author wrote \
-            it, for the `phfthm` package (the default), or resolved into the LaTeX hook \
-            `\\flmProofTitle`, for `amsthm` alone. Set per render request.",
+            registered); whether a proof's back-reference is written as the author wrote \
+            it, for the `phfthm` package (the default), or resolved into a title that \
+            refers to the statement, for `amsthm` alone; whether images are written through the \
+            LaTeX hook `\\flmIncludeGraphics` (on by default) or as `\\includegraphics`; \
+            whether floats are written through the LaTeX hook environment `flmFloat` (on by \
+            default) or as LaTeX's float environment of their type; the placement of every \
+            float (default `tbph`); the LaTeX text that begins the content of every float \
+            (default `\\centering`); the width past which a float is written in the \
+            starred environment of its type (unset by default); whether xnotes are written \
+            through the LaTeX hooks `\\flmXN<kind>` (on by default) or as their kind's LaTeX \
+            command, the labels first in its argument; whether hyperlinks are written \
+            through the LaTeX hooks `\\flmHref`, `\\flmUrl` and `\\flmEmail` (on by default) or \
+            as `\\href`, `\\url` and, for an email address, `\\href` to `mailto:` over \
+            `\\nolinkurl` (without the hooks, `\\url` shows the whole address); whether code \
+            blocks are written through the LaTeX hook environment `flmVerbatimCode` (on by \
+            default) or in the environment that the next option selects; that \
+            environment, `verbatim` (the default; the block's language is not written) or \
+            `lstlisting` of the `listings` package (the language as the key `language`); \
+            whether tables of cells are written through the LaTeX hook `\\flmCellsTable` (on \
+            by default) or in the `tblr` environment of the `tabularray` package at their \
+            natural width, not centered, a header cell in `\\bfseries` (without the hook, a \
+            table wider than the line is not set again at the line's width); whether \
+            citations are written through the LaTeX hooks `\\flmCite`, `\\flmCitePreSpace` \
+            and `\\flmRefCite` (on by default) or as LaTeX's `\\cite`, one per call, an `\\R` \
+            as its word followed by the calls; the LaTeX text written before a chunk \
+            of `\\cite` calls (default `\\unskip~`, a space that does not break), the default \
+            of `\\flmCitePreSpace` with the hooks and written before the first `\\cite` of \
+            the chunk without them; whether term links are written through the LaTeX hooks \
+            `\\flmTerm` and `\\flmTermInDefterm` (on by default) or as a reference that shows \
+            the author's text, `\\flmHyperref` with the label hooks and `\\hyperref` without \
+            them, a term link inside the definition of its own term as `\\emph`; and whether \
+            a proof's title is written through the LaTeX hook `\\flmProofTitle` (on by \
+            default) or as the proof's optional argument itself, the title alone for \
+            `phfthm` and `\\proofname\\space (<title>)` for `amsthm`. Set per render request.",
         )
 }
 
@@ -184,6 +230,16 @@ pub const BACKEND: &str = "latex-recomposed";
 /// The default stem of the style file's name, `flmrecomposed`; see
 /// [`LatexRecomposedRenderOptions::style_stem`].
 pub const DEFAULT_STYLE_STEM: &str = "flmrecomposed";
+
+/// The default of the render option
+/// [`float_preamble`](LatexRecomposedRenderOptions::float_preamble),
+/// `\centering`.
+pub const DEFAULT_FLOAT_PREAMBLE: &str = "\\centering";
+
+/// The default of the render option
+/// [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space),
+/// `\unskip~`.
+pub const DEFAULT_CITATION_PRE_SPACE: &str = "\\unskip~";
 
 /// The structural elements that this backend's emitter writes natively,
 /// without a lowering rule: `flm.text`, `flm.group`, `flm.opaque-wrapper`,
@@ -242,8 +298,12 @@ pub fn native_elements() -> Vec<ElementName> {
 }
 /// The render options of the `latex-recomposed` backend: how text is
 /// escaped, which LaTeX packages and definitions the style file holds, how
-/// user definitions, headings, labels, references and proofs are written, and
-/// when the style file is written.
+/// user definitions are written, which constructs are written through LaTeX
+/// hooks (headings, labels and references, images, floats, xnotes,
+/// hyperlinks, code blocks, tables of cells, citations, term links and
+/// proof titles) and what their LaTeX holds (a float's placement, for
+/// instance), how proofs refer to their statements, and when the style file
+/// is written.
 ///
 /// The option type is declared with [`Bind::Render`]: its value is set on the
 /// render request
@@ -253,10 +313,28 @@ pub fn native_elements() -> Vec<ElementName> {
 /// [`crate::core::settings`]). Every field has a default, listed in its
 /// documentation.
 ///
-/// Several options are marked **You own this**: when you set them, the library
-/// no longer guarantees that the recomposed LaTeX compiles or means what the
-/// document says, and the documentation of the option states what you must
-/// then provide yourself.
+/// Several options are marked **You own this**: when you change them from
+/// their defaults, the library does not guarantee that the recomposed LaTeX
+/// compiles or means what the document says, and the documentation of the
+/// option states what you must then provide yourself.
+///
+/// # The LaTeX hooks and their switches
+///
+/// A LaTeX hook is a macro, or an environment, that the recomposed LaTeX
+/// writes and the style file defines with a default that a user may redefine
+/// ([`preamble`](crate::stdlib::backends::latex::preamble)). Each construct
+/// named above has one switch, on by default, named `<construct>_hook`, or
+/// `<construct>_hooks` where the construct is written through several
+/// different hooks; the hooks of quotations, of indented lines, of cell
+/// styles and of inline verbatim content have none. With the switch off, the construct is
+/// written in ordinary LaTeX, as the hook's default definition runs it,
+/// leaving out what needs the style file's definitions; the switch's
+/// paragraph **You own this** states what is left out. A switch governs its
+/// own construct only: a construct inside another is written in the form
+/// that its own switch selects. An option that has an effect in both forms has a
+/// plain name (`float_placement`); an option that has an effect only with
+/// the switch off is named `<construct>_nohook_<what>`
+/// (`code_block_nohook_environment`).
 ///
 /// # Examples
 ///
@@ -551,29 +629,57 @@ pub struct LatexRecomposedRenderOptions {
     /// recomposed LaTeX, and LaTeX reads the same tokens either way. The hook
     /// runs the sectioning command as written and then makes the heading's
     /// labels refer to it: by its number when the document class numbered it,
-    /// and by its **title** when it did not, so that a reference to a starred
+    /// and by its **title** when it did not (the title as shown again where
+    /// the key `movable` is written, see below), so that a reference to a starred
     /// heading, or to a level below the class's numbering depth, reads
     /// "Introduction" instead of the number of the item LaTeX numbered last
     /// ([`heading_piece`](crate::stdlib::backends::latex::preamble::heading_piece)).
-    /// The hook also takes a key-value argument of its own, with two keys:
+    /// The hook also takes a key-value argument of its own, with three keys:
     /// `toc`, written on every heading (whether the heading is listed in the
-    /// table of contents), and `alt`, written where the heading was given an
+    /// table of contents); `alt`, written where the heading was given an
     /// alternative title (the heading key `alt=`), which LaTeX puts in the
     /// table of contents, the running head and the PDF bookmark (on a starred
-    /// heading, only its line in the table of contents; see `heading_piece`).
-    /// When this option is off neither key is written.
+    /// heading, only its line in the table of contents; see `heading_piece`);
+    /// and `movable`, written where the title is not [movable
+    /// content](crate::lang::movable) (it holds a footnote, for instance): the
+    /// title as shown again, without the footnote, which the hook takes for
+    /// those places where `alt` is not written, and for what a reference to
+    /// an unnumbered heading prints.
+    ///
+    /// The hook's default definition makes a reference to an unnumbered
+    /// heading print its title through a reference type of the `zref-clever`
+    /// package, so it assumes that references are `zref-clever`'s
+    /// ([`references_are_zref_clever`](Self::references_are_zref_clever)).
+    /// A render in which this option is on, a heading is written,
+    /// [`label_hooks`](Self::label_hooks) is off and
+    /// [`ref_nohook_command`](Self::ref_nohook_command) is set reports one
+    /// warning,
+    /// [`DefaultHookUnsupportedOption`](super::stages::DefaultHookUnsupportedOption),
+    /// whether or not you define `\flmHeading` yourself: the library cannot
+    /// see your definition. Define `\flmHeading` for your reference command,
+    /// or turn this option off.
     ///
     /// When off, the sectioning command is written on its own,
     /// `\section*{Title}`, with the heading's labels after it: still inside
     /// `\flmLabels` while [`label_hooks`](Self::label_hooks) is on, and as
-    /// bare `\label` commands otherwise. Nothing then replaces the hook's
-    /// test, and a reference to an unnumbered heading prints the last value
-    /// LaTeX recorded, with no warning.
+    /// bare `\label` commands otherwise. A heading written with the key `alt`
+    /// and without a star gets the alternative title as the sectioning
+    /// command's optional argument, `\section[Short title]{Title}`. A heading
+    /// written without that key and without a star whose title is not
+    /// movable gets the title as shown again as that optional argument,
+    /// `\section[Results]{Results\footnote{Joint work.}}`, for every
+    /// sectioning command, so that the footnote stays out of the table of
+    /// contents, the running head and the PDF bookmark. Nothing
+    /// then replaces the hook's test, and a reference to an unnumbered heading
+    /// prints the last value LaTeX recorded, with no warning.
     ///
-    /// **You own this when it is off.** The library no longer guarantees that
+    /// **You own this when it is off.** The library does not guarantee that
     /// a reference shows the right target. You must provide either a document
     /// in which no unnumbered heading is the target of a reference, or a
-    /// mechanism of your own that gives such headings a display text.
+    /// mechanism of your own that gives such headings a display text. The
+    /// key `toc` is not written: a starred heading is not listed in the
+    /// table of contents, and `toc=false` on an unstarred heading has no
+    /// effect. The alternative title of a starred heading is not written.
     pub heading_hook: bool,
     /// Whether labels and references are written through the LaTeX hooks
     /// `\flmLabels`, `\flmLabelsWithDisplayText` and `\flmRef` (macros that
@@ -594,21 +700,81 @@ pub struct LatexRecomposedRenderOptions {
     /// reference command
     /// ([`refs_piece`](crate::stdlib::backends::latex::preamble::refs_piece)).
     ///
-    /// When off, the recomposed LaTeX writes bare `\label{ref1}` commands and
-    /// `\zcref[<options>]{ref1}`, and requests the `zref-clever` package.
-    /// Several labels on one line of a display-math environment are then left
-    /// to LaTeX: `amsmath` keeps the last label of a line, loses the ones
-    /// before it, and warns `Multiple \label's`. A reference's options are
-    /// then FLM's own option names passed unchanged to `\zcref`, since the
-    /// hook's default is what translates them
-    /// ([`refs_piece`](crate::stdlib::backends::latex::preamble::refs_piece)).
+    /// When off, the recomposed LaTeX writes bare `\label{ref1}` commands, and
+    /// a reference as a command followed by the keys of its targets in
+    /// braces, with no option written. The reference's options select the
+    /// command, in this order:
     ///
-    /// **You own this when it is off.** A reference to a lost label prints
-    /// `??`. You must provide either one label per line of a display-math
-    /// environment or an aliasing mechanism of your own, and reference options
-    /// that `zref-clever` accepts: `\ref[noprefix]{…}` stops the compilation,
-    /// where the hook would have translated it to `noname`.
+    /// 1. with `noprefix`, LaTeX's own `\ref{ref1}`, which prints the number
+    ///    alone; a reference to several targets is one `\ref` per target,
+    ///    separated by a comma and a space, `\ref{ref1}, \ref{ref2}`;
+    /// 2. with `S` or `capital`, the capitalized command
+    ///    [`ref_nohook_command_capitalized`](Self::ref_nohook_command_capitalized),
+    ///    `\zcref[S]{ref1,ref2}` by default;
+    /// 3. in every other case, the reference command
+    ///    [`ref_nohook_command`](Self::ref_nohook_command), `\zcref{ref1,ref2}`
+    ///    by default.
+    ///
+    /// Any other option (`lowercase`, `abbreviated`, a variant that a
+    /// configuration declares) has no effect on what is written. Several
+    /// labels on one line of a display-math environment are left to LaTeX:
+    /// `amsmath` keeps the last label of a line, loses the ones before it, and
+    /// warns `Multiple \label's`.
+    ///
+    /// **You own this when it is off.** A reference prints what its command
+    /// prints for the keys; of FLM's reference options, only `noprefix`, `S`
+    /// and `capital` have an effect. A reference to a lost label prints `??`:
+    /// you must provide either one label per line of a display-math
+    /// environment or an aliasing mechanism of your own.
     pub label_hooks: bool,
+    /// The command that writes a reference with
+    /// [`label_hooks`](Self::label_hooks) off, as LaTeX text ([`LatexText`])
+    /// written with its backslash, which stands before the braced keys of the
+    /// reference's targets: `\cref` writes `\cref{ref1,ref2}`. Unset by
+    /// default, which is `\zcref` of the `zref-clever` package. It writes
+    /// every reference with the label hooks off that has none of the options
+    /// `noprefix`, `S` and `capital`, and has no effect while the label hooks
+    /// are on. A `%` that starts a LaTeX comment is refused when the options
+    /// are read.
+    ///
+    /// Unset, references are `zref-clever`'s: the style file requests the
+    /// package and holds the declarations that it needs (the reference type
+    /// of each float type and theorem kind;
+    /// [`references_are_zref_clever`](Self::references_are_zref_clever)). Set,
+    /// nothing is requested and nothing is declared for your commands. For
+    /// instance, a document that uses `cleveref` sets this option to `\cref`
+    /// and [`ref_nohook_command_capitalized`](Self::ref_nohook_command_capitalized)
+    /// to `\Cref`, and a document that uses `\autoref` sets this option alone.
+    ///
+    /// **You own this when it is set.** You load the package that defines
+    /// the command, for instance through
+    /// [`extra_packages`](Self::extra_packages), and give it the names that
+    /// it prints for each kind of target. The text is written as given, and
+    /// nothing checks that it is valid LaTeX before a brace group of keys.
+    ///
+    /// The default definition of the LaTeX hook `\flmHeading` assumes that
+    /// references are `zref-clever`'s: with this option set, the label hooks
+    /// off and [`heading_hook`](Self::heading_hook) on, a render that writes a
+    /// heading reports one warning,
+    /// [`DefaultHookUnsupportedOption`](super::stages::DefaultHookUnsupportedOption),
+    /// whether or not you define `\flmHeading` yourself. Define it for your
+    /// command, or turn `heading_hook` off.
+    pub ref_nohook_command: Option<LatexText>,
+    /// The command that writes a capitalized reference (with the option `S`
+    /// or `capital`) with [`label_hooks`](Self::label_hooks) off, as LaTeX
+    /// text ([`LatexText`]) written with its backslash, which stands before
+    /// the braced keys of the reference's targets: `\Cref` writes
+    /// `\Cref{ref1}`. Unset by default. Unset, it is `\zcref[S]` while
+    /// [`ref_nohook_command`](Self::ref_nohook_command) is unset too, and the
+    /// value of `ref_nohook_command` otherwise, because `\zcref[S]` belongs to
+    /// a package that a document with a reference command of its own may not
+    /// load. It has no effect while the label hooks are on. A `%` that starts
+    /// a LaTeX comment is refused when the options are read.
+    ///
+    /// **You own this when it is set.** As for `ref_nohook_command`: you load
+    /// the package that defines the command, and the text is written as
+    /// given.
+    pub ref_nohook_command_capitalized: Option<LatexText>,
     /// Whether the labels written on the lines of a display-math environment
     /// are left out of the recomposed LaTeX **in a registry that does not hold
     /// the references feature**. Off by default.
@@ -640,9 +806,9 @@ pub struct LatexRecomposedRenderOptions {
     /// Nothing else about the line changes: a `\tag` and a `\nonumber` are not
     /// labels and are written as always.
     pub drop_math_labels_without_refs: bool,
-    /// Whether a proof's **back-reference** is resolved into LaTeX hooks (on)
-    /// or written as the author wrote it over the `phfthm` package (off, the
-    /// default); the choice also decides which LaTeX package declares the
+    /// Whether a proof's **back-reference** is resolved into a title that
+    /// refers to the statement, for `amsthm` alone (on), or written as the
+    /// author wrote it over the `phfthm` package (off, the default); the choice also decides which LaTeX package declares the
     /// theorem-like environments. The back-reference is the title
     /// `[*thm:x]`, which shows the statement that a proof proves, or
     /// `[**thm:x]`, which records the relation without showing it. Off by
@@ -670,13 +836,349 @@ pub struct LatexRecomposedRenderOptions {
     /// [`preamble`](crate::stdlib::backends::latex::preamble)),
     /// `\begin{proof}[{\flmProofTitle{\flmRef{ref1}}}]`, which sets "Proof
     /// (theorem 1)" by default; `[**ref1]` writes no optional argument,
-    /// `\begin{proof}`, and LaTeX sets its own "Proof".
+    /// `\begin{proof}`, and LaTeX sets its own "Proof". With
+    /// [`proof_title_hook`](Self::proof_title_hook) off, the back-reference
+    /// is written as that hook's default runs,
+    /// `\begin{proof}[{\proofname\space (\flmRef{ref1})}]`, and the reference
+    /// takes the form that [`label_hooks`](Self::label_hooks) selects.
     ///
     /// In both forms, a title that the author wrote on a proof is written
-    /// inside the proof title hook, `[{\flmProofTitle{Sketch}}]`, and
+    /// inside the proof title hook, `[{\flmProofTitle{Sketch}}]`, or as the
+    /// optional argument itself with
+    /// [`proof_title_hook`](Self::proof_title_hook) off, and
     /// `\noproofref` is written as the author wrote it
     /// ([`theorems::latex`](crate::stdlib::features::theorems::latex)).
     pub resolved_proof_refs: bool,
+    /// Whether an image is written through the LaTeX hook
+    /// `\flmIncludeGraphics` (a macro that the style file defines with a
+    /// default and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, an image is written `\flmIncludeGraphics[width=5cm]{plot.png}`,
+    /// whose default runs `\includegraphics` with the key `max width` of the
+    /// `adjustbox` package, so that an image is never wider than the line
+    /// ([`graphics::latex`](crate::stdlib::features::graphics::latex)).
+    ///
+    /// When off, an image is written `\includegraphics[width=5cm]{plot.png}`,
+    /// with the keys `width` and `height` of the size at which it is shown,
+    /// the optional argument left out where neither is known, and the style
+    /// file requests the `graphicx` package alone.
+    ///
+    /// **You own this when it is off.** An image wider than the line is not
+    /// reduced to the line's width, which the default hook does with
+    /// `adjustbox`.
+    pub image_hook: bool,
+    /// Whether a float is written through the LaTeX hook environment
+    /// `flmFloat` (an environment that the style file defines with a default
+    /// and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a float is written `\begin{flmFloat}{figure}{NumCap}`, its
+    /// content, `\caption{…}`, its labels and `\end{flmFloat}`, the second
+    /// argument being one of four cases: numbered or not, with a caption or
+    /// not. By default the environment sets a numbered float in the float
+    /// environment of its type and an unnumbered float where it is written
+    /// ([`floats::latex`](crate::stdlib::features::floats::latex)).
+    ///
+    /// When off, a float is written in LaTeX's float environment of its
+    /// type's name (starred where its content is shown wider than
+    /// [`float_starred_past_width`](Self::float_starred_past_width)), with
+    /// [`float_placement`](Self::float_placement) as its optional argument
+    /// and [`float_preamble`](Self::float_preamble) on a line of its own
+    /// after it:
+    /// `\begin{figure}[tbph]`, `\centering`, the content, the caption, the
+    /// labels, `\end{figure}`. The caption is `\caption{…}` for a numbered
+    /// float, empty where the float has none, `\caption*{…}` for an
+    /// unnumbered float with a caption, and nothing for an unnumbered float
+    /// without one. The labels are written as with the hook, in the form that
+    /// [`label_hooks`](Self::label_hooks) selects.
+    ///
+    /// In both forms, the caption is the caption's full content, and where it
+    /// holds content tied to its place, such as a footnote, a numbered
+    /// float's caption is `\caption[<caption as shown again>]{<caption>}`:
+    /// the list of figures holds the copy of the caption in which the note
+    /// stands as nothing. The display text of an unnumbered float's labels is
+    /// that copy too, where the caption has no alternative text
+    /// ([`floats::latex`](crate::stdlib::features::floats::latex#a-caption-that-is-not-movable)).
+    ///
+    /// **You own this when it is off.** Every float is a LaTeX float,
+    /// including an unnumbered one, which the default hook sets where it is
+    /// written; the `caption` package is requested only for `\caption*`.
+    pub float_hook: bool,
+    /// The placement of every float, the optional argument of LaTeX's float
+    /// environment ([`FloatPlacement`]): a possibly empty sequence of the
+    /// letters `h`, `t`, `b`, `p`, `H` and `!`. The default is `tbph`. Any
+    /// other character is refused when the options are read.
+    ///
+    /// With [`float_hook`](Self::float_hook) off, it is the optional argument
+    /// of the float's environment, `\begin{figure}[tbph]`, and an empty value
+    /// writes no optional argument; where
+    /// [`float_preamble`](Self::float_preamble) is empty too, the content
+    /// begins with `\relax`, `\begin{figure}\relax`, so that content beginning
+    /// with `[` is not read as the placement. With the hook, it is the default of the
+    /// four LaTeX hooks `\flmFloatPlacementArgs<case>`, as `[tbph]` (empty
+    /// where the value is empty), one per case of a float; the default
+    /// definitions of the two unnumbered cases set the float where it is
+    /// written and do not read it.
+    ///
+    /// The placement `H` needs the `float` package, which the style file does
+    /// not request: load it yourself, for instance through
+    /// [`extra_packages`](Self::extra_packages).
+    pub float_placement: FloatPlacement,
+    /// LaTeX text that begins the content of every float ([`LatexText`]). The
+    /// default is `\centering`. A `%` that starts a LaTeX comment is refused
+    /// when the options are read; write `\%` for a percent sign.
+    ///
+    /// With [`float_hook`](Self::float_hook) off, it is written on a line of
+    /// its own after `\begin{figure}[tbph]`, and an empty value writes
+    /// nothing (with an empty `float_placement`, `\relax` begins the content).
+    /// With the hook, it is the default of the LaTeX hook
+    /// `\flmFloatPreamble`, which the environment `flmFloat` runs where it
+    /// begins the float's content.
+    ///
+    /// **You own this when it is set.** The text is written as given, and
+    /// nothing checks that it is valid LaTeX at the start of a float.
+    pub float_preamble: LatexText,
+    /// The width past which a float is written in the starred environment of
+    /// its type, `figure*`, which LaTeX sets across both columns of a
+    /// two-column page ([`PhysicalLength`], such as `"9cm"`). Unset by
+    /// default, so that no float is starred. A length in `tab` or `em` is
+    /// refused when the options are read.
+    ///
+    /// Where it is set, a float whose content is shown wider than this
+    /// length is starred; a float whose content has no known width at which
+    /// it is shown, such as a table of cells or an image of unknown size, is
+    /// not, and a negative length stars every float whose content has a
+    /// known width. The width of an image is the size at which it is shown,
+    /// as the [`graphics`](crate::stdlib::features::graphics) feature
+    /// computes it.
+    /// With [`float_hook`](Self::float_hook) off, a starred float is written
+    /// `\begin{figure*}[tbph]` … `\end{figure*}`. With the hook, it is
+    /// written `\begin{flmFloat}{figure*}{<case>}`: the default definitions
+    /// set a numbered float in the environment `figure*`, and an unnumbered
+    /// one where it is written, as an unstarred one. The reference type,
+    /// counter and words of a starred float are those of its type.
+    pub float_starred_past_width: Option<PhysicalLength>,
+    /// Whether xnotes (footnotes and the other kinds of note) are written
+    /// through the LaTeX hooks `\flmXN<kind>`, one per xnote kind (macros
+    /// that the style file defines with a default and that a user may
+    /// redefine; see [`preamble`](crate::stdlib::backends::latex::preamble)).
+    /// On by default.
+    ///
+    /// When on, an xnote is written `\flmXNfootnote[<labels>]{<content>}`,
+    /// whose default passes the note, its labels first, to the kind's LaTeX
+    /// command ([`xnotes::latex`](crate::stdlib::features::xnotes::latex)).
+    ///
+    /// When off, an xnote is written as that default runs, the kind's LaTeX
+    /// command with the labels first in its argument, `\footnote{<labels><content>}`,
+    /// the labels in the form that [`label_hooks`](Self::label_hooks)
+    /// selects, and the style file holds no definition of `\flmXN<kind>`. The
+    /// same holds for an xnote of a kind that another feature contributes
+    /// ([`contribute_kind`](crate::stdlib::features::xnotes::contribute_kind))
+    /// and writes through its own element.
+    ///
+    /// **You own this when it is off.** The kind's command is written as it
+    /// is, and it may be fragile where the hook is robust: LaTeX's own
+    /// `\footnote` stops the compilation in an argument that LaTeX writes to
+    /// an auxiliary file. A heading's title and a float's caption are not
+    /// such arguments: where one holds a note, the title or the caption as
+    /// shown again, without the note, is what reaches the auxiliary files
+    /// ([`heading_hook`](Self::heading_hook), [`float_hook`](Self::float_hook)).
+    pub xnote_hooks: bool,
+    /// Whether hyperlinks are written through the LaTeX hooks `\flmHref`,
+    /// `\flmUrl` and `\flmEmail` (macros that the style file defines with a
+    /// default and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, `\href{<address>}{<text>}` is written
+    /// `\flmHref{<address>}{<text>}`, `\url{<address>}` is written
+    /// `\flmUrl{<address>}` and `\email{<address>}` is written
+    /// `\flmEmail{<address>}`; the defaults link through the `hyperref`
+    /// package and show the display of an address
+    /// ([`href::latex`](crate::stdlib::features::href::latex)).
+    ///
+    /// When off, they are written with the commands of `hyperref`:
+    /// `\href{<address>}{<text>}`, `\url{<address>}`, and
+    /// `\href{mailto:<address>}{\nolinkurl{<address>}}` for an `\email`. The
+    /// address is escaped as with the hooks, the style file requests
+    /// `hyperref`, and it holds no definition of the three hooks. Where a
+    /// `\url` or an `\email` is written, the style file holds the
+    /// declaration of what `\url` and `\nolinkurl` contribute to a PDF
+    /// bookmark: the address.
+    ///
+    /// **You own this when it is off.** `\url` shows the whole address, where
+    /// the default hook shows it without its scheme and its trailing `/`,
+    /// `#` and `?`. In a PDF bookmark, the address is the text that
+    /// `hyperref` makes of it, so `_` and a backslash are dropped and `~`
+    /// becomes a space, where the hook writes its display exactly.
+    pub href_hooks: bool,
+    /// Whether a code block is written through the LaTeX hook environment
+    /// `flmVerbatimCode` (an environment that the style file defines with a
+    /// default and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a code block is written `\begin{flmVerbatimCode}[python]`,
+    /// its lines, `\end{flmVerbatimCode}`, the brackets empty where the block
+    /// has no language; the default sets the lines with `fancyvrb`, in the
+    /// typewriter family, and hands the language to the LaTeX hook
+    /// `\flmVerbatimCodeSetup`
+    /// ([`verbatim::latex`](crate::stdlib::features::verbatim::latex)).
+    ///
+    /// When off, a code block is written in the environment that
+    /// [`code_block_nohook_environment`](Self::code_block_nohook_environment)
+    /// selects, `\begin{verbatim}` by default. In both forms, a code block
+    /// inside an argument of a command, which LaTeX cannot read as verbatim
+    /// lines, is written through `\flmVerbatimBlock`, which the style file
+    /// defines, with the environment of the form in use; inline verbatim
+    /// content is written through `\EscVerb` of the `fvextra` package in both
+    /// forms. With the hook off, the style file holds the verbatim
+    /// definitions, `flmVerbatimCode` among them, only where inline verbatim
+    /// content or `\flmVerbatimBlock` needs them.
+    ///
+    /// **You own this when it is off.** The no-hook form leaves out what the
+    /// environment cannot carry: with `verbatim`, the block's language; with
+    /// `lstlisting`, the language is written as the author wrote it, and
+    /// naming one that `listings` knows is yours.
+    pub code_block_hook: bool,
+    /// The LaTeX environment in which a code block is written when
+    /// [`code_block_hook`](Self::code_block_hook) is off
+    /// ([`CodeBlockNohookEnvironment`]): `verbatim` (the default) or
+    /// `lstlisting`. No effect while the hook is on.
+    ///
+    /// With `verbatim`, LaTeX's own environment, a block is written
+    /// `\begin{verbatim}`, its lines, `\end{verbatim}`; its language is not
+    /// written, and no package is requested. With `lstlisting`, a block is
+    /// written `\begin{lstlisting}[language=python]`, its lines,
+    /// `\end{lstlisting}`, the brackets always written and empty where the
+    /// block has no language, and the style file requests the `listings`
+    /// package.
+    ///
+    /// **You own this when it is set to `lstlisting`.** The language is
+    /// written as the author wrote it; naming one that `listings` knows is
+    /// yours, and `listings` stops the compilation on a language it does not
+    /// know.
+    pub code_block_nohook_environment: CodeBlockNohookEnvironment,
+    /// Whether a table of cells is written through the LaTeX hook
+    /// `\flmCellsTable` (a macro that the style file defines with a default
+    /// and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a table is written
+    /// `\flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}`, a header cell
+    /// with the key `font={\flmCellsHeaderFont}`; the default sets the table
+    /// in the `tblr` environment of the `tabularray` package at its natural
+    /// width, sets it again at `\flmCellsMaxWidth` with the fitted column
+    /// specification where it is wider, and centers it
+    /// ([`cells::latex`](crate::stdlib::features::cells::latex)).
+    ///
+    /// When off, a table is written as that default sets it at its natural
+    /// width, `\begin{tblr}{colspec={<natural>},<options>}`, the rows,
+    /// `\end{tblr}`, with the same options and rows, a header cell with the
+    /// key `font=\bfseries`; the style file requests `tabularray`, loads its
+    /// libraries `booktabs` and `counter`, and holds no definition of
+    /// `\flmCellsTable`. The table is not centered by itself; inside a float,
+    /// [`float_preamble`](Self::float_preamble) centers it. In both forms, a
+    /// cell's custom style is written `\flmCellsSet{<name>}` at the start of
+    /// the cell's text, and the style file holds the definitions of the cell
+    /// styles where a table uses a custom style.
+    ///
+    /// **You own this when it is off.** A table wider than the line is not set
+    /// again at the line's width.
+    pub cells_hook: bool,
+    /// Whether citations are written through the LaTeX hooks `\flmCite`,
+    /// `\flmCitePreSpace` and `\flmRefCite` (macros that the style file
+    /// defines with a default and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a chunk of `\cite` calls is written `\flmCitePreSpace`, then
+    /// one `\flmCite[<note>]{<keys>}` per call, and `\R\cite{…}` is written
+    /// `\flmRefCite{<word>}{<citations>}`; the defaults are LaTeX's `\cite`,
+    /// [`citation_pre_space`](Self::citation_pre_space), and the word followed
+    /// by the citations
+    /// ([`citations::latex`](crate::stdlib::features::citations::latex)).
+    ///
+    /// When off, a call is written as that default runs it,
+    /// `\cite[<note>]{<keys>}`, the brackets left out where the call has no
+    /// note; a chunk of `\cite` calls begins with `citation_pre_space`, and
+    /// `\R\cite{…}` is the word followed by the calls, `refs.~\cite{a,b}`.
+    /// The style file holds no definition of the three hooks and requests no
+    /// package for a citation.
+    ///
+    /// **You own this when it is off.** A citation in a heading's title
+    /// contributes to the heading's PDF bookmark what `hyperref` makes of
+    /// `\cite` and of `citation_pre_space`: `hyperref` warns that `\cite` is
+    /// not allowed in a PDF string and writes the note and the keys into the
+    /// bookmark, where the hooks contribute nothing.
+    pub citation_hooks: bool,
+    /// LaTeX text written before a chunk of `\cite` calls ([`LatexText`]). The
+    /// default is `\unskip~`, which removes the author's space before the
+    /// citation and writes a space that does not break; an author of
+    /// superscript citations sets it to `\unskip`. A `%` that starts a LaTeX
+    /// comment is refused when the options are read; write `\%` for a
+    /// percent sign. No `\R` chunk is preceded by it: an `\R` is a part of its
+    /// sentence.
+    ///
+    /// With [`citation_hooks`](Self::citation_hooks) off, it is written before
+    /// the first `\cite` of the chunk, and an empty value writes nothing. With
+    /// the hooks, it is the default of the LaTeX hook `\flmCitePreSpace`,
+    /// which the body writes before the chunk's first `\flmCite`.
+    ///
+    /// **You own this when it is set.** The text is written as given, and
+    /// nothing checks that it is valid LaTeX before a citation.
+    pub citation_pre_space: LatexText,
+    /// Whether term links are written through the LaTeX hooks `\flmTerm` and
+    /// `\flmTermInDefterm` (macros that the style file defines with a default
+    /// and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a term link is written `\flmTerm{<label>}{<shown>}`, whose
+    /// default runs `\flmHyperref{<label>}{<shown>}`, and inside the definition
+    /// of its own term `\flmTermInDefterm{<shown>}`, whose default is
+    /// `\emph{<shown>}`
+    /// ([`defterm::latex`](crate::stdlib::features::defterm::latex)).
+    ///
+    /// When off, a term link is written as a `\hyperref` is, as a reference
+    /// that shows the author's text: `\flmHyperref{<label>}{<shown>}` while
+    /// [`label_hooks`](Self::label_hooks) is on, and
+    /// `\hyperref[<label>]{<shown>}`, with the `hyperref` package requested,
+    /// while it is off. A term link inside the definition of its own term is
+    /// written `\emph{<shown>}`. The style file holds no definition of the two
+    /// hooks; the environment `defterm`, which is not a hook, is written and
+    /// defined in both forms.
+    ///
+    /// **You own this when it is off.** A term link is written as the
+    /// references feature writes a reference that shows the author's text; a
+    /// redefinition of `\flmTerm` or `\flmTermInDefterm` has no effect.
+    pub term_hooks: bool,
+    /// Whether a proof's title is written through the LaTeX hook
+    /// `\flmProofTitle` (a macro that the style file defines with a default
+    /// and that a user may redefine; see
+    /// [`preamble`](crate::stdlib::backends::latex::preamble)). On by default.
+    ///
+    /// When on, a title that the author wrote on a proof, and in the resolved
+    /// form ([`resolved_proof_refs`](Self::resolved_proof_refs)) a
+    /// back-reference that the proof shows, is written inside the hook in the
+    /// proof's optional argument, `\begin{proof}[{\flmProofTitle{Sketch}}]`;
+    /// the default is the title alone for `phfthm` in the authored form, and
+    /// `\proofname\space (<title>)` for `amsthm` in the resolved form
+    /// ([`theorems::latex`](crate::stdlib::features::theorems::latex)).
+    ///
+    /// When off, the optional argument is the title itself, as the default of
+    /// the form in use runs: `\begin{proof}[Sketch]` in the authored form,
+    /// `\begin{proof}[\proofname\space (Sketch)]` in the resolved form. In the
+    /// authored form, a title that begins with a star and is not a
+    /// well-formed back-reference, or that is one brace group beginning with
+    /// a star (whose braces LaTeX removes), is written after an empty group,
+    /// `[{}*Sketch]`, so that `phfthm` sets it as a title and does not read
+    /// it as a back-reference. The style file requests the form's package,
+    /// `phfthm` or `amsthm`, and holds no definition of the hook. A
+    /// back-reference in the authored form, `[*ref1]`, is not a hook and is
+    /// written as the author wrote it in both forms.
+    ///
+    /// **You own this when it is off.** A proof's title is set as the
+    /// form's package sets its optional argument; a redefinition of
+    /// `\flmProofTitle` has no effect.
+    pub proof_title_hook: bool,
 }
 
 /// When the style file is written: the value of the render option
@@ -732,6 +1234,151 @@ impl StyleFile {
     }
 }
 
+impl LatexRecomposedRenderOptions {
+    /// Whether references are `zref-clever`'s: [`label_hooks`](Self::label_hooks)
+    /// is on, so that every reference goes through the hook `\flmRef`, whose
+    /// default runs `\zcref`, or [`ref_nohook_command`](Self::ref_nohook_command)
+    /// is unset, so that a reference written without the hook is `\zcref`.
+    ///
+    /// Every place that writes something for `zref-clever` outside the default
+    /// definition of a LaTeX hook follows it: a reference's command, and the
+    /// reference types that the floats and theorems features declare. Where
+    /// it is false, nothing is written for `zref-clever` and the package is
+    /// not requested.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::stdlib::backends::latex_recomposed::{LatexRecomposedRenderOptions, LatexText};
+    ///
+    /// let options = LatexRecomposedRenderOptions::default();
+    /// assert!(options.references_are_zref_clever());
+    /// let cleveref = LatexRecomposedRenderOptions {
+    ///     label_hooks: false,
+    ///     ref_nohook_command: Some(LatexText::new("\\cref").unwrap()),
+    ///     ..LatexRecomposedRenderOptions::default()
+    /// };
+    /// assert!(!cleveref.references_are_zref_clever());
+    /// ```
+    pub fn references_are_zref_clever(&self) -> bool {
+        self.label_hooks || self.ref_nohook_command.is_none()
+    }
+
+    /// The form in which a code block is written, from
+    /// [`code_block_hook`](Self::code_block_hook) and
+    /// [`code_block_nohook_environment`](Self::code_block_nohook_environment):
+    /// the environment, whether it takes an optional argument and how the
+    /// block's language is written in it, and what the environment requires.
+    ///
+    /// Both places that write a code block follow it: the `verbatim`
+    /// feature's rule for `{verbatimcode}`
+    /// ([`verbatim::latex`](crate::stdlib::features::verbatim::latex)), and
+    /// the emitter for a verbatim block node of the kinds code and identifier
+    /// that no feature's rule handled ([`emit_tree`](super::emit_tree)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::stdlib::backends::latex_recomposed::{
+    ///     CodeBlockLanguage, CodeBlockNohookEnvironment, LatexRecomposedRenderOptions,
+    /// };
+    ///
+    /// let options = LatexRecomposedRenderOptions::default();
+    /// assert_eq!(options.code_block_form().environment, "flmVerbatimCode");
+    /// let listings = LatexRecomposedRenderOptions {
+    ///     code_block_hook: false,
+    ///     code_block_nohook_environment: CodeBlockNohookEnvironment::Lstlisting,
+    ///     ..LatexRecomposedRenderOptions::default()
+    /// };
+    /// let form = listings.code_block_form();
+    /// assert_eq!(form.environment, "lstlisting");
+    /// assert_eq!(form.language, CodeBlockLanguage::Key("language"));
+    /// ```
+    pub fn code_block_form(&self) -> CodeBlockForm {
+        use crate::stdlib::backends::latex::{packages, preamble};
+        if self.code_block_hook {
+            return CodeBlockForm {
+                environment: preamble::VERBATIM_CODE_ENVIRONMENT,
+                language: CodeBlockLanguage::Argument,
+                requires: &[packages::FVEXTRA, preamble::VERBATIM],
+            };
+        }
+        match self.code_block_nohook_environment {
+            CodeBlockNohookEnvironment::Verbatim => CodeBlockForm {
+                environment: CodeBlockNohookEnvironment::Verbatim.as_str(),
+                language: CodeBlockLanguage::NotWritten,
+                requires: &[],
+            },
+            CodeBlockNohookEnvironment::Lstlisting => CodeBlockForm {
+                environment: CodeBlockNohookEnvironment::Lstlisting.as_str(),
+                language: CodeBlockLanguage::Key(LSTLISTING_LANGUAGE_KEY),
+                requires: &[packages::LISTINGS],
+            },
+        }
+    }
+}
+
+/// The key of `lstlisting`'s optional argument that names the language of a
+/// code block, `language`.
+const LSTLISTING_LANGUAGE_KEY: &str = "language";
+
+/// The form in which a code block is written: the result of
+/// [`LatexRecomposedRenderOptions::code_block_form`].
+///
+/// The block itself is written `\begin{<environment>}`, the optional argument
+/// that [`language`](Self::language) describes, its lines on lines of their
+/// own, `\end{<environment>}`; inside an argument of a command, it is written
+/// through `\flmVerbatimBlock`, with the optional argument only where the
+/// environment takes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeBlockForm {
+    /// The name of the environment: `flmVerbatimCode`, `verbatim` or
+    /// `lstlisting`.
+    pub environment: &'static str,
+    /// Whether the environment takes an optional argument, and how the
+    /// block's language is written in it.
+    pub language: CodeBlockLanguage,
+    /// The requirement identifiers of the environment, the LaTeX packages and
+    /// definition pieces it needs: the `fvextra` package and the verbatim
+    /// definition piece for `flmVerbatimCode`, nothing for `verbatim`, the
+    /// `listings` package for `lstlisting`.
+    pub requires: &'static [&'static str],
+}
+
+/// How the language of a code block is written in its environment
+/// ([`CodeBlockForm::language`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeBlockLanguage {
+    /// The environment takes no optional argument, and the language is not
+    /// written (`verbatim`).
+    NotWritten,
+    /// The optional argument is the language, `[<lang>]`, and `[]` where the
+    /// block has none (`flmVerbatimCode`).
+    Argument,
+    /// The optional argument is the key given here with the language as its
+    /// value, `[<key>=<lang>]`, and `[]` where the block has none
+    /// (`lstlisting`, with the key `language`).
+    Key(&'static str),
+}
+
+impl CodeBlockLanguage {
+    /// Whether the environment takes an optional argument. Where it does, the
+    /// brackets are always written: LaTeX looks for an absent optional
+    /// argument past the end of the line, where the block's lines begin.
+    pub fn takes_optional_argument(self) -> bool {
+        !matches!(self, CodeBlockLanguage::NotWritten)
+    }
+
+    /// The key whose value is the language in the optional argument, for
+    /// [`Key`](Self::Key); `None` otherwise.
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            CodeBlockLanguage::Key(key) => Some(key),
+            CodeBlockLanguage::NotWritten | CodeBlockLanguage::Argument => None,
+        }
+    }
+}
+
 impl Default for LatexRecomposedRenderOptions {
     fn default() -> LatexRecomposedRenderOptions {
         LatexRecomposedRenderOptions {
@@ -747,8 +1394,24 @@ impl Default for LatexRecomposedRenderOptions {
             style_file: StyleFile::WhenNeeded,
             heading_hook: true,
             label_hooks: true,
+            ref_nohook_command: None,
+            ref_nohook_command_capitalized: None,
             drop_math_labels_without_refs: false,
             resolved_proof_refs: false,
+            image_hook: true,
+            float_hook: true,
+            float_placement: FloatPlacement::default(),
+            float_preamble: LatexText::new(DEFAULT_FLOAT_PREAMBLE).unwrap_or_default(),
+            float_starred_past_width: None,
+            xnote_hooks: true,
+            href_hooks: true,
+            code_block_hook: true,
+            code_block_nohook_environment: CodeBlockNohookEnvironment::Verbatim,
+            cells_hook: true,
+            citation_hooks: true,
+            citation_pre_space: LatexText::new(DEFAULT_CITATION_PRE_SPACE).unwrap_or_default(),
+            term_hooks: true,
+            proof_title_hook: true,
         }
     }
 }
@@ -902,6 +1565,7 @@ pub fn feature() -> Arc<dyn FlmFeature> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stdlib::backends::latex::{packages, preamble};
 
     #[test]
     fn the_native_set_is_exactly_the_sixteen_elements_of_the_design() {
@@ -945,8 +1609,51 @@ mod tests {
         assert_eq!(options.style_file, StyleFile::WhenNeeded);
         assert!(options.heading_hook);
         assert!(options.label_hooks);
+        assert_eq!(options.ref_nohook_command, None);
+        assert_eq!(options.ref_nohook_command_capitalized, None);
+        assert!(options.references_are_zref_clever());
         assert!(!options.drop_math_labels_without_refs);
         assert!(!options.resolved_proof_refs);
+        assert!(options.image_hook);
+        assert!(options.float_hook);
+        assert_eq!(options.float_placement.as_str(), "tbph");
+        assert_eq!(options.float_preamble.as_str(), "\\centering");
+        assert_eq!(options.float_starred_past_width, None);
+        assert!(options.xnote_hooks);
+        assert!(options.href_hooks);
+        assert!(options.code_block_hook);
+        assert_eq!(options.code_block_nohook_environment, CodeBlockNohookEnvironment::Verbatim);
+        let form = options.code_block_form();
+        assert_eq!(form.environment, preamble::VERBATIM_CODE_ENVIRONMENT);
+        assert_eq!(form.language, CodeBlockLanguage::Argument);
+        assert_eq!(form.requires, [packages::FVEXTRA, preamble::VERBATIM]);
+        assert!(options.cells_hook);
+        assert!(options.citation_hooks);
+        assert_eq!(options.citation_pre_space.as_str(), "\\unskip~");
+        assert!(options.term_hooks);
+        assert!(options.proof_title_hook);
+    }
+
+    #[test]
+    fn the_form_of_a_code_block_follows_the_two_options() {
+        let verbatim = LatexRecomposedRenderOptions { code_block_hook: false, ..LatexRecomposedRenderOptions::default() };
+        let form = verbatim.code_block_form();
+        assert_eq!(form.environment, "verbatim");
+        assert_eq!(form.language, CodeBlockLanguage::NotWritten);
+        assert!(!form.language.takes_optional_argument());
+        assert!(form.requires.is_empty());
+        let lstlisting = LatexRecomposedRenderOptions {
+            code_block_nohook_environment: CodeBlockNohookEnvironment::Lstlisting,
+            ..verbatim
+        };
+        let form = lstlisting.code_block_form();
+        assert_eq!(form.environment, "lstlisting");
+        assert_eq!(form.language, CodeBlockLanguage::Key("language"));
+        assert!(form.language.takes_optional_argument());
+        assert_eq!(form.requires, [packages::LISTINGS]);
+        // The environment of the no-hook form has no effect while the hook is on.
+        let hook = LatexRecomposedRenderOptions { code_block_hook: true, ..lstlisting };
+        assert_eq!(hook.code_block_form().environment, preamble::VERBATIM_CODE_ENVIRONMENT);
     }
 
     #[test]

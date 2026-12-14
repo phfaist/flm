@@ -41,9 +41,17 @@
 //! again ([`refs_piece`](crate::stdlib::backends::latex::preamble::refs_piece)).
 //! The render option
 //! [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
-//! turns the hooks off; the recomposed LaTeX then writes `\zcref[…]{ref1}`
-//! itself and requests the package, without translating the options, which
-//! the user then writes in the package's own terms.
+//! turns the hooks off; the recomposed LaTeX then writes a command followed
+//! by the keys in braces itself, and no option ([`stage_reference`]): with
+//! `noprefix`, LaTeX's own `\ref{ref1}`; with `S` or `capital`, the
+//! capitalized command, `\zcref[S]{ref1}` by default; otherwise the
+//! reference command, `\zcref{ref1}` by default. The render options
+//! [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+//! and
+//! [`ref_nohook_command_capitalized`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command_capitalized)
+//! give the last two, such as `\cref` and `\Cref` of the `cleveref`
+//! package; where the first is unset, the rule requests `zref-clever`, and
+//! where it is set, nothing is requested.
 //!
 //! `\hyperref[sec:a]{the \emph{first} part}` becomes
 //! `\flmHyperref{ref1}{the \emph{first} part}`: the same safe label, and the
@@ -57,7 +65,8 @@
 //! recomposed document carries links stays the author's decision
 //! ([`hyperref_piece`](crate::stdlib::backends::latex::preamble::hyperref_piece)).
 //! With the hooks off, the recomposed LaTeX writes `\hyperref[{ref1}]{…}`
-//! itself and requests the package, as it writes `\zcref` for a `\ref`. A
+//! itself and requests the package, as it writes a command itself for a `\ref`
+//! ([`stage_hyperref`], which the defterm feature's term link also calls). A
 //! `\hyperref` has no options argument, so nothing is translated for it.
 //!
 //! The rules record their needs as requirements: the definition piece of each
@@ -70,8 +79,8 @@
 //!
 //! [`RefsRecomposeOptions`] changes the rest:
 //!
-//! - The `\ref` options are written back as an optional argument, each entry
-//!   `key` or `key={value}`, separated by commas, in the order of the
+//! - With the hooks on, the `\ref` options are written back as an optional
+//!   argument, each entry `key` or `key={value}`, separated by commas, in the order of the
 //!   reference's key-value argument; a `\ref` written without options gets no
 //!   optional argument. They are FLM's own options and are written in FLM's
 //!   terms, without translation: the default definition of the hook
@@ -184,7 +193,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use techy::core::node::{BuildId, NodeId, NodeRef, NodeTree};
-use techy::extract::parse_keyval;
+use techy::extract::{parse_keyval, parse_keyval_drop_annotations};
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
@@ -192,19 +201,19 @@ use crate::core::lowering::{
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
-use crate::model::aspects::Label;
+use crate::model::aspects::{Label, RefDisplayOptions};
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::latex::construct::{ARG_SLOT, MACRO, RAW};
 use crate::stdlib::backends::latex::{
     LatexArgShape, LatexMacroPayload, LatexRawPayload,
 };
 use crate::stdlib::backends::latex::{packages, preamble};
-use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
+use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions, LatexText};
 use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
 use crate::stdlib::features::numbering::PrefixWords;
 
 use super::elements::{
-    ABBREVIATED_VARIANT, CAPITAL_VARIANT, HYPERREF, LOWERCASE_VARIANT, OPTIONS_ARG, REF, TARGET_ARG,
+    ABBREVIATED_VARIANT, CAPITAL_KEY, CAPITAL_VARIANT, HYPERREF, LOWERCASE_VARIANT, OPTIONS_ARG, REF, TARGET_ARG,
     TEXT_ARG, reference_targets,
 };
 use super::safe_labels::{
@@ -229,12 +238,27 @@ pub const HYPERREF_LATEX_RULE: &str = "flm.hyperref.lower.latex-recomposed";
 /// [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)).
 pub const LABEL_COMMAND: &str = "label";
 
-/// The reference command of the `zref-clever` package, `zcref`, which the
-/// recomposed LaTeX writes in place of the LaTeX hook `\flmRef` when the label
-/// hooks are off (the render option
-/// [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)).
-/// It is the command that the hook's default definition calls.
-pub const ZCREF_COMMAND: &str = "zcref";
+/// LaTeX's own reference command, `ref`, which prints the number or title of
+/// its target alone: what a reference with the option `noprefix` is written
+/// as when the label hooks are off (the render option
+/// [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)),
+/// one `\ref` per target.
+pub const LATEX_REF_COMMAND: &str = "ref";
+
+/// The reference command that writes a reference with the label hooks off
+/// where the render option
+/// [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+/// is unset, `\zcref` of the `zref-clever` package: the command that the
+/// default definition of the hook `\flmRef` runs.
+pub const DEFAULT_REF_NOHOOK_COMMAND: &str = "\\zcref";
+
+/// The capitalized command that writes a reference with the option `S` or
+/// `capital` with the label hooks off where the render options
+/// [`ref_nohook_command_capitalized`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command_capitalized)
+/// and
+/// [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+/// are both unset, `\zcref[S]`.
+pub const DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED: &str = "\\zcref[S]";
 
 /// How the recomposed LaTeX writes the labels of one label type: by their
 /// safe label, or as the document wrote them.
@@ -573,14 +597,14 @@ pub fn stage_label_group(
 /// requires the definition pieces of the hook and of the reference type that
 /// prints the text alone. Returns the staged node.
 ///
-/// `text` is the display text, already lowered by the caller as ordinary
-/// content: the place's own words as the author wrote them (a defined term,
-/// an unnumbered float's caption, or the alternative text written in the
-/// caption's brackets), lowered exactly as where they are written, an xnote
-/// in them included, in the same way as the default heading hook reuses a
-/// heading's title. LaTeX typesets the display text at every reference, so a
-/// footnote in it is typeset again there; for a float, the author avoids this
-/// by writing the caption's alternative text without the footnote.
+/// `text` is the display text, already lowered by the caller: the place's
+/// own words (a defined term, an unnumbered float's caption, or the
+/// alternative text written in the caption's brackets). LaTeX typesets the
+/// display text at every reference. A defined term is lowered exactly as
+/// where it is written, an xnote in it included, which is then typeset again
+/// at every reference; a float's caption that holds an xnote is given as
+/// shown again, the xnote standing as nothing
+/// ([`floats::latex`](crate::stdlib::features::floats::latex)).
 /// `group` is the labels, already wrapped by [`stage_label_group`].
 ///
 /// The definition rule of the `defterm` feature and the float rule of the
@@ -667,7 +691,11 @@ fn untied(word: &str) -> &str {
 /// compiled as FLM content, which is lowered here), and requires the package.
 /// Returns the staged nodes. The caller places the declaration where it
 /// belongs in the style file, with any condition it is guarded by or any
-/// text that follows it.
+/// text that follows it, and calls this function only where references are
+/// `zref-clever`'s
+/// ([`references_are_zref_clever`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::references_are_zref_clever)):
+/// a document whose references use a command of the user's neither loads
+/// the package nor declares its reference types.
 ///
 /// # Errors
 ///
@@ -681,9 +709,6 @@ pub fn stage_reference_type_setup(
     keys: &[(&'static str, Arc<NodeTree<Flm>>)],
 ) -> Result<Vec<BuildId>, LowerError> {
     lw.require(&Name::from(packages::ZREF_CLEVER));
-    let raw = |cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str| {
-        lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(text), Vec::new())
-    };
     let mut body = vec![raw(cx, lw, &format!("\\zcRefTypeSetup{{{type_name}}}{{"))?];
     for (at, (key, word)) in keys.iter().enumerate() {
         let separator = if at == 0 { "" } else { "," };
@@ -696,10 +721,11 @@ pub fn stage_reference_type_setup(
 }
 
 /// The implementation of [`REF_LATEX_RULE`]: it writes the reference hook
-/// `\flmRef` (or `\zcref` with the hooks off) around the spelling of each
-/// target, separated by commas, with the options as an optional argument,
-/// wrapped in `\NoCaseChange` when [`protect`](RefsRecomposeOptions::protect)
-/// is on. See the module documentation.
+/// `\flmRef` around the spelling of each target, separated by commas, with
+/// the options as an optional argument, or with the hooks off the command
+/// that the options select, without them ([`stage_reference`]); wrapped in
+/// `\NoCaseChange` when [`protect`](RefsRecomposeOptions::protect) is on. See
+/// the module documentation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RefLatexRule;
 
@@ -711,47 +737,185 @@ impl Lower for RefLatexRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let options = lw.option::<RefsRecomposeOptions>()?.clone();
-        let hooks = label_hooks(lw)?;
-        let target = staged_target(cx, lw, &node)?;
-        // With the hook, the recomposed LaTeX names `\flmRef` and the style file
-        // says what it does; without it, the recomposed LaTeX writes the command
-        // the hook's default would have run and requests its package itself.
-        let command = if hooks {
-            lw.require(&Name::from(preamble::REFS));
-            preamble::REF_COMMAND
-        } else {
-            lw.require(&Name::from(packages::ZREF_CLEVER));
-            ZCREF_COMMAND
-        };
+        let targets = staged_targets(cx, lw, &node)?;
+        let mut reference = stage_reference(cx, lw, Some(&node), targets)?;
+        if options.protect {
+            reference = vec![protected(cx, lw, reference)?];
+        }
+        Ok(Lowering::Emit(reference))
+    }
+}
+
+/// Stages a reference to the targets `targets`, each the staged spelling of
+/// one target ([`target_spelling`], [`stage_spelling`]), as the render
+/// options select, and requires what defines what it writes. Returns the
+/// staged nodes.
+///
+/// `node` is the `\ref` node whose options the reference carries, or `None`
+/// for a reference that carries none (the theorems feature's back-reference
+/// of a proof).
+///
+/// - With the render option
+///   [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
+///   on: the reference hook, `\flmRef[<options>]{<keys>}`, the keys
+///   separated by commas and the options staged by [`stage_ref_options`]; it
+///   requires the hook's definition piece ([`preamble::REFS`]).
+/// - With it off: a command followed by the keys in braces, and no option
+///   written. The options select the command
+///   ([`ref_display_options`](super::ref_display_options) reads them): with
+///   `noprefix`, LaTeX's own `\ref{<key>}`, one per target, separated by a
+///   comma and a space; with `S` or `capital`, wherever it stands among the
+///   options, the capitalized command, the render option
+///   [`ref_nohook_command_capitalized`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command_capitalized)
+///   ([`DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED`] where it and
+///   `ref_nohook_command` are unset, `ref_nohook_command` where only it is
+///   set); in every other case the reference command, the render option
+///   [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+///   ([`DEFAULT_REF_NOHOOK_COMMAND`] where it is unset). The `zref-clever`
+///   package is requested where references are `zref-clever`'s
+///   ([`references_are_zref_clever`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::references_are_zref_clever)),
+///   and nothing otherwise: the package that defines a command of the
+///   user's is the user's.
+///
+/// The rule of `\ref` and the theorems feature's rule of a proof's
+/// back-reference call it, so that the two write a reference alike.
+///
+/// # Errors
+///
+/// Returns [`LowerError`] when a node could not be built, an option's value
+/// could not be lowered, the render options could not be read, or the
+/// calling rule did not declare that it produces `flm.pres.latex.macro` and
+/// `flm.pres.latex.raw`.
+pub fn stage_reference(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    node: Option<&NodeRef<'_, Flm>>,
+    targets: Vec<Vec<BuildId>>,
+) -> Result<Vec<BuildId>, LowerError> {
+    if label_hooks(lw)? {
+        // The recomposed LaTeX names `\flmRef` and the style file says what
+        // it does.
+        lw.require(&Name::from(preamble::REFS));
         let mut shapes = Vec::new();
         let mut slots = Vec::new();
-        if let Some(keyvals) = stage_ref_options(cx, lw, &node)? {
+        let keyvals = match node {
+            Some(node) => stage_ref_options(cx, lw, node)?,
+            None => None,
+        };
+        if let Some(keyvals) = keyvals {
             shapes.push(LatexArgShape::Optional);
             slots.push((String::from(ARG_SLOT), keyvals));
         }
         shapes.push(LatexArgShape::Mandatory);
-        slots.push((String::from(ARG_SLOT), target));
-        let mut reference = lw.pres_slots_with(
+        slots.push((String::from(ARG_SLOT), joined(cx, lw, targets)?));
+        let reference = lw.pres_slots_with(
             cx,
             &ElementName::from(MACRO),
-            LatexMacroPayload::new(command, shapes),
+            LatexMacroPayload::new(preamble::REF_COMMAND, shapes),
             slots,
         )?;
-        if options.protect {
-            reference = protected(cx, lw, reference)?;
-        }
-        Ok(Lowering::Emit(vec![reference]))
+        return Ok(vec![reference]);
     }
+    let render = lw.option::<LatexRecomposedRenderOptions>()?;
+    let zref_clever = render.references_are_zref_clever();
+    let display = node.map(super::ref_display_options).unwrap_or_default();
+    let capitalized = node.is_some_and(asks_capital);
+    let command = nohook_command(render, &display, capitalized).map(String::from);
+    if zref_clever {
+        lw.require(&Name::from(packages::ZREF_CLEVER));
+    }
+    let Some(command) = command else {
+        // `\ref` takes one key: one per target, and one with no key where
+        // no target could be read, so that a command is written as for any
+        // other reference.
+        let targets = if targets.is_empty() { vec![Vec::new()] } else { targets };
+        let mut out = Vec::with_capacity(2 * targets.len());
+        for (index, target) in targets.into_iter().enumerate() {
+            if index > 0 {
+                out.push(lw.text(cx, ", ")?);
+            }
+            out.push(lw.pres_slots_with(
+                cx,
+                &ElementName::from(MACRO),
+                LatexMacroPayload::new(LATEX_REF_COMMAND, [LatexArgShape::Mandatory]),
+                vec![(String::from(ARG_SLOT), target)],
+            )?);
+        }
+        return Ok(out);
+    };
+    // The command is LaTeX text, written as given before the braced keys.
+    let mut out = vec![raw(cx, lw, &command)?, raw(cx, lw, "{")?];
+    out.extend(joined(cx, lw, targets)?);
+    out.push(raw(cx, lw, "}")?);
+    Ok(out)
 }
 
-/// Stages the targets of a reference node (a `\ref` or a `\hyperref`) as the
-/// content of its target argument: for each target, the safe label that the
-/// safe-labels stage allocated, or the value name a synthesized value spliced
-/// at lowering gives it, or the label as the document wrote it where its type
-/// is written raw ([`target_spelling`], [`stage_spelling`]); several targets
-/// are separated by commas. A node whose target could not be read stages
-/// nothing; a target holding a template's placeholder cannot be written
-/// ([`read_target_at_lowering`]).
+/// The command that writes a reference with the label hooks off, for the
+/// options `display`, whether the reference asks for the capitalized form
+/// (`capitalized`, [`asks_capital`]) and the render options `render`, as
+/// LaTeX text, or `None` for LaTeX's own `\ref` (the option `noprefix`). See
+/// [`stage_reference`].
+fn nohook_command<'o>(
+    render: &'o LatexRecomposedRenderOptions,
+    display: &RefDisplayOptions,
+    capitalized: bool,
+) -> Option<&'o str> {
+    if !display.with_prefix {
+        return None;
+    }
+    let command = render.ref_nohook_command.as_ref().map(LatexText::as_str);
+    Some(match (capitalized, &render.ref_nohook_command_capitalized, command) {
+        (true, Some(capitalized), _) => capitalized.as_str(),
+        (true, None, Some(command)) => command,
+        (true, None, None) => DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED,
+        (false, _, command) => command.unwrap_or(DEFAULT_REF_NOHOOK_COMMAND),
+    })
+}
+
+/// Whether the options of the `\ref` node `node` include [`CAPITAL_KEY`]
+/// (`S`) or [`CAPITAL_VARIANT`] (`capital`), wherever it stands: the other
+/// options have no effect on the command of a reference written with the
+/// label hooks off ([`stage_reference`]). An absent or unreadable argument
+/// asks for nothing.
+fn asks_capital(node: &NodeRef<'_, Flm>) -> bool {
+    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+        return false;
+    };
+    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
+        return false;
+    };
+    keyvals.iter().any(|entry| matches!(entry.key(), CAPITAL_KEY | CAPITAL_VARIANT))
+}
+
+/// The staged spellings of the targets of a reference, one entry per
+/// target, separated by commas, as the content of one argument.
+fn joined(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    targets: Vec<Vec<BuildId>>,
+) -> Result<Vec<BuildId>, LowerError> {
+    let mut out = Vec::new();
+    for (index, target) in targets.into_iter().enumerate() {
+        if index > 0 {
+            out.push(lw.text(cx, ",")?);
+        }
+        out.extend(target);
+    }
+    Ok(out)
+}
+
+/// Stages `text` as a raw node, written byte for byte.
+fn raw(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str) -> Result<BuildId, LowerError> {
+    lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(text), Vec::new())
+}
+
+/// Stages the targets of a reference node (a `\ref` or a `\hyperref`), one
+/// entry per target: the safe label that the safe-labels stage allocated, or
+/// the value name a synthesized value spliced at lowering gives it, or the
+/// label as the document wrote it where its type is written raw
+/// ([`target_spelling`], [`stage_spelling`]). A node whose target could not
+/// be read stages no entry; a target holding a template's placeholder cannot
+/// be written ([`read_target_at_lowering`]).
 ///
 /// # Errors
 ///
@@ -759,20 +923,17 @@ impl Lower for RefLatexRule {
 /// ([`LowerError::PlaceholderCharacters`]), when the safe-labels table cannot
 /// be read, when a node could not be built, or when the calling rule did not
 /// declare that it produces `flm.pres.latex.raw`.
-fn staged_target(
+fn staged_targets(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     node: &NodeRef<'_, Flm>,
-) -> Result<Vec<BuildId>, LowerError> {
+) -> Result<Vec<Vec<BuildId>>, LowerError> {
     read_target_at_lowering(node)?;
     let targets = reference_targets(node).unwrap_or_default();
     let mut out = Vec::with_capacity(targets.len());
-    for (index, target) in targets.iter().enumerate() {
-        if index > 0 {
-            out.push(lw.text(cx, ",")?);
-        }
+    for target in &targets {
         let spelling = target_spelling(lw, &target.text, target.label.as_ref())?;
-        out.extend(stage_spelling(cx, lw, &spelling)?);
+        out.push(stage_spelling(cx, lw, &spelling)?);
     }
     Ok(out)
 }
@@ -806,8 +967,8 @@ pub fn read_target_at_lowering(node: &NodeRef<'_, Flm>) -> Result<(), LowerError
     Ok(())
 }
 
-/// Wraps a staged reference in `\NoCaseChange{\protect …}`, which keeps it
-/// out of a command that changes the case of its argument, and requests the
+/// Wraps the staged nodes of a reference in `\NoCaseChange{\protect …}`,
+/// which keeps it out of a command that changes the case of its argument, and requests the
 /// package that supplies `\NoCaseChange`: what
 /// [`protect`](RefsRecomposeOptions::protect) asks for, written the same way
 /// for either reference command.
@@ -824,16 +985,72 @@ pub fn read_target_at_lowering(node: &NodeRef<'_, Flm>) -> Result<(), LowerError
 fn protected(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
-    reference: BuildId,
+    reference: Vec<BuildId>,
 ) -> Result<BuildId, LowerError> {
     lw.require(&Name::from(packages::TEXTCASE));
-    let protect =
-        lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new("\\protect"), Vec::new())?;
+    let mut content = vec![raw(cx, lw, "\\protect")?];
+    content.extend(reference);
     lw.pres_slots_with(
         cx,
         &ElementName::from(MACRO),
         LatexMacroPayload::new(preamble::NO_CASE_CHANGE, [LatexArgShape::Mandatory]),
-        vec![(String::from(ARG_SLOT), vec![protect, reference])],
+        vec![(String::from(ARG_SLOT), content)],
+    )
+}
+
+/// Stages a reference that shows the author's text, around `target`, the
+/// staged spelling of the target's label, and `shown`, the lowered text, in
+/// the form that the render option
+/// [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
+/// selects:
+///
+/// - with it on, the LaTeX hook `\flmHyperref{<target>}{<shown>}`
+///   ([`preamble::HYPERREF_COMMAND`]), requiring the hook's definition piece
+///   ([`preamble::HYPERREF`]);
+/// - with it off, the `hyperref` package's own `\hyperref[<target>]{<shown>}`
+///   ([`preamble::HYPERREF_PACKAGE_COMMAND`]), requesting the package
+///   ([`packages::HYPERREF`]).
+///
+/// The rule of `\hyperref` and the defterm feature's rule of a term link
+/// with its hooks off call it, so that the two write such a reference alike.
+/// The protection of the rule of `\hyperref`
+/// ([`protect`](RefsRecomposeOptions::protect)) is the caller's.
+///
+/// # Errors
+///
+/// Returns [`LowerError`] when the node could not be built, the render
+/// options could not be read, or the calling rule did not declare that it
+/// reads the backend's render options and produces `flm.pres.latex.macro`.
+pub fn stage_hyperref(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    target: Vec<BuildId>,
+    shown: Vec<BuildId>,
+) -> Result<BuildId, LowerError> {
+    // With the hook, the recomposed LaTeX names `\flmHyperref` and the
+    // style file says what it does — link the text through `hyperref`
+    // where the document loaded that package, print it alone where it did
+    // not. Without the hook, the recomposed LaTeX writes the package's own
+    // command and requests the package itself, so the choice the hook
+    // leaves to the author is made here.
+    // The two identifiers are spelled alike and are different things:
+    // `preamble::HYPERREF` is the definition piece that defines the hook
+    // `\flmHyperref`, `packages::HYPERREF` the LaTeX package `hyperref`
+    // that defines `\hyperref`.
+    let (command, shapes) = if label_hooks(lw)? {
+        let hyperref_piece = preamble::HYPERREF;
+        lw.require(&Name::from(hyperref_piece));
+        (preamble::HYPERREF_COMMAND, vec![LatexArgShape::Mandatory, LatexArgShape::Mandatory])
+    } else {
+        let hyperref_package = packages::HYPERREF;
+        lw.require(&Name::from(hyperref_package));
+        (preamble::HYPERREF_PACKAGE_COMMAND, vec![LatexArgShape::Optional, LatexArgShape::Mandatory])
+    };
+    lw.pres_slots_with(
+        cx,
+        &ElementName::from(MACRO),
+        LatexMacroPayload::new(command, shapes),
+        vec![(String::from(ARG_SLOT), target), (String::from(ARG_SLOT), shown)],
     )
 }
 
@@ -853,45 +1070,15 @@ impl Lower for HyperrefLatexRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let options = lw.option::<RefsRecomposeOptions>()?.clone();
-        let hooks = label_hooks(lw)?;
-        let target = staged_target(cx, lw, &node)?;
+        let targets = staged_targets(cx, lw, &node)?;
+        let target = joined(cx, lw, targets)?;
         // The author's text is content of the document and is recomposed as
         // content: a text a parse recovery left absent writes an empty group
         // and is not reported a second time.
         let shown = lower_arg_named_or_nothing(cx, lw, &node, TEXT_ARG)?;
-        // With the hook, the recomposed LaTeX names `\flmHyperref` and the
-        // style file says what it does — link the text through `hyperref`
-        // where the document loaded that package, print it alone where it did
-        // not. Without the hook, the recomposed LaTeX writes the package's own
-        // command and requests the package itself, so the choice the hook
-        // leaves to the author is made here.
-        // The two identifiers are spelled alike and are different things:
-        // `preamble::HYPERREF` is the definition piece that defines the hook
-        // `\flmHyperref`, `packages::HYPERREF` the LaTeX package `hyperref`
-        // that defines `\hyperref`.
-        let (command, shapes) = if hooks {
-            let hyperref_piece = preamble::HYPERREF;
-            lw.require(&Name::from(hyperref_piece));
-            (
-                preamble::HYPERREF_COMMAND,
-                vec![LatexArgShape::Mandatory, LatexArgShape::Mandatory],
-            )
-        } else {
-            let hyperref_package = packages::HYPERREF;
-            lw.require(&Name::from(hyperref_package));
-            (
-                preamble::HYPERREF_PACKAGE_COMMAND,
-                vec![LatexArgShape::Optional, LatexArgShape::Mandatory],
-            )
-        };
-        let mut reference = lw.pres_slots_with(
-            cx,
-            &ElementName::from(MACRO),
-            LatexMacroPayload::new(command, shapes),
-            vec![(String::from(ARG_SLOT), target), (String::from(ARG_SLOT), shown)],
-        )?;
+        let mut reference = stage_hyperref(cx, lw, target, shown)?;
         if options.protect {
-            reference = protected(cx, lw, reference)?;
+            reference = protected(cx, lw, vec![reference])?;
         }
         Ok(Lowering::Emit(vec![reference]))
     }
@@ -923,9 +1110,11 @@ pub fn latex_rules() -> Vec<LoweringRule> {
             DefaultMark::OnBackends(vec![BACKEND.into()]),
         )
         .docs(
-            "a `\\ref` lowers to the LaTeX hook `\\flmRef` (or to `\\zcref` with the \
-             latex-recomposed backend's render option `label_hooks` off) around the safe labels of its targets, its options as an \
-             optional argument",
+            "a `\\ref` lowers to the LaTeX hook `\\flmRef` around the safe labels of its targets, its \
+             options as an optional argument; with the latex-recomposed backend's render option \
+             `label_hooks` off, to the command its options select (`\\ref` for `noprefix`, the \
+             capitalized command for `S` and `capital`, the reference command otherwise, `\\zcref` by \
+             default) around the safe labels, and no option",
         ),
         LoweringRule::new(
             HYPERREF_LATEX_RULE,

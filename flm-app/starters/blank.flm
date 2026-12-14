@@ -1,0 +1,7 @@
+---
+# YAML front matter specifies document metadata and FLM options
+title: '@@NAME_YAML_SQ_ESCAPED@@'
+date: '@@DATE_YAML_SQ_ESCAPED@@'
+---
+
+Write your document here.

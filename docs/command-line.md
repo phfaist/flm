@@ -2,7 +2,8 @@
 
 `flm` is the command-line program of FLM, a LaTeX-like markup language. It renders a
 document written in FLM into an HTML page, plain text or LaTeX, checks a document for
-problems, shows a live preview of a document in a browser, prints the schema of its
+problems, shows a live preview of a document in a browser, opens documents in FLM's
+desktop application, prints the schema of its
 settings files, and describes the commands, settings and workflows a document may use. The
 program is built from the crate of the same name. The processing itself is done by two
 libraries: the library [`flm-core`](crate) turns the text of a document into outputs, and
@@ -12,15 +13,19 @@ the document uses, and writes the outputs.
 `flm` turns a command line into calls of the host library, prints the problems found on
 standard error, and exits with a status that says how the command ended.
 
-The program has seven commands:
+The program has eight commands:
 
 - `flm render INPUT` renders a document and writes the output. See
   [Rendering documents from the command line](#rendering-documents-from-the-command-line).
 - `flm check INPUT` reports the problems of a document and writes no output. See
   [Checking a document](#checking-a-document).
-- `flm watch INPUT`, or `flm INPUT`, is the live preview: it builds the document, shows
-  it in the browser, and builds it again whenever a file the document reads changes. See
+- `flm watch INPUT` builds the document, and builds it again whenever a file the document
+  reads changes. By default, it shows each build in a live preview in the browser; it can
+  also write the files of each build to disk, with or without the preview. See
   [Watching a document: the live preview](#watching-a-document-the-live-preview).
+- `flm app [INPUT…]` opens documents in FLM's desktop application. See
+  [Opening documents in the desktop application:
+  `flm app`](#opening-documents-in-the-desktop-application-flm-app).
 - `flm schema` prints the JSON Schema of the settings files, with which a text editor can
   check them. See [Printing the schema of the settings](#printing-the-schema-of-the-settings).
 - `flm info [PATH…]` describes the environment in which a document is processed (the
@@ -34,6 +39,11 @@ The program has seven commands:
 - `flm cache list` and `flm cache clean` list and remove the data of the program's cache,
   the folder in which `flm render`, `flm check` and `flm watch` keep the results of
   costly work from one run to the next. See [The cache](#the-cache).
+
+A command line whose first argument is not a command is the *short form*, `flm INPUT`.
+With `-o OUTPUT`, it renders the document as `flm render` does. Without `-o`, it opens the
+document in the desktop application or in the live preview of `flm watch`, as your
+settings file asks. See [The short form `flm INPUT`](#the-short-form-flm-input).
 
 The settings of a document, written in its front matter and in the packages of the
 extensions it uses, are described in
@@ -64,10 +74,13 @@ $ cargo run -- render paper.flm
 ```
 
 Once installed, the same command is `flm render paper.flm`; the examples of this chapter
-use that form. The shortest command, `flm paper.flm`, starts the live preview.
+use that form. The shortest command, `flm paper.flm`, opens the document in the desktop
+application or in the live preview
+(see [The short form `flm INPUT`](#the-short-form-flm-input)).
 
 `flm --version` prints the program's name and version and exits with status 0. `flm
---help` prints the commands, and `flm COMMAND --help` prints a command's options, each
+--help` prints the commands and the rules of the short form, and `flm COMMAND --help`
+prints a command's options, each
 with what it does, the value it takes and, where it has one, its default; both exit with
 status 0. An empty command line prints the help on standard error and exits with status 2.
 
@@ -194,10 +207,16 @@ that lists what the program carries:
 - `packages`, the compiled package factories that the program carries besides `std` and
   `math-passthrough`;
 - `bundled`, the tables of the extensions compiled into the program, which
-  `flm::shipped_extensions()` returns for the extensions shipped with FLM.
+  `flm::shipped_extensions()` returns for the extensions shipped with FLM;
+- `works_with_app`, whether the program works with FLM's desktop application. The
+  application carries only the packages of the host library and the extensions shipped
+  with FLM, so it cannot build a document that needs a package of another program. A
+  program that does not work with the application refuses `flm app` with status 2, and
+  its short form `flm INPUT` always opens the live preview (see [The short form `flm
+  INPUT`](#the-short-form-flm-input)). The `flm` program works with the application.
 
 A program of one's own that carries other compiled packages is a `main` function of a few
-lines that passes its own list of packages. The
+lines that passes its own list of packages, with `works_with_app` set to `false`. The
 example `own_package` of `flm` carries a package written in the example that way: the
 package `shout`, whose one feature declares the macro `\shout{text}` as a user definition
 (a macro defined by substitution, [author
@@ -214,8 +233,8 @@ $ cargo run -p flm --example own_package -- render paper.flm
 `flm render INPUT` reads a document, renders it into one output and writes that output.
 The input is a file, `-` to read the document from standard input, or the text given with
 `-c TEXT` in place of `INPUT`. The output goes to standard output unless `-o` gives a file
-or a folder. (`flm INPUT`, with no command, runs the live preview `flm watch INPUT`: see
-[Watching a document](#watching-a-document-the-live-preview).)
+or a folder. The short form `flm INPUT -o OUTPUT`, with no command, runs `flm render INPUT
+-o OUTPUT` (see [The short form `flm INPUT`](#the-short-form-flm-input)).
 
 ```text
 $ flm render paper.flm > paper.html   # a complete page, on standard output
@@ -230,7 +249,7 @@ $ flm render -V -o paper.html paper.flm   # written, then opened
 
 ### What to build
 
-These options are shared by `flm render`, `flm check` and `flm watch` (the preview
+These options are shared by `flm render`, `flm check` and `flm watch` (`flm watch`
 accepts neither `-` nor `-c`):
 
 | option | what it does |
@@ -370,7 +389,7 @@ exits with status 1. Here `both` is a workflow, declared by an extension, with t
 
 ```text
 $ flm render -p both paper.flm
-error: the output `html` cannot be written: standard output can receive one file, and this command's outputs (`html`, `text`) hold 2 files (`index.html`, `index.txt`): write them with `-o FILE` or `-o FOLDER/`
+error: Multiple outputs (‘index.html’, ‘index.txt’ via outputs ‘html’, ‘text’) cannot be sent simultaneously to stdout; use ‘-o FILE’ or ‘-o FOLDER/’
 1 error, 0 warnings
 ```
 
@@ -385,7 +404,7 @@ hold the same bytes, they are one file, written once. When they differ, the comm
 reports an error and writes nothing; rename the file in one of the compose templates:
 
 ```text
-error: the output `text` cannot be written: the output `html` and the output `text` must not write different content at one path, `paper-style.css`
+error: Conflicting file ‘paper-style.css’: output ‘html’ has a different file at the same path [in output ‘text’]
 ```
 
 **All or nothing.** The files of a command are written together or not at all: when any
@@ -445,11 +464,11 @@ as profiles without an extension of their own:
 
 ```text
 $ flm render -p nosuch paper.flm
-error: profile `nosuch` not found; ensure that the existing packages define a workflow named `nosuch` or that an extension named `profile-nosuch` is in scope; try perhaps `bibtex`, `check`, `csl-json`, `html`, `latex-recomposed`, `latex-rendered`, `text`
+error: Unknown profile ‘nosuch’: missing workflow ‘nosuch’ or extension ‘profile-nosuch’ (workflows: ‘bibtex’, ‘check’, ‘csl-json’, ‘html’, ‘latex-recomposed’, ‘latex-rendered’, ‘text’)
 ```
 
 When the extension `profile-NAME` is used and no workflow `NAME` is declared, the error is
-``the package `profile-NAME` fails to define a workflow named `NAME` ``. The front
+`Missing workflow ‘NAME’ in package ‘profile-NAME’`. The front
 matter's `default_profile` is looked for and checked only when it is the profile that
 runs: with `-p`, the command uses the profile given there, and the front matter's
 profile is neither loaded nor checked.
@@ -460,7 +479,7 @@ command with status 2, with an error that lists the formats it provides:
 
 ```text
 $ flm render -f text paper.flm
-error: the workflow `html` does not provide the format `text`; it provides `html`
+error: Unsupported format ‘text’ for workflow ‘html’ (formats: ‘html’)
 ```
 
 The plain text is produced by its own profile: `flm render -p text paper.flm`.
@@ -504,6 +523,23 @@ contents where the render builds it (see [The table of contents](#the-table-of-c
 then the content, the lists of notes and the bibliography. Its settings choose the fonts,
 the font size, the line spacing, the width of the text and the rules above and below the
 header (see the settings of a compose template below).
+
+In the HTML output, the compose template `article` makes a page that looks like an article
+typeset with LaTeX, in one column: the title, the authors and the date are centered at the
+top, the paragraphs are justified, with no space between them and an indented first line,
+and the text is set in the Latin Modern fonts, the default fonts of LuaLaTeX. The page
+holds these fonts (about 310 kB), so it remains a single file, and its text needs no font
+from the network or from the reader's system. The browser hyphenates the text when the page
+states its language:
+
+```text
+flm render -t article -O html.lang=en -o paper.html paper.flm
+```
+
+Its settings `font_size` (`18px` by default) and `text_width` (`narrow` by default) have the
+same meaning as those of `simple`. The table of contents, where the render builds it, stands
+in a box under the header; its title is the setting `contents_title` (`Contents` by default;
+empty for none).
 
 In the HTML output, the content and each part placed beside it are written inside a
 `<div>` whose `id` is `flm-region-` followed by the part's name: `flm-region-content`,
@@ -672,10 +708,10 @@ downloaded file under the last part of the address's path, without the query. Th
 text, and stop the render on an address. A template that gives a downloaded text to
 `eval`, as in `{{ eval(include_raw("https://example.org/part.html")) }}`, fills it in as
 a template: its author wrote that combination on purpose, and is responsible for the text
-it downloads. A downloaded file is kept in the cache for seven days, and is downloaded
-again after that. When a download fails and the cache holds a copy of the file, the copy
-is used, with a warning once it is older than its seven days; without a copy, the failed
-download stops the render.
+it downloads. A downloaded file is kept in the cache, and is downloaded again once the
+kept copy is old. When a download fails and the cache holds a copy of the file, the copy
+is used, with a warning once the copy is past its lifetime in the cache; without a copy,
+the failed download stops the render.
 
 **A package that builds on another package's compose template.** A package can use the
 compose template of another package and give it files of its own. For instance, the
@@ -730,9 +766,10 @@ the logo of `mytemplate`. Its front matter may change one more setting, or the l
 under `compose.template_config.html.base`: a `logo: mylogo.png` written there is
 `doc:mylogo.png`, a file of the document's folder.
 
-Among the program's own compose templates, `blogpost` and `notebook` include files of
-their own: each writes its stylesheet and its script into the page with `include_raw`, and
-`blogpost` builds its page from partial templates with the statement `include`.
+Among the program's own compose templates, `article`, `blogpost` and `notebook` include
+files of their own: each writes its stylesheet into the page with `include_raw`, as
+`blogpost` and `notebook` do their script and `article` its fonts, and `blogpost` builds its
+page from partial templates with the statement `include`.
 
 **Files a compose template ships while it is applied.** The function
 `include_artifact_url` reads a file, by its path as the other functions do, ships it beside the output's main
@@ -979,9 +1016,11 @@ with errors](#documents-with-errors)); with `--continue-with-errors`, LaTeX runs
 PDF is written.
 
 **In the live preview.** `flm watch -p pdf-latex paper.flm` runs LaTeX at each build, and
-the preview's tools page shows the pages of the PDF, drawn again after each build at the
-same page and the same zoom (see [The tools page](#the-tools-page)). The build type
-`pdf-latex` can also be chosen in the tools page's status bar while the preview runs.
+the preview's tools page shows the pages of the PDF. After each build, the pages are drawn
+again at the same page and the same zoom. The tools page's buttons change the zoom, and so
+does the wheel turned with Ctrl or Cmd held (see [The tools page](#the-tools-page)). The
+build type `pdf-latex` can also be chosen in the tools page's status bar while the preview
+runs.
 
 **The WebAssembly form.** The same extension also builds as a WebAssembly module, which a
 program that does not carry it compiled in finds on its search path. The script
@@ -1130,10 +1169,23 @@ in the front matter, where `-O` takes precedence.
 
 ### Documents with errors
 
-A document with errors writes no output: the program stops before writing the output's
-files.
-`--continue-with-errors` writes the output anyway, and the command still exits with
-status 1.
+By default, `flm render` writes no output for a document with errors: the program stops
+before writing the output's files. `--continue-with-errors` writes the output anyway, with
+the marks that the library writes where something could not be rendered, and the command
+still exits with status 1. `--no-continue-with-errors` gives the default back; of the two
+options, the one written last counts. (`flm watch` accepts the same two options, with the
+opposite default: see [Building through errors](#building-through-errors).)
+
+### Places in the source
+
+`--source-spans` writes into an HTML page, on each element, the element's place in the
+document's source, as the attribute `data-flm-source-span` (see [the source-span
+attribute](crate::guide::rendering#the-source-span-attribute)). A program that shows the
+page can then lead from an element to its source, as the live preview does. The option is
+the same as `-O html.source_spans=true` given before every other `-O`, so a later `-O
+html.source_spans=…` replaces it; `--no-source-spans` is the same as `-O
+html.source_spans=false`. Of the two options, the one written last counts. By default, a
+page holds no places, unless the document's own settings set `html.source_spans`.
 
 ### Links
 
@@ -1507,7 +1559,7 @@ the parts of a build their proportions, not the time left. It never decreases du
 build, and it reaches 100 only when the build has ended. A step that the table does not
 know, such as a stage of an extension, gets the median weight of the steps beside it.
 
-The preview (`flm watch`) shows no progress line on the terminal: its tools page shows the
+`flm watch` shows no progress line on the terminal: with a preview, its tools page shows the
 same text in its status bar (see [The tools page](#the-tools-page)).
 
 ### Log lines and `-v`
@@ -1570,7 +1622,7 @@ paper.flm` are the same). Standard output and the exit status do not change.
 
 ```text
 $ flm check --json-messages paper.flm
-{"kind":"messages","flm":"0.7.1","format":1}
+{"kind":"messages","flm":"0.8.0","format":1}
 {"kind":"diagnostic","severity":"error","id":"core.specs.unresolvable-command","data":{"name":"nosuchmacro","escape_char":"\\","detail":null},"message":"cannot resolve command ‘\\nosuchmacro’","place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"frames":[{"place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"title":"unknown macro ‘\\nosuchmacro’"}]}
 {"kind":"diagnostic","severity":"warning","id":"flm.refs.unresolved","data":{"label":"sec:missing"},"message":"Label ‘sec:missing’ is undefined","place":{"file":"paper.flm","offset":25,"line":4,"column":5,"end":{"offset":42,"line":4,"column":22}},"frames":[]}
 {"kind":"summary","errors":1,"warnings":1}
@@ -1585,10 +1637,11 @@ The first line is a header: its `kind` is `messages`, `flm` is the program's ver
 | `diagnostic` | a problem in the document | `severity` (`error`, `warning` or `note`), `id` (the identifier of the problem's condition) and `data` (its details), `message` (for a person; its wording may change), `place`, `frames` (the traceback: each an `inside` line of the text form, with its `place` and `title`), and `made_from` (the place in content the program made, when the problem is there) |
 | `problem` | a problem that the program reports outside the document's diagnostics: a problem that stopped the command before the document was processed (the severity `error`, with a `place` where the problem has one); an error of the program or of its arguments, such as a path given to `flm info` that matches no page (`error`, no place); or a warning of the program that does not stop the command, such as the warning of `flm info` about a documentation text that it prints as plain text (`warning`, no place; see [Documentation texts that are not valid FLM](#documentation-texts-that-are-not-valid-flm)) | `severity` (`error` or `warning`), `message`, `place` |
 | `summary` | the counts that end a report | `errors`, `warnings` (notes are not counted) |
-| `preview-link` | the link at which the live preview (`flm watch`) is viewed in a browser, the address of its tools page, written once when the preview starts | `url` |
-| `build` | the start of a build of the live preview (`flm watch`). A build that ends is followed by its problems and by a `log` record `build N done`. A cancelled build has neither: a `build` record followed by the next `build` record with no `build N done` between them means that the first build was cancelled, for a change of a file it read, a request to build again (*Build again*) or a change of the build type (see [Watching a document](#watching-a-document-the-live-preview)) | `number` (from 1), `time` (milliseconds since 1970-01-01 00:00 UTC) |
+| `preview-link` | the link at which the live preview (`flm watch`) is viewed in a browser, the address of its tools page, written once when the preview starts; there is none under `--no-server` or `--final` | `url` |
+| `build` | the start of a build of `flm watch`. A build that ends is followed by its problems and by a `log` record `build N done`. A cancelled build has neither: a `build` record followed by the next `build` record with no `build N done` between them means that the first build was cancelled, for a change of a file it read, a request to build again (*Build again*) or a change of the build type (see [Watching a document](#watching-a-document-the-live-preview)) | `number` (from 1), `time` (milliseconds since 1970-01-01 00:00 UTC) |
+| `written` | the files of a build of `flm watch -o OUTPUT` written to disk, once they are written: one record for each build whose files are written, after the build's problems and before its `build N done` (see [Writing the files of each build: `-o`](#writing-the-files-of-each-build--o)) | `number` (the number of the build, as its `build` record gives it), `folder` (the folder the files were written into: absolute, or relative to the program's current folder), `files` (the path of each file written, relative to `folder`, in the order written) |
 | `log` | a line that tells what the program does: the files `-v` lists, a [log line](#log-lines-and--v) of the build or of an extension | `level` (`error`, `warn` or `info`), `source` (a short name of who writes the line: `flm` for the program itself, an extension's name, or the kind of a step of the build), `text` |
-| `progress` | how far the build under way has gone, every half second while a build runs, when it differs from the last `progress` record (see [Progress of a build](#progress-of-a-build)). `flm render` and `flm check` write the first one half a second into the build; the preview writes them for each of its builds, from the start of the build, although its terminal shows no progress line | `fraction` (the estimate of the part done, from 0 to 1), `text` (the text of the progress line, without its bar), `row` (the step shown, when one is: `kind`, and when it has them `title`, `label` and `count`, the count being `unit` (`items` or `bytes`), `total` and `done`) |
+| `progress` | how far the build under way has gone, every half second while a build runs, when it differs from the last `progress` record (see [Progress of a build](#progress-of-a-build)). `flm render` and `flm check` write the first one half a second into the build; `flm watch` writes them for each of its builds, from the start of the build, although its terminal shows no progress line | `fraction` (the estimate of the part done, from 0 to 1), `text` (the text of the progress line, without its bar), `row` (the step shown, when one is: `kind`, and when it has them `title`, `label` and `count`, the count being `unit` (`items` or `bytes`), `total` and `done`) |
 
 A *place* gives the `file` as the author wrote it (or as the program found it, for a file
 included with `\input`), the `line` counted from 1 at the top of the file, the front matter
@@ -1663,7 +1716,7 @@ The cache holds several *caches*, each under a name that begins with `flm.`:
 | `flm.graphics-files.magick.converted` | the images that ImageMagick converted (see [Images](#images)), shared by all documents | 90 days after the last use |
 | `flm.citations-standard.autocitefetch.items` | the records of cited works fetched from the arXiv and doi.org for all documents, the *central cache* (see [Citations](#citations)) | until maintenance must make room; a record is fetched again after its lifetime (10 days for the arXiv's, 360 days for doi.org's), and used past it only when its server cannot be reached |
 | `flm.ext.math-mathjax.typeset.mathml` | the MathML of each formula that MathJax typeset in the mode `mathml` (see [Mathematics processed by MathJax](#mathematics-processed-by-mathjax)), shared by all documents | 90 days after the last use |
-| `flm.host.download.files` | the files downloaded from an `https` address by a compose template ([Compose templates](#compose-templates)) or by an extension through the host service `download` ([Extensions](#extensions)), shared by all documents | seven days before the file is downloaded again; a copy is used past its seven days when a download fails |
+| `flm.host.download.files` | the files downloaded from an `https` address by a compose template ([Compose templates](#compose-templates)) or by an extension through the host service `download` ([Extensions](#extensions)), shared by all documents | until the kept copy is old, then the file is downloaded again; when a download fails, the kept copy is used, with a warning once it is past its lifetime |
 | `flm.ext.profile-pdf-latex.latexmk.aux` | LaTeX's auxiliary files of each document built with `-p pdf-latex` (see [PDF through LaTeX](#pdf-through-latex)), one folder per document | 30 days after the last use |
 
 An extension may declare caches of its own, named `flm.ext.EXTENSION.NAME`; its
@@ -1722,10 +1775,13 @@ flm.graphics-files.magick.converted    1  null                                  
 
 `flm cache clean NAME…` removes every instance of each cache named, as `flm cache list`
 prints the names, and `flm cache clean --all` removes every instance of every cache. The
-command then prints the number of instances removed and their total size (`Removed 3
-instances (17.4 MiB)`). An instance that a running program is using, such as the folder
-of a document that `flm watch` is building, is left in place, with a warning. Both
-commands take `--cache-dir DIR`, and otherwise find the folder as `flm render` does.
+command then prints the number of instances removed and their total size
+(`Removed 3 instances (17.4 MiB)`). An instance that a running program is using, such as
+the folder of a document that `flm watch` is building, is left in place, with a warning.
+The caches named are cleaned one after the other: when another program takes hold of the
+cache between two of them, the command prints the number and size of the instances removed
+so far, then stops with an error. Both commands take `--cache-dir DIR`, and otherwise find
+the folder as `flm render` does.
 
 `flm cache` exits with status 0 when it did what was asked, also when it left an
 instance in use in place; 1 when the cache cannot be read, an instance cannot be
@@ -2026,21 +2082,22 @@ not compose templates and are left out. A name beginning with `.` is left out in
 
 The description is YAML: `name`, `output`, `engine`, `accepts`, and optionally `main`,
 `requires`, `settings`, `delimiters` and `artifacts`. The key `main` gives the path of the
-file that holds the compose template's text; without `main`, the text is empty. The key
-`settings` declares the compose template's own settings, which the compose template reads
-as `config`: a JSON Schema of an object, each of whose `properties` is one setting, with
-its `type`, its `description`, its `default` (which every setting gives) and its marks
-(`x-flm-marks`, see [The marks of a setting](#the-marks-of-a-setting)). A default of a
-setting marked `path` that is a bare path is relative to the folder of the description. A
-key written under `compose.template_config.OUTPUT.NAME` that the compose template does not
-declare is left out, with a warning. Every
-path a description gives, `main` and the paths under `artifacts`, is relative to the
-folder of the description, which in the folder form is the compose template's own
-folder; so is the path of a file the compose template reads from its own files, with the
-statement `include` or with a function given a path with no root (see [Files a compose
-template includes](#compose-templates)). The program reads a file of the folder only
-where the description or an include gives its path, so another file in the folder, such
-as a backup that an editor leaves, is not read.
+file that holds the compose template's text; without `main`, the text is empty, and a
+compose template of the engine `minijinja` with an empty text gives an empty output and a
+warning. The key `settings` declares the compose template's own settings, which the
+compose template reads as `config`: a JSON Schema of an object, each of whose `properties`
+is one setting, with its `type`, its `description`, its `default` (which every setting
+gives) and its marks (`x-flm-marks`, see [The marks of a
+setting](#the-marks-of-a-setting)). A default of a setting marked `path` that is a bare
+path is relative to the folder of the description. A key written under
+`compose.template_config.OUTPUT.NAME` that the compose template does not declare is left
+out, with a warning. Every path a description gives, `main` and the paths under
+`artifacts`, is relative to the folder of the description, which in the folder form is the
+compose template's own folder; so is the path of a file the compose template reads from
+its own files, with the statement `include` or with a function given a path with no root
+(see [Files a compose template includes](#compose-templates)). The program reads a file of
+the folder only where the description or an include gives its path, so another file in the
+folder, such as a backup that an editor leaves, is not read.
 
 The description's key `artifacts` lists the files the compose template ships, as a map
 from a file's name to its description: `file`, the file's path relative to the folder of
@@ -2131,9 +2188,9 @@ offers four:
   extension's folder that leaves the folder is refused, and so is a file that a symbolic
   link leads outside it. This service reaches no network;
 - `download` downloads the file at an address `https://…` and keeps it in the program's
-  cache for seven days ([The cache](#the-cache)). It answers the file's content, the media
-  type that the server states, and a warning when the file is a kept copy that could not
-  be downloaded again;
+  cache; the file is downloaded again once the kept copy is old ([The cache](#the-cache)).
+  It answers the file's content, the media type that the server states, and a warning when
+  the file is a kept copy that could not be downloaded again;
 - `cache` reads and stores the values of the caches that the extension's package
   declares, in the program's cache ([The cache](#the-cache)). This service reaches no
   other file and no network;
@@ -2267,7 +2324,9 @@ means. There are six marks:
   its default.
 - `path`, on a text or on a value that holds texts: each text is the path of a file. A
   bare path is relative to the place where it is written (see [Paths with a
-  root](#paths-with-a-root)).
+  root](#paths-with-a-root)). A value `null` names no file and is left as it is, so a
+  setting that may name no file declares `null` among its types (`type: [string, 'null']`,
+  `default: null`).
 - `markup`, on a text or on a value that holds texts: each text is written in FLM markup.
 
 `flm schema` prints each mark on the node of the schema that it concerns, under
@@ -2406,10 +2465,12 @@ The roots:
 | `cwd` | the folder in which the program runs | as a path given on the command line |
 | `https` | an address on the network, `https://example.org/fonts.css` | the address |
 
-Under `self`, `ext+NAME` and `std`, a `..` may climb inside the folder, never above it.
-A `:` always ends a root: a file of the document's folder whose name holds `:` is written
+Under `self`, `ext+NAME` and `std`, a `..` may climb inside the folder, never above it. A
+`:` always ends a root: a file of the document's folder whose name holds `:` is written
 `doc:a:b.css`. A path written with a drive letter, such as `C:\Users\me\logo.png`, is
-refused with the form to write on Windows, the absolute path `/C:/Users/me/logo.png`.
+refused with the form to write on Windows, the absolute path `/C:/Users/me/logo.png`. An
+empty path is refused, and so is a root followed by nothing, such as `doc:`: a folder
+itself is written `.` (`doc:.`).
 
 **The place of a text.** A bare path is relative to the file in which it is written,
 called its *place*:
@@ -2563,20 +2624,19 @@ matter of FLM documents. A file that cannot be written stops the command with st
 
 ## Watching a document: the live preview
 
-`flm watch INPUT`, or `flm INPUT` with no command, is the *live preview*. It builds the
-document into an HTML page, serves the page to a browser on this machine, opens the
-default browser on it, and keeps running. Whenever a file that the document read changes
-(the document itself, a file brought in with `\input`, an extension's manifest or one of
-its files, an image, a bibliography file, a sibling file of the document that an extension
-read while building it), it builds the document again, and the page in the browser
-follows. A change made while a build runs cancels that build, which then shows nothing,
-and the next build starts with every change made so far: a build that takes longer than
-the time between two saves is cancelled each time. Choosing another build type or
-*Build again* on the tools page cancels the build under way too. Ctrl+C ends it, with
-status 0.
+`flm watch INPUT` builds a document, then builds it again whenever a file that the
+document read changes (the document itself, a file brought in with `\input`, an
+extension's manifest or one of its files, an image, a bibliography file, a sibling file of
+the document that an extension read while building it). By default, it shows each build in
+the *live preview*: it serves the document's page to a browser on this machine, opens the
+default browser on it, and the page in the browser follows each build. A change made while
+a build runs cancels that build, which then shows nothing, and the next build starts with
+every change made so far: a build that takes longer than the time between two saves is
+cancelled each time. Choosing another build type or *Build again* on the tools page
+cancels the build under way too. Ctrl+C ends `flm watch`, with status 0.
 
 ```text
-$ flm paper.flm
+$ flm watch paper.flm
 ╭────────────────────────────────────────────────────────────────────────╮
 │                                                                        │
 │                            FLM live preview                            │
@@ -2599,11 +2659,16 @@ and for each build what `flm render -v` prints. Under
 [`--json-messages`](#messages-as-json-records---json-messages), the link is a record of
 the kind `preview-link`, and no box is drawn.
 
-The preview takes the options of [What to build](#what-to-build) (`-p`, `-f`, `-t`,
+`flm watch` takes the options of [What to build](#what-to-build) (`-p`, `-f`, `-t`,
 `-O`, `--layout`, `--extensions-dir`, `-v`), and these:
 
 | option | what it does |
 |---|---|
+| `-o OUTPUT` | write the files of each build at OUTPUT, a file or a folder, as `flm render -o OUTPUT` writes them (see [Writing the files of each build: `-o`](#writing-the-files-of-each-build--o)). Default: nothing is written |
+| `--no-server` | serve no preview: build the document after each change and print the outcome of each build (see [Watching without a preview: `--no-server`](#watching-without-a-preview---no-server)) |
+| `--final` | build final files, as `flm render` builds them: no preview, no places in the source unless the document's own settings ask for them, and each build stops at the document's errors (see [Final files: `--final`](#final-files---final)) |
+| `--source-spans`, `--no-source-spans` | write each element's place in the document's source into the pages, or do not. The preview needs these places to lead from an element of the page to its source. The same as `-O html.source_spans=true` (or `false`) given before every other `-O`; of the two options, the one written last counts. Default: the places are written, except under `--final` |
+| `--continue-with-errors`, `--no-continue-with-errors` | continue each build through the document's errors, or stop each build at them, as `flm render` does; of the two options, the one written last counts (see [Building through errors](#building-through-errors)). Default: the builds continue, except under `--final` |
 | `--port PORT` | the port of this machine at which the preview is served; 0 lets the system choose a free port (the link printed gives it). Default: 18910, or else the first free port among the 64 that follow it |
 | `--no-browser` | open nothing; the link is still printed. Without this option, starting the program again while the page is open opens a second page; the open page reconnects by itself either way |
 | `--editor NAME` | the editor in which a place of the document opens, for this run, until another editor is chosen on the page: `code`, `cursor`, `codium`, `zed`, `emacsclient`, `subl`, `gvim`, `mvim`, `vim`, `nvim`, or `custom` for the editor command (see [Opening the source in an editor](#opening-the-source-in-an-editor)). When that editor is not available, the usual choice applies. Another name is refused with status 2 |
@@ -2612,14 +2677,88 @@ The preview takes the options of [What to build](#what-to-build) (`-p`, `-f`, `-
 The environment variable `BROWSER`, when it is set, gives the program that opens the
 preview's address, in place of the default browser.
 
-The preview keeps its output in memory and accepts no `-o`; it opens the browser by itself
-and accepts no `-V`; it watches a file, so it accepts neither `-c TEXT` nor `-`. Each of
-these is refused with status 2, and the message gives the `flm render` command that does
-what was meant (`flm render -V -o OUTPUT INPUT` writes an output and opens it). The preview
-writes a file only when you ask for it on the page: a change of the front matter (see
-[Editing the front matter from the page](#editing-the-front-matter-from-the-page)), an
-export saved (see [Exporting the document](#exporting-the-document)), and the viewer
-settings.
+`flm watch` opens the browser by itself and accepts no `-V`; it watches a file, so it
+accepts neither `-c TEXT` nor `-`; and it writes its files to disk only, so it accepts no
+`-o -` (standard output). Each of these is refused with status 2, and the message gives
+the `flm render` command that does what was meant (`flm render -V -o OUTPUT INPUT` writes
+an output and opens it). Apart from the files of `-o`, `flm watch` writes a file only when
+you ask for it on the page: a change of the front matter (see [Editing the front matter
+from the page](#editing-the-front-matter-from-the-page)), an export saved (see [Exporting
+the document](#exporting-the-document)), and the viewer settings.
+
+FLM's desktop application shows the same preview in windows of its own, one window per
+document, with the menus of a desktop application (*New*, *Open…*, *Open Recent*). Its
+windows contain the tools page that this chapter describes, with one difference: the
+*Export* tab offers *Export as…*, which writes the export at a place chosen in the
+system's dialog for saving a file, where `flm watch` offers *Download*. `flm app` opens
+documents in it from a terminal (see [Opening documents in the desktop application: `flm
+app`](#opening-documents-in-the-desktop-application-flm-app)). Each [release of
+FLM](https://github.com/phfaist/flm/releases) has the application for macOS, Windows and
+Linux; the [`README.md`](https://github.com/phfaist/flm/tree/main-rs/flm-app) of its
+crate, `flm-app`, describes how to install it, or to build it from its source.
+
+### Writing the files of each build: `-o`
+
+With `-o OUTPUT`, `flm watch` writes the files of each build at OUTPUT, a file or a
+folder, with the names and at the place that `flm render -o OUTPUT` gives them (see [Where
+the output goes](#where-the-output-goes)). For instance, `flm watch -o out/ paper.flm`
+writes `out/index.html` after each build, and `flm watch -o paper.html paper.flm` writes
+`paper.html`. The address of a file outside the output, such as an image that a page
+refers to by its path, is computed from the folder of OUTPUT, as `flm render -o` computes
+it. With a preview, the preview serves the same files under the same names, and the main
+file of the leading output also at `/`. Without `-o`, nothing is written to disk, and the
+preview names the files as in a folder (`index.html` and the files beside it).
+
+- The files are written once a build has ended. A build writes nothing when it is
+  cancelled, when it stops at the document's errors (under `--no-continue-with-errors` or
+  `--final`) or before them, or when its build type produces no output (`-p check`): the
+  files on disk then stay those of the last build written.
+- A file that the build read is never written over. When one of the build's files is a
+  file that the build read, such as an image that the document includes, nothing of that
+  build is written, and an error gives the file. Writing such a file would change a file of
+  the document, and start another build.
+- After a change of the build type on the tools page, the builds that follow are written
+  at the same place with the same naming: after `-o paper.html`, the build type
+  `pdf-latex` writes `paper.pdf`. The files of the earlier build type stay on disk.
+- Under `-v`, the terminal prints a line `wrote FILE` for each file written. Under
+  `--json-messages`, a record of the kind `written` lists them (see [Messages as JSON
+  records](#messages-as-json-records---json-messages)).
+- With a preview, the pages written hold the preview's page script. A page opened from
+  disk, not from the preview's server, shows the document alone: the page script starts
+  only in a page served over HTTP.
+
+### Watching without a preview: `--no-server`
+
+`flm watch --no-server INPUT` builds the document after each change, as the preview does,
+and prints the outcome of each build on the terminal (its problems, and the line `build N
+done`), until Ctrl+C. No server starts: no link is printed, no browser opens, and the
+viewer settings are not read. The options of the preview (`--port`, `--editor`,
+`--editor-command` and `--no-browser`) have no effect, and are accepted. With `-o`, the
+command keeps files on disk up to date with the document: `flm watch --no-server -o out/
+paper.flm` writes `out/index.html` after each build.
+
+The pages hold neither the preview's page script nor its stylesheets. As in a page of `flm
+render`, the stylesheet of the error marks is written only while the document has such a
+mark. By default, the pages hold each element's place in the source, and each build
+continues through the document's errors; `--no-source-spans` and
+`--no-continue-with-errors` change this.
+
+### Final files: `--final`
+
+`flm watch --final INPUT` builds final files, as `flm render` builds them. The option
+changes three defaults of `flm watch`:
+
+| | default of `flm watch` | default under `--final` |
+|---|---|---|
+| preview | served | not served, as under `--no-server` |
+| places in the source | written into the pages | not written, unless the document's own settings set `html.source_spans` |
+| a document with errors | each build continues through the errors | each build stops at the errors |
+
+`--source-spans` and `--continue-with-errors`, given with `--final`, take effect. With `-o
+OUTPUT`, the files written after each build are, byte for byte, those that `flm render -o
+OUTPUT` writes with the same other options. For instance, `flm watch --final -p pdf-latex
+-o paper.pdf paper.flm` compiles `paper.pdf` again after each change of the document.
+Without `-o`, each build is reported, and nothing is written.
 
 ### The tools page
 
@@ -2638,13 +2777,19 @@ tools. The tools page has two parts:
   [progress line](#progress-of-a-build) (`42% Converting graphics figure-3.pdf`), *Built in
   …* once it is done, *Last successful build* when the
   last build produced no output and the output shown is that of an earlier one,
-  *Disconnected* when the program does not answer). At its right, it shows *Inspect* (see
-  [Inspect](#inspect)); the counts of the last build's problems (red for errors, amber for
-  warnings, gray for notes, a green check when there is none), which open the *Problems*
-  tab; in a wide window, one small icon for each of the tabs *Outline*, *Help*,
-  *Metadata*, *Settings* and *Export*, which opens that tab; and, last, the button that
-  shows or hides the panel, on the tab it showed last. The counts and the icons open the
-  panel when it is closed, show their tab, and move the focus into it.
+  *Disconnected* when the program does not answer); its tooltip gives the whole text. At
+  its right, it shows *Edit*, which opens the document's file in your editor (see [Opening
+  the source in an editor](#opening-the-source-in-an-editor)); *Export*, which opens the
+  *Export* tab (see [Exporting the document](#exporting-the-document)); *Inspect*, an icon
+  (see [Inspect](#inspect)); the counts of the last build's problems (red for errors, amber
+  for warnings, gray for notes, a green check when there is none), which open the
+  *Problems* tab, and whose tooltip says them in words; one small icon for each of the
+  tabs *Outline*, *Help*, *Metadata* and *Settings*, which opens that tab; and, last, the
+  button that shows or hides the panel, on the tab it showed last. The counts, *Export*
+  and the icons open the panel when it is closed, show their tab, and move the focus into
+  it. As the window narrows, the status bar leaves out words: first *Showing* and the
+  words of the counts, then the words of *Edit* and *Export*, which keep their icons; in a
+  window as narrow as a phone's, it also leaves out the icons of the tabs.
 - The *panel*, docked at the right edge or at the bottom of the window. It has seven tabs:
   *Problems*, *Outline*, *Help*, *Metadata*, *Settings*, *Export* and, at the right end
   of the tab row, *Viewer*, each described below. The buttons beside *Viewer* dock the
@@ -2660,8 +2805,13 @@ What the tools page shows of the output depends on the main file of the *leading
 
 - an HTML page: the page, in the frame;
 - a PDF file (under `-p pdf-latex`): its pages, with a line above them that gives the page
-  read, the number of pages and the zoom, and the buttons that change the zoom. After each
-  build, the pages are drawn again, at the same page and the same zoom;
+  read, the number of pages and the zoom, and the buttons that step the zoom between 50%
+  and 300%. The wheel turned with Ctrl (Cmd on macOS) held over the pages changes the zoom
+  within the same bounds, about the point under the pointer, as does a pinch of a trackpad;
+  the wheel alone scrolls. This zoom sizes the PDF's pages alone, not the rest of the
+  tools page. After each build, the pages are drawn again, at the same page and the same
+  zoom; a reload of the tools page starts again at 100%, or at the zoom that fits a page's
+  width in a narrower view;
 - a file that holds a text, whatever its media type (the output of `-p text`, the LaTeX of
   `-p latex-recomposed`, the BibTeX of `-p bibtex`, for example): its text, with long
   lines wrapped unless the viewer setting `wrap_lines` is off. A file holds a text when it
@@ -2677,13 +2827,15 @@ What the tools page shows of the output depends on the main file of the *leading
 The server listens only on this machine's loopback address (`127.0.0.1`), and serves from
 memory the files of the last build that produced them. The preview builds every output of
 its workflow, as `flm render` does, and serves the main file of the leading output at `/`
-(and at `/index.html`), and every other file at its path: the files written beside the
+and at its own path (`/index.html` without `-o`), and every other file at its path: the
+files written beside the
 page (an image copied beside the page under `-O graphics.strategy.html=copy`, for example)
 and the files of the workflow's other outputs. It serves nothing of the document from the
 disk. Every answer tells the browser not to keep it. The page is the one that `flm render`
 would write, with the same compose template, plus the preview's script and stylesheet,
 the stylesheet of the marks of errors (whether or not the document has such a mark), and,
-on each element, its place in the source (the attribute `data-flm-source-span`).
+unless `--no-source-spans` is given, on each element its place in the source (the
+attribute `data-flm-source-span`).
 
 A request of the page that changes something (build again, change the build type, open a
 place in the editor, change the front matter, export the document, open the exported
@@ -2694,10 +2846,18 @@ another site open in the same browser is refused. So the tools work from
 
 ### Building through errors
 
-Each build continues through the document's errors: the page shows the document as it is
-now, with the marks the library writes where something could not be rendered, and the
-terminal prints the build's problems as `flm render` prints them. When the document cannot
-be built at all (its front matter cannot be read, a package it lists is missing), the
+By default, each build continues through the document's errors: the page shows the
+document as it is now, with the marks the library writes where something could not be
+rendered, and the terminal prints the build's problems as `flm render` prints them.
+
+Under `--no-continue-with-errors`, and under `--final`, each build stops at the document's
+errors, as `flm render` does: a build of a document with errors gives no output. The
+preview then keeps showing the last output, its *Problems* tab lists the problems, and,
+under `-o`, nothing is written. `--continue-with-errors` gives the default back; of the
+two options, the one written last counts.
+
+When the document cannot be built at all (its front matter cannot be read, a package it
+lists is missing), the
 output shown stays as it was, the status bar says *Last successful build*, and the
 *Problems* tab says why. Before any build has produced an output, the frame shows a page
 that says the preview is waiting for the document; the document's page replaces it once a
@@ -2732,7 +2892,9 @@ The *build type* is the profile that the preview builds with: `html`, `text`,
 `pdf-latex`, `check`, and the others that the document's packages declare. It starts as
 the profile of `-p`, else the front matter's `default_profile`, else `html`. The selector
 of the status bar lists the build types of the document, the default one (the build type
-the preview starts with) marked with ★; a choice there builds the
+the preview starts with) marked with ★: first `html`, `pdf-latex` and `text`, then the
+build types that extensions provide (those of the extensions the document uses, and of
+the extensions `profile-NAME` that it can use), then the others. A choice there builds the
 document again with that profile, and the preview keeps it until another choice. The
 choice is not written into the document, and it ends with the program. When the document
 cannot be prepared with the build type chosen, the build stops, its problems say why, and
@@ -2747,8 +2909,8 @@ the elements the problem is in and flashes them; the row then shows the line of 
 the constructs the problem is inside, and the line *Related:* with links to the help pages
 of the command or environment at the problem's place and of its feature. *Open in editor*
 (or Enter on a row) opens the problem's place in the editor (see [Opening the source in an
-editor](#opening-the-source-in-an-editor)). The elements that an error or a warning is in
-are outlined on the page, whether the tab is open or not. With the viewer setting
+editor](#opening-the-source-in-an-editor)). The elements that an error is in are outlined
+on the page, whether the tab is open or not. With the viewer setting
 `open_problems_on_errors` on, each build that has an error opens the panel on *Problems*
 when the panel is closed.
 
@@ -2915,7 +3077,7 @@ the source and the preview's script. The *Export* tab writes the document as `fl
 writes it, with the options the preview was started with:
 
 - *Build type* selects the profile to export, the build type shown until you choose
-  another.
+  another; it lists the build types in the order of the status bar's selector.
 - *Save as sibling* writes the export into the document's folder, under the name that
   `flm render -o STEM.EXT` gives it: `STEM` is the document's file name without its
   extension, and `EXT` the extension of the build type's main file (`paper.html`,
@@ -2955,7 +3117,9 @@ place in the editor: the file, at the line (its front matter counted) and the co
 characters) where the element is written; the element flashes. An element with no place
 of its own takes the place of the nearest element before it or around it that has one.
 *Open in editor*, on a problem of the *Problems* tab or on the card of Inspect, opens the
-place the same way. Only a file that the last build read is opened. The editor runs
+place the same way, and *Edit*, in the status bar, opens the document's file at its first
+line. When no editor is set, *Edit* opens the *Viewer* tab, where you choose one, and the
+status bar says that no editor is set; its tooltip says which of the two a click does. Only a file that the last build read is opened. The editor runs
 separately from the preview: the preview goes on when the editor ends, and ends without
 ending the editor.
 
@@ -3017,11 +3181,18 @@ example) is reported there too, with what the editor wrote on its standard error
 
 The *viewer settings* say how you want the preview shown, whatever the document: they
 hold across documents, runs and browsers, and never affect a build. The program keeps them
-in the file `.flm/watch.json` of your home folder (the environment variable `HOME`, or
-`USERPROFILE` where `HOME` is not set), a JSON object:
+in your *settings file*, `.flm/settings.json` in your home folder (the environment variable
+`HOME`, or `USERPROFILE` where `HOME` is not set). The settings file holds one JSON object.
+The viewer settings are keys at its top level, beside the key `open_in`, with which you
+choose where the short form `flm INPUT` opens a document (see [The short form `flm
+INPUT`](#the-short-form-flm-input)). FLM's desktop application reads and writes the same
+viewer settings. It also keeps one key of its own in the settings file,
+`check_for_updates`, which sets how often it checks for a newer release of FLM
+(`"weekly"`, `"daily"` or `"never"`).
 
 ```json
 {
+  "open_in": "app",
   "editor": "code",
   "editor_command": "myeditor --line {line} --column {column}",
   "theme": "dark",
@@ -3056,8 +3227,112 @@ A file that is not a JSON object, a key with a value of the wrong kind, or an ed
 command with a quotation mark left open makes the file unreadable: the terminal says why
 when the program starts, the *Viewer* tab says why and its controls are disabled, the
 defaults apply, and the file is never written until you correct it. A key that is not one
-of these is kept and ignored. A program that has no home folder keeps the viewer settings
-in memory, for the run alone.
+of these, such as `open_in`, is kept and ignored. A program that has no home folder keeps
+the viewer settings in memory, for the run alone.
+
+## Opening documents in the desktop application: `flm app`
+
+`flm app [-p PROFILE] [-O FEATURE.KEY=VALUE]… [INPUT…]` opens each document `INPUT` in
+FLM's desktop application, in a window of its own, and ends with status 0 once the
+application's program is started; it does not wait for the application. With no document,
+it opens the application, which shows its welcome window.
+
+```text
+$ flm app paper.flm notes.flm
+$ flm app -p text -O text.width=60 paper.flm
+```
+
+- `-p` and `-O` have the meaning they have for `flm watch` (see [What to
+  build](#what-to-build)), and apply to every document of the command line: the preview
+  of each document builds with the profile and the settings given. A document already open
+  in the application is previewed again with them, in the same window; asked for with no
+  option, its window comes to the front.
+- Each `INPUT` must be a file that can be read. This is checked before the application is
+  started. The program gives the application each document as an absolute path.
+- The application runs apart from the terminal: it writes nothing on the terminal, and it
+  keeps running after Ctrl+C in the terminal and after the terminal closes. When the
+  application already runs, the documents open in it. A running application keeps the
+  environment it was started with, so the environment variables of the terminal, such as
+  `FLMPATH`, reach the application only when `flm app` starts it.
+
+**Where the application is looked for.** The program looks for the application's program
+in this order:
+
+1. the program that the environment variable `FLM_APP` gives, when it is set and not
+   empty, for instance an application built from its source
+   (`flm-app/target/debug/flm-app`);
+2. the places where the application's installers put it. On macOS, the program
+   `FLM.app/Contents/MacOS/flm-app` in `/Applications` and `~/Applications`. On Windows,
+   `flm-app.exe` in the folders of `PATH`, then in the folder `FLM` of the local
+   application data folder (`%LOCALAPPDATA%`). On Linux and the other systems, `flm-app`
+   in the folders of `PATH`.
+
+An application that is not found or cannot be started is an error with status 2, and so
+is an input that is not a file that can be read. The message of an application not found
+gives the places looked at. A program built on the library of `flm` that does not work with
+the application refuses `flm app` with status 2 (see [Building a program that carries
+other packages](#building-a-program-that-carries-other-packages)).
+
+## The short form `flm INPUT`
+
+```text
+flm [--json-messages] INPUT [-p PROFILE] [-O FEATURE.KEY=VALUE]… [-o OUTPUT]
+```
+
+A command line whose first argument (after `--json-messages`, if given) is not a command
+is the *short form*. It accepts the options above alone, and does one of three things:
+
+1. With `-o OUTPUT`, it renders the document: it runs `flm render INPUT -o OUTPUT`, with
+   the `-p` and `-O` given. `INPUT` is then what `flm render` accepts, `-` for standard
+   input included.
+2. Without `-o`, it opens the document, with the `-p` and `-O` given. `INPUT` must be a
+   file that can be read. The key `open_in` of your [settings file](#the-viewer-settings)
+   chooses where:
+   - `"app"`: in the desktop application, as `flm app INPUT` does. When the application is
+     not available, an error says why, and the document opens in the live preview, as
+     `flm watch INPUT` does.
+   - `"watch"`: in the live preview, as `flm watch INPUT` does.
+   - no `open_in` key: in the desktop application when it is available. Otherwise, a
+     warning says why, and the document opens in the live preview.
+3. Every other option is refused with status 2. The options of the commands, such as
+   `--no-browser`, `-t` or `-v`, are given with the commands themselves, as in `flm watch
+   --no-browser paper.flm`.
+
+The desktop application is *available* when all of these conditions hold:
+
+- the program works with the application (the `flm` program does; see [Building a program
+  that carries other packages](#building-a-program-that-carries-other-packages));
+- the application is found, as `flm app` finds it, and it starts;
+- a screen can be reached: the program does not run in an SSH session (none of the
+  environment variables `SSH_CONNECTION`, `SSH_CLIENT` and `SSH_TTY` is set), and, on
+  Linux, the environment variable `DISPLAY` or `WAYLAND_DISPLAY` is set. `flm app` does
+  not check this condition.
+
+A program that does not work with the application always opens the live preview, with no
+warning, whatever `open_in` holds.
+
+The warning, when the application is not found, reads:
+
+```text
+$ flm paper.flm
+warning: Missing desktop app of FLM (‘flm-app’ in the folders of ‘PATH’); install the app, set ‘FLM_APP’ to its program, or set ‘open_in’ to ‘watch’ in ‘/home/me/.flm/settings.json’
+```
+
+If you work with the live preview and not with the application, set `open_in` to
+`"watch"`: the short form then opens the live preview, with no warning.
+
+```json
+{
+  "open_in": "watch"
+}
+```
+
+A value of `open_in` other than `"app"` and `"watch"` is an error, and the short form then
+proceeds as if the key were absent; so does a settings file that cannot be read.
+
+The short form exits with the status of the command it runs, and with status 0 once it has
+handed the document to the application. Without `-o`, it exits with status 2 when `INPUT`
+is not a file that can be read.
 
 ## Describing the environment: `flm info`
 
@@ -3200,7 +3475,7 @@ pages: a header, `meta`, then the list `pages`.
 
 ```json
 {
-  "meta": { "kind": "info", "flm": "0.7.1", "format": 1 },
+  "meta": { "kind": "info", "flm": "0.8.0", "format": 1 },
   "pages": [
     {
       "path": "features/headings",
@@ -3857,7 +4132,7 @@ features, unless the feature order places `userdefs` after `math-mathjax` (the c
   with the commands checked. Choose it for MathJax's own typesetting in the page.
 - `mathml`: MathJax runs while the document is prepared, and the page holds each formula
   as MathML, which the browser lays out with no script. A formula MathJax cannot typeset
-  is the error `MathJax cannot typeset the formula: …` with MathJax's reason, and the
+  is the error `Failed to typeset formula with MathJax: …` with MathJax's reason, and the
   page shows its source as text. Choose it for a page that must show its mathematics
   without running a script. The MathML of each formula is kept in the program's cache
   (see [The cache](#the-cache)), so a later build typesets only the formulas that

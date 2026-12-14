@@ -3,7 +3,9 @@
 //! LaTeX writes and the style file defines with a plain default, which a user
 //! redefines in the document's preamble
 //! ([`latex::preamble`](crate::stdlib::backends::latex::preamble); see [the LaTeX
-//! hooks](crate::guide::rendering#the-latex-hooks)).
+//! hooks](crate::guide::rendering#the-latex-hooks)), or, with the render option
+//! `href_hooks` off, as the commands of `hyperref` ([without the
+//! hooks](#without-the-hooks)).
 //!
 //! | written | LaTeX |
 //! |---|---|
@@ -70,6 +72,31 @@
 //! alone), at the beginning of the document and only where `hyperref` is loaded, so
 //! that this works whether the package was loaded before the style file or after it.
 //!
+//! # Without the hooks
+//!
+//! With the render option
+//! [`href_hooks`](LatexRecomposedRenderOptions::href_hooks) off, each command
+//! is written as the LaTeX of `hyperref` that its hook's default runs, the
+//! address escaped with [`escape_url`] as in the hook form:
+//!
+//! | written | LaTeX |
+//! |---|---|
+//! | `\href{https://example.com}{Example link}` | `\href{https://example.com}{Example link}` |
+//! | `\url{https://example.com/}` | `\url{https://example.com/}` |
+//! | `\email{a@b.com}` | `\href{mailto:a@b.com}{\nolinkurl{a@b.com}}` |
+//!
+//! The rule requests the `hyperref` package itself and does not require the
+//! definition piece: the style file holds no definition of the three hooks. A
+//! `\url` shows the whole address, where the hook shows its display. Where a
+//! `\url` or an `\email` is written, the rule requires a second definition
+//! piece of the feature ([`bookmarks_piece`], `flm.latex.def.href.bookmarks`),
+//! which says what `\url` and `\nolinkurl` contribute to a PDF bookmark: the
+//! address, so that one in the title of a heading compiles where `hyperref`
+//! builds the bookmarks. That address is the text `hyperref` makes of it, so
+//! `_` and a backslash are dropped and `~` becomes a space, where the hook
+//! writes its display exactly. An `\href` in a heading's title contributes its
+//! text, as `hyperref` makes it, and needs no declaration.
+//!
 //! An address that is not characters is reported
 //! ([`AddressNotCharacters`](super::AddressNotCharacters)), as on every output, and
 //! what the link would have shown is written alone.
@@ -99,7 +126,7 @@ use crate::stdlib::backends::latex::{
     LatexArgShape, LatexMacroPayload, LatexPreambleDef, LatexRawPayload, escape_url, packages,
     preamble,
 };
-use crate::stdlib::backends::latex_recomposed::BACKEND;
+use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
 use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
 
 use super::{
@@ -120,6 +147,16 @@ pub const PIECE_NAME: &str = "href";
 /// ([`definition_piece`]).
 pub const PIECE: &str = "flm.latex.def.href";
 
+/// The name of the definition piece that says what `\url` and `\nolinkurl`
+/// contribute to a PDF bookmark, `href.bookmarks`; its identifier is
+/// `flm.latex.def.href.bookmarks` ([`BOOKMARKS_PIECE`]).
+pub const BOOKMARKS_PIECE_NAME: &str = "href.bookmarks";
+
+/// The identifier of the definition piece that says what `\url` and
+/// `\nolinkurl` contribute to a PDF bookmark, `flm.latex.def.href.bookmarks`
+/// ([`bookmarks_piece`]).
+pub const BOOKMARKS_PIECE: &str = "flm.latex.def.href.bookmarks";
+
 /// The name of the LaTeX hook that `\href` is written as, `flmHref`.
 pub const HREF_COMMAND: &str = "flmHref";
 
@@ -128,6 +165,23 @@ pub const URL_COMMAND: &str = "flmUrl";
 
 /// The name of the LaTeX hook that `\email` is written as, `flmEmail`.
 pub const EMAIL_COMMAND: &str = "flmEmail";
+
+/// The LaTeX command that `\href` is written as with the render option
+/// [`href_hooks`](LatexRecomposedRenderOptions::href_hooks) off, `href`, the
+/// `\href` of `hyperref`; an `\email` is written as it too, to `mailto:` and
+/// the address.
+pub const NOHOOK_HREF_COMMAND: &str = "href";
+
+/// The LaTeX command that `\url` is written as with the render option
+/// [`href_hooks`](LatexRecomposedRenderOptions::href_hooks) off, `url`, the
+/// `\url` of `hyperref`.
+pub const NOHOOK_URL_COMMAND: &str = "url";
+
+/// The LaTeX command that shows the address of an `\email` with the render
+/// option [`href_hooks`](LatexRecomposedRenderOptions::href_hooks) off,
+/// `nolinkurl`, the `\nolinkurl` of `hyperref`, inside the `\href` that links
+/// it.
+pub const NOHOOK_EMAIL_DISPLAY_COMMAND: &str = "nolinkurl";
 
 /// Returns the name of the LaTeX hook that `command` is written as.
 pub fn hook_of(command: HrefCommand) -> &'static str {
@@ -225,12 +279,45 @@ pub fn definition_piece() -> LatexPreambleDef {
     .requires([packages::HYPERREF])
 }
 
+/// Returns the definition piece `flm.latex.def.href.bookmarks`, which the
+/// rule [`LATEX_RULE`] requires where it writes `\url` or `\nolinkurl`, with
+/// the render option [`href_hooks`](LatexRecomposedRenderOptions::href_hooks)
+/// off: it tells `hyperref` that each of the two commands contributes its
+/// address to a PDF bookmark, so that a `\url` or an `\email` in a heading's
+/// title compiles.
+///
+/// The declaration is made when the document begins, and only where
+/// `hyperref` is loaded, as in [`definition_piece`]. The piece requests no
+/// package: the rule requests `hyperref` itself.
+pub fn bookmarks_piece() -> LatexPreambleDef {
+    LatexPreambleDef::new(
+        BOOKMARKS_PIECE_NAME,
+        "\
+% What \\url and \\nolinkurl contribute to a PDF bookmark: the address. The
+% hook runs when the document begins, so that it also holds where the document
+% loads hyperref itself, after this file; it does nothing where hyperref is
+% absent.
+\\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands
+  \\pdfstringdefDisableCommands{%
+    \\def\\url#1{#1}%
+    \\def\\nolinkurl#1{#1}%
+  }\\fi}
+",
+        "what `\\url` and `\\nolinkurl` contribute to a PDF bookmark (the address), for a \
+         hyperlink written without its LaTeX hook",
+    )
+}
+
 /// The implementation of the lowering rule [`LATEX_RULE`]: it stages the
 /// command's LaTeX hook ([`hook_of`]) with the address, escaped with
 /// [`escape_url`], as its first argument and, for `\href`, the text lowered as
 /// content as its second, and requires the definition piece [`PIECE`]. The
-/// display of a `\url` or an `\email` is not written: the hook derives it. See
-/// the [module documentation](self).
+/// display of a `\url` or an `\email` is not written: the hook derives it.
+/// With the render option
+/// [`href_hooks`](LatexRecomposedRenderOptions::href_hooks) off, it stages
+/// the commands of `hyperref` that the hook's default runs, requests that
+/// package and, for a `\url` or an `\email`, requires the definition piece
+/// [`BOOKMARKS_PIECE`]. See the [module documentation](self).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LinkLatexRule;
 
@@ -252,20 +339,66 @@ impl Lower for LinkLatexRule {
         // The address alone: the display of a `\url` or an `\email` is
         // presentation of the address, which the hook derives in LaTeX, and an
         // author who redefines the hook decides what it shows.
+        if !lw.option::<LatexRecomposedRenderOptions>()?.href_hooks {
+            lw.require(&Name::from(packages::HYPERREF));
+            if command != HrefCommand::Href {
+                lw.require(&Name::from(BOOKMARKS_PIECE));
+            }
+            return Ok(Lowering::Emit(vec![nohook(cx, lw, &node, command, &address)?]));
+        }
         let mut slots = vec![escaped(cx, lw, &address)?];
         if command.has_text() {
             slots.push(lower_arg_named_or_nothing(cx, lw, &node, TEXT_ARG)?);
         }
         lw.require(&Name::from(PIECE));
-        let shapes = vec![LatexArgShape::Mandatory; slots.len()];
-        let hook = lw.pres_slots_with(
-            cx,
-            &ElementName::from(MACRO),
-            LatexMacroPayload::new(hook_of(command), shapes),
-            slots.into_iter().map(|slot| (String::from(ARG_SLOT), slot)).collect(),
-        )?;
-        Ok(Lowering::Emit(vec![hook]))
+        Ok(Lowering::Emit(vec![macro_call(cx, lw, hook_of(command), slots)?]))
     }
+}
+
+/// Stages the no-hook form of a link to `address`: `\href{<address>}{<text>}`
+/// for `\href`, `\url{<address>}` for `\url`, and
+/// `\href{mailto:<address>}{\nolinkurl{<address>}}` for `\email`, the address
+/// escaped with [`escape_url`].
+fn nohook(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    node: &NodeRef<'_, Flm>,
+    command: HrefCommand,
+    address: &str,
+) -> Result<BuildId, LowerError> {
+    match command {
+        HrefCommand::Href => {
+            let slots =
+                vec![escaped(cx, lw, address)?, lower_arg_named_or_nothing(cx, lw, node, TEXT_ARG)?];
+            macro_call(cx, lw, NOHOOK_HREF_COMMAND, slots)
+        }
+        HrefCommand::Url => {
+            let slots = vec![escaped(cx, lw, address)?];
+            macro_call(cx, lw, NOHOOK_URL_COMMAND, slots)
+        }
+        HrefCommand::Email => {
+            let target = escaped(cx, lw, &format!("{}{address}", command.prefix()))?;
+            let shown = escaped(cx, lw, address)?;
+            let shown = macro_call(cx, lw, NOHOOK_EMAIL_DISPLAY_COMMAND, vec![shown])?;
+            macro_call(cx, lw, NOHOOK_HREF_COMMAND, vec![target, vec![shown]])
+        }
+    }
+}
+
+/// Stages the macro `\<name>` with one mandatory argument per slot.
+fn macro_call(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    name: &str,
+    slots: Vec<Vec<BuildId>>,
+) -> Result<BuildId, LowerError> {
+    let shapes = vec![LatexArgShape::Mandatory; slots.len()];
+    lw.pres_slots_with(
+        cx,
+        &ElementName::from(MACRO),
+        LatexMacroPayload::new(name, shapes),
+        slots.into_iter().map(|slot| (String::from(ARG_SLOT), slot)).collect(),
+    )
 }
 
 /// Stages `text`, escaped with [`escape_url`], as one raw node
@@ -309,17 +442,18 @@ pub fn latex_rule() -> LoweringRule {
     LoweringRule::new(
         LATEX_RULE,
         LINK_ELEMENT,
-        LoweringDecl::new().produces(MACRO).produces(RAW),
+        LoweringDecl::new().option::<LatexRecomposedRenderOptions>().produces(MACRO).produces(RAW),
         Arc::new(LinkLatexRule),
         DefaultMark::OnBackends(vec![BACKEND.into()]),
     )
     .docs(
         "a hyperlink lowers to its LaTeX hook, `\\flmHref`, `\\flmUrl` or `\\flmEmail`, over its \
-         escaped address and, for `\\href`, its text",
+         escaped address and, for `\\href`, its text; with the render option `href_hooks` off, to \
+         `\\href`, `\\url`, or `\\href` to `mailto:` and the address over `\\nolinkurl`",
     )
 }
 
-/// Registers the rule [`LATEX_RULE`] and contributes the definition piece to the
+/// Registers the rule [`LATEX_RULE`] and contributes the two definition pieces to the
 /// service slot of the definition pieces ([`preamble::SLOT`]), with peer
 /// declarations ([`PeerName`](crate::core::registry::PeerName)) of the names they
 /// use that the LaTeX features own (the backend, the macro construct and the raw
@@ -349,6 +483,7 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
          writes an escaped address",
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
+    b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(bookmarks_piece()))?;
     b.lowering_rule(latex_rule())
 }
 
@@ -374,6 +509,16 @@ mod tests {
             "{}",
             piece.content
         );
+    }
+
+    #[test]
+    fn the_bookmarks_piece_is_named_as_its_identifier_says_and_requests_nothing() {
+        let piece = bookmarks_piece();
+        assert_eq!(piece.id, piece_id(BOOKMARKS_PIECE_NAME));
+        assert_eq!(piece.id.as_str(), BOOKMARKS_PIECE);
+        assert!(piece.requires.is_empty());
+        assert!(piece.content.contains("\\def\\url#1{#1}%"), "{}", piece.content);
+        assert!(piece.content.contains("\\def\\nolinkurl#1{#1}%"), "{}", piece.content);
     }
 
     #[test]

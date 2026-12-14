@@ -176,7 +176,7 @@ export function register_render(b, mathjax, jax, config) {
             out.diags({
               id: TEX_ERROR,
               severity: "error",
-              message: `MathJax cannot typeset the formula: ${error.message}`,
+              message: `Failed to typeset formula with MathJax: ${error.message}`,
               at: node,
             });
             progress.advance(1);

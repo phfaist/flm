@@ -1,7 +1,10 @@
 //! The request to open a place of the document's files in an editor: `POST` of
-//! [`OPEN`](super::OPEN).
+//! [`OPEN`](super::OPEN), and the same opening asked for by the program
+//! ([`Opener`](super::Opener)).
 
 use std::io::Read;
+use std::sync::Arc;
+use std::thread;
 
 use serde_json::{Value, json};
 use tiny_http::Request;
@@ -42,23 +45,50 @@ pub(super) fn open(shared: &Shared, mut request: Request) {
             ),
         ),
     };
-    match answer {
-        Answer::Opened(started, opened) => {
-            reply(request, 204, None, None, b"");
-            (shared.openings)(opened);
-            if let Err(failure) = started.wait() {
-                (shared.openings)(Opening::Failed(failure));
-            }
-        }
+    match &answer {
+        Answer::Opened(..) => reply(request, 204, None, None, b""),
         Answer::Unopened { place, reason } => {
             let body = json!({ "place": place, "reason": reason }).to_string();
             reply(request, 200, Some("application/json"), None, body.as_bytes());
-            (shared.openings)(Opening::Unopened { place, reason });
         }
-        Answer::Refused(status, reason) => {
-            reply(request, status, Some("text/plain"), None, reason.as_bytes());
-            (shared.openings)(Opening::Refused { reason });
+        Answer::Refused(status, reason) => reply(request, *status, Some("text/plain"), None, reason.as_bytes()),
+    }
+    let (opening, started) = answer.into_opening();
+    report(shared, opening, started);
+}
+
+/// Opens the place `spot` of the source named `file` in the editor of the viewer settings,
+/// as a request to [`OPEN`](super::OPEN) does, and returns the outcome, which is also
+/// reported to the server's function. The end of an editor started is waited for on a
+/// thread of its own.
+pub(super) fn open_for_program(shared: &Arc<Shared>, file: &str, spot: Spot) -> Opening {
+    let (opening, started) = open_place(shared, file, spot).into_opening();
+    if started.is_some() {
+        let (shared, opening) = (Arc::clone(shared), opening.clone());
+        thread::spawn(move || report(&shared, opening, started));
+    } else {
+        report(shared, opening.clone(), None);
+    }
+    opening
+}
+
+impl Answer {
+    /// The outcome reported for this answer, and the editor started, if one was.
+    fn into_opening(self) -> (Opening, Option<Started>) {
+        match self {
+            Answer::Opened(started, opened) => (opened, Some(started)),
+            Answer::Unopened { place, reason } => (Opening::Unopened { place, reason }, None),
+            Answer::Refused(_, reason) => (Opening::Refused { reason }, None),
         }
+    }
+}
+
+/// Reports `opening` to the server's function; then, when an editor was started
+/// (`started`), waits for its end, and reports its failure.
+fn report(shared: &Shared, opening: Opening, started: Option<Started>) {
+    (shared.openings)(opening);
+    if let Some(Err(failure)) = started.map(Started::wait) {
+        (shared.openings)(Opening::Failed(failure));
     }
 }
 
@@ -88,7 +118,8 @@ fn open_place(shared: &Shared, file: &str, spot: Spot) -> Answer {
     };
     let places = places.as_deref().map(Processed::places);
     let opened = {
-        let viewer = shared.viewer();
+        let lock = shared.viewer.lock();
+        let viewer = shared.seen(lock.file());
         shared.editors.open_place(places, &read, file, spot, viewer.chosen(&shared.editors))
     };
     match opened {

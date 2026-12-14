@@ -476,7 +476,7 @@ pub struct BadNumberFormat {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.numbering.stage-failed",
-    message = "Stage ‘flm.numbering.number’ failed: {detail}"
+    message = "{detail} [in stage ‘flm.numbering.number’]"
 )]
 pub struct StageFailed {
     /// The error that the stage received, as text.

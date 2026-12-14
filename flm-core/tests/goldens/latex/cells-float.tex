@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.b2c823f3.sty
+% flm: style file flmrecomposed.da50c50e.sty
 \begin{flmFloat}{table}{NumCap}\flmCellsTable{cc}{X[-1]X[-1]}{hspan=minimal,
   cell{1}{1}={}{m, font={\flmCellsHeaderFont}},
   cell{1}{2}={}{m, font={\flmCellsHeaderFont}},
@@ -12,16 +12,14 @@ A&B\\
 
 See \flmRef{ref1} and \flmRef[S]{ref1}.
 %%
-% ===== latex-recomposed:style flmrecomposed.b2c823f3.sty =====
+% ===== latex-recomposed:style flmrecomposed.da50c50e.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.b2c823f3}
+\ProvidesPackage{flmrecomposed.da50c50e}
 % --- packages ---
 % flm.latex.pkg.caption
 \RequirePackage{caption}
 % flm.latex.pkg.tabularray
 \RequirePackage{tabularray}
-% flm.latex.pkg.xcolor
-\RequirePackage{xcolor}
 % flm.latex.pkg.zref-clever
 \RequirePackage{zref-clever}
 % --- commands and environments the library defines for the document ---
@@ -30,21 +28,23 @@ See \flmRef{ref1} and \flmRef[S]{ref1}.
 % written as \begin{flmFloat}{<type>}{<case>} <content> \caption{<caption>}
 % <labels> \end{flmFloat}, <case> being NumCap (numbered, with a caption),
 % NumOnly (numbered, no caption: an empty \caption{} shows the number),
-% CapOnly (a caption, no number) or Bare (neither).
+% CapOnly (a caption, no number) or Bare (neither). <type> is the LaTeX float
+% environment: the type's name, with a star (figure*) for a float set
+% across both columns of a two-column page.
 % \flmFloatSetUseConfig<case>{<type>}{<placement>}: how a float of the case is
 %   set. By default a numbered float is set in the environment <type> at
 %   <placement>, and an unnumbered one where it is written, in a center
-%   environment in which \caption works as in the float <type>; a CapOnly
-%   float's caption is set with no number (\caption* of the caption package).
-% \flmFloatPlacementArgs<case>: the placement of a float of the case, [tbph]
-%   for the numbered cases and [h] for the others.
-% The content is centered. Redefine these commands to set floats differently.
-\providecommand\flmFloatPlacementArgsNumCap{[tbph]}
-\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}
-\providecommand\flmFloatPlacementArgsCapOnly{[h]}
-\providecommand\flmFloatPlacementArgsBare{[h]}
+%   environment in which \caption works as in the float <type> without its
+%   star; a CapOnly float's caption is set with no number (\caption* of the
+%   caption package).
+% \flmFloatPlacementArgs<case>: the placement of a float of the case, and
+% \flmFloatPreamble: the LaTeX that begins the content of every float. Their
+%   defaults are declared further down, from the render options of the
+%   recomposed LaTeX (by default [tbph] for every case, and \centering).
+% Redefine these commands to set floats differently.
 \def\flm@float@infloat#1#2{\edef\flm@float@begin{\noexpand\begin{#1}#2}\def\flm@float@end{\end{#1}}}
-\def\flm@float@incenter#1{\def\flm@float@begin{\begin{center}\def\@captype{#1}}\def\flm@float@end{\end{center}}}
+\def\flm@float@unstarred#1*#2\@nil{#1}
+\def\flm@float@incenter#1{\edef\flm@float@begin{\noexpand\begin{center}\def\noexpand\@captype{\flm@float@unstarred#1*\@nil}}\def\flm@float@end{\end{center}}}
 \def\flm@float@starcaption{\let\flm@float@caption\caption\def\caption{\flm@float@caption*}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumCap{m m}{\flm@float@infloat{#1}{#2}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumOnly{m m}{\flm@float@infloat{#1}{#2}}
@@ -53,9 +53,16 @@ See \flmRef{ref1} and \flmRef[S]{ref1}.
 \ProvideDocumentEnvironment{flmFloat}{m m}{%
   \edef\flm@float@placement{\csname flmFloatPlacementArgs#2\endcsname}%
   \csname flmFloatSetUseConfig#2\endcsname{#1}{\flm@float@placement}%
-  \flm@float@begin\centering}{\flm@float@end}
+  \flm@float@begin\flmFloatPreamble}{\flm@float@end}
 % flm.latex.def.cells
-% Tables of cells. A table is written
+% Tables of cells. A table is set in the tblr environment of the tabularray
+% package, its rows between \toprule and \bottomrule of tabularray's booktabs
+% library. tabularray's counter library restores LaTeX's counters after the
+% passes in which tabularray sets a cell only to measure it.
+\UseTblrLibrary{booktabs}
+\UseTblrLibrary{counter}
+% flm.latex.def.cells.table
+% Tables of cells through a hook. A table is written
 % \flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}: <natural> and
 % <fitted> are two column specifications of the tblr environment of the
 % tabularray package (<natural> has c for each column, <fitted> has X[-1]
@@ -70,19 +77,7 @@ See \flmRef{ref1} and \flmRef[S]{ref1}.
 % at its natural width, where no paragraph can begin. A header cell is set
 % in \flmCellsHeaderFont. Redefine \flmCellsTable to set tables another way,
 % or one of the four other commands to change one part of it.
-% A cell's custom style <name> is written \flmCellsSet{<name>} at the start
-% of the cell's text: a tabularray table command that applies the tabularray
-% cell keys held in \flmCellsKeys<name>. \flmCellsStyleKeys{<name>}{<keys>}
-% sets those keys unless keys are already set for <name>: define
-% \flmCellsKeys<name> before loading this file, or redefine it after, to
-% change how a style looks. The shipped styles green, blue, yellow and red
-% set the background colors flmCellsColor<name>, which you can define before
-% loading this file.
-% tabularray's counter library restores LaTeX's counters after the passes in
-% which tabularray sets a cell only to measure it.
 % The macros with @ in their names are internals, not a customization point.
-\UseTblrLibrary{booktabs}
-\UseTblrLibrary{counter}
 \providecommand\flmCellsHeaderFont{\bfseries}
 \providecommand\flmCellsBeginCenter{\begin{center}}
 \providecommand\flmCellsEndCenter{\end{center}}
@@ -94,27 +89,11 @@ See \flmRef{ref1} and \flmRef[S]{ref1}.
     {\leavevmode\box0}
     {\begin{tblr}{width=\flmCellsMaxWidth,colspec={#2},#3}#4\end{tblr}}}
 \long\def\flm@cells@iflr#1#2{\mode_if_horizontal:TF {\mode_if_inner:TF {#1} {#2}} {#2}}
-\def\flm@cells@set#1{\ifcsname flmCellsKeys#1\endcsname
-  \exp_args:Nnv \tblr_set_cell:nn {} {flmCellsKeys#1}\fi}
 \ExplSyntaxOff
 \ProvideDocumentCommand\flmCellsTable{+m +m +m +m}{%
   \flm@cells@iflr
     {\flm@cells@fit{#1}{#2}{#3}{#4}}%
     {\flmCellsBeginCenter\flm@cells@fit{#1}{#2}{#3}{#4}\flmCellsEndCenter}}
-\ProvideDocumentCommand\flmCellsStyleKeys{m m}{%
-  \expandafter\providecommand\csname flmCellsKeys#1\endcsname{#2}}
-\ifcsname flmCellsSet\endcsname\else
-  \NewTableCommand\flmCellsSet[1]{\flm@cells@set{#1}}
-  \ProvideDocumentCommand\flmCellsSet{m}{}
-\fi
-\providecolor{flmCellsColorgreen}{RGB}{200,255,200}
-\providecolor{flmCellsColorblue}{RGB}{200,220,255}
-\providecolor{flmCellsColoryellow}{RGB}{255,255,200}
-\providecolor{flmCellsColorred}{RGB}{255,200,200}
-\flmCellsStyleKeys{green}{bg=flmCellsColorgreen}
-\flmCellsStyleKeys{blue}{bg=flmCellsColorblue}
-\flmCellsStyleKeys{yellow}{bg=flmCellsColoryellow}
-\flmCellsStyleKeys{red}{bg=flmCellsColorred}
 % flm.latex.def.refs
 % \flmRef[<options>]{<label>}: a reference that gives the name of its target
 % ("Section 2"), set by \zcref of the zref-clever package.
@@ -213,7 +192,9 @@ See \flmRef{ref1} and \flmRef[S]{ref1}.
   \ifcsname Z@R@#2\endcsname
     \global\expandafter\let\csname Z@R@#1\expandafter\endcsname\csname Z@R@#2\endcsname
   \fi}
-% --- definitions written from the configuration of FLM features ---
-% flm@float@reftype@table (the floats feature's, written from its configuration): declared unless \flm@float@reftype@table is already defined, so a definition made earlier under that name is kept
+% --- definitions written from the settings of FLM features ---
+% flm@float@defaults (the floats feature's, written from the settings): declared unless \flm@float@defaults is already defined, so a definition made earlier under that name is kept
+\ifcsname flm@float@defaults\endcsname\else\providecommand\flmFloatPlacementArgsNumCap{[tbph]}\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}\providecommand\flmFloatPlacementArgsCapOnly{[tbph]}\providecommand\flmFloatPlacementArgsBare{[tbph]}\providecommand\flmFloatPreamble{\centering}\def\flm@float@defaults{}\fi
+% flm@float@reftype@table (the floats feature's, written from the settings): declared unless \flm@float@reftype@table is already defined, so a definition made earlier under that name is kept
 \ifcsname flm@float@reftype@table\endcsname\else\zcRefTypeSetup{table}{Name-sg={Table},name-sg={Tab.},Name-pl={Tables},name-pl={Tabs.}}\def\flm@float@reftype@table{}\fi
 \endinput

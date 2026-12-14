@@ -41,11 +41,10 @@
 //!   applied), although the formula around it is an [opaque
 //!   region](crate::guide::concepts_overview#opaque-regions) that the pass leaves
 //!   untouched;
-//! - on the `html` backend, and inside a display-math environment on the `text`
-//!   backend, the lowering puts the argument's content inside a
-//!   [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT) node among
-//!   the formula's source, the only part of the formula that is content (on the
-//!   `text` backend, `\(…\)` and `\[…\]` are copied whole as source);
+//! - on the `html` and `text` backends, the lowering puts the argument's content
+//!   inside a [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT)
+//!   node among the formula's source, the only part of the formula that is
+//!   content;
 //! - the `latex-recomposed` backend writes the command back as the LaTeX macro of
 //!   the same name, its argument recomposed as text ([`super::latex`]).
 //!

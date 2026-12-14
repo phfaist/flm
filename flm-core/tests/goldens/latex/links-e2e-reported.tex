@@ -1,7 +1,6 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.da4e4f21.sty
-\flmHeading[toc=true]
-\section{A title defines \begin{defterm}{title term}\phantomsection\flmLabelsWithDisplayText{title term}{\flmLabels{\label{ref1}}}\ignorespaces Defined in a title.\end{defterm}}{\flmLabels{}}
+% flm: style file flmrecomposed.06e14c73.sty
+% flm: unsupported element flm.heading
 
 A term nobody defines: \flmTerm{ref2}{nothing}, and one holding markup: \flmTerm{ref3}{\emph{no} such term}.
 
@@ -9,9 +8,9 @@ A term nobody defines: \flmTerm{ref2}{nothing}, and one holding markup: \flmTerm
 \section*{See \flmRef{ref5}}{\flmLabels{\label{ref4}}}
 
 Shown again: \flmRef{ref4}.%%
-% ===== latex-recomposed:style flmrecomposed.da4e4f21.sty =====
+% ===== latex-recomposed:style flmrecomposed.06e14c73.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.da4e4f21}
+\ProvidesPackage{flmrecomposed.06e14c73}
 % --- packages ---
 % flm.latex.pkg.hyperref
 \RequirePackage{hyperref}
@@ -21,12 +20,12 @@ Shown again: \flmRef{ref4}.%%
 % flm.latex.def.defterm
 % Defined terms. A term definition is written as the environment defterm,
 % whose one argument is the term. This file defines the environment further
-% below, in the part headed "definitions written from the configuration of
-% FLM features"; the environment's opening text is the lead-in that the
+% below, in the part headed "definitions written from the settings of FLM
+% features"; the environment's opening text is the lead-in that the
 % document was recomposed with. The body of a term definition opens with
 % \phantomsection, so that a link to the term definition leads to it, and
-% with \flmLabelsWithDisplayText, so that a reference to one of its labels
-% prints the term.
+% with its labels; where they are written in \flmLabelsWithDisplayText, a
+% reference to one of them prints the term.
 % \flmTerm{<label>}{<shown>}: <shown>, a link to the definition of a term,
 %   <label> being a label of that definition, as \flmHyperref takes it.
 % \flmTermInDefterm{<shown>}: <shown> written inside the definition of its
@@ -224,8 +223,8 @@ Shown again: \flmRef{ref4}.%%
 % optional argument, and giving one to \section* is not an error, it is
 % silently wrong -- \section*[Short]{Long} takes one token as its heading,
 % so the opening bracket alone becomes the heading and Short, the closing
-% bracket and Long all run together into the following paragraph. Two keys
-% are defined:
+% bracket and Long all run together into the following paragraph. Three
+% keys are defined:
 %
 %   toc=true|false     whether the heading is listed in the table of contents.
 %                      Absent, it is listed as LaTeX lists it. After a starred
@@ -233,20 +232,27 @@ Shown again: \flmRef{ref4}.%%
 %                      lists, \addcontentsline{toc}{<level>}{<entry>} adds it:
 %                      <level> is the command's own name (section for
 %                      \section), <entry> the alternative title if alt was
-%                      written, else the title; under hyperref the starred
-%                      command has already placed the anchor the line links
-%                      to. On an unstarred heading toc=false is not honored:
-%                      the heading stays listed and a warning says so.
+%                      written, else movable if it was written, else the
+%                      title; under hyperref the starred command has already
+%                      placed the anchor the line links to. On an unstarred
+%                      heading toc=false is not honored: the heading stays
+%                      listed and a warning says so.
 %
 %   alt={Short title}  an alternative title: what goes into the table of
 %                      contents, the running head and the PDF bookmark, while
 %                      the page keeps the full title. It is handed to the
 %                      sectioning command as its own optional argument, so it
 %                      does what \section[Short title]{Full title} does, and
-%                      nothing else: a reference to an unnumbered heading still
-%                      prints the full title. A starred heading does not hand
+%                      nothing else: a reference to an unnumbered heading
+%                      does not print it. A starred heading does not hand
 %                      it to the sectioning command; where it is written
 %                      toc=true, alt is its line in the table of contents.
+%
+%   movable={Title}    the title as shown again: the title with what is tied
+%                      to its place, such as a footnote, left out. Where alt
+%                      is not written, it does what alt does. A reference to
+%                      an unnumbered heading prints it where it is written,
+%                      and the full title where it is not.
 %
 % What counts is whether the key was written, not what it holds. alt={} is an
 % empty alternative title and is handed over as \section[]{Full title}, which
@@ -254,17 +260,20 @@ Shown again: \flmRef{ref4}.%%
 % at all, and an empty one ([]), hand nothing over and leave the sectioning
 % command exactly as it was. Writing alt with no value is LaTeX's own error,
 % as is a key that is not defined here, and a value of toc other than true or
-% false. The values and the record that alt was written are cleared at every
-% call, so one heading's keys never reach the next. The recomposed LaTeX writes
-% toc on every heading and alt where the heading was given an alternative
-% title; both keys are also there for a document written by hand and for a
-% user who redefines the hook.
+% false; the same holds for movable. The values and the record that alt or
+% movable was written are cleared at every call, so one heading's keys never
+% reach the next. The optional argument handed to the sectioning command is
+% braced, so that a ] in it does not end it. The recomposed LaTeX writes toc
+% on every heading, alt where the heading was given an alternative title, and
+% movable where the title holds something tied to its place; the keys are
+% also there for a document written by hand and for a user who redefines the
+% hook.
 %
 % Redefine \flmHeading to change what a heading does. The block below uses
 % expl3, LaTeX's programming layer, which is part of the format and needs no
 % package; its names read only between \ExplSyntaxOn and \ExplSyntaxOff.
 % \keys_define:nn declares the keys and \keys_set:nn reads a list of them;
-% \bool_if:NTF asks whether the key was written. The three declarations are
+% \bool_if:NTF asks whether the key was written. The five declarations are
 % guarded on their own names, as every declaration in this file is, so that two
 % of these style files can be loaded in one LaTeX run. The macros with @ in
 % their names are internals, not a customization point: redefine \flmHeading,
@@ -273,13 +282,18 @@ Shown again: \flmRef{ref4}.%%
 \ifcsname flm@heading@alt\endcsname\else\tl_new:N \flm@heading@alt\fi
 \ifcsname flm@heading@given\endcsname\else\bool_new:N \flm@heading@given\fi
 \ifcsname flm@heading@toc\endcsname\else\tl_new:N \flm@heading@toc\fi
+\ifcsname flm@heading@movable\endcsname\else\tl_new:N \flm@heading@movable\fi
+\ifcsname flm@heading@movable@given\endcsname\else\bool_new:N \flm@heading@movable@given\fi
 \keys_define:nn {flm/heading}
   {alt .code:n = {\tl_set:Nn \flm@heading@alt {#1}
                   \bool_set_true:N \flm@heading@given} ,
    alt .value_required:n = true ,
+   movable .code:n = {\tl_set:Nn \flm@heading@movable {#1}
+                      \bool_set_true:N \flm@heading@movable@given} ,
+   movable .value_required:n = true ,
    toc .choices:nn = {true, false} {\tl_set_eq:NN \flm@heading@toc \l_keys_choice_tl} ,
    toc .value_required:n = true}
-\def\flm@heading@withalt#1#2#3{#2[#1]{#3}}
+\def\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}
 % The contents line of a starred heading: <level> then <entry>.
 \def\flm@heading@addtoc#1#2{\addcontentsline{toc}{#1}{#2}}
 % toc=false on an unstarred heading: the heading stays listed.
@@ -289,6 +303,8 @@ Shown again: \flmRef{ref4}.%%
 \ProvideDocumentCommand\flmHeading{O{} m s m m}{%
   \tl_clear:N \flm@heading@alt
   \bool_set_false:N \flm@heading@given
+  \tl_clear:N \flm@heading@movable
+  \bool_set_false:N \flm@heading@movable@given
   \tl_clear:N \flm@heading@toc
   \keys_set:nn {flm/heading} {#1}%
   \def\@currentcounter{}%
@@ -298,18 +314,21 @@ Shown again: \flmRef{ref4}.%%
        {\edef\flm@heading@level{\cs_to_str:N #2}%
         \bool_if:NTF \flm@heading@given
           {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@alt}
-          {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}
+          {\bool_if:NTF \flm@heading@movable@given
+             {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@movable}
+             {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}}
     {\str_if_eq:VnT \flm@heading@toc {false} {\flm@heading@notoc{#2}}%
      \bool_if:NTF \flm@heading@given
        {\exp_args:NV \flm@heading@withalt \flm@heading@alt #2{#4}}
-       {#2{#4}}}%
+       {\bool_if:NTF \flm@heading@movable@given
+          {\exp_args:NV \flm@heading@withalt \flm@heading@movable #2{#4}}
+          {#2{#4}}}}%
   \ifx\@currentcounter\@empty
-    \flmLabelsWithDisplayText{#4}{#5}%
+    \bool_if:NTF \flm@heading@movable@given
+      {\exp_args:NV \flmLabelsWithDisplayText \flm@heading@movable {#5}}
+      {\flmLabelsWithDisplayText{#4}{#5}}%
   \else
     #5%
   \fi}
 \ExplSyntaxOff
-% --- definitions written from the configuration of FLM features ---
-% defterm (the defterm feature's, written from its configuration): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
-\ProvideDocumentEnvironment{defterm}{+m}{#1: }{}
 \endinput

@@ -231,7 +231,10 @@
 //! 5. **A method generic over a type** takes the registered name:
 //!    `cx.get("flm.blocks.structured")`, answering a `TableValue`.
 //! 6. **A free function** is a function of its module, forwarding:
-//!    `chars_text(&nodes)?`, `element_name_under("wc", &definition)?`.
+//!    `chars_text(&nodes)?`, `element_name_under("wc", &definition)?`. The
+//!    guest leaves out [`host::path`](crate::api::host::path), which reads
+//!    the path of a script's module: an extension compiled from Rust writes
+//!    its `self:` paths.
 //! 7. **A trait an extension implements** (`Stage`, `RewriteStage`,
 //!    `Expand`, `Lower`, `Referenceable`, `Sectioning`, `CitationProvider`,
 //!    `TemplateModule`, `LateInit`, `Finalizer`) is the guest's trait of that

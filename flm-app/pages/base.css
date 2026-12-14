@@ -1,0 +1,108 @@
+/* The colors, the text and the buttons of the app's own pages (the welcome page and the page of
+   the updates window): they follow the system's light or dark appearance. */
+
+:root {
+  color-scheme: light dark;
+
+  --background: #f7f6f4;
+  --text: #1f1d1c;
+  --quiet-text: #6b6763;
+  --paper: #ffffff;
+  --paper-line: rgba(0, 0, 0, 0.13);
+  --paper-border: rgba(0, 0, 0, 0.14);
+  --paper-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 3px 10px rgba(0, 0, 0, 0.07);
+  --paper-shadow-lifted: 0 2px 4px rgba(0, 0, 0, 0.1), 0 8px 20px rgba(0, 0, 0, 0.12);
+  --rule: rgba(0, 0, 0, 0.14);
+  --accent: #2f6fd6;
+  --button-background: #ffffff;
+  --button-border: rgba(0, 0, 0, 0.18);
+  --button-hover: #f0efed;
+  --logo-letter: #4f0d1d;
+  --logo-l: #73122a;
+  --logo-slash: #73122a;
+  --focus-ring: 3px;
+}
+
+@supports (color: AccentColor) {
+  :root {
+    --accent: AccentColor;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1e1d1c;
+    --text: #ecebe9;
+    --quiet-text: #a19d98;
+    --paper: #e4e2de;
+    --paper-line: rgba(0, 0, 0, 0.17);
+    --paper-border: rgba(255, 255, 255, 0.16);
+    --paper-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 3px 10px rgba(0, 0, 0, 0.35);
+    --paper-shadow-lifted: 0 2px 4px rgba(0, 0, 0, 0.45), 0 8px 22px rgba(0, 0, 0, 0.5);
+    --rule: rgba(255, 255, 255, 0.16);
+    --accent: #6ea2f5;
+    --button-background: #2c2b29;
+    --button-border: rgba(255, 255, 255, 0.18);
+    --button-hover: #363432;
+    --logo-letter: #efe6e8;
+    --logo-l: #e3c7ce;
+    --logo-slash: #dab8c1;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--background);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* The window's page neither scrolls nor gives way to a scroll gesture; `main` scrolls, from
+   top to bottom, when a zoom makes the content taller than the window. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+}
+
+a,
+img {
+  -webkit-user-drag: none;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.button {
+  display: inline-block;
+  padding: 5px 14px;
+  font: inherit;
+  color: var(--text);
+  background: var(--button-background);
+  border: 1px solid var(--button-border);
+  border-radius: 6px;
+  text-decoration: none;
+  outline: none;
+  cursor: default;
+}
+
+.button:hover {
+  background: var(--button-hover);
+}
+
+.button:focus-visible {
+  box-shadow: 0 0 0 var(--focus-ring) var(--accent);
+}

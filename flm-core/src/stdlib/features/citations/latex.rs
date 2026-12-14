@@ -22,6 +22,10 @@
 //!
 //! The rendering guide shows what LaTeX prints for them ([Citations in the
 //! recomposed LaTeX](crate::guide::rendering#citations-in-the-recomposed-latex)).
+//! With the render option
+//! [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) off, the
+//! rules write LaTeX's `\cite` in place of the hooks ([Without the LaTeX
+//! hooks](#without-the-latex-hooks)).
 //!
 //! # A citation written as the author wrote it
 //!
@@ -78,19 +82,26 @@
 //! The feature's definition piece ([`definition_piece`],
 //! `flm.latex.def.citations`; a definition piece is a unit of LaTeX
 //! definitions that the style file holds when the document requires it, see
-//! [`LatexPreambleDef`]) defines the three LaTeX hooks, each with
+//! [`LatexPreambleDef`]) defines `\flmCite` and `\flmRefCite`, each with
 //! `\ProvideDocumentCommand`, so a definition that the author's class or
 //! preamble made first is the one used. It requests no LaTeX package:
-//! loading `natbib` or `biblatex` is the author's choice.
+//! loading `natbib` or `biblatex` is the author's choice. The default of
+//! `\flmCitePreSpace` is the render option
+//! [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space):
+//! the rule of `\cite` stages it as a definition construct of kind
+//! [`LatexDefinitionKind::Declaration`], which the style file holds once,
+//! after the definition pieces, guarded on the control sequence
+//! `\flm@cite@defaults` ([`DEFAULTS_GUARD`]), which it defines. The hook is
+//! made there with `\ProvideDocumentCommand` too.
 //!
 //! - `\flmCite[<note>]{<keys>}`, one call: LaTeX's `\cite`, with its
 //!   optional argument when there is a note. An author who wants the
 //!   citation entries shown in place redefines it, with `biblatex`'s
 //!   `\fullcite` for example.
 //! - `\flmCitePreSpace`, before a citation chunk of `\cite` calls:
-//!   `\unskip~`, which removes the author's space and writes a space that
-//!   does not break. An author of superscript citations redefines it to
-//!   `\unskip`.
+//!   `citation_pre_space`, by default `\unskip~`, which removes the author's
+//!   space and writes a space that does not break. An author of superscript
+//!   citations redefines it, or sets the render option, to `\unskip`.
 //! - `\flmRefCite{<word>}{<citations>}`, for an `\R`: the word, then the
 //!   citations. An author of superscript citations who redefines `\flmCite`
 //!   with a command that prints bare numbers (`natbib`'s `\citenum`) gets
@@ -112,6 +123,31 @@
 //! bookmark where `hyperref` is loaded, before the style file or after it
 //! (the word of `\flmRefCite` included), so a heading's title that holds a
 //! citation gives its bookmark the title's own words.
+//!
+//! # Without the LaTeX hooks
+//!
+//! With the render option
+//! [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) off, the
+//! rules write the LaTeX that the hooks' default definitions run, and require
+//! neither the definition piece nor the declaration of the default of
+//! `\flmCitePreSpace`. Each call is LaTeX's `\cite[<note>]{<keys>}`
+//! ([`NOHOOK_CITE_COMMAND`]), its keys and its note written as with the
+//! hooks. A citation chunk of `\cite` calls begins with
+//! [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space),
+//! written as given; an empty value writes nothing. An `\R` is its word
+//! followed by its calls:
+//!
+//! | written | LaTeX |
+//! |---|---|
+//! | `text~\cite{a,b,c}` | `text~\unskip~\cite{a,b,c}` |
+//! | `\cite[Thm 4]{a,b}\cite{c}` | `\unskip~\cite[Thm 4]{a,b}\cite{c}` |
+//! | `\R\cite{a,b,c}` | `refs.~\cite{a,b,c}` |
+//! | `\R[I]\cite{a}` | `\cite{a}` |
+//!
+//! LaTeX's kernel already leaves the argument of `\cite` unchanged under a
+//! change of case. In a PDF bookmark, a citation contributes what `hyperref`
+//! makes of `\cite` and of `citation_pre_space`: `hyperref` warns that
+//! `\cite` is not allowed in a PDF string and writes the note and the keys.
 //!
 //! # The list of cited works
 //!
@@ -142,18 +178,21 @@ use crate::core::lowering::{
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
 use crate::model::names::{ElementName, Name};
-use crate::stdlib::backends::latex::construct::{ARG_SLOT, MACRO, RAW};
+use crate::stdlib::backends::latex::construct::{ARG_SLOT, DEFINITION, MACRO, RAW};
 use crate::stdlib::backends::latex::preamble::{self, LatexPreambleDef};
-use crate::stdlib::backends::latex::{LatexArgShape, LatexMacroPayload, LatexRawPayload};
-use crate::stdlib::backends::latex_recomposed::BACKEND;
+use crate::stdlib::backends::latex::{
+    LatexArgShape, LatexDefinitionKind, LatexDefinitionPayload, LatexMacroPayload, LatexRawPayload,
+};
+use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions, LatexText};
 use crate::stdlib::backends::lowering::lower_run;
-use crate::stdlib::backends::pres;
+use crate::stdlib::backends::pres::{self, BODY_SLOT};
 
 use super::bibliography::{BIBLIOGRAPHY, BIBLIOGRAPHY_ENTRY};
 use super::config::CAPITAL_VARIANT;
 use super::diagnostics::NoCitation;
 use super::elements::{calls, leading_call, read_call, Chunk, Reading, CITE, NOTE_ARG, REFCITE};
 use super::mark::{read_flags, report_mistakes, stage_dropped, MarkSettings};
+use super::FEATURE;
 
 /// The name of the lowering rule of `\cite` on the recomposed LaTeX,
 /// `flm.citations.cite.lower.latex-recomposed`, whose body is
@@ -186,11 +225,27 @@ pub const PRE_SPACE_COMMAND: &str = "flmCitePreSpace";
 /// `\flmRefCite{<word>}{<citations>}`.
 pub const REF_CITE_COMMAND: &str = "flmRefCite";
 
+/// The name of LaTeX's command that each call is written as with the render
+/// option
+/// [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) off,
+/// `cite`: `\cite[<note>]{<keys>}`.
+pub const NOHOOK_CITE_COMMAND: &str = "cite";
+
+/// The control sequence on which the declaration of the default of the LaTeX
+/// hook `\flmCitePreSpace` is guarded, `flm@cite@defaults`.
+pub const DEFAULTS_GUARD: &str = "flm@cite@defaults";
+
 /// Returns the feature's definition piece, `flm.latex.def.citations`
-/// ([`LatexPreambleDef`]). It defines the three LaTeX hooks, each with
+/// ([`LatexPreambleDef`]), which the rules require with the render option
+/// [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) on. It
+/// defines two of the three LaTeX hooks, each with
 /// `\ProvideDocumentCommand`: `\flmCite[<note>]{<keys>}` as LaTeX's `\cite`,
-/// `\flmCitePreSpace` as `\unskip~`, and `\flmRefCite{<word>}{<citations>}`
-/// as the word followed by the citations. It adds `\flmCite` to the LaTeX
+/// and `\flmRefCite{<word>}{<citations>}` as the word followed by the
+/// citations. The default of the third, `\flmCitePreSpace`, comes from the
+/// render option
+/// [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space):
+/// the rule of `\cite` stages it as a declaration, which the piece's fixed
+/// text leaves out. It adds `\flmCite` to the LaTeX
 /// kernel's list of commands whose argument a change of case leaves
 /// unchanged, and makes a citation contribute nothing to a PDF bookmark. It
 /// requests no LaTeX package.
@@ -209,8 +264,9 @@ pub fn definition_piece() -> LatexPreambleDef {
 %   commas, and its note where it has one; by default LaTeX's \\cite. To show
 %   the entries in place, redefine it, with biblatex's \\fullcite for instance.
 % \\flmCitePreSpace: written before citations attached to the text before
-%   them; by default \\unskip~, a space that does not break. For superscript
-%   citations, redefine it to \\unskip.
+%   them. Its default is declared further down, from the render options of
+%   the recomposed LaTeX (by default \\unskip~, a space that does not break).
+%   For superscript citations, redefine it to \\unskip.
 % \\flmRefCite{<word>}{<citations>}: citations used as a noun of the sentence,
 %   with the word written before them (refs.~, Refs.~, or nothing); by
 %   default the word, then the citations.
@@ -219,7 +275,6 @@ pub fn definition_piece() -> LatexPreambleDef {
 % first brace group after the command, so where the note holds one
 % ([{...}], \\emph{...}) the keys are changed too.
 \\ProvideDocumentCommand\\flmCite{o m}{\\IfValueTF{#1}{\\cite[{#1}]{#2}}{\\cite{#2}}}
-\\ProvideDocumentCommand\\flmCitePreSpace{}{\\unskip~}
 \\ProvideDocumentCommand\\flmRefCite{m m}{#1#2}
 % What a citation contributes to a PDF bookmark: nothing. The \\AtBeginDocument
 % block below runs when the document begins, so that it also applies where
@@ -244,10 +299,11 @@ pub fn definition_piece() -> LatexPreambleDef {
     )
 }
 
-/// Stages the `\flmCite` calls of the citation chunk that `node` carries, one
-/// per call with at least one citation key, in order: the call's citation
-/// keys as a raw node, joined by commas, and its note, where it has content,
-/// as the optional argument. Returns them with the citation chunk as read.
+/// Stages the calls of the citation chunk that `node` carries, one per call
+/// with at least one citation key, in order: `\flmCite` with the hooks
+/// (`hook`), LaTeX's `\cite` without them, each with the call's citation keys
+/// as a raw node, joined by commas, and its note, where it has content, as
+/// the optional argument. Returns them with the citation chunk as read.
 /// Every call's writing mistakes are reported, and the definition piece
 /// [`PIECE`] is required when at least one `\flmCite` is staged.
 ///
@@ -260,7 +316,9 @@ fn stage_calls<'t>(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     node: &NodeRef<'t, Flm>,
+    hook: bool,
 ) -> Result<(Vec<BuildId>, Chunk<'t>), LowerError> {
+    let command = if hook { CITE_COMMAND } else { NOHOOK_CITE_COMMAND };
     let mut all = Chunk::default();
     let mut out = Vec::new();
     for call in calls(node) {
@@ -286,15 +344,43 @@ fn stage_calls<'t>(
         out.push(lw.pres_slots_with(
             cx,
             &ElementName::from(MACRO),
-            LatexMacroPayload::new(CITE_COMMAND, shapes),
+            LatexMacroPayload::new(command, shapes),
             slots,
         )?);
     }
     report_mistakes(lw, &all);
-    if !out.is_empty() {
+    if hook && !out.is_empty() {
         lw.require(&Name::from(PIECE));
     }
     Ok((out, all))
+}
+
+/// Stages the declaration of the default of the LaTeX hook
+/// `\flmCitePreSpace` for the style file: `\ProvideDocumentCommand` of the
+/// hook, which takes no argument, as `pre_space` (the render option
+/// [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space)),
+/// guarded on `\flm@cite@defaults` ([`DEFAULTS_GUARD`]), which it defines.
+/// A definition of the hook made before the style file is loaded takes
+/// precedence, and the hook stays robust, so that a citation in a heading's
+/// title goes into the table of contents as itself.
+fn stage_pre_space_default(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    pre_space: &LatexText,
+) -> Result<BuildId, LowerError> {
+    let body = vec![
+        raw(cx, lw, &format!("\\ProvideDocumentCommand\\{PRE_SPACE_COMMAND}{{}}{{"))?,
+        lw.pres_with(cx, &ElementName::from(RAW), pre_space.raw_payload(), Vec::new())?,
+        raw(cx, lw, &format!("}}\\def\\{DEFAULTS_GUARD}{{}}"))?,
+    ];
+    let payload =
+        LatexDefinitionPayload::new(LatexDefinitionKind::Declaration, DEFAULTS_GUARD, 0).of_feature(FEATURE);
+    lw.pres_slots_with(cx, &ElementName::from(DEFINITION), payload, vec![(String::from(BODY_SLOT), body)])
+}
+
+/// Stages `text` as a raw node, written as given.
+fn raw(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str) -> Result<BuildId, LowerError> {
+    lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(text), Vec::new())
 }
 
 /// Stages the LaTeX hook `\<name>`, which takes no argument.
@@ -303,9 +389,13 @@ fn bare_hook(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, name: &str) -> Result<B
 }
 
 /// The body of [`CITE_LATEX_RULE`]: it writes `\flmCitePreSpace`, then one
-/// `\flmCite` per call of the citation chunk; a dropped mark
-/// (`flm.pres.dropped`) where no call has a citation key. See the [module
-/// documentation](self).
+/// `\flmCite` per call of the citation chunk, and stages the declaration of
+/// the default of `\flmCitePreSpace`; with the render option
+/// [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) off, it
+/// writes
+/// [`citation_pre_space`](LatexRecomposedRenderOptions::citation_pre_space),
+/// then one `\cite` per call. A dropped mark (`flm.pres.dropped`) where no
+/// call has a citation key. See the [module documentation](self).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CiteLatexRule;
 
@@ -316,11 +406,19 @@ impl Lower for CiteLatexRule {
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
-        let (cites, chunk) = stage_calls(cx, lw, &node)?;
+        let options = lw.option::<LatexRecomposedRenderOptions>()?;
+        let (hook, pre_space) = (options.citation_hooks, options.citation_pre_space.clone());
+        let (cites, chunk) = stage_calls(cx, lw, &node, hook)?;
         if cites.is_empty() {
             return Ok(Lowering::Emit(vec![stage_dropped(cx, lw, &chunk, false)?]));
         }
-        let mut out = vec![bare_hook(cx, lw, PRE_SPACE_COMMAND)?];
+        let mut out = Vec::with_capacity(cites.len() + 2);
+        if hook {
+            out.push(stage_pre_space_default(cx, lw, &pre_space)?);
+            out.push(bare_hook(cx, lw, PRE_SPACE_COMMAND)?);
+        } else if !pre_space.is_empty() {
+            out.push(lw.pres_with(cx, &ElementName::from(RAW), pre_space.raw_payload(), Vec::new())?);
+        }
         out.extend(cites);
         Ok(Lowering::Emit(out))
     }
@@ -331,7 +429,10 @@ impl Lower for CiteLatexRule {
 /// or plural by how many items the citation chunk holds, a citation key
 /// written twice counted twice, empty under the flag `I`) and
 /// one `\flmCite` per call of the citation chunk; it writes no
-/// `\flmCitePreSpace`. An `\R` with no `\cite` directly after it is reported
+/// `\flmCitePreSpace`. With the render option
+/// [`citation_hooks`](LatexRecomposedRenderOptions::citation_hooks) off, it
+/// writes the word, then one `\cite` per call. An `\R` with no `\cite`
+/// directly after it is reported
 /// ([`NoCitation`]) and, like a citation chunk whose calls hold no citation
 /// key, written as a dropped mark (`flm.pres.dropped`). Unknown flags are
 /// reported as on every output ([`UnknownFlag`](super::UnknownFlag)). See the
@@ -352,7 +453,8 @@ impl Lower for RefCiteLatexRule {
         if leading_call(&node).is_none() {
             lw.error(NoCitation, node.span().clone());
         }
-        let (cites, chunk) = stage_calls(cx, lw, &node)?;
+        let hook = lw.option::<LatexRecomposedRenderOptions>()?.citation_hooks;
+        let (cites, chunk) = stage_calls(cx, lw, &node, hook)?;
         if cites.is_empty() {
             return Ok(Lowering::Emit(vec![stage_dropped(cx, lw, &chunk, false)?]));
         }
@@ -364,20 +466,30 @@ impl Lower for RefCiteLatexRule {
                 word = lw.splice(cx, text)?;
             }
         }
-        let hook = lw.pres_slots_with(
+        if !hook {
+            word.extend(cites);
+            return Ok(Lowering::Emit(word));
+        }
+        let call = lw.pres_slots_with(
             cx,
             &ElementName::from(MACRO),
             LatexMacroPayload::new(REF_CITE_COMMAND, [LatexArgShape::Mandatory, LatexArgShape::Mandatory]),
             vec![(ARG_SLOT.to_string(), word), (ARG_SLOT.to_string(), cites)],
         )?;
-        Ok(Lowering::Emit(vec![hook]))
+        Ok(Lowering::Emit(vec![call]))
     }
 }
 
-/// The declaration of what the two rules of the recomposed LaTeX produce: the
-/// LaTeX family's macro and raw constructs, and the dropped mark.
+/// The declaration of the two rules of the recomposed LaTeX: they read the
+/// render options of the recomposed LaTeX, and produce the LaTeX family's
+/// macro, raw and definition constructs, and the dropped mark.
 fn decl() -> LoweringDecl {
-    LoweringDecl::new().produces(MACRO).produces(RAW).produces(pres::DROPPED)
+    LoweringDecl::new()
+        .option::<LatexRecomposedRenderOptions>()
+        .produces(DEFINITION)
+        .produces(MACRO)
+        .produces(RAW)
+        .produces(pres::DROPPED)
 }
 
 /// The rules of `\cite` ([`CITE_LATEX_RULE`]) and of `\R`
@@ -394,7 +506,8 @@ pub(super) fn latex_rules(settings: &Arc<MarkSettings>) -> Vec<LoweringRule> {
         )
         .docs(
             "a citation chunk lowers to `\\flmCitePreSpace` and one `\\flmCite[note]{keys}` per \
-             call, the keys written unescaped",
+             call, the keys written unescaped, or with the render option `citation_hooks` off to \
+             the render option `citation_pre_space` and one `\\cite[note]{keys}` per call",
         ),
         LoweringRule::new(
             REFCITE_LATEX_RULE,
@@ -406,7 +519,8 @@ pub(super) fn latex_rules(settings: &Arc<MarkSettings>) -> Vec<LoweringRule> {
         .docs(
             "a citation chunk written with `\\R` lowers to `\\flmRefCite{word}{…}` holding the \
              citation counter style's word and one `\\flmCite[note]{keys}` per call, with no \
-             `\\flmCitePreSpace`",
+             `\\flmCitePreSpace`, or with the render option `citation_hooks` off to the word and \
+             one `\\cite[note]{keys}` per call",
         ),
     ]
 }
@@ -437,6 +551,11 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>, settings: &Arc<MarkSettings>)
     b.peer_element::<LatexRawPayload>(
         RAW,
         "the LaTeX family's raw construct, in which the citation keys of a call are written",
+    )?;
+    b.peer_element::<LatexDefinitionPayload>(
+        DEFINITION,
+        "the LaTeX family's definition construct, which the citations feature's rule of `\\cite` \
+         stages for the declaration of the default of `\\flmCitePreSpace`",
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
     register_list(b)?;
@@ -499,9 +618,11 @@ mod tests {
         assert_eq!(piece.id, piece_id(PIECE_NAME));
         assert_eq!(piece.id.as_str(), PIECE);
         assert!(piece.requires.is_empty());
-        for hook in [CITE_COMMAND, PRE_SPACE_COMMAND, REF_CITE_COMMAND] {
+        for hook in [CITE_COMMAND, REF_CITE_COMMAND] {
             assert!(piece.content.contains(&format!("\\ProvideDocumentCommand\\{hook}{{")), "{hook}");
         }
+        // The default of `\flmCitePreSpace` is the rule's declaration.
+        assert!(!piece.content.contains(&format!("\\ProvideDocumentCommand\\{PRE_SPACE_COMMAND}")));
         assert!(piece.content.contains("\\tl_put_right:Nn \\l_text_case_exclude_arg_tl { \\flmCite }"));
         // Nothing of a citation stands in a PDF bookmark, the word of
         // `\flmRefCite` included.

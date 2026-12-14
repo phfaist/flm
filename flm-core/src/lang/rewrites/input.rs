@@ -1,28 +1,36 @@
-//! The splicing pass: [`splice`], a plain function over a tree that replaces
-//! the node of every `\input` command by the content of the included file,
-//! when the parse read that file.
+//! This module provides the splicing pass [`splice`], a [rewrite
+//! pass](crate::lang::rewrites) that replaces the node of each `\input` command
+//! with the content of the included file.
 //!
-//! When a parse reads `\input{file}` and the host supplies the file, the parse
-//! reads the file's content and places it in a node slot of the command's node
-//! (techy's `ParsedSlot`, a part of a node's content outside its arguments,
-//! such as an environment's body), the slot
-//! [`ATTACHED_SLOT`](crate::lang::input::ATTACHED_SLOT) (see
-//! [`crate::lang::input`]). This pass removes that node and puts the included
-//! nodes in its place, among the sibling nodes that held the command. A
-//! paragraph begun before the command therefore continues into the included
-//! content and out of it again. The included nodes keep their spans, which
-//! point into the included file. An `\input` command inside the included
-//! content is replaced in the same way, at every depth.
+//! When the parser reads an `\input` command that includes a [content
+//! input](crate::lang::input#content-inputs-and-heading-inputs), it parses the
+//! content of the included file and stores the resulting nodes in the node slot
+//! [`ATTACHED_SLOT`](crate::lang::input::ATTACHED_SLOT) of the command node (see
+//! [the content of a content input in the
+//! tree](crate::lang::input#the-content-of-a-content-input-in-the-tree)). The
+//! splicing pass removes the command node and inserts the included nodes in its
+//! place, among the siblings of the command node. The included nodes keep their
+//! spans, which refer to positions in the included file. An `\input` command in
+//! the included content is replaced in the same way.
 //!
-//! Two kinds of `\input` node have no attached content and stay in the tree
-//! unchanged: a command whose file was not brought in (the parse reported the
-//! problem), and the command of a heading input, which places the included
-//! file as a tree of its own ([`crate::lang::input::is_placing`]).
+//! The splicing pass leaves the node of an `\input` command unchanged in two
+//! cases:
 //!
-//! The pass runs before every other rewrite, so that user definitions, block
-//! structure and every later stage see the included content as part of the
-//! surrounding text. The `input` feature ([`crate::stdlib::features::input`])
-//! places the pass in a plan as its rewrite stage `flm.input.splice`.
+//! - The file was not included, because the parser reported an error at the
+//!   command.
+//! - The file is a heading input. A heading input is parsed as a separate tree,
+//!   which is placed in the document at the command node
+//!   ([`is_placing`](crate::lang::input::is_placing) returns `true` for this
+//!   node).
+//!
+//! The `input` feature ([`crate::stdlib::features::input`]) runs the splicing
+//! pass as its rewrite stage `flm.input.splice`, before the rewrite stages of
+//! the `userdefs` and `blocks` features, which expand user definitions and
+//! build the block structure. These stages, and every later stage, therefore
+//! process the included content as if it were written in the including file.
+//! For instance, a paragraph that begins before the `\input` command continues
+//! into the included content, and a user definition used in the included
+//! content is expanded.
 
 use std::sync::Arc;
 
@@ -36,46 +44,55 @@ use crate::lang::input::attached_content;
 use crate::lang::origin::{FlmDiagnostic, FlmSpan};
 use crate::lang::parse::WorkerThreadUnavailable;
 
-/// Condition `flm.input.splice-failed`: the splicing pass failed for a reason
-/// that lies in the program, not in the document (an operation of techy's tree
-/// builder refused, for example), and returned no tree.
+/// The error that is reported when [`splice`] fails to build the new tree
+/// (`flm.input.splice-failed`).
 ///
-/// Recovery: none. [`SpliceFailure::Failed`] carries this diagnostic, which
-/// is recorded in place of the absent tree.
+/// [`splice`] builds the new tree with techy's restage operation
+/// ([`TreeRestager`](techy::transform::TreeRestager)). This error is reported
+/// when the restage operation fails for a reason other than content that is
+/// nested too deeply ([`NestingTooDeep`]), for instance when techy's tree
+/// builder rejects a node. The error indicates a defect in the program that
+/// processes the document, not a problem in the document.
+///
+/// Reported by [`splice`], in the variant [`SpliceFailure::Failed`], at the
+/// root of the tree. When [`splice`] runs as the rewrite stage
+/// `flm.input.splice` of the `input` feature, the tree is absent from the
+/// output of the run.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.input.splice-failed",
-    message = "inserting the content of included files into the document failed: {detail}"
+    message = "{detail} [while inserting the content of included files]"
 )]
 pub struct SpliceFailed {
-    /// The failure, as text.
+    /// The error message of the restage operation.
     pub detail: String,
 }
 
-/// The failure of a call to [`splice`] that returned no tree.
+/// The error that [`splice`] returns when it cannot produce a tree.
 ///
-/// Each variant carries the one Error diagnostic that explains the absent tree,
-/// positioned at the root of the tree the pass was called on;
-/// [`diagnostic`](SpliceFailure::diagnostic) returns it for every variant.
-/// The `input` feature's rewrite stage records it in place of the tree.
+/// The variant tells why no tree was produced. Each variant contains an Error
+/// diagnostic that reports the failure at the root of the tree that was passed
+/// to [`splice`]. [`diagnostic`](SpliceFailure::diagnostic) returns this
+/// diagnostic for every variant.
 #[derive(Debug)]
 pub enum SpliceFailure {
-    /// The [recursion guard](crate::lang::guard) refused to descend further:
-    /// the content is nested too deeply. The diagnostic carries
-    /// [`NestingTooDeep`] (`flm.blocks.nesting-too-deep`).
+    /// The [recursion guard](crate::lang::guard) stopped the pass because the
+    /// content of the tree is nested too deeply. The diagnostic reports the
+    /// error [`NestingTooDeep`] (`flm.blocks.nesting-too-deep`).
     NestingTooDeep(FlmDiagnostic),
-    /// The pass failed for a reason in the program, not in the document. The
-    /// diagnostic carries [`SpliceFailed`] (`flm.input.splice-failed`).
+    /// The restage operation that builds the new tree failed for another
+    /// reason. The diagnostic reports the error [`SpliceFailed`]
+    /// (`flm.input.splice-failed`).
     Failed(FlmDiagnostic),
-    /// The pass was not attempted: the calling thread is not a [worker
-    /// thread](crate::lang::guard::on_worker_thread) and the operating system
-    /// refused to create one. The diagnostic carries
+    /// The pass did not run because the calling thread is not a [worker
+    /// thread](crate::lang::guard#the-worker-thread-requirement) and the
+    /// operating system failed to create one. The diagnostic reports the error
     /// [`WorkerThreadUnavailable`] (`flm.lang.worker-thread-unavailable`).
     WorkerThread(FlmDiagnostic),
 }
 
 impl SpliceFailure {
-    /// The Error diagnostic that explains the absent tree.
+    /// Returns the Error diagnostic that this failure contains.
     pub fn diagnostic(&self) -> &FlmDiagnostic {
         match self {
             SpliceFailure::NestingTooDeep(diagnostic)
@@ -85,27 +102,37 @@ impl SpliceFailure {
     }
 }
 
-/// Replaces, throughout `tree`, the node of every `\input` command by the
-/// content of the included file (for each command whose file the parse read),
-/// and returns the new tree.
+/// Returns a copy of `tree` in which the node of each `\input` command that
+/// included a [content
+/// input](crate::lang::input#content-inputs-and-heading-inputs) is replaced
+/// with the included content.
 ///
-/// `tree` is a parsed tree, or a tree an earlier rewrite produced. The nodes of
-/// the included content take the place of the command's node among its
-/// siblings, at every depth; the module documentation says which `\input`
-/// nodes stay. A tree with no `\input` command comes back as an identical copy.
+/// The included nodes take the place of the command node among its siblings.
+/// Commands at any depth of the tree are replaced, including commands in the
+/// included content. The [module documentation](self) describes the pass and
+/// the `\input` nodes that it leaves unchanged. If `tree` contains no command
+/// to replace, the returned tree is an unchanged copy of `tree`.
 ///
-/// The walk runs under the recursion-guard policy `guard`, normally the built
-/// language's ([`BuiltLang::guard`](crate::lang::BuiltLang::guard)). It runs on
-/// a [worker thread](crate::lang::guard::on_worker_thread): on the calling
-/// thread when that thread is already one, otherwise on a thread created for
-/// the call.
+/// `guard` is the policy of the recursion guard, usually the policy of the
+/// built language ([`BuiltLang::guard`](crate::lang::BuiltLang::guard)).
+///
+/// The pass runs on a [worker
+/// thread](crate::lang::guard#the-worker-thread-requirement): on the calling
+/// thread if it is a worker thread, and otherwise on a new thread that is
+/// created for the call.
 ///
 /// # Errors
 ///
-/// [`SpliceFailure`] when no tree could be produced: the content is nested too
-/// deeply for the guard, the operating system refused to create a worker
-/// thread, or an operation of the tree builder failed. Each variant carries the
-/// one Error diagnostic to record in place of the tree.
+/// Returns a [`SpliceFailure`] when no tree can be produced:
+///
+/// - [`SpliceFailure::NestingTooDeep`] if the content of `tree` is nested too
+///   deeply for the recursion guard;
+/// - [`SpliceFailure::WorkerThread`] if a new thread is needed and the
+///   operating system fails to create it;
+/// - [`SpliceFailure::Failed`] if the restage operation that builds the new
+///   tree fails for another reason.
+///
+/// Each variant contains the Error diagnostic that reports the failure.
 pub fn splice(tree: &NodeTree<Flm>, guard: GuardPolicy) -> Result<Arc<NodeTree<Flm>>, SpliceFailure> {
     let at = tree.root().span().clone();
     let run = || run_pass(tree, guard);
@@ -118,7 +145,11 @@ pub fn splice(tree: &NodeTree<Flm>, guard: GuardPolicy) -> Result<Arc<NodeTree<F
     }
 }
 
-/// The pass itself, on a thread that meets the worker-thread requirement.
+/// Runs the splicing pass over `tree` on the current thread, with a recursion
+/// guard that applies `policy`.
+///
+/// The current thread must be a worker thread; [`splice`] calls this function
+/// through [`guard::on_worker_thread`].
 fn run_pass(tree: &NodeTree<Flm>, policy: GuardPolicy) -> Result<Arc<NodeTree<Flm>>, SpliceFailure> {
     let mut pass = SplicePass;
     match guard::restager(&mut pass, policy).restage(tree) {
@@ -127,27 +158,45 @@ fn run_pass(tree: &NodeTree<Flm>, policy: GuardPolicy) -> Result<Arc<NodeTree<Fl
     }
 }
 
-/// The [`SpliceFailure`] for a failed restage (techy's walk that builds the new
-/// tree), positioned at `at`: a refusal of the guard, possibly wrapped in the
-/// visitor's error, becomes [`SpliceFailure::NestingTooDeep`]; anything else
-/// becomes [`SpliceFailure::Failed`].
+/// Converts the error of a failed restage operation into a [`SpliceFailure`]
+/// whose diagnostic is positioned at `at`.
+///
+/// The failure is classified by the innermost restage error (see
+/// [`innermost`]). A refusal of the recursion guard becomes
+/// [`SpliceFailure::NestingTooDeep`]. Every other error becomes
+/// [`SpliceFailure::Failed`], whose detail is the message of the innermost
+/// error, without the prefix that techy writes before the message of a
+/// visitor error.
 fn failure(error: RestageError<RestageFailure>, at: FlmSpan) -> SpliceFailure {
-    let refusal = match &error {
-        RestageError::DescentLimitExceeded { detail, .. } => Some(detail.clone()),
-        RestageError::Visitor(RestageFailure(inner)) => match inner.as_ref() {
-            RestageError::DescentLimitExceeded { detail, .. } => Some(detail.clone()),
-            _ => None,
-        },
-        _ => None,
-    };
-    match refusal {
-        Some(detail) => SpliceFailure::NestingTooDeep(Diagnostic::error(NestingTooDeep::new(detail), at)),
-        None => SpliceFailure::Failed(Diagnostic::error(SpliceFailed::new(error.to_string()), at)),
+    match innermost(&error) {
+        RestageError::DescentLimitExceeded { detail, .. } => {
+            SpliceFailure::NestingTooDeep(Diagnostic::error(NestingTooDeep::new(detail.clone()), at))
+        }
+        other => SpliceFailure::Failed(Diagnostic::error(SpliceFailed::new(other.to_string()), at)),
     }
 }
 
-/// A failure of a context operation inside the visitor, boxed so that the
-/// visitor can carry it through its own error type.
+/// Returns the innermost restage error of `error`.
+///
+/// The visitor restages the content of an `\input` command with a restage
+/// operation of its own, and returns the error of that operation inside a
+/// [`RestageFailure`]; techy then wraps it in [`RestageError::Visitor`]. An
+/// error inside content included at the `n`th level of `\input` is therefore
+/// wrapped `n` times.
+fn innermost(error: &RestageError<RestageFailure>) -> &RestageError<RestageFailure> {
+    match error {
+        RestageError::Visitor(RestageFailure(inner)) => innermost(inner),
+        other => other,
+    }
+}
+
+/// The error type of the visitor [`SplicePass`].
+///
+/// The visitor calls restage operations of techy, such as
+/// [`RestageContext::restage_subtree`], which return a [`RestageError`]. A
+/// `RestageFailure` contains such an error, so that the visitor can return it
+/// with `?`. The error is boxed because its type contains `RestageFailure`
+/// itself.
 #[derive(Debug)]
 struct RestageFailure(Box<RestageError<RestageFailure>>);
 
@@ -163,9 +212,13 @@ impl From<RestageError<RestageFailure>> for RestageFailure {
     }
 }
 
-/// The visitor of the restage: at an `\input` node with attached content it
-/// stages (builds into the new tree) the included nodes in place of the node;
-/// every other node is copied and its children visited. It has no state.
+/// The visitor of the restage operation that performs the splicing pass.
+///
+/// At the node of an `\input` command with included content, the visitor
+/// restages each included node, with its subtree, into the new tree, and
+/// returns these nodes as the replacement of the command node. At every other
+/// node, the visitor keeps a copy of the node, and the restage operation
+/// visits the children of the node.
 struct SplicePass;
 
 impl RestageVisitor<Flm, (), ()> for SplicePass {

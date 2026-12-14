@@ -154,6 +154,10 @@ pub trait ExtensionFiles {
     fn shared(&self) -> Arc<dyn ExtensionFiles + Send + Sync>;
 }
 
+/// The shared files of an extension, readable from any thread
+/// ([`ExtensionFiles::shared`]).
+pub type SharedFiles = Arc<dyn ExtensionFiles + Send + Sync>;
+
 /// A source's failure other than "not here": unreadable, not UTF-8, a
 /// manifest that does not parse, two layouts at once. Text for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]

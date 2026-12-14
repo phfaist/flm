@@ -59,7 +59,7 @@ here
 
 A footnote.¹
 
-A formula \(x = y \text{where y is marked}\) in the text.
+A formula \(x = y \text{ where y is marked}\) in the text.
 
 A user definition’s template: .
 

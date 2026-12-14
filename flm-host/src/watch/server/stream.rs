@@ -28,8 +28,9 @@ pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
     let (send, messages) = channel::<String>();
     {
         // The viewer settings are held until the stream is among the clients, so that a
-        // change made meanwhile reaches it ([`Shared::viewer`] gives the order of the locks).
-        let viewer = shared.viewer();
+        // change made meanwhile reaches it ([`Shared::seen`] gives the order of the locks).
+        let lock = shared.viewer.lock();
+        let viewer = shared.seen(lock.file());
         let mut state = shared.state();
         let output_build = state.output.as_ref().map(|(build, _)| *build);
         let mut hello = json!({
@@ -38,6 +39,7 @@ pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
             "build": output_build,
             "building": state.building,
             "help": shared.services.help().is_some(),
+            "export_as": shared.services.place_chooser().is_some(),
         });
         if let Value::Object(fields) = &mut hello {
             fields.extend(viewer.fields(&shared.editors));

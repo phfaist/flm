@@ -1,18 +1,17 @@
-//! The check stage of the [`math-passthrough`](super) feature,
-//! `flm.math-passthrough.check`: the provider of the capability
-//! [`flm.math.content`](crate::stdlib::features::math::CONTENT), which the
-//! feature adds to the collection [`flm.validated`](crate::stdlib::VALIDATED),
-//! so that every workflow that validates a document runs this check.
+//! This module defines the check stage of the [`math-passthrough`](super)
+//! feature, along with the error that the stage reports.
 //!
-//! Passthrough mathematics reads nothing inside a formula, so the check
-//! accepts every formula as written. It asks one thing of the display-math
-//! environments: every equation line holds mathematics. A line made only of
-//! whitespace, comments, `\label`, `\tag` and `\nonumber` (an empty body, a
-//! `\\` at the start of a body, two `\\` in a row, a `\label` after the last
-//! `\\`) is reported as [`EmptyLine`] (`flm.math-passthrough.empty-line`), an
-//! Error. The line is written as written: the rules write every line the
-//! `math` feature reads ([`equation_lines`](crate::stdlib::features::math::lines::equation_lines)),
-//! an empty one included.
+//! The check stage [`PassthroughCheck`], registered under the name [`CHECK`],
+//! provides the capability
+//! [`flm.math.content`](crate::stdlib::features::math::CONTENT). The feature
+//! adds this capability to the collection
+//! [`flm.validated`](crate::stdlib::VALIDATED), so that every workflow that
+//! validates a document runs the check.
+//!
+//! The `math-passthrough` feature does not interpret the content of a formula,
+//! so the check accepts every formula. The check only requires that each
+//! equation line of a display-math environment contains mathematics. It
+//! reports each line without mathematics as an [`EmptyLine`] error.
 
 use techy::error::{Diagnostic, DiagnosticInfo};
 
@@ -23,48 +22,60 @@ use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use crate::model::element::{element_of, element_value};
 use crate::stdlib::features::math::{CONTENT, ENVIRONMENT, MathEnvironment, lines};
 
-/// The name of the check stage, `flm.math-passthrough.check`: it provides
-/// [`flm.math.content`](CONTENT), a member of the collection
-/// [`flm.validated`](crate::stdlib::VALIDATED) that the feature adds, accepts
-/// every formula, and reports every equation line that holds no mathematics
-/// ([`EmptyLine`]). See the module documentation.
+/// The name `flm.math-passthrough.check` of the check stage
+/// [`PassthroughCheck`].
 pub const CHECK: &str = "flm.math-passthrough.check";
 
-/// Condition `flm.math-passthrough.empty-line` (an Error): an equation line of
-/// a display-math environment holds no mathematics. Whitespace, comments,
-/// `\label`, `\tag` and `\nonumber` are not mathematics, so a line made only
-/// of them is empty, and so is an entirely empty body.
+/// The error that is reported when an equation line of a display-math
+/// environment contains no mathematics (`flm.math-passthrough.empty-line`).
 ///
-/// The check stage ([`CHECK`]) reports it at the commands the line holds, or
-/// at the `\\` that ends the line when it holds none, or at the body when the
-/// body is entirely empty. The recovery is to write the line as written.
+/// Whitespace, comments, and the commands `\label`, `\tag` and `\nonumber` do
+/// not count as mathematics. A line that contains nothing else is empty, and
+/// so is the only line of an environment with an empty body.
+///
+/// Each line must contain mathematics. The `\label`, `\tag` or `\nonumber` of
+/// a line is written before the `\\` that ends the line, as in
+/// `\begin{align} a &= b \label{eq:ab} \\ c &= d \end{align}`. A `\\` at the
+/// end of the body does not begin a further line.
+///
+/// Reported by the check stage [`CHECK`] when it runs, once for each empty
+/// line. The error is located at the `\label`, `\tag` and `\nonumber` commands
+/// of the line. For a line without these commands, the error is located at the
+/// `\\` that ends the line, or at the body of the environment for the last
+/// line. The environment is otherwise lowered as usual, and the empty line is
+/// written to the output like the other lines.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.math-passthrough.empty-line",
-    message = "line {line} (counting from 0) of the `{environment}` environment must hold \
-               mathematics; a `\\label`, `\\tag` or `\\nonumber` alone is not mathematics"
+    message = "Missing mathematics on line {line} of the ‘{environment}’ environment; \
+               ‘\\label’, ‘\\tag’ and ‘\\nonumber’ do not count as mathematics"
 )]
 pub struct EmptyLine {
-    /// The environment's name as written (`align`).
+    /// The name of the environment as written, such as `align` or `align*`.
     pub environment: String,
-    /// The index of the empty line among the environment's lines, counting from
-    /// zero: its position in the list
+    /// The number of the empty line among the lines of the environment,
+    /// counting from 1. The lines are those that
     /// [`equation_lines`](crate::stdlib::features::math::lines::equation_lines)
     /// returns.
     pub line: usize,
 }
 
-/// The check stage [`CHECK`], the provider of [`CONTENT`]. See the module
-/// documentation.
+/// The check stage of the `math-passthrough` feature, registered under the
+/// name [`CHECK`].
+///
+/// The stage provides the capability [`CONTENT`] (`flm.math.content`). It
+/// accepts every formula, and reports an [`EmptyLine`] error for each equation
+/// line that contains no mathematics.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PassthroughCheck;
 
 impl Stage for PassthroughCheck {
     fn decl(&self) -> StageDecl {
         StageDecl::new(CHECK, Effect::Check, Scope::PerTree).provides(CONTENT).docs(
-            "The check of passthrough mathematics: it accepts every formula as written, \
-             reports every equation line that holds no mathematics as \
-             `flm.math-passthrough.empty-line`, and provides `flm.math.content`.",
+            "Checks the mathematics of a document for the `math-passthrough` feature, and \
+             provides `flm.math.content`. The check accepts every formula and reports each \
+             equation line that contains no mathematics as the error \
+             `flm.math-passthrough.empty-line`.",
         )
     }
 
@@ -80,8 +91,8 @@ impl Stage for PassthroughCheck {
                 continue;
             }
             let Some(value) = element_value::<MathEnvironment>(&node) else { continue };
-            for (line, span) in lines::empty_lines(&node) {
-                let condition = EmptyLine { environment: value.name.to_string(), line };
+            for (index, span) in lines::empty_lines(&node) {
+                let condition = EmptyLine { environment: value.name.to_string(), line: index + 1 };
                 out.diags.push(Diagnostic::error(condition, span));
             }
         }

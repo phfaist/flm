@@ -156,8 +156,8 @@ fn the_heading_declares_the_documented_label_types() {
 // --- a type the element does not accept ----------------------------------------------
 
 /// A heading labeled `eq:x`: the label check reports
-/// `flm.refs.label-type-not-accepted` naming the label, the kind of thing it
-/// was written on, and the types that thing accepts.
+/// `flm.refs.label-type-not-accepted` naming the label, the command it was
+/// written on, the kind of thing that command makes, and the types it accepts.
 #[test]
 fn a_label_of_a_type_a_heading_does_not_accept_is_reported_with_the_accepted_types() {
     let document = "\\section{Sum}\\label{eq:sum}\n";
@@ -166,6 +166,7 @@ fn a_label_of_a_type_a_heading_does_not_accept_is_reported_with_the_accepted_typ
     assert_eq!(diagnostic.severity(), Severity::Error);
     let condition = diagnostic.data().downcast_ref::<LabelTypeNotAccepted>().expect("typed");
     assert_eq!(condition.label, "eq:sum");
+    assert_eq!(condition.construct.as_deref(), Some("\\section"));
     assert_eq!(condition.kind, "section");
     assert_eq!(condition.accepted, ["sec".to_string(), "topic".to_string()]);
 }

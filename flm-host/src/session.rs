@@ -1,137 +1,148 @@
-//! The two operations of the host, *prepare* then *build*, and the session request that
-//! drives them.
+//! This module provides the two operations that process a document, [`prepare`] and
+//! [`build`], along with the [`Request`] that describes the work.
 //!
-//! A [`Request`], the session request, says what to build: the input, the profile (which
-//! chooses the workflow) and the one of the workflow's outputs to produce, the packages used
-//! before those the document lists
-//! (the *initial list*), the math processor (the package that processes the document's
-//! mathematics), the packages used after those the document lists, the settings given on
-//! the command line, the top-level layout, the state the primary file is parsed from (the
-//! *root state*), how the output's files are named and where they go, and whether to write
-//! the output when the document has errors. A *workflow* is a
-//! named set of demands together with the choices that go with them
-//! ([`WorkflowDef`](flm_core::core::registry::WorkflowDef)): the outputs it delivers and
-//! what else it asks of the plan.
+//! A [`Request`] specifies the input (a file or a text), the *profile*, with which the
+//! caller selects the workflow to run, the packages and the settings that the caller adds
+//! to those of the document, where the output goes, and the services that the program
+//! provides to the extensions. A *workflow* is a named set of outputs and demands declared
+//! in the registry ([`WorkflowDef`](flm_core::core::registry::WorkflowDef)); for instance,
+//! the workflow `html` lists the output `html`.
 //!
-//! [`prepare`] does the work that depends on the request and on the front matter but not on
-//! the content: it reads the input's front matter ([`crate::seed`]) and the document's
-//! metadata there, finds the packages ([`crate::packages`]: those of the initial list, then
-//! the math processor's, then those the front matter lists under `use`, then those of the
-//! request's [`uses`](Request::uses), then the profile's extension when it exists; and,
-//! listing the search path, the values that the JSON Schemas suggest for an entry of
-//! `use`, [`Prepared::suggestions`]), combines the settings
-//! ([`crate::settings`]), builds the [registry](flm_core::core::registry) (with the chains
-//! of the front matter's `feature_order`, each naming the file and the line where it is
-//! written, besides the packages' own), checks that the profile's workflow is registered,
-//! chooses its outputs, and builds the [plan](flm_core::core::plan::Plan). It returns a
-//! [`Prepared`]. [`build`] reads the input again, parses its content, makes the document and
-//! executes one [run](flm_core::core::run::Run) of the plan; when the request gives a sink,
-//! the run's last stage gives the files of every output their paths and hands them to the
-//! sink, all in one delivery. `build` prints
-//! nothing: it returns a [`Built`], with the diagnostics, the list of the files read, and the
-//! run, whose tables hold each output's artifact set. A caller that wants the output as
-//! named files without a disk gives a [`MemorySink`](crate::output::MemorySink).
+//! A document is processed in two steps:
 //!
-//! An error that stops the work before the document is processed (an input that cannot be
-//! read, a front matter that is not valid, an unknown package, a setting no feature
-//! declares) is a [`PrepareError`]; a problem with the document's content is a diagnostic
-//! of the run, in [`Built::diagnostics`]. A `PrepareError` also carries the diagnostics
-//! found before the step that stopped ([`PrepareError::diagnostics`]), which a program
-//! reports with its problems.
+//! 1. [`prepare`] does the work that depends on the request and on the front matter of the
+//!    document, but not on its content. It reads the front matter ([`crate::seed`]), finds
+//!    the packages that the document uses ([`crate::packages`]), combines the settings
+//!    ([`crate::settings`]), builds the [registry](flm_core::core::registry), selects the
+//!    workflow and its outputs, and builds the [plan](flm_core::core::plan::Plan). It
+//!    returns a [`Prepared`] value.
+//! 2. [`build`] reads the input again, parses its content, creates the document and
+//!    executes one [run](flm_core::core::run::Run) of the plan. When the request has a
+//!    [`sink`](Request::sink), the run passes the files of all outputs to the sink in one
+//!    call of [`Sink::receive`]. `build` prints nothing. It returns a [`Built`] value, which
+//!    contains the diagnostics, the list of the files read, and the run, whose tables
+//!    contain the artifact set of each output.
+//!
+//! One [`Prepared`] value can be used for any number of builds (see [Building
+//! again](#building-again) below). To obtain the output files in memory, without a disk,
+//! give a [`MemorySink`](crate::output::MemorySink) as the sink.
+//!
+//! A problem that prevents the document from being processed stops the step, and the step
+//! returns a [`PrepareError`]. Examples of such problems are an input file that cannot be
+//! read, a front matter that is not valid, an unknown package, and a setting whose key is
+//! not declared. A problem in the content of the document is reported as a diagnostic of
+//! the run, in [`Built::diagnostics`]. A `PrepareError` also contains the diagnostics found
+//! before the step stopped ([`PrepareError::diagnostics`]); a program reports them together
+//! with the problems.
 //!
 //! # The state the content is parsed from
 //!
-//! [`build`] parses the input's primary file from the built language's initial state
-//! ([`BuiltLang::initial_state`]), or from the state that the request's
-//! [`root_state`](Request::root_state) returns. That field holds a function, which `build`
-//! calls with the language of the prepared registry at each build: a state belongs to one
-//! built language, and *prepare* builds the language. An included file is parsed under the
-//! state at its `\input`, so it follows the document. An argument or a body that declares
-//! the event [`StandardState`](flm_core::lang::FlmEvent::StandardState) is read in the
-//! standard state of the parse ([`ParseOptions::standard_state`]), which is the language's
-//! initial state, under the parsing settings of the file being read: an included file with
-//! parsing settings of its own keeps them. The texts that features parse themselves (the title
-//! of the front matter, the texts of citations and of numbering styles) are parsed from the
-//! initial state. No key of the front matter, no setting of a package and no option of the
-//! `flm` program chooses the root state: a program sets it in Rust.
+//! [`build`] parses the primary file of the input from the initial state of the built
+//! language ([`BuiltLang::initial_state`]). A program can select another state with the
+//! request's [`root_state`](Request::root_state) field. This field contains a function, which
+//! `build` calls at each build with the language of the prepared registry. A function is
+//! needed here because a parsing state belongs to one built language, and the language is
+//! built only during [`prepare`].
+//!
+//! The other texts of the document are parsed as follows:
+//!
+//! - A file included with `\input` is parsed under the state at the `\input` command.
+//! - An argument or a body for which the author of its element sets the event
+//!   [`StandardState`](flm_core::lang::FlmEvent::StandardState)
+//!   ([`ArgDef::event`](flm_core::lang::mint::ArgDef::event),
+//!   [`BodyDef::event`](flm_core::lang::mint::BodyDef::event)) is parsed in the initial
+//!   state of the language, and not in the root state. The parsing settings of the file that
+//!   contains the argument or the body are kept.
+//! - The texts that a feature parses itself, such as the title in the front matter or the
+//!   texts of citations, are parsed from the initial state of the language.
+//!
+//! Only a program written in Rust can set the root state: no key of the front matter, no
+//! setting of a package and no option of the `flm` program sets it.
 //!
 //! # Progress and cancellation
 //!
-//! [`prepare`] and [`build`] each receive the [`Scope`] of the progress sheet
-//! ([`flm_core::progress`]) under which that call reports; a [`Prepared`] keeps none, so
-//! that each build reports on a sheet of its own. *Prepare* reports in one row with three
-//! parts, *build* in one row for reading and parsing the input and one under which the run
-//! reports. A caller that prepares and builds under one sheet declares a row of the kind
-//! [`BUILD_KIND`] before it calls `prepare`, starts it when `prepare` has returned, gives its
-//! scope to `build`, and finishes it when `build` returns; an estimate then counts the
-//! build's work while the preparation runs. A call whose build is cancelled through the sheet stops at the next point where
-//! it asks, and returns a [`PrepareError`] of kind [`Cancelled`](PrepareErrorKind::Cancelled)
-//! with no problem, the diagnostics found so far and the paths read, as any attempt that
-//! stops early.
+//! [`prepare`] and [`build`] each take the [`Scope`] of a progress sheet
+//! ([`flm_core::progress`]), and declare their rows under this scope. A [`Prepared`] value
+//! stores no scope, so that each build can report on a sheet of its own.
+//!
+//! - [`prepare`] reports in one row of the kind [`PREPARE_KIND`], with one row for each of
+//!   its three parts: [`PACKAGES_KIND`], [`REGISTRY_KIND`] and [`PLAN_KIND`].
+//! - [`build`] reports in two rows: one of the kind [`PARSE_KIND`] for reading and parsing
+//!   the input, and one of the kind [`RUN_KIND`], under which the run reports.
+//!
+//! A caller that reports both steps on one sheet declares a row of the kind [`BUILD_KIND`]
+//! before it calls `prepare`. The caller starts this row when `prepare` returns, passes the
+//! row's scope to `build`, and finishes the row when `build` returns. Because the row exists
+//! from the start, the [estimate](fn@flm_core::progress::estimate) of the overall progress
+//! includes the work of the build while the preparation runs.
+//!
+//! A caller can cancel the build through the sheet
+//! ([`Sheet::cancel`](flm_core::progress::Sheet::cancel)). `prepare` and `build` then stop
+//! at the next point where they check for cancellation, and return a [`PrepareError`] of
+//! kind [`Cancelled`](PrepareErrorKind::Cancelled). This error contains no problem, but it
+//! contains the diagnostics found so far and the paths read, as every `PrepareError` does.
 //!
 //! # Building again
 //!
-//! What *prepare* made serves every build as long as it is valid:
-//! [`Prepared::is_current`] says whether it is, for the files as they are now. It is valid
-//! while the input's front matter is the one *prepare* read, and every other file *prepare*
-//! read (an extension's manifest, a folder of the search path, a file of an extension)
-//! gives what it gave then. A change to the content below the front matter, or to a file
-//! that only a build reads (an included file, an image, a bibliography file), needs a new
-//! build only; any other change needs a new [`prepare`]. The costly results, such
-//! as converted images, are kept in the caches of the request's manager
-//! ([`Request::cache`]), which a new preparation keeps.
+//! A [`Prepared`] value can be used for any number of builds, as long as it is valid for the
+//! current files. It is valid as long as the front matter of the input is unchanged, and
+//! every other file that `prepare` read, such as the manifest of an extension or a folder of
+//! the search path, is unchanged. [`Prepared::is_current`] returns whether this is the case.
+//! Therefore:
 //!
-//! An attempt that stops early also records what it read: a [`PrepareError`] lists every
-//! path read up to that point, found or not, as a successful attempt would have. A caller
-//! that builds again when a file changes therefore knows which files to watch, including a
-//! manifest of an extension that the front matter lists and that does not exist yet.
+//! - After a change to the content below the front matter, or to a file that only a build
+//!   reads (an included file, an image, a bibliography file), call [`build`] again.
+//! - After any other change, call [`prepare`] again, then [`build`].
+//!
+//! The results of costly work, such as converted images, are stored in the caches of the
+//! request ([`Request::cache`]). A new preparation from the same request uses the same
+//! caches.
+//!
+//! To know which files to watch for changes, a caller uses the lists of the files read:
+//! [`Prepared::files_read`], [`Built::files_read`], or [`PrepareError::files_read`] when a
+//! step stops. These lists contain every path that was looked for, including the paths
+//! where nothing was found. For instance, the list contains the path of the manifest of an
+//! extension that the front matter lists and that does not exist yet.
 //!
 //! # Which profile runs, and its workflow
 //!
-//! A *profile* is the name that chooses what a request builds: the profile `NAME` runs the
-//! workflow `NAME`, and may bring packages of its own, in an extension named `profile-NAME`
-//! ([`PROFILE_PACKAGE_PREFIX`]). The profile is the request's
-//! [`profile`](Request::profile); when the request gives none, the front matter's
-//! `default_profile`; without it, `html` ([`DEFAULT_PROFILE`]).
+//! With a *profile*, the caller or the author of the document selects what a request
+//! builds: with the profile `NAME`, the workflow `NAME` runs.
+//! A profile can also come with packages of its own, in an extension named `profile-NAME`
+//! ([`PROFILE_PACKAGE_PREFIX`]). The profile that runs is the request's
+//! [`profile`](Request::profile), else the front matter's `default_profile`, else `html`
+//! ([`DEFAULT_PROFILE`]). When the request gives a profile, the front matter's
+//! `default_profile` is not used: the package of that profile is not looked for, and its
+//! workflow need not exist.
 //!
-//! *Prepare* decides the profile before it finds the packages, and asks the package catalog
-//! for the package `profile-NAME`, as for an entry of `use`: among the compiled packages,
-//! then on the search path, then among the bundled extensions. The catalog answers in one
-//! of three ways:
+//! [`prepare`] looks for the package `profile-NAME` in the same way as for an entry of
+//! `use`: among the compiled packages, then on the search path, then among the extensions
+//! compiled into the program ([`Request::bundled`]). There are three possible results:
 //!
-//! - it finds the package: the package is used after the initial list, the math
-//!   processor's package and the packages of `use`, as if the front matter listed it last
-//!   under `use` (a package listed twice is used once);
-//! - no compiled package, no folder of the search path and no bundled extension holds the
-//!   name: nothing is added, and nothing is reported;
-//! - it fails (a manifest that is not valid YAML, a folder holding both layouts of the
-//!   extension, an extension that fails to load or provides no package of that name): the
-//!   entry is added, and its resolution reports the failure as for an entry of `use`; a
-//!   problem that stays at the entry opens with "in the profile `NAME`".
+//! - The package is found. It is used after all the other packages, as if it were listed
+//!   last under `use`. A package that is listed twice is used once.
+//! - No package of that name exists. Nothing is added, and no problem is reported.
+//! - The lookup fails, for instance because the manifest of the extension is not valid YAML
+//!   or the extension fails to load. The failure is reported as for an entry of `use`, and
+//!   `prepare` stops.
 //!
-//! Every lookup reads through the preparation's file reader, so the paths where the
-//! extension `profile-NAME` would be are among the files read, found or not, and a preview
-//! prepares again when the extension appears there.
+//! The paths where the extension `profile-NAME` would be found are among the files read
+//! ([`Prepared::files_read`]), even when nothing is found there. A live preview therefore
+//! prepares again when this extension is created.
 //!
-//! Once the registry is built, it must hold the workflow `NAME`, whichever package declares
-//! it; an extension `profile-NAME` is expected to declare it. Otherwise *prepare* stops with
-//! one of two problems: when the package `profile-NAME` was used, "the package
-//! `profile-NAME` fails to define a workflow named `NAME`"; else "profile `NAME` not found;
-//! ensure that the existing packages define a workflow named `NAME` or that an extension
-//! named `profile-NAME` is in scope", followed by "; try perhaps" and the workflows the
-//! registry holds, in its order, when it holds any. When the front matter's
-//! `default_profile` gave the name, the problem is placed at the key's value. The front
-//! matter's `default_profile` is looked for and checked only when it is the profile that
-//! runs.
+//! The registry that `prepare` builds must contain the workflow `NAME`. The declaration of
+//! this workflow can come from any package; usually, the author of the extension
+//! `profile-NAME` declares the workflow in this extension. When the registry contains no
+//! workflow `NAME`, `prepare` stops with a [`PrepareError`] of kind
+//! [`Workflow`](PrepareErrorKind::Workflow). When the name comes from the front matter's
+//! `default_profile`, the problem is placed at the value of this key.
 //!
-//! The request's [`format`](Request::format) never chooses the profile or the workflow: it
-//! selects one of the formats (the outputs) that the workflow that runs provides, and a
-//! format that this workflow does not provide stops *prepare*. A request produces every
-//! output of the workflow, or the one `format` selects.
-//!
-//! The messages about the profile and the workflow state the condition and refer to no
-//! option of a program: a program that maps its options onto the request says in its own
-//! help how they divide the work.
+//! With the request's [`format`](Request::format), the caller selects one of the outputs of
+//! the workflow that runs. The caller cannot select the profile or the workflow with the
+//! format: several workflows can provide the same output, so the name of an output does
+//! not identify one workflow. When the workflow does not provide the requested output,
+//! `prepare` stops with an error of kind [`Workflow`](PrepareErrorKind::Workflow). Without
+//! a format, the request produces every output of the workflow.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -176,82 +187,95 @@ use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 
 /// The profile that runs when neither the request nor the front matter gives one: `html`.
 ///
-/// A *profile* is the name that chooses what a request builds: the profile `NAME` runs the
-/// workflow `NAME`, after using the extension `profile-NAME` ([`PROFILE_PACKAGE_PREFIX`])
-/// when one exists. See "Which profile runs, and its workflow" in the [module
-/// documentation](self).
+/// See [Which profile runs, and its workflow](self#which-profile-runs-and-its-workflow) in
+/// the module documentation.
 pub const DEFAULT_PROFILE: &str = "html";
 
-/// The prefix that a profile's name takes to give the name of the profile's package:
-/// `profile-`, so that the profile `pdf-latex` uses the extension `profile-pdf-latex` when
-/// one exists ([`Prepared::profile_package`]). It is the extension layer's
-/// [`PROFILE_PREFIX`](flm_ext::adapter::names::PROFILE_PREFIX), by which an extension
-/// `profile-NAME` may also name its output `NAME` and its other names `NAME.…`.
+/// The prefix, `profile-`, that is added to the name of a profile to form the name of the
+/// profile's package. For instance, the package of the profile `pdf-latex` is the
+/// extension `profile-pdf-latex`, which [`prepare`] uses when this extension exists
+/// ([`Prepared::profile_package`]).
+///
+/// This prefix is equal to [`PROFILE_PREFIX`](flm_ext::adapter::names::PROFILE_PREFIX) of
+/// the extension layer. Therefore, the author of an extension `profile-NAME` can begin the
+/// names declared in this extension with `NAME`. For instance, the author of the extension
+/// `profile-pdf-latex` declares in it the output `pdf-latex` and the stage
+/// `pdf-latex.compile`.
 pub const PROFILE_PACKAGE_PREFIX: &str = flm_ext::adapter::names::PROFILE_PREFIX;
 
-/// The name, `<input>`, under which a text given as the input appears in the positions
-/// printed for it.
+/// The file name, `<input>`, that stands for an input given as text ([`Input::Text`]).
+/// Messages and diagnostics print this name in the positions of such an input.
 pub const TEXT_INPUT_NAME: &str = "<input>";
 
-/// The kind of the row of the progress sheet under which [`prepare`] reports,
-/// `flm.host.prepare`, titled "Preparing". Its parts are the rows [`PACKAGES_KIND`],
-/// [`REGISTRY_KIND`] and [`PLAN_KIND`].
+/// The kind of the progress row in which [`prepare`] reports: `flm.host.prepare`, titled
+/// "Preparing". The three parts of `prepare` report in rows of the kinds [`PACKAGES_KIND`],
+/// [`REGISTRY_KIND`] and [`PLAN_KIND`], which `prepare` declares under this row.
 pub const PREPARE_KIND: Kind = Kind::titled("flm.host.prepare", "Preparing");
 
-/// The kind of the row that stands for one call of [`build`], `flm.host.build`, with no
-/// title. A caller that prepares and builds under one sheet declares this row before it
-/// calls [`prepare`], starts it when `prepare` has returned, gives its scope to `build`, and
-/// finishes it when `build` returns; an estimate then counts the build's work while the
-/// preparation runs.
+/// The kind of a progress row that represents one call of [`build`]: `flm.host.build`, with
+/// no title.
+///
+/// `build` does not declare this row itself. A caller that reports [`prepare`] and `build`
+/// on one sheet declares it, as described in [Progress and
+/// cancellation](self#progress-and-cancellation) in the module documentation.
 pub const BUILD_KIND: Kind = Kind::new("flm.host.build");
 
-/// The kind of the part of [`prepare`] that finds the packages and loads the extensions,
-/// `flm.host.packages`, titled "Loading packages".
+/// The kind of the progress row of the part of [`prepare`] that finds the packages and
+/// loads the extensions: `flm.host.packages`, titled "Loading packages".
 pub const PACKAGES_KIND: Kind = Kind::titled("flm.host.packages", "Loading packages");
 
-/// The kind of the part of [`prepare`] that combines the settings and builds the registry,
-/// `flm.host.registry`.
+/// The kind of the progress row of the part of [`prepare`] that combines the settings and
+/// builds the registry: `flm.host.registry`, with no title.
 pub const REGISTRY_KIND: Kind = Kind::new("flm.host.registry");
 
-/// The kind of the part of [`prepare`] that chooses the workflow and its outputs and builds
-/// the plan, `flm.host.plan`.
+/// The kind of the progress row of the part of [`prepare`] that selects the workflow and
+/// its outputs and builds the plan: `flm.host.plan`, with no title.
 pub const PLAN_KIND: Kind = Kind::new("flm.host.plan");
 
-/// The kind of the row of [`build`] that reads the input and parses its content,
-/// `flm.host.parse`, titled "Reading document" and labeled with the input's file.
+/// The kind of the progress row in which [`build`] reads and parses the input:
+/// `flm.host.parse`, titled "Reading document". The label of the row is the path of the
+/// input file; an input given as text has no label.
 pub const PARSE_KIND: Kind = Kind::titled("flm.host.parse", "Reading document");
 
-/// The kind of the row of [`build`] under which the run of the plan reports
-/// ([`Run::with_progress`]), `flm.host.run`, titled "Processing document".
+/// The kind of the progress row under which the run of the plan reports during [`build`]
+/// ([`Run::with_progress`]): `flm.host.run`, titled "Processing document".
 pub const RUN_KIND: Kind = Kind::titled("flm.host.run", "Processing document");
 
-/// The input of a request: what a command processes.
+/// The input of a request: a file or a text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// The file at this path, relative to the current folder or absolute, written as the
-    /// host writes paths ([`crate::files`]: `/` between names, on every system).
+    /// The file at this path. The path is relative to the current folder or absolute, and
+    /// uses `/` as the separator on every system (see [Paths](crate::files#paths)).
     File(String),
-    /// A text the program read or was given (from standard input, or on the command line):
-    /// it has no file name ([`TEXT_INPUT_NAME`] in messages), and paths written in it are
-    /// resolved against the current folder.
+    /// A text given directly, for instance read from standard input or given on the command
+    /// line. The text has no file name: messages print [`TEXT_INPUT_NAME`] in its place.
+    /// Relative paths written in the text are resolved against the current folder.
     Text(String),
 }
 
-/// Where the host's default initial list comes from, as [`GivenList::source`] words it:
-/// `the program's default list of packages`.
+/// The description of the source of the program's default initial list
+/// ([`Request::default_initial_use`]): `the program's default list of packages`.
+///
+/// This is the [`source`](GivenList::source) of the default value of
+/// `default_initial_use`. A message about one of the packages of this list begins with "in
+/// the program's default list of packages".
 pub const DEFAULT_INITIAL_LIST: &str = "the program's default list of packages";
 
-/// A list of packages that the request gives ([`Request::default_initial_use`],
-/// [`Request::initial_use`], [`Request::uses`]): the packages, and the words that say where
-/// the list comes from, which a problem of one of its entries opens with, since such an
-/// entry is written in no file.
+/// A list of packages that the request gives directly, together with a description of
+/// where the list comes from ([`Request::default_initial_use`], [`Request::initial_use`],
+/// [`Request::uses`]).
+///
+/// The packages of such a list are not written in any file, so a problem with one of them
+/// cannot be placed in a file. Instead, the message of the problem begins with "in"
+/// followed by the [`source`](GivenList::source) of the list, as in "in the option
+/// ‘--use’, …".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenList {
-    /// The packages, each named as in a `use` entry, in order.
+    /// The packages, in order, each written as an entry of `use` (`LOCATOR` or
+    /// `LOCATOR#PACKAGE`).
     pub packages: Vec<String>,
-    /// Where the list comes from, worded so that a message can open with "in" and these
-    /// words: for example "the option `--initial-use`", "the option `--use`", or
-    /// [`DEFAULT_INITIAL_LIST`].
+    /// The description of where the list comes from, worded to follow "in" in a message:
+    /// for instance "the option ‘--use’", or [`DEFAULT_INITIAL_LIST`].
     pub source: String,
 }
 
@@ -262,20 +286,25 @@ impl GivenList {
     }
 }
 
-/// Where the host's default math processor comes from ([`Request::default_math`]), in the
-/// words that a problem with its package opens with: `the program's default choice of math
-/// processor`.
+/// The description of the source of the program's default math processor
+/// ([`Request::default_math`]): `the program's default choice of math processor`.
+///
+/// A message about the package of this processor begins with "in the program's default
+/// choice of math processor".
 pub const DEFAULT_MATH_PROCESSOR: &str = "the program's default choice of math processor";
 
-/// A math processor that the request chooses on the command line ([`Request::math`]): the
-/// choice, and the words that say where it comes from, which a problem with the processor's
-/// package opens with, since such a choice is written in no file.
+/// A choice of math processor that the request gives directly ([`Request::math`]),
+/// together with a description of where the choice comes from.
+///
+/// As for a [`GivenList`], the choice is not written in any file. A problem with the
+/// package of the processor therefore begins with "in" followed by the
+/// [`source`](GivenMath::source) of the choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenMath {
-    /// The processor, or no processor.
+    /// The math processor, or no processor.
     pub choice: MathChoice,
-    /// Where the choice comes from, worded so that a message can open with "in" and these
-    /// words: for example "the option `--math`".
+    /// The description of where the choice comes from, worded to follow "in" in a message:
+    /// for instance "the option ‘--math’".
     pub source: String,
 }
 
@@ -286,62 +315,75 @@ impl GivenMath {
     }
 }
 
-/// Where the value in effect of a key of `flm` itself comes from ([`FlmInEffect`]).
+/// The origin of the value in effect of one of the keys that [`FlmInEffect`] describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOrigin {
-    /// A settings source, as for the features' settings ([`Origin`]): the program's defaults
-    /// ([`Source::Defaults`]) for the request's defaults
-    /// ([`Request::default_initial_use`], [`Request::default_math`]) and for
-    /// [`DEFAULT_PROFILE`]; or the input's front matter ([`Source::FrontMatter`]), at the
-    /// place of the value, for a list the place of its first entry (no place for an empty
-    /// list).
+    /// A settings source ([`Origin`]), as for the settings of the features. The source is
+    /// either the program's defaults ([`Source::Defaults`]) or the front matter of the input
+    /// ([`Source::FrontMatter`]).
+    ///
+    /// The program's defaults are the origin of [`DEFAULT_PROFILE`] and of the values of
+    /// [`Request::default_initial_use`] and [`Request::default_math`]. For a value of the
+    /// front matter, the origin also contains the place of the value. For a list, this is
+    /// the place of its first entry, and an empty list has no place.
     Source(Origin),
-    /// The request apart from its defaults, in the words that say where the value comes
-    /// from ([`GivenList::source`], [`GivenMath::source`]): for the `flm` program, an option
-    /// of its command line.
+    /// The request, apart from its defaults. The text is the description of where the value
+    /// comes from ([`GivenList::source`], [`GivenMath::source`]); for the `flm` program, it
+    /// describes an option of the command line, as in "the option ‘--use’".
     Given(String),
 }
 
-/// The value in effect of a key of `flm` itself, with where it comes from.
+/// The value in effect of one of the keys that [`FlmInEffect`] describes, with its origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlmValue<T> {
     /// The value.
     pub value: T,
-    /// Where it comes from.
+    /// The origin of the value.
     pub origin: KeyOrigin,
 }
 
-/// The values in effect of the keys of `flm` itself that decide the packages, and of
-/// `default_profile`, each with where it comes from, as *prepare* merges them from the
-/// request and the front matter ([`Prepared::flm_in_effect`]). The parsing keys are
-/// combined with the settings ([`Prepared::parsing_in_effect`]).
+/// The values in effect of the keys under `flm` in the front matter with which the author
+/// of the document selects the packages and the profile: `initial_use`, `use`, `math` and
+/// `default_profile` ([`Prepared::flm_in_effect`]).
+///
+/// [`prepare`] determines each value from the request, the front matter and the program's
+/// defaults, and records the origin of the value. A program uses these values to show which
+/// packages are in effect and why, as the live preview does. The values in effect of the
+/// parsing keys under `flm` are returned by [`Prepared::parsing_in_effect`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlmInEffect {
-    /// `initial_use`: the packages of the initial list, as the request's
-    /// [`initial_use`](Request::initial_use), the front matter's `initial_use` or the
-    /// request's [`default_initial_use`](Request::default_initial_use) gives them.
+    /// The initial list (`initial_use`): the request's
+    /// [`initial_use`](Request::initial_use), else the front matter's `initial_use`, else
+    /// the request's [`default_initial_use`](Request::default_initial_use).
     pub initial_use: FlmValue<Vec<String>>,
-    /// `use`: the entries of the front matter's `use`, then the packages of the request's
-    /// [`uses`](Request::uses), which add to them, each with its origin.
+    /// The entries of `use`: those of the front matter's `use`, followed by the packages of
+    /// the request's [`uses`](Request::uses), each with its own origin.
     pub uses: Vec<FlmValue<String>>,
-    /// `math`: the math processor, as the request's [`math`](Request::math), the front
-    /// matter's `math` or the request's [`default_math`](Request::default_math) chooses it.
+    /// The math processor (`math`): the request's [`math`](Request::math), else the front
+    /// matter's `math`, else the request's [`default_math`](Request::default_math).
     pub math: FlmValue<MathChoice>,
-    /// `default_profile`: the front matter's, else [`DEFAULT_PROFILE`]. The profile that runs
-    /// is the request's [`profile`](Request::profile) when it gives one
-    /// ([`Prepared::profile`]).
+    /// The default profile (`default_profile`): the front matter's `default_profile`, else
+    /// [`DEFAULT_PROFILE`]. When the request gives a [`profile`](Request::profile), this
+    /// profile runs instead ([`Prepared::profile`]).
     pub default_profile: FlmValue<String>,
 }
 
-/// The function that gives the state from which [`build`] parses the input's primary file
-/// ([`Request::root_state`]), called with the built language of the prepared registry.
+/// The type of the function that returns the parsing state from which [`build`] parses the
+/// primary file of the input ([`Request::root_state`]).
 ///
-/// The state it returns must be derived from that language's initial state
-/// ([`BuiltLang::derive_state`]), as for [`assemble_with_state`], for example with the
-/// language's [base scope](BuiltLang::base_scope) and one of its [scoped
-/// packages](BuiltLang::scoped_package). It may fail for a reason of the program's own
-/// besides a failed derivation, hence the boxed error; `build` then stops with a
-/// [`PrepareError`] of kind [`Input`](PrepareErrorKind::Input) that holds one problem.
+/// [`build`] calls the function at each build, with the built language of the prepared
+/// registry. The state that the function returns must be derived from the initial state of
+/// this language with [`BuiltLang::derive_state`], as for [`assemble_with_state`]. For
+/// instance, the function can reduce the scope stack to the language's [base
+/// scope](BuiltLang::base_scope), or add one of the language's [scoped
+/// packages](BuiltLang::scoped_package).
+///
+/// The function returns a boxed error, so that it can fail for a reason of the program's
+/// own as well as for a failed derivation. When the function fails, `build` stops with a
+/// [`PrepareError`] of kind [`Input`](PrepareErrorKind::Input) that contains one problem.
+///
+/// See [The state the content is parsed from](self#the-state-the-content-is-parsed-from)
+/// in the module documentation.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -350,8 +392,9 @@ pub struct FlmInEffect {
 /// use flm_core::techy::core::specs::ScopeOp;
 /// use flm_host::session::{Input, Request, RootState};
 ///
-/// // The primary file is parsed with the base scope alone: the features' macros and
-/// // environments are available only where an argument or a body restores them.
+/// // Parse the primary file with the base scope only. The macros and environments of the
+/// // features are then available only in an argument or a body that restores the
+/// // standard state.
 /// let root_state: RootState = Arc::new(|lang| {
 ///     let delta = ParsingStateDelta::new().scope_op(ScopeOp::ReplaceStack(lang.base_scope().to_vec()));
 ///     Ok(lang.derive_state(&delta)?)
@@ -363,207 +406,244 @@ pub type RootState = Arc<
     dyn Fn(&BuiltLang) -> Result<Arc<ParsingState<Flm>>, Box<dyn Error + Send + Sync>> + Send + Sync,
 >;
 
-/// The session request: what to build, and where the output goes. See the [module
-/// documentation](self).
+/// A session request: the description of the work that [`prepare`] and [`build`] do.
 ///
-/// [`Request::new`] gives a request for an input with every other field at its default;
-/// the caller then sets the fields it needs.
+/// A request specifies the input, the profile and the output format, the packages and the
+/// settings that the caller adds to those of the document, where the output goes, and the
+/// services that the program provides to the extensions. [`Request::new`] returns a
+/// request for an input, with every other field at its default value; the caller then sets
+/// the fields that it needs. See the [module documentation](self) for an overview of the
+/// two steps.
 #[derive(Clone)]
 pub struct Request {
-    /// The input.
+    /// The document to process.
     pub input: Input,
-    /// The output format: the name of the one output of the workflow to produce (`html`,
-    /// `text`, `latex-rendered`, `latex-recomposed`, or another output a package
-    /// registers), which the workflow must provide; `None` produces every output of the
-    /// workflow. It never chooses the profile or the workflow.
+    /// The output to produce: the name of one output of the workflow that runs, such as
+    /// `html`, `text`, `latex-rendered` or `latex-recomposed`. `None`, the default, produces
+    /// every output of the workflow.
+    ///
+    /// The caller cannot select the profile or the workflow with the format. When the
+    /// workflow does not provide this output, [`prepare`] stops with a [`PrepareError`] of
+    /// kind [`Workflow`](PrepareErrorKind::Workflow).
     pub format: Option<String>,
-    /// The profile chosen by the caller: the profile `NAME` uses the extension
-    /// `profile-NAME` when one exists, after the document's other packages, and runs the
-    /// workflow `NAME`. `None` runs the front matter's `default_profile`, else
-    /// [`DEFAULT_PROFILE`] (see "Which profile runs, and its workflow" in the [module
-    /// documentation](self)).
+    /// The profile to run. With the profile `NAME`, the workflow `NAME` runs, and the
+    /// extension `profile-NAME` is used after the other packages of the document when this
+    /// extension exists. `None`, the default, runs the front matter's `default_profile`,
+    /// else [`DEFAULT_PROFILE`]. See [Which profile runs, and its
+    /// workflow](self#which-profile-runs-and-its-workflow) in the module documentation.
     pub profile: Option<String>,
-    /// The host's initial list: the packages used before those the document lists under
-    /// `use`, each named as in a `use` entry, when neither
-    /// [`initial_use`](Request::initial_use) nor the front matter's `initial_use` gives
-    /// one. By default `std` ([`stdpkg::PACKAGE`]), the host's package that holds the
-    /// library's standard features and the host's own, from [`DEFAULT_INITIAL_LIST`]; a
-    /// host sets the list its documents start from. The list is used exactly as given: a
-    /// package it does not name is not used unless the document lists it
-    /// ([`crate::packages`]). The math processor is chosen apart from this list
-    /// ([`default_math`](Request::default_math)).
+    /// The program's default initial list: the packages used before those that the
+    /// document lists under `use`, when neither the caller, with
+    /// [`initial_use`](Request::initial_use), nor the author of the document, with the front
+    /// matter's `initial_use`, gives an initial list.
+    ///
+    /// The default list contains only the package `std` ([`stdpkg::PACKAGE`]), which
+    /// contains the standard features of the library and the features of the host; its
+    /// source is [`DEFAULT_INITIAL_LIST`]. A program sets the list that its documents start
+    /// from. The list is used exactly as given: a package that is not in the list is used
+    /// only when the document lists it ([`crate::packages`]). A program selects the math
+    /// processor separately, with [`default_math`](Request::default_math).
     pub default_initial_use: GivenList,
-    /// The initial list given on the command line (`--initial-use`); when given, it
-    /// replaces the front matter's `initial_use` and
-    /// [`default_initial_use`](Request::default_initial_use). `None` by default.
+    /// The initial list given by the caller, for instance with the option `--initial-use`
+    /// of the `flm` program. When given, it replaces both the front matter's `initial_use`
+    /// and [`default_initial_use`](Request::default_initial_use). `None` by default.
     pub initial_use: Option<GivenList>,
-    /// The host's math processor, the package that processes the document's mathematics
-    /// ([`MathChoice`]), when neither [`math`](Request::math) nor the front matter's `math`
-    /// chooses one. Its package (`math-NAME` for the processor `NAME`) is used after the
-    /// packages of the initial list and before those of `use`, whatever the initial list's
-    /// source. [`MathChoice::NoProcessor`] by default: the library chooses no processor,
-    /// and a host sets the one its documents use, for example
-    /// `MathChoice::processor("passthrough")` for the library's package `math-passthrough`.
-    /// A problem with its package opens with [`DEFAULT_MATH_PROCESSOR`].
+    /// The program's default math processor ([`MathChoice`]), used when neither the caller,
+    /// with [`math`](Request::math), nor the author of the document, with the front matter's
+    /// `math`, selects a processor. A math processor is the package that processes the
+    /// mathematics of the document.
+    ///
+    /// The package of the processor `NAME` is `math-NAME`. This package is used after the
+    /// packages of the initial list and before those of `use`, whatever the source of the
+    /// initial list. The default is [`MathChoice::NoProcessor`]. A program sets the
+    /// processor that its documents use, for instance `MathChoice::processor("passthrough")`
+    /// for the library's package `math-passthrough`.
     pub default_math: MathChoice,
-    /// The math processor chosen on the command line (`--math`), with the words that say
-    /// where it comes from; when given, it takes precedence over the front matter's `math`
-    /// and [`default_math`](Request::default_math). `None` by default.
+    /// The math processor selected by the caller, for instance with the option `--math` of
+    /// the `flm` program, together with the description of where the choice comes from.
+    /// When given, it takes precedence over the front matter's `math` and over
+    /// [`default_math`](Request::default_math). `None` by default.
     pub math: Option<GivenMath>,
-    /// The packages given on the command line (`--use`), each named as in a `use` entry,
-    /// with the words that say where they come from: they are used after the packages that
-    /// the front matter lists under `use`, as if written last in that list, and before the
-    /// profile's package; they add to the front matter's `use`. `None` by default.
+    /// Packages that the caller adds to the document, for instance with the option `--use`
+    /// of the `flm` program, together with the description of where they come from. These
+    /// packages are used after the packages that the front matter lists under `use`, as if
+    /// they were listed last there, and before the profile's package. `None` by default.
     pub uses: Option<GivenList>,
-    /// The settings given on the command line, in the order written (for one key, the value
-    /// written last wins), each an assignment `FEATURE.KEY=VALUE` with the words the user
-    /// typed, which a problem with it quotes ([`CommandLineSetting`]). They have the highest
-    /// rank among the settings sources ([`crate::settings`]).
+    /// The settings given by the caller, for instance on the command line, in the order
+    /// written. Each setting is an assignment `FEATURE.KEY=VALUE`, together with the text
+    /// that the user typed, which a message about the setting quotes
+    /// ([`CommandLineSetting`]). These settings have the highest rank among the settings
+    /// sources ([`crate::settings`]). For one key, the value written last takes effect.
+    /// Empty by default.
     pub options: Vec<CommandLineSetting>,
-    /// How the content is read at its top level; when given, it replaces the front matter's
-    /// `layout`. Without either, the library's default applies.
+    /// The layout of the content at its top level ([`FragmentLayout`]). When given, it
+    /// replaces the front matter's `layout`. Without either, the library's default
+    /// ([`FragmentLayout::InlineOrBlocks`]) applies. `None` by default.
     pub layout: Option<FragmentLayout>,
-    /// The state the input's primary file is parsed from ([`RootState`]): [`build`] calls
-    /// the function with the language of the prepared registry at each build. `None`, the
-    /// default: the built language's initial state. An included file is parsed under the
-    /// state at its `\input`; the texts that features parse themselves (the title of the
-    /// front matter, the texts of citations and of numbering styles) are parsed from the
-    /// initial state. No key of the front matter, no setting of a package and no option of
-    /// the `flm` program sets it. See "The state the content is parsed from" in the [module
-    /// documentation](self).
+    /// The function that returns the parsing state from which [`build`] parses the primary
+    /// file of the input ([`RootState`]). `None`, the default, parses the primary file from
+    /// the initial state of the built language. See [The state the content is parsed
+    /// from](self#the-state-the-content-is-parsed-from) in the module documentation for
+    /// the state of the other texts of the document.
     pub root_state: Option<RootState>,
-    /// How the artifacts of the outputs are named ([`Naming`]); by default, into a folder
-    /// ([`Naming::Folder`]). Every file of the request shares one stem, the file name
-    /// that [`Naming::File`] gives less the extension of one of the outputs, or `index`
-    /// in a folder: see the [`output`](crate::output) module.
+    /// How the output files are named ([`Naming`]). The default,
+    /// [`Naming::Folder`], names the files `index.EXT` and `index-NAME.EXT`. See the
+    /// [`output`](crate::output) module.
     pub naming: Naming,
-    /// Where the output is written, from which the address of a file the output refers to
-    /// instead of holding it (such as an image under the graphics strategy `reference`) is
-    /// computed; by default the current folder.
+    /// The folder in which the output is written ([`OutputFolder`]); by default the current
+    /// folder.
+    ///
+    /// The host uses this folder to compute the address at which the output refers to a
+    /// file that it does not contain, such as an image under the graphics strategy
+    /// `reference`. The output files are written by the [`sink`](Request::sink).
     pub output_folder: OutputFolder,
-    /// The sink that receives the output's files; `None` writes nothing, and the output is
-    /// then read from the run's tables ([`Built::run`]).
+    /// The sink that receives the output files ([`Sink`]). `None`, the default,
+    /// writes nothing; the caller then reads the output from the tables of the run
+    /// ([`Built::run`]).
+    ///
+    /// With a sink, the feature `write` must not be switched off in the settings. Otherwise,
+    /// [`prepare`] stops with a [`PrepareError`] of kind [`Plan`](PrepareErrorKind::Plan).
     pub sink: Option<Arc<dyn Sink>>,
-    /// Whether the output is written although the document has errors (the library's
-    /// [`RunOptions::continue_with_errors`](flm_core::core::run::RunOptions::continue_with_errors));
-    /// `false` by default.
+    /// Whether the output is written even when the document has errors
+    /// ([`RunOptions::continue_with_errors`](flm_core::core::run::RunOptions::continue_with_errors)).
+    /// `false` by default: when the document has errors, the run stops before the stages
+    /// that write the output.
     pub continue_with_errors: bool,
     /// The search path: the folders in which an extension is looked for by its locator, in
     /// order ([`crate::extensions`]); empty by default.
     pub extension_folders: Vec<ExtensionFolder>,
-    /// The extensions that the program offers, compiled into it ([`Bundled`](crate::bundled::Bundled)):
-    /// its table of files and, under the cargo feature `native`, its table of code. They are
-    /// found by their stems after every folder of the search path ([`crate::bundled`]).
-    /// Empty by default: the request offers no such extension.
+    /// The extensions that the program offers, compiled into it
+    /// ([`Bundled`](crate::bundled::Bundled)). They are looked for by their stems after
+    /// every folder of the search path ([`crate::bundled`]). Empty by default.
     pub bundled: crate::bundled::Bundled,
-    /// The collections that the program loaded (cargo feature `wasm`;
-    /// `flm_ext::wasm::Collection`), each a WebAssembly module that holds several extensions
-    /// whole. Their extensions are found by their stems after every folder of the search path
-    /// and before the program's own tables, the collections in the order given
-    /// ([`crate::bundled`]), and the engine `wasm` runs those that have code on the
-    /// collection's module. Empty by default: the `flm` program loads none.
+    /// The collections of extensions that the program loaded (cargo feature `wasm`). A
+    /// collection ([`Collection`](flm_ext::wasm::Collection)) is a WebAssembly module that
+    /// contains several extensions.
+    ///
+    /// The extensions of the collections are looked for by their stems after every folder of
+    /// the search path and before the extensions of [`bundled`](Request::bundled), with the
+    /// collections searched in the order given ([`crate::bundled`]). Empty by default; the
+    /// `flm` program loads no collection.
     #[cfg(feature = "wasm")]
     pub collections: Vec<flm_ext::wasm::Collection>,
-    /// Where the `console` output of the extensions goes: [`loader`] gives this sink to
-    /// each of its engines (the JavaScript and WebAssembly hosts, and the engine of the
-    /// extensions compiled into the program). Each line is a log record whose source is the
-    /// extension's name and whose level follows the `console` method: `error` and `warn`
-    /// their own, `log`, `info` and `debug` `Info`. It is not the log sink of a build's
-    /// progress sheet, since an extension also writes while it is loaded, outside any
-    /// build; a host may give the same sink to both. `None` by default: the engines then
-    /// keep the sink their hosts were given, and the default hosts have none, so the console
-    /// output goes nowhere.
+    /// The sink that receives the `console` output of the extensions ([`LogSink`]).
+    ///
+    /// The function [`loader`] passes this sink to each extension engine: the JavaScript
+    /// engine, the WebAssembly engine, and the engine of the extensions compiled into the
+    /// program. Each line of output is a log record whose source is the name of the
+    /// extension.
+    ///
+    /// This sink is separate from the log sink of the progress sheet of a build, because an
+    /// extension can also write output while it is loaded, outside any build. A program can
+    /// give the same sink to both. With `None`, the default, the engine of the extensions
+    /// compiled into the program discards the output, and the JavaScript and WebAssembly
+    /// engines use the log sinks set in the fields `js_host` and `wasm_host`, if any. The
+    /// default values of these two fields have no log sink.
     pub log_sink: Option<Arc<dyn LogSink>>,
-    /// The host of the JavaScript extensions the request's documents use (cargo feature
-    /// `js`): the settings of their engine instances and the modules the program offers
-    /// them; by default the default settings and no module. An extension's manifest may
-    /// raise the limits for its own instances (`extension.js.limits`); the host's stack
-    /// setting stays what bounds an instance created on a thread that is not a worker
-    /// thread, such as the thread that loads the extension (`JsSettings::stack_size`). The
-    /// host carries the clock that measures the time budgets (`JsHost::with_clock`); on
-    /// `wasm32-unknown-unknown` the default host has none, and the program gives its own.
+    /// The host of the JavaScript extensions (cargo feature `js`;
+    /// [`JsHost`](flm_ext::quickjs::JsHost)): the settings of their engine instances, and the
+    /// modules that the program offers to them. By default, the default settings and no
+    /// module.
+    ///
+    /// A limit that the author of an extension sets in its manifest (`extension.js.limits`)
+    /// replaces the matching setting for the instances of this extension. On
+    /// `wasm32-unknown-unknown`, the default host has no clock to measure the time budgets of
+    /// the extensions; the program gives one with
+    /// [`JsHost::with_clock`](flm_ext::quickjs::JsHost::with_clock).
     #[cfg(feature = "js")]
     pub js_host: flm_ext::quickjs::JsHost,
-    /// The host of the extensions compiled to WebAssembly that the request's documents use
-    /// (cargo feature `wasm`): the settings of their instances (the memory and the fuel of
-    /// a handler call); by default the default settings. An extension's manifest may set the
-    /// limits for its own instances (`extension.wasm.limits`).
+    /// The host of the extensions compiled to WebAssembly (cargo feature `wasm`;
+    /// [`WasmHost`](flm_ext::wasm::WasmHost)): the settings of their instances, such as the
+    /// memory and the fuel of a handler call. By default, the default settings. A limit
+    /// that the author of an extension sets in its manifest (`extension.wasm.limits`)
+    /// replaces the matching setting for the instances of this extension.
     #[cfg(feature = "wasm")]
     pub wasm_host: flm_ext::wasm::WasmHost,
     /// Whether the extensions may run programs installed on the machine (cargo feature
-    /// `fs`): when `true`, the loader of every preparation offers the host service
-    /// `programs` ([`ProgramsService`](crate::host_programs::ProgramsService)) beside
-    /// `files` and `cache`, which it always offers, and a package that declares it reaches
-    /// it; when `false`, the default, the
-    /// loader refuses such a package. The `flm` program sets it. A program that offers the
-    /// service lets every extension a document uses run any program with the user's rights,
-    /// the extensions of a document's folder `_flmextensions` included: see the module
-    /// [`host_programs`](crate::host_programs). Like the program the converter `magick`
-    /// runs, it is a property of the host, never a setting. The host process must ignore the
-    /// signal `SIGPIPE`, as Rust programs do, or a program that exits without reading the
-    /// standard input it is given ends the host.
+    /// `fs`). `false` by default; the `flm` program sets it to `true`.
+    ///
+    /// When `true`, the extension loader offers the host service `programs`
+    /// ([`ProgramsService`](crate::host_programs::ProgramsService)), and a package whose
+    /// `host` list contains this service can use it. When `false`, the loader refuses to load
+    /// a package whose `host` list contains this service. The loader always offers the host
+    /// services `files` and `cache`.
+    ///
+    /// Offering the service `programs` lets every extension that a document uses run any
+    /// program with the rights of the user, including the extensions in the folder
+    /// `_flmextensions` of the document; see the module
+    /// [`host_programs`](crate::host_programs). No setting of a document can change this
+    /// field.
+    ///
+    /// The host process must ignore the signal `SIGPIPE`, as Rust programs do by default.
+    /// Otherwise, a program that exits without reading the standard input that it is given
+    /// terminates the host process.
     #[cfg(feature = "fs")]
     pub offer_programs: bool,
-    /// The program that the converter `magick` runs to convert an image (cargo feature
-    /// `graphics`; [`MagickConverter`](crate::graphics::MagickConverter)), by default
-    /// [`MagickConverter::DEFAULT_PROGRAM`](crate::graphics::MagickConverter::DEFAULT_PROGRAM):
-    /// a name the operating system looks for in its folders of programs, or a path, converted
-    /// to the system's form when the program is started. The `flm` program takes it from
-    /// the environment variable `MAGICK` when it is set. It is a property of the machine,
-    /// given here as the output folder and the search path are, and never a setting, so
-    /// that no document can choose a program for the host to start. A converter added later
-    /// that runs a program gets its program the same way, from a field of its own.
+    /// The program that the converter `magick` runs to convert images (cargo feature
+    /// `graphics`; [`MagickConverter`](crate::graphics::MagickConverter)). This is either
+    /// the name of a program, which the operating system looks for in its folders of
+    /// programs, or a path written as the host writes paths ([Paths](crate::files#paths)).
+    /// The default is
+    /// [`MagickConverter::DEFAULT_PROGRAM`](crate::graphics::MagickConverter::DEFAULT_PROGRAM).
+    /// The `flm` program takes the value of the environment variable `MAGICK` when this
+    /// variable is set.
+    ///
+    /// The program is a property of the machine, and no setting of a document can change
+    /// it, so that the author of a document cannot select a program for the host to start.
     #[cfg(feature = "graphics")]
     pub magick_program: String,
-    /// What the host's citation provider is given of the machine (cargo feature
-    /// `citations`; [`CitationsHost`](crate::citations::CitationsHost)): the network and the
-    /// folder of the cache file; by default neither. The `flm` program gives access to the
-    /// internet and the folder of the document. Like the program the
-    /// converter `magick` runs, these are properties of the machine, never settings.
+    /// The access to the machine that the host's citation provider receives (cargo feature
+    /// `citations`; [`CitationsHost`](crate::citations::CitationsHost)): the network fetcher
+    /// and the folder of the cache file. By default, neither is given. The `flm` program
+    /// gives network access and the folder of the document. No setting of a document can
+    /// change this field.
     #[cfg(feature = "citations")]
     pub citations: crate::citations::CitationsHost,
-    /// What downloads the file at an `https` address ([`Downloads`](crate::download::Downloads),
-    /// over a [`Downloader`](crate::download::Downloader)); by default none, and a download
-    /// is then refused. When it gives a downloader, the loader of every preparation offers
-    /// the host service `download` ([`crate::host_download`]), and the reader of qualified
-    /// paths reads the root `https` through it; the files are kept in the
-    /// [`cache`](Request::cache), shared by documents. The `flm` program gives the downloader
-    /// that connects to the internet (`download::network_downloader`, cargo feature
-    /// `download`). Like the program the converter `magick` runs, it is a property of the
-    /// host, never a setting. The value carries the clock of its record of failed requests
-    /// ([`Downloads::with_clock`](crate::download::Downloads::with_clock)); on
-    /// `wasm32-unknown-unknown`, `Downloads::new` gives none, and the program gives its own.
-    /// The citations do not use it: they fetch through the field `citations` alone.
-    pub downloads: crate::download::Downloads,
-    /// The caches ([`CacheHost`](crate::cache::CacheHost)): the manager that keeps the
-    /// results of costly work, and the text that identifies the document among the
-    /// documents that use the manager's root; by default a manager that keeps nothing and
-    /// no document. [`prepare`] makes from it the handle of the registry's services
-    /// ([`ServiceCaches`]), and each [`build`] attaches to that handle while it runs. Like
-    /// the program the converter `magick` runs, it is a property of the host, never a
-    /// setting.
+    /// The downloader of the files at `https` addresses
+    /// ([`Downloads`](crate::download::Downloads)). By default, there is no downloader, and
+    /// every download is refused. The `flm` program gives a downloader that connects to the
+    /// internet (`download::network_downloader`, cargo feature `download`).
     ///
-    /// The host keeps these results in the manager's caches: the images that the converter
-    /// `magick` converts ([`MagickConverter::CACHE`](crate::graphics::MagickConverter::CACHE),
-    /// cargo feature `graphics`), the citation records of all documents
-    /// ([`StandardProvider::CACHE`](crate::citations::StandardProvider::CACHE), cargo
-    /// feature `citations`), the files downloaded from `https` addresses
-    /// ([`download::CACHE`](crate::download::CACHE)), and the caches that extensions
-    /// declare, which they reach through the host services `cache` ([`crate::host_cache`])
-    /// and `programs` ([`crate::host_programs`]). Since the manager is part of the request, every
-    /// preparation and every build made from the request uses the same caches.
+    /// With a downloader, the extension loader offers the host service `download`
+    /// ([`crate::host_download`]), and the [qualified paths](crate::roots) with the root
+    /// `https` are read through the downloader. The downloaded files are stored in the
+    /// [`cache`](Request::cache), and documents share them. The citations do not use this
+    /// field: the host's citation provider fetches only through the field `citations`. No
+    /// setting of a document can change this field.
+    pub downloads: crate::download::Downloads,
+    /// The caches of the host ([`CacheHost`](crate::cache::CacheHost)): the manager that
+    /// stores the results of costly work, and the text that identifies the document among
+    /// the documents that use the manager's root. By default, a manager that stores nothing,
+    /// and no document. No setting of a document can change this field.
+    ///
+    /// The host stores these results in the caches of the manager:
+    ///
+    /// - the images converted by the converter `magick`
+    ///   ([`MagickConverter::CACHE`](crate::graphics::MagickConverter::CACHE), cargo feature
+    ///   `graphics`);
+    /// - the citation records of all documents
+    ///   ([`StandardProvider::CACHE`](crate::citations::StandardProvider::CACHE), cargo
+    ///   feature `citations`);
+    /// - the files downloaded from `https` addresses
+    ///   ([`download::CACHE`](crate::download::CACHE));
+    /// - the caches listed under the key `caches` of the packages of extensions, which the
+    ///   handlers of these packages use through the host services `cache`
+    ///   ([`crate::host_cache`]) and `programs` ([`crate::host_programs`]).
+    ///
+    /// The manager is part of the request, so every preparation and every build made from
+    /// the request uses the same caches.
     pub cache: crate::cache::CacheHost,
 }
 
 impl Request {
-    /// Returns a request for `input` with every other field at its default: no output
-    /// format and no profile given, the initial list `std` and none given on the command
-    /// line, no math processor and none given on the command line, no package added on the
-    /// command line, no setting, the language's initial state as the root state, no sink
-    /// (nothing is written), artifacts named into a folder, the current folder as the output
-    /// folder, an empty search path, no extension compiled into the program and no
-    /// collection, no log sink for the extensions' console, no host service `programs`, no
-    /// downloader, and caches that keep nothing.
+    /// Returns a request for `input`, with every other field at its default value.
+    ///
+    /// With these defaults, the request gives no output format and no profile. The initial
+    /// list contains only `std`, the request contains no math processor, and the request adds
+    /// no package and no setting. The request has no sink, so a build writes no files. The
+    /// search path is empty, no extension compiled into the program is offered, the
+    /// extensions can neither run programs nor download files, and the caches store
+    /// nothing. The documentation of each field states its default.
     pub fn new(input: Input) -> Request {
         Request {
             input,
@@ -602,16 +682,16 @@ impl Request {
     }
 }
 
-/// A problem that stopped [`prepare`] or [`build`] before the document was processed: its
-/// file and place, when known, and its message. [`crate::report::problem`] lays it out as
-/// text.
+/// A problem that stopped [`prepare`] or [`build`] before the document was processed: the
+/// message, and the file and the place of the problem when they are known.
+/// [`crate::report::problem`] formats a problem as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
-    /// The file the problem is in, when it is in one.
+    /// The file that contains the problem, if any.
     pub file: Option<String>,
-    /// The place in the file, when known.
+    /// The place of the problem in the file, if known.
     pub place: Option<Place>,
-    /// The message, which states the condition that is not met.
+    /// The message.
     pub detail: String,
 }
 
@@ -620,8 +700,9 @@ impl Problem {
         Problem { file: None, place: None, detail: detail.into() }
     }
 
-    /// Returns the problem `detail` about a setting written at `origin`: placed in the file
-    /// when the origin is a file, and quoting the origin in its text otherwise.
+    /// Returns the problem with the message `detail` about a setting written at `origin`.
+    /// When the origin is in a file, the problem is placed in this file. Otherwise, the
+    /// message ends with the origin in parentheses, as in "… (in the program's defaults)".
     fn at_origin(origin: Option<&Origin>, detail: String) -> Problem {
         match origin {
             Some(Origin { source, place }) if source.file().is_some() => {
@@ -633,70 +714,74 @@ impl Problem {
     }
 }
 
-/// The step of [`prepare`] or [`build`] that a [`PrepareError`] comes from.
+/// The step of [`prepare`] or [`build`] at which a [`PrepareError`] occurred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrepareErrorKind {
     /// The input cannot be read, its content cannot be assembled into a document, or the
-    /// request's [`root_state`](Request::root_state) fails to give the state the content is
-    /// parsed from.
+    /// request's [`root_state`](Request::root_state) function fails.
     Input,
-    /// The front matter is not closed, not valid YAML, not a map, holds an unknown key or a
-    /// value of the wrong type, or holds metadata the library refuses.
+    /// The front matter is not valid: it is not closed, it is not valid YAML, or it contains
+    /// a key or a value that is not valid, in the settings or in the metadata.
     FrontMatter,
-    /// A package cannot be found or read, or a required package folder does not exist.
+    /// A package cannot be found or loaded, or a folder of the search path that must exist
+    /// does not exist.
     Packages,
-    /// A problem with a setting: a command-line assignment that cannot be read, settings
-    /// for a feature that takes no settings, a key that no feature declares
-    /// or a value its declaration cannot read, a key in a workflow's settings that is not set
-    /// per render request, a parsing setting of the wrong type, a path setting that has no
-    /// meaning where it is written (`self:` in the front matter), or two packages that
-    /// disagree.
+    /// A setting is not valid. For instance, a setting given by the caller cannot be read,
+    /// a key is not declared in the settings of its feature, a value has the wrong type, or
+    /// two packages that do not use each other set different values for one key.
     Settings,
-    /// The registry cannot be built.
+    /// A package cannot be built with its settings, or the registry cannot be built from
+    /// the packages.
     Registry,
-    /// The workflow of the profile that runs is not registered, or that workflow does not
-    /// provide the requested format.
+    /// The workflow of the profile that runs is not registered, it lists an output that is
+    /// not registered, or it does not provide the requested [`format`](Request::format).
     Workflow,
-    /// No compose template of the chosen name serves the output.
+    /// No compose template of the name selected for an output exists for this output, or
+    /// several do.
     Template,
-    /// The plan cannot be built, or the feature `write` is switched off while the request
-    /// gives a sink.
+    /// The plan cannot be built, or the request has a [`sink`](Request::sink) while the
+    /// feature `write` is switched off.
     Plan,
-    /// The run of a built plan could not be made or failed: a failure of the program, not
-    /// a problem with the document.
+    /// The run of the plan cannot be created, or it fails. This is a failure of the
+    /// program, not a problem in the document.
     Run,
-    /// The build was asked to stop through the progress sheet that the call reports on
-    /// ([`Sheet::cancel`](flm_core::progress::Sheet::cancel)). It is not a problem with the
-    /// document, and the error holds no problem.
+    /// The build was cancelled through the progress sheet
+    /// ([`Sheet::cancel`](flm_core::progress::Sheet::cancel)). An error of this kind
+    /// contains no problem.
     Cancelled,
 }
 
-/// The error of [`prepare`] or [`build`] when the work cannot start: the step that failed,
-/// every problem found there, the diagnostics found before it, and the paths the attempt
-/// read before it stopped. A program prints each diagnostic with
-/// [`crate::report::diagnostic`], then each problem with [`crate::report::problem`].
+/// The error returned by [`prepare`] or [`build`] when the work cannot be done.
+///
+/// The error contains the step that failed, every problem found at this step, the
+/// diagnostics found before the step stopped, and the paths read before the step stopped.
+/// A program reports each diagnostic with [`crate::report::diagnostic`], then each problem
+/// with [`crate::report::problem`].
 #[derive(Debug, Clone)]
 pub struct PrepareError {
-    /// The step.
+    /// The step that failed.
     pub kind: PrepareErrorKind,
-    /// The problems, each placed where it is known.
+    /// The problems found at this step, each placed in its file when this is known. Empty
+    /// for the kind [`Cancelled`](PrepareErrorKind::Cancelled).
     pub problems: Vec<Problem>,
-    /// The diagnostics found before the step stopped that do not stop the work, in the
-    /// order found.
+    /// The diagnostics found before the step stopped, in the order found, such as warnings
+    /// about the settings. These diagnostics did not stop the work themselves.
     pub diagnostics: Vec<FlmDiagnostic>,
-    /// Every path the attempt read before it stopped, in the order read, found or not: the
-    /// list a successful attempt would have given up to that point. For [`build`],
-    /// *prepare*'s reads ([`Prepared::files_read`]) come first, then the build's. A path
-    /// where nothing was found is listed too, so that a caller watching the files sees a
-    /// file appear there (the manifest of an extension listed in the front matter and not written
-    /// yet, for example).
+    /// Every path read before the step stopped, in the order read, including the paths
+    /// where nothing was found. For [`build`], the paths read by [`prepare`]
+    /// ([`Prepared::files_read`]) come first.
+    ///
+    /// A caller that watches the files for changes uses this list. Because it contains the
+    /// paths where nothing was found, the caller also notices a file that is created later,
+    /// such as the manifest of an extension that the front matter lists and that does not
+    /// exist yet.
     pub files_read: Vec<FileRead>,
 }
 
 impl PrepareError {
-    /// Returns the error of the step `kind` with `problems`, the diagnostics found before it
-    /// and the paths read not filled in yet: [`prepare`] and [`build`] fill them in before
-    /// they return.
+    /// Returns the error of the step `kind` with the problems `problems`. The diagnostics
+    /// and the paths read are empty; the public functions of this module add them before
+    /// they return the error.
     fn new(kind: PrepareErrorKind, problems: Vec<Problem>) -> PrepareError {
         PrepareError { kind, problems, diagnostics: Vec::new(), files_read: Vec::new() }
     }
@@ -706,15 +791,17 @@ impl PrepareError {
     }
 }
 
-/// The input as read: its name and its text.
+/// The input of a request after reading: the path of its file and its text.
 #[derive(Debug, Clone)]
 struct ReadInput {
-    /// The file's name as the author wrote it, or `None` for a text.
+    /// The path of the input file as given in [`Input::File`], or `None` for an input given
+    /// as text.
     name: Option<String>,
     text: String,
 }
 
-/// Reads `input` through `files`.
+/// Reads `input` through `files`. Returns an error of kind
+/// [`Input`](PrepareErrorKind::Input) when the input file cannot be read.
 fn read_input(input: &Input, files: &BuildFiles) -> Result<ReadInput, PrepareError> {
     match input {
         Input::Text(text) => Ok(ReadInput { name: None, text: text.clone() }),
@@ -730,17 +817,21 @@ fn read_input(input: &Input, files: &BuildFiles) -> Result<ReadInput, PrepareErr
     }
 }
 
-/// The result of [`prepare`]: the registry, the plan and everything else [`build`] needs,
-/// which serves any number of builds while [`is_current`](Prepared::is_current) returns
-/// `true`.
+/// The result of [`prepare`]: the registry, the plan, and everything else that [`build`]
+/// needs.
+///
+/// A `Prepared` value can be used for any number of builds, as long as
+/// [`is_current`](Prepared::is_current) returns `true`. Its methods also return what
+/// `prepare` determined, such as the profile, the outputs, the packages in use, the
+/// settings in effect and the files read. A program uses them to show this information to
+/// the user, as the live preview and `flm info` do.
 #[derive(Clone)]
 pub struct Prepared {
     request: Request,
     files: Arc<dyn Files>,
     service_files: ServiceFiles,
     service_caches: ServiceCaches,
-    /// The reader of qualified paths, over the files of the extensions loaded, which the
-    /// tests read; the readers of the preparation hold their own clones.
+    /// The reader of qualified paths of the preparation, stored for the tests only.
     #[cfg(test)]
     roots: Roots,
     seed: Seed,
@@ -752,22 +843,27 @@ pub struct Prepared {
     packages: Vec<String>,
     factories: Vec<PackageFactory>,
     suggestions: Vec<String>,
+    /// The profiles that extensions provide ([`Prepared::extension_profiles`]).
+    extension_profiles: Vec<String>,
     /// The manifest of each extension whose packages are in use, by the extension's identity.
     manifests: BTreeMap<String, Manifest>,
     /// The description of the manifest of each extension in use that has one, by each
     /// locator that found the extension.
     descriptions: BTreeMap<String, String>,
-    /// The packages in use, each named as an entry of `use` names it ([`names_in_use`]).
+    /// The names of the packages in use, in the form of entries of `use`
+    /// ([`names_in_use`]).
     names_in_use: Vec<String>,
-    /// The keys of `flm` itself in effect, with their origins.
+    /// The values in effect of the keys under `flm` with which the author of the document
+    /// selects the packages and the profile.
     flm: FlmInEffect,
-    /// The settings combined from every source, as last read.
+    /// The settings combined from every source, including the settings that packages give
+    /// the workflow that runs.
     settings: Settings,
     /// The settings each package was built from, by the name of its factory.
     package_settings: BTreeMap<Name, PackageSettings>,
     document_options: OptionValues,
     layout: FragmentLayout,
-    /// *Prepare*'s file reader, which holds the paths it read.
+    /// The file reader of the preparation, which records the paths that [`prepare`] read.
     reading: BuildFiles,
     front_matter: Option<String>,
     diagnostics: Vec<FlmDiagnostic>,
@@ -785,12 +881,17 @@ impl std::fmt::Debug for Prepared {
 }
 
 impl Prepared {
-    /// Returns whether what *prepare* made is still valid for the files as they are now:
-    /// the input's front matter is the text *prepare* read, and every other path *prepare*
-    /// looked for gives the same result (the same bytes, the same entries of a folder,
-    /// nothing where nothing was). See "Building again" in the [module
-    /// documentation](self). It reads each of those paths again, without recording them on
-    /// any list of files read.
+    /// Returns whether this preparation is still valid for the files as they are now.
+    ///
+    /// The preparation is valid when the front matter of the input is the text that
+    /// [`prepare`] read, and every other path that `prepare` looked for gives the same
+    /// result as then: the same bytes for a file, the same entries for a folder, and nothing
+    /// where nothing was found. A change to the content below the front matter does not
+    /// make the preparation invalid. See [Building again](self#building-again) in the module
+    /// documentation.
+    ///
+    /// This method reads each of these paths again, and does not add them to any list of
+    /// files read.
     pub fn is_current(&self) -> bool {
         let primary = match &self.request.input {
             Input::File(path) => Some(BuildFiles::resolve("", path)),
@@ -820,9 +921,8 @@ impl Prepared {
         &self.plan
     }
 
-    /// Sets whether the builds over this preparation write their output through the
-    /// document's errors ([`Request::continue_with_errors`]): the preview's exports choose it
-    /// per export, over one preparation.
+    /// Sets [`Request::continue_with_errors`] for the builds made from this preparation. The
+    /// live preview sets this option for each export, without preparing again.
     #[cfg(feature = "watch")]
     pub(crate) fn set_continue_with_errors(&mut self, continue_with_errors: bool) {
         self.request.continue_with_errors = continue_with_errors;
@@ -834,36 +934,42 @@ impl Prepared {
         &self.profile.name
     }
 
-    /// Returns the name of the profile's package, `profile-NAME`, when the package catalog
-    /// found it and it is among the packages in use ([`packages`](Prepared::packages)); `None`
+    /// Returns the name of the profile's package, `profile-NAME`, when this package exists;
+    /// the package is then among the [packages in use](Prepared::packages). Returns `None`
     /// when no package of that name exists.
     pub fn profile_package(&self) -> Option<&str> {
         self.profile.package.as_deref()
     }
 
-    /// Returns the profiles this document can run, each once, in name order: the name of
-    /// each workflow of the registry ([`FlmRegistry::workflows`]), and `NAME` for each
-    /// package `profile-NAME` ([`PROFILE_PACKAGE_PREFIX`]) among the packages found when the
-    /// document was prepared ([`suggestions`](Prepared::suggestions): the compiled packages,
-    /// the extensions on the search path and the bundled extensions).
+    /// Returns the profiles that this document can run, in name order, each once.
     ///
-    /// A profile of the second kind is listed before its package is loaded, so a request
-    /// for it can still fail to prepare (its extension does not load, or does not declare
-    /// the workflow `NAME`). The profile that runs ([`profile`](Prepared::profile)) is always
-    /// listed, its workflow being in the registry. The live preview offers these profiles
-    /// as the *build types* of the document.
+    /// The list contains the name of each workflow of the registry
+    /// ([`FlmRegistry::workflows`]), and `NAME` for each package `profile-NAME` among the
+    /// [suggestions](Prepared::suggestions): the compiled packages, the extensions on the
+    /// search path and the extensions compiled into the program. A profile of the second
+    /// kind is listed before its package is loaded. A request for this profile can therefore
+    /// still fail in [`prepare`], for instance when its extension does not load, or when the
+    /// author of the extension did not declare the workflow `NAME` in it. The profile that
+    /// runs ([`profile`](Prepared::profile)) is always listed.
+    ///
+    /// The live preview offers these profiles to the user as the build types of the
+    /// document.
     pub fn profiles(&self) -> Vec<String> {
-        let workflows = self.registry.workflows().map(|entry| entry.def.name.to_string());
-        let packages = self
-            .suggestions
-            .iter()
-            .filter_map(|name| name.strip_prefix(PROFILE_PACKAGE_PREFIX))
-            .filter(|name| !name.is_empty())
-            .map(str::to_string);
-        let mut profiles: Vec<String> = workflows.chain(packages).collect();
-        profiles.sort();
-        profiles.dedup();
-        profiles
+        profiles(&self.registry, &self.suggestions)
+    }
+
+    /// Returns the profiles among [`profiles`](Prepared::profiles) that extensions provide,
+    /// in name order: every profile listed except those the program provides itself.
+    ///
+    /// The program provides a profile when a feature of a package compiled into it declares
+    /// the profile's workflow, or when one of these packages is the profile's package
+    /// (`profile-NAME`). The other profiles are those whose workflow a package of an
+    /// extension in use declares, in its code or in its block, and those of the extensions
+    /// `profile-NAME` on the search path or compiled into the program, loaded or not.
+    ///
+    /// The live preview lists these build types in a group of their own.
+    pub fn extension_profiles(&self) -> &[String] {
+        &self.extension_profiles
     }
 
     /// Returns the name of the workflow that runs: the profile's name.
@@ -871,79 +977,88 @@ impl Prepared {
         &self.workflow
     }
 
-    /// Returns the names of the outputs the request produces, in the workflow's order:
-    /// every output of the workflow, or the one the request's
-    /// [`format`](Request::format) names. The first is the *leading output*, the one a
-    /// caller shows or opens. A workflow that delivers no output (`check`) gives an empty
-    /// list.
+    /// Returns the names of the outputs that the request produces, in the order of the
+    /// workflow: every output of the workflow, or only the output that the caller selected
+    /// with the request's [`format`](Request::format). The first name is the *leading
+    /// output*, which is the output that a caller shows or opens. The list is empty for a
+    /// workflow that delivers no output, such as `check`.
     pub fn outputs(&self) -> &[String] {
         &self.outputs
     }
 
-    /// Returns the names of the packages in use, each after the packages it uses: those of
-    /// the initial list, then the math processor's, then those the front matter lists under
-    /// `use`, then those of the request's [`uses`](Request::uses), then the profile's
-    /// package when it exists; the name of a package of an extension is
-    /// `<identity>#<package>`, the identity being the path of the extension's manifest.
+    /// Returns the names of the packages in use, each after the packages that it uses.
+    ///
+    /// Apart from this rule, the packages are in this order: those of the initial list, the
+    /// package of the math processor, those that the front matter lists under `use`, those
+    /// of the request's [`uses`](Request::uses), and the profile's package when it exists.
+    /// The name of a package of an extension has the form `IDENTITY#PACKAGE`. The identity
+    /// of an extension on the search path is the path of its manifest; the identity of an
+    /// extension compiled into the program has a form such as `bundled:js/math-mathjax`.
     pub fn packages(&self) -> &[String] {
         &self.packages
     }
 
-    /// Returns the package factories the document resolved, each after the packages it
-    /// uses: what the preview builds the schema of the document's settings from.
+    /// Returns the factories of the packages in use, in the order of
+    /// [`packages`](Prepared::packages). The live preview builds the JSON Schema of the
+    /// settings of the document from them.
     pub fn factories(&self) -> &[PackageFactory] {
         &self.factories
     }
 
-    /// Returns the values that the JSON Schemas suggest for an entry of `use` and of
-    /// `initial_use`, listed on the request's search path when the packages were found
-    /// ([`crate::packages::suggestions`]): what the preview's schema of the document's
-    /// settings suggests.
+    /// Returns the values that the JSON Schema of the front matter
+    /// ([`crate::seed::front_matter_schema`]) suggests for an entry of `use` and of
+    /// `initial_use`: the names of the compiled packages, the locators of the extensions on
+    /// the request's search path, and the stems of the extensions compiled into the program
+    /// ([`crate::packages::suggestions`]).
     pub fn suggestions(&self) -> &[String] {
         &self.suggestions
     }
 
-    /// Returns the manifest of the extension `identity` when one of its packages is in use,
-    /// as the extension loader read it ([`ExtensionLoader::manifest`]): its description, its
-    /// author and its engine, among the rest. The identity is what precedes `#` in the
-    /// package's name, as [`packages`](Prepared::packages) gives it. `None` for an identity
-    /// of no extension in use.
+    /// Returns the manifest of the extension `identity`, as the extension loader read it
+    /// ([`ExtensionLoader::manifest`]), when one of the packages of this extension is in
+    /// use. Returns `None` for any other identity. The identity of an extension is the part
+    /// before `#` in the names of its packages, as [`packages`](Prepared::packages) returns
+    /// them.
     ///
-    /// The manifest's engine is the one that runs the extension. For an extension written in
-    /// Rust and compiled into the program (`bundled:rust/STEM`), it is `native`, although the
-    /// manifest's file, that of the extension's WebAssembly form, specifies `wasm`.
+    /// The engine that the returned manifest specifies is the engine that runs the
+    /// extension. For an extension written in Rust and compiled into the program
+    /// (`bundled:rust/STEM`), this engine is `native`, although the manifest file, which
+    /// describes the WebAssembly form of the extension, specifies `wasm`.
     pub fn manifest(&self, identity: &str) -> Option<&Manifest> {
         self.manifests.get(identity)
     }
 
-    /// Returns the description of the manifest of each extension in use that has one, by
-    /// each locator that found the extension, as written (`notes`, `@acme/notes`): the
-    /// descriptions that *prepare* read, which loads no extension beyond those in use.
+    /// Returns the description from the manifest of each extension in use that has one, by
+    /// each locator through which the extension was found, as written in the entry of `use`
+    /// (for instance `notes` or `@acme/notes`). Only the extensions in use are included.
     pub fn extension_descriptions(&self) -> &BTreeMap<String, String> {
         &self.descriptions
     }
 
-    /// Returns the packages in use ([`packages`](Prepared::packages)), each named as an entry
-    /// of `use` names it, each name once, in their order: a package compiled into the program
-    /// by its name, and a package of an extension by each locator through which the
-    /// extension was found (`notes`, `@acme/notes`, a path). The packages that another
-    /// package uses are among them.
+    /// Returns the names of the packages in use ([`packages`](Prepared::packages)) in the
+    /// form of entries of `use`, in the order of the packages, each name once.
+    ///
+    /// A package compiled into the program appears under its name. A package of an extension
+    /// appears under each locator through which the extension was found, such as `notes`,
+    /// `@acme/notes` or a path. The list includes the packages that other packages use.
     pub fn names_in_use(&self) -> &[String] {
         &self.names_in_use
     }
 
-    /// Returns the values in effect of the keys of `flm` itself that decide the packages,
-    /// and of `default_profile`, each with where it comes from ([`FlmInEffect`]): what
-    /// *prepare* used, merged from the request and the front matter.
+    /// Returns the values in effect of the keys under `flm` with which the author of the
+    /// document selects the packages and the profile, each with its origin ([`FlmInEffect`]).
     pub fn flm_in_effect(&self) -> &FlmInEffect {
         &self.flm
     }
 
-    /// Returns the value in effect of each parsing key that a settings source wrote, by the
-    /// key, with where it was written: the values that *prepare* gave the registry, combined
-    /// by the rule of the ranks
+    /// Returns the value in effect of each parsing setting (the keys under `parsing`, such as
+    /// `dollar_math`) that is written in a settings source, by key, with the origin of the
+    /// value.
+    ///
+    /// These are the values with which [`prepare`] built the registry, combined by the ranks
+    /// of the settings sources
     /// ([`Cascade::parsing_in_effect`](flm_core::core::settings::cascade::Cascade::parsing_in_effect)).
-    /// A key that no source wrote is absent; its default applies.
+    /// A key that is written in no source is absent, and its default applies.
     pub fn parsing_in_effect(&self) -> BTreeMap<String, SettingValue> {
         self.settings.parsing_in_effect()
     }
@@ -959,45 +1074,54 @@ impl Prepared {
         self.front_matter.as_deref()
     }
 
-    /// Returns the settings *prepare* combined ([`Settings`]): every value that each settings
-    /// source wrote (the program's defaults, the packages of the extensions, the front
-    /// matter, the settings a package gives the workflow that runs, the command line), each
-    /// with where it was written ([`Origin`]). See [`crate::settings`] for the sources and
-    /// the rule that combines them. [`settings_in_effect`](Prepared::settings_in_effect)
-    /// lists the resulting value of every key written, with where it was written.
+    /// Returns the settings that [`prepare`] combined from every settings source
+    /// ([`Settings`]).
+    ///
+    /// The settings contain every value written in a source, with its origin ([`Origin`]).
+    /// The sources are the program's defaults, the packages of the extensions, the front
+    /// matter, the settings that a package gives the workflow that runs, and the request's
+    /// [`options`](Request::options). See [`crate::settings`] for the sources and the rule
+    /// that combines them. [`settings_in_effect`](Prepared::settings_in_effect) returns the
+    /// resulting value of each key.
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
-    /// Returns the settings in effect for the packages in use, by the feature's name: for
-    /// each feature of these packages that a settings source wrote, whether it is switched
-    /// off and where, and the value in effect of each key written, combined from every source
-    /// by the rule of the ranks, with the [`Origin`] of the value and, for a key merged entry
-    /// by entry, of each entry ([`FeatureInEffect`]). A key that no source wrote is absent;
-    /// the feature's own default applies to it.
+    /// Returns the settings in effect for the features of the packages in use, by the name
+    /// of the feature ([`FeatureInEffect`]).
     ///
-    /// These are the combined settings ([`settings`](Prepared::settings)), the settings a
-    /// package gives the workflow that runs included, as
-    /// [`Cascade::in_effect`](flm_core::core::settings::cascade::Cascade::in_effect) gives
-    /// them for the [`factories`](Prepared::factories): the values that *prepare* read
-    /// through the packages' settings declarations. Each call computes them anew.
+    /// The result contains each feature for which a value is written in a settings source.
+    /// For such a feature, the result records whether the feature is switched off and where,
+    /// and contains the value in effect of each key that is written, with the [`Origin`] of
+    /// the value. For a key whose entries are merged one by one, the result also contains
+    /// the origin of each entry. A key that is written in no source is absent, and the
+    /// default of the feature applies to it.
+    ///
+    /// The values are computed from the combined [`settings`](Prepared::settings), including
+    /// the settings that a package gives the workflow that runs, with
+    /// [`Cascade::in_effect`](flm_core::core::settings::cascade::Cascade::in_effect) for the
+    /// [`factories`](Prepared::factories). Each call computes the values again.
     pub fn settings_in_effect(&self) -> BTreeMap<String, FeatureInEffect> {
         let factories: Vec<&PackageFactory> = self.factories.iter().collect();
         self.settings.in_effect(&factories)
     }
 
     /// Returns the settings that each package in use was built from, by the name of the
-    /// package's factory ([`packages`](Prepared::packages)): the settings read through the
-    /// packages' settings declarations ([`ReadSettings::packages`]), before the settings a
-    /// package gives the workflow, which set only option values of the render request.
+    /// package's factory ([`ReadSettings::packages`]).
+    ///
+    /// These settings do not include the settings that a package gives the workflow that
+    /// runs, because those settings only set option values of the render request.
     pub fn package_settings(&self) -> &BTreeMap<Name, PackageSettings> {
         &self.package_settings
     }
 
     /// Returns the option values that [`build`] sets on the document
-    /// ([`Doc::with_options`]): the value of each option type that may be set on the document
-    /// and of which the settings write at least one key, and the document's metadata read
-    /// from the front matter when a feature of the registry declares it.
+    /// ([`Doc::with_options`]).
+    ///
+    /// These values contain the value of each option type that can be set on the document
+    /// and for which the settings set at least one key. They also contain the metadata of
+    /// the document from the front matter, when the metadata option is declared in the
+    /// registry.
     pub fn document_options(&self) -> &OptionValues {
         &self.document_options
     }
@@ -1017,33 +1141,51 @@ impl Prepared {
         &self.request.extension_folders
     }
 
-    /// Returns the paths *prepare* looked for, in the order read, found or not.
+    /// Returns the paths that [`prepare`] looked for, in the order read, including the paths
+    /// where nothing was found.
     pub fn files_read(&self) -> Vec<FileRead> {
         self.reading.list()
     }
 
-    /// Returns the diagnostics *prepare* found that do not stop the work: the settings'
-    /// warnings ([`UnknownFeature`](crate::settings::UnknownFeature)) and those of the
-    /// registry build.
+    /// Returns the diagnostics that [`prepare`] found without stopping: the warnings about
+    /// the settings, such as [`UnknownFeature`](crate::settings::UnknownFeature), and the
+    /// diagnostics of the registry build.
     pub fn diagnostics(&self) -> &[FlmDiagnostic] {
         &self.diagnostics
     }
 }
 
-/// Prepares the work that `request` asks for, reading files through `files`; `compiled` are
-/// the compiled packages the program carries, besides `std` and `math-passthrough`. See
-/// the [module documentation](self).
+/// Prepares the processing of a document: reads the input and its front matter, finds the
+/// packages that the document uses, combines the settings, builds the registry, selects the
+/// workflow and its outputs, and builds the plan. Returns a [`Prepared`] value, with which
+/// [`build`] then processes the content of the document. See the [module
+/// documentation](self) for an overview of the two steps.
 ///
-/// It reports under `progress` in one row [`PREPARE_KIND`], whose three parts are declared
-/// when it starts: [`PACKAGES_KIND`], [`REGISTRY_KIND`] and [`PLAN_KIND`]. Between two
-/// parts it asks whether the build is cancelled. A caller that shows no progress passes
-/// [`Scope::none()`].
+/// The parameters are the following:
+///
+/// - `request` describes the input and the work to do.
+/// - `files` is the file reader through which `prepare` and every later call of [`build`]
+///   read all files: the input, the manifests of the extensions, the included files, the
+///   images, and so on.
+/// - `compiled` contains the packages compiled into the program, which a document uses by
+///   their names, as entries of `use` or `initial_use`. In addition to these packages,
+///   `prepare` always provides `std`, which contains the standard features of the library
+///   and the features of the host ([`stdpkg::PACKAGE`]), and `math-passthrough` of the
+///   library. Pass `&[]` when the program has no packages of its own.
+/// - `progress` is the scope of a progress sheet. `prepare` declares under this scope one
+///   row of the kind [`PREPARE_KIND`], with one row for each of its three parts:
+///   [`PACKAGES_KIND`], [`REGISTRY_KIND`] and [`PLAN_KIND`]. `prepare` checks for
+///   cancellation between two parts. Pass [`Scope::none()`] to report no progress. See
+///   [Progress and cancellation](self#progress-and-cancellation) in the module
+///   documentation.
 ///
 /// # Errors
 ///
-/// A [`PrepareError`] giving the step that failed, every problem found there, the
-/// diagnostics found before that step, and the paths read up to that point; of kind
-/// [`PrepareErrorKind::Cancelled`], with no problem, when the build was cancelled.
+/// Returns a [`PrepareError`] when a problem prevents the document from being processed,
+/// for instance an input file that cannot be read or an unknown package. The kind of the
+/// error is the step at which `prepare` stopped ([`PrepareErrorKind`]). When the build is
+/// cancelled through the progress sheet, the error is of the kind
+/// [`Cancelled`](PrepareErrorKind::Cancelled) and contains no problem.
 pub fn prepare(
     request: Request,
     files: Arc<dyn Files>,
@@ -1066,8 +1208,9 @@ pub fn prepare(
     Ok(prepared)
 }
 
-/// The rows of the three parts of [`prepare`], declared when its row starts, and the scope
-/// of that row, through which it asks whether the build is cancelled between two parts.
+/// The progress rows of the three parts of [`prepare`], declared when `prepare` starts, and
+/// the scope of the row of `prepare`. [`prepare_reading`] checks for cancellation through
+/// this scope between two parts.
 struct Parts<'a> {
     scope: &'a Scope,
     packages: Pending,
@@ -1075,49 +1218,49 @@ struct Parts<'a> {
     plan: Pending,
 }
 
-/// The error of an attempt that stops because the build was cancelled: of kind
-/// [`PrepareErrorKind::Cancelled`], with no problem.
+/// Returns the error of a step that stops because the build was cancelled: a
+/// [`PrepareError`] of the kind [`Cancelled`](PrepareErrorKind::Cancelled), with no problem.
 fn cancelled() -> PrepareError {
     PrepareError::new(PrepareErrorKind::Cancelled, Vec::new())
 }
 
-/// What [`document_packages`] finds for a document: its packages, what the JSON Schemas
-/// suggest for an entry of `use` on its search path, and the descriptions of the extensions
-/// in use.
+/// The packages that a document uses, as [`document_packages`] finds them, together with the
+/// values suggested for an entry of `use` and the descriptions of the extensions in use. Each
+/// field contains the value that the corresponding method of [`Prepared`] returns for the
+/// same document.
 #[derive(Debug, Clone)]
 pub struct DocumentPackages {
-    /// The package factories the document uses: the packages of the initial list, then the
-    /// math processor's package, then each package listed under `use`, then those of the
-    /// request's [`uses`](Request::uses), then the profile's package when it exists, each
-    /// after the packages it uses.
+    /// The factories of the packages in use, as [`Prepared::factories`] returns them.
     pub factories: Vec<PackageFactory>,
-    /// The values that the JSON Schemas suggest for an entry of `use` and of `initial_use`,
-    /// listed on the request's search path ([`crate::packages::suggestions`]), as
-    /// [`Prepared::suggestions`] gives them.
+    /// The values that the JSON Schema of the front matter suggests for an entry of `use`
+    /// and of `initial_use`, as [`Prepared::suggestions`] returns them.
     pub suggestions: Vec<String>,
-    /// The description of the manifest of each extension in use that has one, by each
-    /// locator that found the extension, as [`Prepared::extension_descriptions`] gives them.
+    /// The description from the manifest of each extension in use that has one, by each
+    /// locator through which the extension was found, as
+    /// [`Prepared::extension_descriptions`] returns them.
     pub descriptions: BTreeMap<String, String>,
-    /// The packages in use, each named as an entry of `use` names it, as
-    /// [`Prepared::names_in_use`] gives them.
+    /// The names of the packages in use in the form of entries of `use`, as
+    /// [`Prepared::names_in_use`] returns them.
     pub names_in_use: Vec<String>,
 }
 
-/// The package factories the document of `request` uses, found as [`prepare`] finds them,
-/// with the values that the JSON Schemas suggest for an entry of `use`
-/// ([`DocumentPackages`]).
+/// Finds the packages that the document of `request` uses, in the same way as [`prepare`].
+/// The parameters `request`, `files` and `compiled` are those of [`prepare`].
 ///
-/// Of the front matter, it reads only the keys that decide the packages: `use`,
-/// `initial_use`, `math` and `default_profile` ([`read_packages_seed`]). A problem
-/// elsewhere in the front matter (in the metadata, in a setting, an unknown key under
-/// `flm`) does not stop it, so that the packages of a document whose front matter has such
-/// a problem are still found; [`prepare`] reports that problem. It reads no settings.
+/// Of the front matter, `document_packages` reads only the four keys under `flm` with which
+/// the author of the document selects the packages: `initial_use`, `use`, `math` and
+/// `default_profile` ([`read_packages_seed`]). It reads no settings and builds no registry.
+/// Therefore, a problem elsewhere in the front matter, for instance in the metadata or in a
+/// setting, does not stop it. A program uses this function to show the packages of a
+/// document for which [`prepare`] fails, as the live preview does.
 ///
 /// # Errors
 ///
-/// The problems of reading the input, of splitting off its front matter and reading it as
-/// YAML, of the four keys, and of finding the packages, as [`prepare`] reports them, with
-/// the paths read up to that point.
+/// Returns a [`PrepareError`] when the input cannot be read
+/// ([`Input`](PrepareErrorKind::Input)), when the front matter or one of the four keys is
+/// not valid ([`FrontMatter`](PrepareErrorKind::FrontMatter)), or when a package cannot be
+/// found or loaded ([`Packages`](PrepareErrorKind::Packages)). Each problem is reported as
+/// [`prepare`] reports it. The error contains the paths read, and no diagnostics.
 pub fn document_packages(
     request: Request,
     files: Arc<dyn Files>,
@@ -1135,9 +1278,9 @@ pub fn document_packages(
         .map_err(|error| PrepareError { files_read: reads.list(), ..error })
 }
 
-/// What the first part of *prepare* found: the input, its front matter and metadata, the
-/// profile, the files of the services, the packages, and the values the schemas suggest for
-/// `use`.
+/// The result of [`find_packages`]: the input and its front matter, the profile that runs,
+/// the packages in use, and the other values that [`prepare`] needs from the first part of
+/// its work.
 struct Found {
     input: ReadInput,
     seed: Seed,
@@ -1145,7 +1288,7 @@ struct Found {
     meta: DocMeta,
     service_files: ServiceFiles,
     service_caches: ServiceCaches,
-    /// The reader of qualified paths, kept for the tests ([`Prepared`]).
+    /// The reader of qualified paths, passed on to [`Prepared`] for the tests only.
     #[cfg(test)]
     roots: Roots,
     finder: Arc<ExtensionFinder>,
@@ -1156,25 +1299,39 @@ struct Found {
     flm: FlmInEffect,
 }
 
-/// How [`find_packages`] reads the front matter of the input.
+/// With a `Reading` value, the caller of [`find_packages`] selects how much of the front
+/// matter of the input is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
-    /// The whole front matter, as [`prepare`] reads it: every problem in it stops the work.
+    /// The whole front matter, including the metadata, as [`prepare`] reads it. Every
+    /// problem in the front matter stops the work.
     Whole,
-    /// Only the keys that decide the packages, as [`document_packages`] reads it
-    /// ([`read_packages_seed`]); the metadata is not read.
+    /// Only the four keys with which the author of the document selects the packages
+    /// ([`read_packages_seed`]), as [`document_packages`] reads the front matter. The
+    /// metadata is not read.
     Packages,
 }
 
-/// The first part of [`prepare`], which [`document_packages`] is too: reads the input and
-/// its front matter (as `reading` says), makes `std`, the finder of extensions, the
-/// loader and the catalog, decides the profile ([`profile_name`]) and looks for its
-/// package, resolves the packages of the initial list ([`initial_list`]), the math
-/// processor's package ([`math_entry`]), the packages the front matter lists under `use`,
-/// those of the request's
-/// [`uses`](Request::uses) and the profile's package when the catalog knows it, then lists
-/// the values the schemas suggest for an entry of `use`
-/// ([`suggestions`](crate::packages::suggestions)) on the request's search path.
+/// Finds the packages that the document of `request` uses. This is the first part of
+/// [`prepare`], and the whole work of [`document_packages`]. The caller selects with
+/// `reading` how much of the front matter is read.
+///
+/// The function reads the input and its front matter, creates the package `std` and the
+/// package catalog, and determines the profile that runs ([`profile_name`]). It then
+/// resolves the entries of the packages in this order: the initial list
+/// ([`initial_list`]), the package of the math processor ([`math_entry`]), the entries of
+/// the front matter's `use`, the request's [`uses`](Request::uses), and the profile's
+/// package. The profile's package is added only when the catalog finds a package of this
+/// name or fails to look it up; in the second case, [`resolve`] reports the failure.
+/// Finally, the function lists the values that the JSON Schema of the front matter suggests
+/// for an entry of `use` ([`suggestions`]).
+///
+/// # Errors
+///
+/// Returns a [`PrepareError`] of the kind [`Input`](PrepareErrorKind::Input),
+/// [`FrontMatter`](PrepareErrorKind::FrontMatter) or [`Packages`](PrepareErrorKind::Packages).
+/// A required folder of the search path that does not exist is a problem of the kind
+/// `Packages`. The callers add the paths read to the error.
 fn find_packages(
     request: &Request,
     files: &Arc<dyn Files>,
@@ -1250,7 +1407,7 @@ fn find_packages(
     let (name, place) = profile_name(request, &seed);
     let package = format!("{PROFILE_PACKAGE_PREFIX}{name}");
     let known = !matches!(catalog.resolve(&package), Ok(None));
-    let profile_entry = known.then(|| (package.clone(), EntrySource::Given(format!("the profile `{name}`"))));
+    let profile_entry = known.then(|| (package.clone(), EntrySource::Given(format!("the profile ‘{name}’"))));
     let profile = Profile { name, place, package: known.then_some(package) };
     // The keys of `flm` are merged here, each value with its origin, which the entries below
     // are made from.
@@ -1300,28 +1457,30 @@ fn find_packages(
     })
 }
 
-/// The origin of a value of the program's defaults, for a key of `flm` itself.
+/// Returns the origin of a value of [`FlmInEffect`] that comes from the program's defaults.
 fn program_default() -> KeyOrigin {
     KeyOrigin::Source(Origin { source: Source::Defaults, place: None })
 }
 
-/// The profile that a request runs, as *prepare* decides it: see "Which profile runs, and
-/// its workflow" in the [module documentation](self).
+/// The profile that runs, as [`find_packages`] determines it. See [Which profile runs, and
+/// its workflow](self#which-profile-runs-and-its-workflow) in the module documentation.
 #[derive(Debug, Clone)]
 struct Profile {
-    /// The profile's name, which is the name of the workflow that runs.
+    /// The name of the profile, which is also the name of the workflow that runs.
     name: String,
-    /// The place of the value of the front matter's `default_profile`, when it gives the
-    /// name.
+    /// The place of the value of the front matter's `default_profile`, when the name comes
+    /// from this key.
     place: Option<Place>,
-    /// The package `profile-NAME`, when the package catalog knows that name, and the
-    /// package is then among the packages resolved.
+    /// The name of the package `profile-NAME`, when this package is among the packages in
+    /// use.
     package: Option<String>,
 }
 
-/// The name of the profile that `request` runs for the document whose front matter is
-/// `seed`: the request's [`profile`](Request::profile), else the front matter's
-/// `default_profile`, with the place of its value, else [`DEFAULT_PROFILE`].
+/// Returns the name of the profile that `request` runs for the document whose front matter
+/// is `seed`, with the place of the name when it comes from the front matter.
+///
+/// The name is the request's [`profile`](Request::profile), else the front matter's
+/// `default_profile`, else [`DEFAULT_PROFILE`].
 fn profile_name(request: &Request, seed: &Seed) -> (String, Option<Place>) {
     match (&request.profile, &seed.default_profile) {
         (Some(name), _) => (name.clone(), None),
@@ -1330,13 +1489,15 @@ fn profile_name(request: &Request, seed: &Seed) -> (String, Option<Place>) {
     }
 }
 
-/// The initial list of the document whose front matter is `seed`: the request's
-/// [`initial_use`](Request::initial_use) (the command line's), else the front matter's
-/// `initial_use`, else the host's [`default_initial_use`](Request::default_initial_use);
-/// each entry with its place in the input's file when the front matter writes it, else with
-/// the words that say where its list comes from ([`GivenList::source`]). Also the list as
-/// the value in effect of `initial_use`, with its origin; `written` gives the origin of a
-/// place of the front matter.
+/// Returns the entries of the initial list of the document whose front matter is `seed`,
+/// and the value in effect of `initial_use` with its origin.
+///
+/// The initial list is the request's [`initial_use`](Request::initial_use), else the front
+/// matter's `initial_use`, else the request's
+/// [`default_initial_use`](Request::default_initial_use). An entry of the front matter has
+/// its place in the input file. An entry of a list of the request has the description of
+/// the source of the list ([`GivenList::source`]). `written` returns the origin of a value
+/// at a place in the front matter.
 fn initial_list(
     request: &Request,
     seed: &Seed,
@@ -1359,19 +1520,22 @@ fn initial_list(
     }
 }
 
-/// The entries of `list`, a list that the request gives, each with the words that say where
-/// the list comes from ([`GivenList::source`]).
+/// Returns the entries of `list`, a list of packages that the caller gives in the request,
+/// each with the description of the source of the list ([`GivenList::source`]).
 fn given_entries(list: &GivenList) -> impl Iterator<Item = (String, EntrySource)> + '_ {
     list.packages.iter().map(|name| (name.clone(), EntrySource::Given(list.source.clone())))
 }
 
-/// The entry of the math processor's package for the document whose front matter is
-/// `seed`, which comes after the initial list's entries: the processor that the request's
-/// [`math`](Request::math) (the command line's) chooses, else the front matter's `math`,
-/// else the host's [`default_math`](Request::default_math); its place in the input's file
-/// when the front matter chooses it, else the words that say where the choice comes from;
-/// `None` when the choice is no processor. Also the choice as the value in effect of
-/// `math`, with its origin; `written` gives the origin of a place of the front matter.
+/// Returns the entry of the package of the math processor of the document whose front
+/// matter is `seed`, and the value in effect of `math` with its origin. The entry is `None`
+/// when the choice is no processor.
+///
+/// The math processor is the request's [`math`](Request::math), else the front matter's
+/// `math`, else the request's [`default_math`](Request::default_math). The entry has its
+/// place in the input file when the author of the document chooses the processor in the
+/// front matter. Otherwise, it has the description of the source of the choice:
+/// [`GivenMath::source`], or [`DEFAULT_MATH_PROCESSOR`] for the request's `default_math`.
+/// `written` returns the origin of a value at a place in the front matter.
 fn math_entry(
     request: &Request,
     seed: &Seed,
@@ -1393,9 +1557,12 @@ fn math_entry(
     (choice.package().map(|package| (package, source)), FlmValue { value: choice.clone(), origin })
 }
 
-/// [`prepare`], reading through `reads`; `diagnostics` receives the diagnostics found that
-/// do not stop the work, as they are found (the settings' warnings, then the registry's
-/// build diagnostics), which [`prepare`] adds to the error when a later step stops.
+/// Does the work of [`prepare`], reading every file through `reads`. `parts` contains the
+/// progress rows of the three parts of the work.
+///
+/// `diagnostics` receives the diagnostics that do not stop the work, as they are found: the
+/// warnings about the settings, then the build diagnostics of the registry. When a later
+/// step stops, [`prepare`] adds these diagnostics to the error.
 fn prepare_reading(
     request: Request,
     files: Arc<dyn Files>,
@@ -1448,7 +1615,7 @@ fn prepare_reading(
     // where it is written; the packages' chains came with their entries.
     let file = input.name.clone().unwrap_or_else(|| String::from(TEXT_INPUT_NAME));
     for (written, place) in &seed.feature_order {
-        builder.feature_order(written.chain_with_origin(format!("front matter of {file}, line {}", place.line)));
+        builder.feature_order(written.chain_with_origin(format!("front matter of ‘{file}’, line {}", place.line)));
     }
     // The fields of the workflows the packages of extensions write, as the rule between
     // packages decides them: one set of fields per workflow.
@@ -1464,6 +1631,7 @@ fn prepare_reading(
         )
     })?;
     diagnostics.extend(registry.build_diagnostics().iter().cloned());
+    let extension_profiles = extension_profiles(&registry, &suggestions, &factories, &blocks, &catalog);
     part.finish();
     if scope.cancelled() {
         return Err(cancelled());
@@ -1502,7 +1670,7 @@ fn prepare_reading(
     if request.sink.is_some() {
         if let Some(origin) = settings.switched_off(stdpkg::write::FEATURE) {
             let detail = format!(
-                "the feature `{}` must not be switched off: this request writes the output of the workflow `{workflow}` through it",
+                "Feature ‘{}’ must be switched on to write the output of workflow ‘{workflow}’",
                 stdpkg::write::FEATURE
             );
             return Err(PrepareError::one(PrepareErrorKind::Plan, Problem::at_origin(Some(&origin), detail)));
@@ -1542,6 +1710,7 @@ fn prepare_reading(
         packages: factories.iter().map(|factory| factory.name().to_string()).collect(),
         factories,
         suggestions,
+        extension_profiles,
         manifests,
         descriptions,
         names_in_use,
@@ -1550,14 +1719,15 @@ fn prepare_reading(
     })
 }
 
-/// Reads `settings` through `factories` ([`Settings::read`](flm_core::core::settings::cascade::Cascade::read))
-/// and sets `warnings` to the warnings of this reading as diagnostics
-/// ([`warning_diagnostic`]), whether or not it finds problems.
+/// Reads `settings` for the packages of `factories`
+/// ([`Settings::read`](flm_core::core::settings::cascade::Cascade::read)), and replaces the
+/// content of `warnings` with the warnings of this reading, as diagnostics
+/// ([`warning_diagnostic`]). The warnings are set also when the reading fails.
 ///
 /// # Errors
 ///
-/// The problems of the reading, as a [`PrepareError`] of the step
-/// [`Settings`](PrepareErrorKind::Settings).
+/// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) with the
+/// problems of the reading ([`settings_error`]).
 fn read_settings(
     settings: &Settings,
     factories: &[&PackageFactory],
@@ -1574,8 +1744,9 @@ fn read_settings(
     read
 }
 
-/// The error of the step [`Settings`](PrepareErrorKind::Settings) with the problems
-/// `problems`, each placed at its origin.
+/// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) with one
+/// problem for each of `problems`. Each problem is placed at the origin of the setting
+/// concerned, when this origin is known ([`Problem::at_origin`]).
 fn settings_error(problems: Vec<SettingsProblem>) -> PrepareError {
     PrepareError::new(
         PrepareErrorKind::Settings,
@@ -1583,18 +1754,29 @@ fn settings_error(problems: Vec<SettingsProblem>) -> PrepareError {
     )
 }
 
-/// Adds to `overrides` what the host adds to a plan for the output `output` when the
-/// feature `compose` serves it: a preference for the compose stage, and, as the
-/// [pieces](flm_core::core::piece::Piece) the output's backend places (document-level values
-/// placed beside the content, such as the title), those the chosen compose template accepts.
-/// *Prepare* calls it once per output the request produces, in the workflow's order, then
-/// once per output those are made from ([`with_sources`]); two outputs of one backend would
-/// both set that backend's pieces, and the later call wins.
+/// Sets up in `overrides` the compose template of the output `output`, when the feature
+/// `compose` assembles this output.
+///
+/// The function looks up the compose template of the output in the registry
+/// ([`chosen_template`](flm_core::stdlib::features::compose::chosen_template)). The name of
+/// this template is the value of the setting `compose.template` for the output, which the
+/// render options of `overrides` contain; by default, it is `simple`. The function then
+/// sets the [pieces](flm_core::core::piece::Piece) of the backend of the output
+/// (document-level values placed beside the content, such as the title) to the pieces that
+/// this template accepts. Finally, it adds the stage of the feature `compose` for this output
+/// to the preferred stages. The function does nothing when the feature `compose` does not
+/// assemble the output, or when this feature is switched off.
+///
+/// [`prepare`] calls this function for each output that the request produces, in the order
+/// of the workflow, then for each output that these outputs are made from
+/// ([`with_sources`]). When two outputs have the same backend, the pieces set for the later
+/// output apply.
 ///
 /// # Errors
 ///
-/// A [`PrepareError`] of kind [`PrepareErrorKind::Template`] when no template of the chosen
-/// name serves the output, placed where the setting is written.
+/// Returns a [`PrepareError`] of the kind [`Template`](PrepareErrorKind::Template) when no
+/// compose template of this name exists for the output, or when several exist. The problem
+/// is placed where the setting `compose.template` is written.
 fn compose(
     registry: &FlmRegistry,
     settings: &Settings,
@@ -1620,10 +1802,14 @@ fn compose(
     Ok(())
 }
 
-/// Returns the problem for the registry build error `error`: when it is a name, given by
-/// a field of a workflow, that nothing declares, and a package wrote that field
-/// (`settings` records where), the problem is placed at the field in the package's file;
-/// otherwise it is the library's message.
+/// Returns the problem to report for the registry build error `error`.
+///
+/// When `error` concerns a name that is not declared in the registry, and the author of an
+/// extension wrote this name in the field `extends`, `outputs`, `demands` or `prefer` of a
+/// workflow in the manifest of the extension, the problem is placed at this field in the
+/// manifest. `settings` contains the origin of the field. The message of the problem then
+/// contains the name of the field and the list of the declared names. Otherwise, the
+/// problem contains the message of the library and no place.
 fn registry_problem(error: &BuildError, settings: &Settings) -> Problem {
     if let BuildError::Undeclared { kind, site, name, roster, .. } = error {
         let field = match site {
@@ -1645,10 +1831,12 @@ fn registry_problem(error: &BuildError, settings: &Settings) -> Problem {
                     other => format!("{other}s"),
                 };
                 let known: Vec<&str> = roster.iter().map(|name| name.as_str()).collect();
-                let detail = format!(
-                    "`{name}`, in the field `{field}` of the workflow `{workflow}`, must be one of the {plural}: `{}`",
-                    known.join("`, `")
-                );
+                let unknown = format!("Unknown {kind} ‘{name}’ in field ‘{field}’ of workflow ‘{workflow}’");
+                let detail = if known.is_empty() {
+                    format!("{unknown} (no {plural} declared)")
+                } else {
+                    format!("{unknown} ({plural}: ‘{}’)", known.join("’, ‘"))
+                };
                 return Problem::at_origin(Some(&written.origin), detail);
             }
         }
@@ -1656,8 +1844,14 @@ fn registry_problem(error: &BuildError, settings: &Settings) -> Problem {
     Problem::new(error.to_string())
 }
 
-/// Returns the input's front matter as read, the whole of it or only the keys that decide
-/// the packages, as `reading` says: the default, empty value when the input has none.
+/// Reads the front matter of `input`. The caller selects with `reading` how much of the
+/// front matter is read. Returns an empty [`Seed`] when the input has no front matter.
+///
+/// # Errors
+///
+/// Returns a [`PrepareError`] of the kind [`FrontMatter`](PrepareErrorKind::FrontMatter)
+/// when the front matter is not closed, is not valid YAML, or contains a key or a value that
+/// is not valid. Each problem is placed in the input file.
 fn read_input_seed(input: &ReadInput, reading: Reading) -> Result<Seed, PrepareError> {
     let front_matter = |error: crate::seed::SeedError| Problem {
         file: input.name.clone(),
@@ -1678,8 +1872,10 @@ fn read_input_seed(input: &ReadInput, reading: Reading) -> Result<Seed, PrepareE
     })
 }
 
-/// The settings source of the block `block`, of a package of an extension: as a package of
-/// the packages' rank, or, with `workflow`, as the settings it gives that workflow.
+/// Returns the settings source ([`Source`]) of `block`, the block of a package of an
+/// extension. Without `workflow`, the source is the package itself ([`Source::Package`]).
+/// With `workflow`, the source is the settings for this workflow in the block of the
+/// package ([`Source::Workflow`]).
 fn package_source(block: &LoadedBlock, workflow: Option<&str>) -> Source {
     let factory = block.package.to_string();
     let file = block.extension.identity.clone();
@@ -1692,8 +1888,50 @@ fn package_source(block: &LoadedBlock, workflow: Option<&str>) -> Source {
     }
 }
 
-/// The blocks that `loader` loaded for the packages of `factories`, in the order of the
-/// factories.
+/// Returns the profiles that a document whose registry is `registry` can run
+/// ([`Prepared::profiles`]): the name of each workflow of `registry`, and `NAME` for each
+/// package `profile-NAME` among `suggestions`, in name order, each once.
+fn profiles(registry: &FlmRegistry, suggestions: &[String]) -> Vec<String> {
+    let workflows = registry.workflows().map(|entry| entry.def.name.to_string());
+    let packages = suggestions
+        .iter()
+        .filter_map(|name| name.strip_prefix(PROFILE_PACKAGE_PREFIX))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let mut profiles: Vec<String> = workflows.chain(packages).collect();
+    profiles.sort();
+    profiles.dedup();
+    profiles
+}
+
+/// Returns the profiles among those of `registry` and `suggestions` ([`profiles`]) that
+/// extensions provide ([`Prepared::extension_profiles`]), in name order. The packages in use
+/// are `factories`, of which those of extensions have a block in `blocks`; `catalog` knows
+/// the packages compiled into the program.
+fn extension_profiles(
+    registry: &FlmRegistry,
+    suggestions: &[String],
+    factories: &[PackageFactory],
+    blocks: &[LoadedBlock],
+    catalog: &PackageCatalog,
+) -> Vec<String> {
+    // The features of the packages in use that are compiled into the program.
+    let compiled_features: Vec<&str> = factories
+        .iter()
+        .filter(|factory| !blocks.iter().any(|block| block.package == *factory.name()))
+        .flat_map(|factory| factory.features().iter().map(|feature| feature.name.as_str()))
+        .collect();
+    let from_program = |profile: &str| {
+        let declared = registry.workflow(profile).is_some_and(|entry| compiled_features.contains(&entry.owner.as_str()));
+        let package = format!("{PROFILE_PACKAGE_PREFIX}{profile}");
+        declared || catalog.compiled_names().any(|name| name.as_str() == package)
+    };
+    profiles(registry, suggestions).into_iter().filter(|profile| !from_program(profile)).collect()
+}
+
+/// Returns the blocks ([`LoadedBlock`]) that `loader` loaded for the packages of
+/// `factories`, in the order of the factories. A package compiled into the program has no
+/// block.
 fn blocks_in_use(factories: &[PackageFactory], loader: &ExtensionLoader) -> Vec<LoadedBlock> {
     let loaded = loader.blocks();
     factories
@@ -1702,9 +1940,8 @@ fn blocks_in_use(factories: &[PackageFactory], loader: &ExtensionLoader) -> Vec<
         .collect()
 }
 
-/// The description of each manifest of `manifests` that has one, by each locator through
-/// which `finder` found its extension, so that an extension found under another locator of
-/// the same stem lends it nothing.
+/// Returns the description from each manifest of `manifests` that has one, by each locator
+/// through which `finder` found the extension of the manifest.
 fn descriptions(finder: &ExtensionFinder, manifests: &BTreeMap<String, Manifest>) -> BTreeMap<String, String> {
     finder
         .parsed_manifests()
@@ -1714,10 +1951,12 @@ fn descriptions(finder: &ExtensionFinder, manifests: &BTreeMap<String, Manifest>
         .collect()
 }
 
-/// The name of each of `factories` as an entry of `use` names it, each name once, in their
-/// order: a factory that no block of `blocks` provides (a package compiled into the program)
-/// by its name; a package of an extension by each locator through which `finder` found the
-/// extension.
+/// Returns the names of the packages of `factories` in the form of entries of `use`, in the
+/// order of the factories, each name once ([`Prepared::names_in_use`]).
+///
+/// A package compiled into the program, which has no block in `blocks`, appears under its
+/// name. A package of an extension appears under each locator through which `finder` found
+/// the extension.
 fn names_in_use(factories: &[PackageFactory], blocks: &[LoadedBlock], finder: &ExtensionFinder) -> Vec<String> {
     let found = finder.parsed_manifests().found();
     let mut names: Vec<String> = Vec::new();
@@ -1739,8 +1978,8 @@ fn names_in_use(factories: &[PackageFactory], blocks: &[LoadedBlock], finder: &E
     names
 }
 
-/// The manifest of the extension of each of `blocks`, by the extension's identity, as the
-/// loader read it ([`ExtensionLoader::manifest`]).
+/// Returns the manifest of the extension of each of `blocks`, by the identity of the
+/// extension, as `loader` read it ([`ExtensionLoader::manifest`]).
 fn manifests(blocks: &[LoadedBlock], loader: &ExtensionLoader) -> BTreeMap<String, Manifest> {
     blocks
         .iter()
@@ -1751,17 +1990,21 @@ fn manifests(blocks: &[LoadedBlock], loader: &ExtensionLoader) -> BTreeMap<Strin
         .collect()
 }
 
-/// The node of `flm` in the manifest of the extension of `block`, when the finder parsed
-/// one: the places of the block's values.
+/// Returns the node of the key `flm` in the manifest of the extension of `block`, when
+/// `finder` parsed this manifest. The node contains the places of the values of the block,
+/// which become the places of the origins of the settings.
 fn block_node(block: &LoadedBlock, finder: &ExtensionFinder) -> Option<Node> {
     finder.manifest(&block.extension.identity).and_then(|root| root.get(crate::seed::RESERVED_KEY).cloned())
 }
 
-/// Adds to `settings` the settings that the packages of `blocks` give the workflow
-/// `workflow` of `registry` or, when they give it none, the nearest workflow it extends to
-/// which they give some ([`FlmRegistry::workflow_chain`]): a workflow's settings are one of
-/// its fields, which a workflow that writes it replaces whole. Returns whether any were
-/// added.
+/// Adds to `settings` the settings for the workflow `workflow` of `registry` that the
+/// package blocks `blocks` contain. Returns whether any settings were added.
+///
+/// When the blocks contain no settings for `workflow`, the function adds the settings for
+/// the nearest workflow that `workflow` extends and for which the blocks contain settings
+/// ([`FlmRegistry::workflow_chain`]). The settings of a workflow are one of its fields.
+/// Settings that the author of an extension writes for a workflow therefore replace the
+/// inherited settings as a whole.
 fn add_workflow_settings(
     settings: &mut Settings,
     registry: &FlmRegistry,
@@ -1788,14 +2031,20 @@ fn add_workflow_settings(
     false
 }
 
-/// Returns the settings of the request, collected from the program's defaults for the
-/// features of the packages in use `factories`, the blocks of those packages `blocks`
-/// (their settings and the fields of their workflows), which reach one another as `reach`
-/// says, the front matter and the command line.
+/// Returns the settings of the request, combined from the program's defaults, the blocks of
+/// the packages of extensions (`blocks`), the front matter of the input, and the settings
+/// of the request ([`Request::options`]). `reach` contains, for each package, the packages
+/// that it uses, directly or not. When the blocks of two packages contain the same setting,
+/// the value of the package that uses the other one applies.
 ///
-/// The program's defaults are values for features of the library; a document whose packages
-/// lack such a feature gets none of its defaults, so that no warning names a setting that
-/// the author did not write.
+/// The program's defaults are set only for the features of the packages in use
+/// (`factories`). Otherwise, the author of a document whose packages lack such a feature
+/// would receive a warning about a setting that the author did not write.
+///
+/// # Errors
+///
+/// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) when the
+/// program's defaults cannot be read, or when settings of the request cannot be read.
 fn combine(
     request: &Request,
     input: &ReadInput,
@@ -1828,21 +2077,23 @@ fn combine(
     if problems.is_empty() { Ok(settings) } else { Err(PrepareError::new(PrepareErrorKind::Settings, problems)) }
 }
 
-/// Returns the outputs of the workflow `workflow` of `registry`, as it runs: its own, or
-/// those it inherits ([`FlmRegistry::combined_workflow`]).
+/// Returns the outputs of the workflow `workflow` of `registry`: the outputs that the
+/// workflow lists, else those that it inherits ([`FlmRegistry::combined_workflow`]). The
+/// list is empty when `registry` has no workflow of this name.
 fn outputs_of(registry: &FlmRegistry, workflow: &str) -> Vec<String> {
     let combined = registry.combined_workflow(workflow);
     combined.map(|def| def.outputs.iter().map(|name| name.to_string()).collect()).unwrap_or_default()
 }
 
-/// Returns `outputs`, in their order, followed by every output they are made from
-/// ([`OutputDef::made_from`](flm_core::core::registry::OutputDef::made_from)), and every
-/// output those are made from in turn: each output once, the outputs reached in the order
-/// they are first reached, breadth first.
+/// Returns `outputs`, followed by the outputs that they are made from
+/// ([`OutputDef::made_from`](flm_core::core::registry::OutputDef::made_from)), then by the
+/// outputs that those are made from, and so on. Each output appears once, in the order in
+/// which it is first reached, breadth first.
 ///
-/// *Prepare* sets up the compose template of each output this returns, so that the compose
-/// template chosen for `latex-rendered` assembles the LaTeX that an output made from it
-/// compiles, also when `latex-rendered` itself is not requested.
+/// [`prepare`] sets up the compose template of each output of this list. Therefore, the
+/// compose template of `latex-rendered`, whose name is the value of the setting
+/// `compose.template` for this output, assembles the LaTeX that the output `pdf-latex`
+/// compiles, even when the output `latex-rendered` itself is not requested.
 pub(crate) fn with_sources(registry: &FlmRegistry, outputs: &[String]) -> Vec<String> {
     let mut reached: Vec<String> = Vec::new();
     for output in outputs {
@@ -1863,10 +2114,18 @@ pub(crate) fn with_sources(registry: &FlmRegistry, outputs: &[String]) -> Vec<St
     reached
 }
 
-/// Returns the workflow of `profile` and the outputs the request produces, in the
-/// workflow's order: see "Which profile runs, and its workflow" in the [module
-/// documentation](self). `file` is the input's file, where a problem with the front
-/// matter's `default_profile` is placed.
+/// Returns the workflow of `profile` and the outputs that the request produces, in the
+/// order of the workflow: every output of the workflow, or only the output that the caller
+/// selects with the request's [`format`](Request::format). See [Which profile runs, and its
+/// workflow](self#which-profile-runs-and-its-workflow) in the module documentation.
+///
+/// # Errors
+///
+/// Returns a [`PrepareError`] of the kind [`Workflow`](PrepareErrorKind::Workflow) when
+/// `registry` has no workflow named after the profile, or when the workflow does not
+/// provide the requested format. When the name of the profile comes from the front
+/// matter's `default_profile`, the problem is placed at this value in `file`, the input
+/// file.
 fn choose_workflow(
     registry: &FlmRegistry,
     request: &Request,
@@ -1878,7 +2137,7 @@ fn choose_workflow(
     let workflow = profile.name.clone();
     if registry.workflow(&workflow).is_none() {
         let detail = match &profile.package {
-            Some(package) => format!("the package `{package}` fails to define a workflow named `{workflow}`"),
+            Some(package) => format!("Missing workflow ‘{workflow}’ in package ‘{package}’"),
             None => profile_not_found(registry, &workflow),
         };
         let problem = Problem { file: profile.place.and(file).map(str::to_string), place: profile.place, detail };
@@ -1899,43 +2158,54 @@ fn choose_workflow(
     Ok((workflow, outputs))
 }
 
-/// The message for the profile `name` when no package `profile-NAME` was found and
-/// `registry` holds no workflow `name`; it ends with the workflows the registry holds, in
-/// its order, when it holds any.
+/// Returns the message for the profile `name` when no package `profile-NAME` exists and
+/// `registry` has no workflow `name`. The message lists the workflows of `registry` in name
+/// order, when there are any.
 fn profile_not_found(registry: &FlmRegistry, name: &str) -> String {
-    let known = registry.workflows().map(|entry| format!("`{}`", entry.def.name)).collect::<Vec<_>>();
+    let known = registry.workflows().map(|entry| format!("‘{}’", entry.def.name)).collect::<Vec<_>>();
     let found = format!(
-        "profile `{name}` not found; ensure that the existing packages define a workflow named `{name}` or that \
-         an extension named `{PROFILE_PACKAGE_PREFIX}{name}` is in scope"
+        "Unknown profile ‘{name}’: missing workflow ‘{name}’ or extension ‘{PROFILE_PACKAGE_PREFIX}{name}’"
     );
-    if known.is_empty() { found } else { format!("{found}; try perhaps {}", known.join(", ")) }
+    if known.is_empty() { found } else { format!("{found} (workflows: {})", known.join(", ")) }
 }
 
-/// The message for the format `format` that the workflow `workflow` does not provide;
-/// `provided` holds the formats (the outputs) it provides.
+/// Returns the message for the format `format` that the workflow `workflow` does not
+/// provide. `provided` contains the formats that the workflow provides, which are the names
+/// of its outputs.
 fn unprovided_format(format: &str, workflow: &str, provided: &[String]) -> String {
     let provided = match provided {
         [] => String::from("none"),
-        _ => format!("`{}`", provided.join("`, `")),
+        _ => format!("‘{}’", provided.join("’, ‘")),
     };
-    format!("the workflow `{workflow}` does not provide the format `{format}`; it provides {provided}")
+    format!("Unsupported format ‘{format}’ for workflow ‘{workflow}’ (formats: {provided})")
 }
 
-/// The result of [`build`]: the run, every diagnostic, and the paths read. The output
-/// itself is not here: the run's tables hold each output's artifact set, and the request's
-/// sink received the named files.
+/// The result of [`build`]: the run of the plan, the diagnostics, and the list of the files
+/// read.
+///
+/// The output is in the tables of the run, as one
+/// [artifact set](flm_core::core::artifact::ArtifactSet) for each output. When the request
+/// has a [`sink`](Request::sink), the run has also passed the output files to the sink,
+/// unless the document has errors and the request's
+/// [`continue_with_errors`](Request::continue_with_errors) is `false`.
 pub struct Built {
-    /// The run, whose tables a caller reads (each output's artifact set among them).
+    /// The run of the plan that [`build`] executed. Its tables contain the artifact set of
+    /// each output.
     pub run: Run,
-    /// Every diagnostic, in the order reported: *prepare*'s, then the run's.
+    /// The diagnostics, in the order reported: those of [`prepare`]
+    /// ([`Prepared::diagnostics`]), then those of the run. The problems in the content of
+    /// the document are among the diagnostics of the run.
     pub diagnostics: Vec<FlmDiagnostic>,
-    /// Every path read, in the order read: *prepare*'s reads (as
-    /// [`Prepared::files_read`] lists them) first, then the build's.
+    /// The paths read, in the order read: those that [`prepare`] read
+    /// ([`Prepared::files_read`]), then those that `build` read. The list includes the files
+    /// that the run read, such as images and bibliography files, and the paths where nothing
+    /// was found.
     pub files_read: Vec<FileRead>,
-    /// The content of the input and of each file included with `\input`, by the file's
-    /// name, with the byte offset at which it starts in the file: what
-    /// [`Record::of_diagnostic`](crate::report::Record::of_diagnostic) needs to count the
-    /// byte offsets of the [`diagnostics`](Built::diagnostics) from the top of each file.
+    /// The content of the input and of each file included with `\input`, by the name of the
+    /// file, with the byte offset at which the content starts in the file.
+    /// [`Record::of_diagnostic`](crate::report::Record::of_diagnostic) uses these offsets to
+    /// count the byte offsets of the [`diagnostics`](Built::diagnostics) from the start of
+    /// each file.
     pub content_offsets: ContentOffsets,
 }
 
@@ -1946,32 +2216,48 @@ impl Built {
     }
 }
 
-/// Builds the document once with what `prepared` made: reads the input again, parses its
-/// content with [`Inclusion`] as the input resolver, from the state that the request's
-/// [`root_state`](Request::root_state) gives for the registry's language (by default the
-/// language's initial state), makes the document and executes one run of the plan. When the
-/// request gives a sink, the run's last stage hands the output's named files to it. While
-/// the run executes, the registry's services read through this build's file reader
-/// ([`ServiceFiles`]), and the sessions of the caches they open are kept for the run and
-/// closed when it ends ([`ServiceCaches`]).
+/// Processes the content of the document once, with the registry and the plan of
+/// `prepared`. Returns a [`Built`] value, which contains the run, the diagnostics and the
+/// list of the files read.
 ///
-/// It reports under `progress` in two rows, declared when it begins: [`PARSE_KIND`], for
-/// reading the input and parsing it, then [`RUN_KIND`], under which the run reports
-/// ([`Run::with_progress`]). It asks whether the build is cancelled once the content is
-/// parsed, and the run asks at its own points. A caller that shows no progress passes
-/// [`Scope::none()`].
+/// `build` reads the input again and parses its content from the root state of the request
+/// ([`Request::root_state`]; by default, the initial state of the language of the
+/// registry). It then creates the document and executes one run of the plan. When the
+/// request has a [`sink`](Request::sink), the run passes the output files to the sink,
+/// unless the document has errors
+/// ([`continue_with_errors`](Request::continue_with_errors)). A problem in the content of
+/// the document does not make `build` fail: it is reported as a diagnostic in
+/// [`Built::diagnostics`].
+///
+/// During the run, the services of the registry, such as those that convert images or read
+/// bibliography files, read their files through the file reader of this build. These files
+/// are therefore listed in [`Built::files_read`]. The services are shared by all builds of
+/// one [`Prepared`] value and its clones. Therefore, the runs of these builds execute one at
+/// a time, also when the builds are called from several threads.
+///
+/// `progress` is the scope of a progress sheet. `build` declares under this scope two rows:
+/// one of the kind [`PARSE_KIND`] for reading and parsing the input, and one of the kind
+/// [`RUN_KIND`], under which the run reports. `build` checks for cancellation once the
+/// content is parsed, and the run checks at its own points. Pass [`Scope::none()`] to report
+/// no progress.
 ///
 /// # Errors
 ///
-/// A [`PrepareError`] when the input can no longer be read or its front matter is no longer
-/// closed, one of kind [`PrepareErrorKind::Input`] with one problem when the request's
-/// [`root_state`](Request::root_state) fails or the content cannot be assembled, one of
-/// kind [`PrepareErrorKind::Run`] when the run cannot be made or fails as a program (never
-/// for a document with errors, whose problems are in
-/// [`Built::diagnostics`]), and one of kind [`PrepareErrorKind::Cancelled`], with no
-/// problem, when the build was cancelled; each carries *prepare*'s diagnostics
-/// ([`Prepared::diagnostics`]), then, for a cancelled run, those of the steps it completed,
-/// and lists the paths read up to that point, *prepare*'s first.
+/// Returns a [`PrepareError`] of one of the following kinds:
+///
+/// - [`Input`](PrepareErrorKind::Input), when the input file cannot be read, when the
+///   function of the request's [`root_state`](Request::root_state) fails, or when the
+///   content cannot be assembled into a document.
+/// - [`FrontMatter`](PrepareErrorKind::FrontMatter), when the front matter of the input is
+///   not closed.
+/// - [`Run`](PrepareErrorKind::Run), when the run cannot be created or fails. This is a
+///   failure of the program, not a problem in the document.
+/// - [`Cancelled`](PrepareErrorKind::Cancelled), when the build is cancelled through the
+///   progress sheet. The error contains no problem. When the run was cancelled, the error
+///   contains the diagnostics that the run reported before it stopped.
+///
+/// In every error, the diagnostics of [`prepare`] ([`Prepared::diagnostics`]) come before
+/// those of `build`, and the paths read by `prepare` come before those read by `build`.
 pub fn build(prepared: &Prepared, progress: &Scope) -> Result<Built, PrepareError> {
     let reads = BuildFiles::new(Arc::clone(&prepared.files));
     build_reading(prepared, reads.clone(), progress).map_err(|error| {
@@ -1983,7 +2269,9 @@ pub fn build(prepared: &Prepared, progress: &Scope) -> Result<Built, PrepareErro
     })
 }
 
-/// [`build`], reading through `reads`.
+/// Does the work of [`build`], reading every file through `reads`. [`build`] adds the
+/// diagnostics of [`prepare`] and the paths that `prepare` read to an error of this
+/// function.
 fn build_reading(prepared: &Prepared, reads: BuildFiles, progress: &Scope) -> Result<Built, PrepareError> {
     let file = match &prepared.request.input {
         Input::File(path) => Some(path.as_str()),
@@ -2057,15 +2345,13 @@ mod tests {
 
     #[test]
     fn a_format_the_workflow_does_not_provide_lists_the_formats_it_provides() {
-        assert_eq!(
-            unprovided_format("text", DEFAULT_PROFILE, &[]),
-            "the workflow `html` does not provide the format `text`; it provides none"
-        );
+        let none = unprovided_format("text", DEFAULT_PROFILE, &[]);
+        assert!(none.contains("‘text’") && none.contains("‘html’"), "{none}");
+        assert!(none.contains("none"), "{none}");
         let provided = [String::from("html"), String::from("latex-rendered")];
-        assert_eq!(
-            unprovided_format("text", "pagepaper", &provided),
-            "the workflow `pagepaper` does not provide the format `text`; it provides `html`, `latex-rendered`"
-        );
+        let listed = unprovided_format("text", "pagepaper", &provided);
+        assert!(listed.contains("‘text’") && listed.contains("‘pagepaper’"), "{listed}");
+        assert!(listed.contains("‘html’, ‘latex-rendered’"), "{listed}");
     }
 
     /// The outputs `a` (made from `b`), `b` (made from `c`) and `c`, and `x` and `y`, each

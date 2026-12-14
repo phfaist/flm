@@ -1,9 +1,10 @@
 // What the Export tab shows of the preview's last build and of the last export: the box that
-// states the problems, whether the two buttons export, and which command line is shown. The
-// errors and warnings counted are those of the preview's last build; an export refused for
-// the document's errors states its own. Nothing here touches the page, so that the tests can
-// read each case.
+// states the problems, the two buttons and whether they export, which command line is shown,
+// and the tab's state after an export. The errors and warnings counted are those of the
+// preview's last build; an export refused for the document's errors states its own. Nothing
+// here touches the page, so that the tests can read each case.
 
+import type { ExportAction, Saved } from '../../shared/export';
 import type { Counts } from './build';
 
 /**
@@ -22,7 +23,7 @@ export interface ProblemsBox {
 export interface ExportForm {
   /** The box, or `null` when the document has neither errors nor warnings. */
   box: ProblemsBox | null;
-  /** Whether *Save as sibling* and *Download* export. */
+  /** Whether the two buttons export (`exportButtons`). */
   enabled: boolean;
   /** Whether the export continues with errors, and the command shown has the option. */
   continuing: boolean;
@@ -93,10 +94,34 @@ export function commandShown(name: { command: string | null; commandContinuing: 
   return continuing ? name.commandContinuing : name.command;
 }
 
+/**
+ * A button of the Export tab: the action it sends, its label, and whether it is the primary
+ * one.
+ */
+export interface ExportButton {
+  action: ExportAction;
+  label: string;
+  primary: boolean;
+}
+
+/**
+ * The Export tab's two buttons: *Save as sibling*, then *Export as…* when the program gives
+ * a place chooser (`exportAs`), else *Download*. `name` is the export's name, which the
+ * first names when it is known; while an export runs (`running`), the button that started
+ * it says so.
+ */
+export function exportButtons(exportAs: boolean, running: ExportAction | null, name: string | null): ExportButton[] {
+  const save = running === 'save' ? 'Saving…' : name !== null ? `Save as sibling “${name}”` : 'Save as sibling';
+  const second: ExportButton = exportAs
+    ? { action: 'save_as', label: running === 'save_as' ? 'Exporting…' : 'Export as…', primary: false }
+    : { action: 'download', label: running === 'download' ? 'Downloading…' : 'Download', primary: false };
+  return [{ action: 'save', label: save, primary: true }, second];
+}
+
 /** The result of the last export, as the Export tab shows it. */
 export type ExportResult =
-  /** The files were written beside the document; `name` is the export's name. */
-  | { kind: 'saved'; name: string }
+  /** The files were written, at the place that `Saved` gives. */
+  | ({ kind: 'saved' } & Saved)
   /**
    * Nothing was written: the reason, the log when the answer carries one, and whether the
    * server refused the export for the document's errors (status 428).
@@ -107,4 +132,46 @@ export type ExportResult =
 export interface LastExport {
   profile: string;
   result: ExportResult;
+}
+
+/**
+ * How an export request ended: with a result that the tab shows, with the file handed to
+ * the browser (`downloaded`), or with the author's cancelling the choice of a place
+ * (`cancelled`, the answer `204` to `save_as`).
+ */
+export type ExportOutcome = ExportResult | { kind: 'downloaded' } | { kind: 'cancelled' };
+
+/** The Export tab's state, kept while the tab is hidden. */
+export interface Export {
+  /** The build type chosen in the tab, or `null` for the build type shown. */
+  profile: string | null;
+  /** Whether the checkbox that confirms an export despite the errors is checked. */
+  confirmed: boolean;
+  /** The action of the export under way, or `null` while none runs. */
+  running: ExportAction | null;
+  /**
+   * The last export and its result, or `null` before any, after a download, and after a
+   * refusal for the document's errors once the stream reports the problems again (the next
+   * `hello` or `update`: `resultAfterBuild`). The tab shows the result only under the build
+   * type exported (`resultFor`).
+   */
+  last: LastExport | null;
+}
+
+/**
+ * The Export tab's state `state` once the export of the build type `profile` has ended as
+ * `outcome` says. No export runs any more. A cancelled choice of a place leaves the tab as
+ * it was; a download leaves no result; any other outcome is the last export's result. An
+ * export refused for the document's errors clears the checkbox, so that the errors it
+ * states are confirmed afresh.
+ */
+export function afterExport(state: Export, profile: string, outcome: ExportOutcome): Export {
+  switch (outcome.kind) {
+    case 'cancelled':
+      return { ...state, running: null };
+    case 'downloaded':
+      return { ...state, running: null, last: null };
+    default:
+      return { ...state, running: null, last: { profile, result: outcome }, confirmed: refusedForErrors(outcome) ? false : state.confirmed };
+  }
 }

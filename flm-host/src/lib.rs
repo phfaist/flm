@@ -1,29 +1,39 @@
-//! The FLM host library: it turns a document written in files into output files, by
-//! running the library [`flm_core`] with everything the library leaves to its caller.
+//! This crate is the host library of FLM. It processes documents stored in files with the
+//! library [`flm_core`], and writes the outputs to files.
 //!
-//! FLM is a LaTeX-like markup language. Its library, [`flm_core`], turns the text of a
-//! document into outputs (an HTML page, a plain text, a LaTeX document) and reports the
-//! problems it finds; it reads no file and writes none. In `flm_core`, a *host* is any
-//! program that embeds the library; this crate, `flm-host`, is the host library shipped with
-//! the project: it finds and reads a document, reads its settings, chooses its packages and
-//! workflow, prepares the registry and the plan, runs the library and writes the outputs.
-//! It does not depend on a process: it parses no command-line argument, prints nothing and
-//! sets no exit status. The `flm` program, built from the crate of the same name, turns a
-//! command line into a [`session::Request`], calls this crate and prints what comes back. The guide chapter
-//! "The flm command-line tool", in the documentation of `flm_core`, describes the program
-//! for its users.
+//! FLM is a LaTeX-like markup language. The library [`flm_core`] transforms the text of a
+//! document into outputs, such as an HTML page, plain text or a LaTeX document, and
+//! reports the problems that it finds in the document. `flm_core` reads no file and writes
+//! none: a *host*, which is the program that embeds `flm_core`, provides the files and the
+//! settings. This crate does this work for documents stored in files: it finds and reads
+//! a document, reads the settings of the document, finds the packages that the document
+//! uses and the workflow of the requested profile, builds the registry and the plan, runs
+//! `flm_core`, and writes the outputs.
 //!
-//! # Using the host: prepare, then build
+//! This crate leaves the interaction with the user to the program: it parses no
+//! command-line argument, prints nothing and sets no exit status. For instance, the
+//! `flm` program turns its command line into a [`session::Request`], calls this crate,
+//! and prints the results. The guide chapter "The flm command-line tool", in the
+//! documentation of `flm_core`, describes the `flm` program for its users. The section
+//! "The host library, for a program that reads files" of the guide chapter "Embedding
+//! flm-core" describes what this crate adds to `flm_core`.
 //!
-//! A program uses the host in two calls. [`session::prepare`] does the work that depends on
-//! the request and on the document's front matter but not on its content: it reads the front
-//! matter ([`seed`]) and the document's metadata there, finds the packages the document uses
-//! ([`packages`]), combines the settings ([`settings`]), and builds the
-//! [registry](flm_core::core::registry) (the record of everything the language and the
-//! pipeline consult) and the [plan](flm_core::core::plan::Plan) (the list of stages that
-//! produces the requested output). [`session::build`] then reads the file again, parses its
-//! content (positions are counted from the top of the file, front matter included), makes
-//! the document and executes one [run](flm_core::core::run::Run) of the plan.
+//! # Preparing and building a document
+//!
+//! A program processes a document with two calls:
+//!
+//! 1. [`session::prepare`] does the work that depends on the request and on the *front
+//!    matter* of the document, but not on its content. The front matter is a block of
+//!    YAML at the top of the file of the document, which contains the metadata and the
+//!    settings of the document. `prepare` reads the front matter ([`seed`]), finds the
+//!    packages that the document uses ([`packages`]), combines the settings
+//!    ([`settings`]), and builds the [registry](flm_core::core::registry) and the
+//!    [plan](flm_core::core::plan::Plan). The registry contains every definition that the
+//!    document can use, and the plan lists the stages that produce the requested outputs.
+//!    `prepare` returns a [`session::Prepared`] value.
+//! 2. [`session::build`] reads the file again, parses its content, and executes one
+//!    [run](flm_core::core::run::Run) of the plan. It returns a [`session::Built`] value,
+//!    which contains the diagnostics, the list of the files that were read, and the run.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -37,13 +47,13 @@
 //! let files = MemoryFiles::new().with("paper.flm", "---\ntitle: Notes\n---\nHello \\emph{world}.\n");
 //! let sink = Arc::new(MemorySink::new());
 //! let mut request = Request::new(Input::File(String::from("paper.flm")));
-//! // The host's math processor: the library's package `math-passthrough`.
+//! // Use the package `math-passthrough` of `flm_core` as the math processor.
 //! request.default_math = MathChoice::processor("passthrough");
 //! request.profile = Some(String::from("text"));
 //! request.naming = Naming::File { name: String::from("paper.txt") };
 //! request.sink = Some(Arc::clone(&sink) as Arc<dyn Sink>);
 //!
-//! // No progress is shown: the calls report under `Scope::none()`.
+//! // `Scope::none()` reports no progress.
 //! let prepared = prepare(request, Arc::new(files), &[], &Scope::none()).map_err(|error| format!("{error:?}"))?;
 //! let built = build(&prepared, &Scope::none()).map_err(|error| format!("{error:?}"))?;
 //! assert!(!built.has_errors());
@@ -51,219 +61,211 @@
 //! # Ok::<(), String>(())
 //! ```
 //!
-//! When the request gives a sink ([`output::Sink`], the receiver of the output files), the
-//! run's last stage, `flm.write.files` of the feature `write` ([`stdpkg::write`]), gives
-//! the files of every output their paths ([`output::Naming`]) and hands them to the sink in
-//! one delivery. A
-//! document with errors stops the run before that stage unless the request sets
-//! [`continue_with_errors`](session::Request::continue_with_errors), which the host passes
-//! to the library's
-//! [`RunOptions::continue_with_errors`](flm_core::core::run::RunOptions::continue_with_errors)
-//! (the library stops a run that recorded an error before its first stage that writes
-//! outside the run). [`session::build`] returns
-//! every diagnostic, the list of the files it read, and the run, whose tables hold each
-//! output's [artifact set](flm_core::core::artifact::ArtifactSet). The named files exist
-//! only in the sink, so a caller that wants them without a disk gives an
-//! [`output::MemorySink`], as above.
+//! The workflow that runs is selected with the *profile* of the request: with the profile
+//! `NAME`, the workflow `NAME` runs. In the example above, the profile `text` is set, and
+//! the workflow `text` produces plain text. When the request contains no profile, the
+//! profile is given by the key `default_profile` of the front matter, or else it is
+//! `html`.
 //!
-//! What *prepare* made serves any number of builds; [`session::Prepared::is_current`] says
-//! whether it is still valid for the files as they are now, and the
-//! [`session`] module documentation says when a change needs a new *prepare*.
+//! When the request contains a *sink* ([`output::Sink`]), the last stage of the run
+//! assigns a name to each output file ([`output::Naming`]) and passes the files to the
+//! sink. [`output::DiskSink`] writes the files to the disk, and
+//! [`output::MemorySink`] stores them in memory, as in the example. Without a sink, each
+//! output is available only as an [artifact set](flm_core::core::artifact::ArtifactSet) in
+//! the tables of the run ([`session::Built::run`]). When the document has errors, the run
+//! stops before the files are passed to the sink, unless
+//! [`continue_with_errors`](session::Request::continue_with_errors) is set in the request.
 //!
-//! # The modules
+//! An error that prevents the processing of the document, such as an input file that
+//! cannot be read, a front matter that is not valid or an unknown package, is returned by
+//! `prepare` or `build` as a [`session::PrepareError`]. A problem in the content of the
+//! document is reported as a diagnostic in [`session::Built::diagnostics`].
 //!
-//! | Module | What it does |
+//! One [`session::Prepared`] value can be used for any number of builds.
+//! [`session::Prepared::is_current`] returns whether the value is still valid for the
+//! files in their current state. For instance, a change to the content below the front
+//! matter needs only a new build, and a change to the front matter needs a new
+//! [`session::prepare`]. The documentation of the module [`session`] describes which
+//! changes need a new `prepare`.
+//!
+//! # Modules
+//!
+//! | Module | Contents |
 //! |---|---|
-//! | [`session`] | the two operations, *prepare* and *build*, and the request that drives them |
-//! | [`seed`] | splits a file into its front matter and its content, and reads the front matter: a block of YAML at the top of a file, holding the author's metadata and, under the key `flm`, the document's settings |
-//! | [`settings`] | combines a document's settings from ranked sources (the program's defaults, the packages of the extensions the document uses, the front matter, the workflow, the command line), each value keeping a record of where it was written |
-//! | [`packages`] | finds the packages a document uses: the compiled ones, and the packages of extensions, through the loader of the library `flm_ext`; the schema of an extension's manifest |
-//! | [`extensions`] | finds an extension by its locator in the folders of the search path, in either layout (`NAME.yaml`, `NAME/flmextension.yaml`), and reads its files |
-//! | [`bundled`] | the extensions that the program offers, compiled into it (the tables of files and of code that a request carries): finds one by its stem, last on the search path, and reads its files |
-//! | [`inclusion`] | finds and reads, for the library, the file an `\input` command refers to, with its front matter |
-//! | [`cache`] | the caches of the results of costly work: the manager that the program gives, and the handle through which the host's features and host services open the sessions of one build |
-//! | [`files`] | reads files for every other module, and records the list of the files one build read; joins paths as text, with `/` between names on every system, and converts them to the system's form and back where the host meets the system |
-//! | [`output`] | turns an output's artifacts into named files and hands them to a sink, which writes them to the disk or keeps them in memory |
-//! | [`report`] | lays out a diagnostic as text for a person, or as data |
-//! | [`roots`] | reads the file at a path with a root (`ext+NAME:`, `std:`, `doc:`, `cwd:`, `https:`) for one preparation |
-//! | [`download`] | downloads the file at an `https` address through the downloader that the program gives, and keeps it in a cache shared by documents |
-//! | [`stdpkg`] | the host's package `std`, the default initial list of every document: the library's standard features, then the features `compose` (the library's feature that assembles an output through a compose template), `compose-standard` (the template engine `minijinja` and the host's compose templates), `write` (hands the output's files to the sink), `preview` (the script and stylesheet of the live preview's page), `graphics-files` (cargo feature `graphics`) and `citations-standard` (cargo feature `citations`); and the program's default settings |
-//! | `graphics` | image files: finds and reads the file of an image, reads its size, converts it to another format (cargo feature `graphics`) |
-//! | `citations` | the details of cited works: fetched over the network or read from bibliography files, kept in a cache file and in a cache shared by all documents, formatted into citation entries (cargo feature `citations`) |
-//! | [`host_files`], [`host_cache`], [`host_download`], `host_programs` | the host services that extensions call: `files` reads a file of the document's folder, `cache` reads and stores the values of the caches an extension declares, `download` downloads the file at an `https` address, and `programs` (cargo feature `fs`) finds and runs a program installed on the machine |
-//! | [`watch`] | the live preview: builds the document again when a file it read changes, compares each build with the one before, and serves the output to a browser on the same machine (the loop, the file watcher and the server need the cargo feature `watch`) |
+//! | [`session`] | the two operations *prepare* and *build*, and the request, which describes what to build |
+//! | [`seed`] | splits a file into its front matter and its content, and reads the front matter: a block of YAML at the top of the file, which contains the metadata of the document and, under the key `flm`, its settings |
+//! | [`settings`] | combines the settings of a document from all their sources (the program's defaults, the packages of extensions, the front matter, the workflow, the command line), and records where each value was written |
+//! | [`packages`] | finds the packages that a document uses, among the compiled packages and the packages of extensions |
+//! | [`extensions`] | finds an extension in the folders of the search path, and reads its files |
+//! | [`bundled`] | finds an extension among the extensions compiled into the program and the collections of extensions that the program loaded |
+//! | [`inclusion`] | finds and reads the file that an `\input` command refers to |
+//! | [`files`] | reads files for the other modules, and records the list of the files that one build read |
+//! | [`output`] | turns the artifacts of an output into named files, and passes them to a sink, which writes them to the disk or stores them in memory |
+//! | [`report`] | formats a diagnostic as text for a person, or as data for a program |
+//! | [`cache`] | the caches, which store the results of costly work, such as converted images and downloaded files |
+//! | [`download`] | downloads the file at an `https` address through the downloader given in the request |
+//! | [`roots`] | reads the file at a path with a root, such as `doc:figures/a.png` |
+//! | [`stdpkg`] | the package `std` and the default settings of the program |
+//! | `graphics` | (cargo feature `graphics`) finds image files, measures images, and converts them to other formats |
+//! | `citations` | (cargo feature `citations`) obtains the details of cited works from the arXiv, from doi.org or from bibliography files, and formats the citation entries |
+//! | [`host_files`], [`host_cache`], [`host_download`], `host_programs` | the host services `files`, `cache`, `download` and `programs` (cargo feature `fs`), which the code of an extension calls |
+//! | [`author_settings`] | (cargo feature `fs`) reads and writes the author's settings file, `.flm/settings.json` in the home folder, which holds the viewer settings of the live preview and the keys that a program reads itself |
+//! | [`watch`] | the live preview: builds the document again when a file that it read changes, and serves the output to a browser on the same machine |
 //!
-//! # Files and the disk
+//! # The packages that a document uses
 //!
-//! Only [`files`] reads the files of a document and only [`output`] writes its outputs
-//! ([`files::DiskFiles`], [`output::DiskSink`], and [`output::write_file`] for a file that is
-//! not the output of a document), both under the cargo feature `fs`, which is on by default.
-//! Without it the crate reads and writes no document file and compiles for WebAssembly: a
-//! host running in a browser reads from [`files::MemoryFiles`] and writes to
-//! [`output::MemorySink`]. There are two exceptions. Under the cargo feature `citations`,
-//! the citations provider keeps its cache file in the folder the program gives (the field
-//! `cache_folder` of `citations::CitationsHost`) and reads and writes it directly. The
-//! caches ([`cache`]) are read and written by the manager that the program gives
-//! ([`session::Request::cache`]), in the form the program chooses: a manager over a folder
-//! on disk reads and writes that folder itself, and a manager in memory or over a file
-//! system of the program's own reads and writes no file.
+//! A [package](flm_core::core::registry::PackageEntry) is a named group of features. The
+//! settings of a document, under the key `flm` of its front matter, include the packages
+//! that the document uses. The registry of a document is built from the following
+//! packages, in this order:
 //!
-//! Outside the cargo features `fs`, `watch` and `citations`, the crate reads a clock in
-//! three places. The record of failed downloads and the JavaScript host (cargo feature
-//! `js`) read the clock that their values carry: the standard library's monotonic clock,
-//! unless the program gives another ([`download::Downloads::with_clock`],
-//! `JsHost::with_clock`). The image converter reads the standard library's clock once its
-//! program has started. A program for a target whose standard library has no clock, such
-//! as `wasm32-unknown-unknown`, gives its own clock to the first two.
+//! 1. The packages of the *initial list*: the list given in the request
+//!    ([`session::Request::initial_use`]), or else the list `initial_use` of the front
+//!    matter, or else the default list of the host
+//!    ([`session::Request::default_initial_use`]), which is `std` unless another list is
+//!    set in the request.
+//! 2. The package of the *math processor*, which processes the mathematics of the document
+//!    ([`seed::MathChoice`]): the processor chosen in the request
+//!    ([`session::Request::math`]), or else the processor given by the key `math` of the
+//!    front matter, or else the default processor of the host
+//!    ([`session::Request::default_math`]). By default, a request contains no default
+//!    processor. Without a math processor, each formula of a document is reported as the
+//!    error `flm.math.unprocessed`.
+//! 3. The packages in the list `use` of the front matter.
+//! 4. The packages given in the list [`uses`](session::Request::uses) of the request.
+//! 5. The package `profile-NAME` of the profile `NAME`, when such a package exists.
 //!
-//! # The extensions a program offers
+//! The package `std` ([`stdpkg`]) contains the standard features of `flm_core`
+//! ([`flm_core::stdlib`]), followed by these features:
 //!
-//! A document lists the extensions it uses by name, under `use` in its front matter. The
-//! host looks for each name in three places, in this order, and the first place that holds
-//! an extension of that name provides it whole, with its manifest, its files and its code:
+//! - `compose`, a feature of `flm_core` that assembles an output through a compose
+//!   template, and `compose-standard`, which provides the template engine `minijinja` and
+//!   the compose templates of the host;
+//! - `write`, which passes the output files to the sink;
+//! - `preview`, which contains the script and the stylesheet of the page of the live
+//!   preview;
+//! - under the cargo feature `graphics`, `graphics-files`, which finds, measures and
+//!   converts image files;
+//! - under the cargo feature `citations`, `citations-standard`, which provides the
+//!   citation entries of cited works.
 //!
-//! 1. the folders of the search path ([`session::Request::extension_folders`], the module
-//!    [`extensions`]);
-//! 2. the collections that the program loaded (`session::Request::collections`, cargo
-//!    feature `wasm`), each a WebAssembly module that holds several extensions, read with
-//!    `flm_ext::wasm::Collection::read`;
-//! 3. the extensions compiled into the program ([`session::Request::bundled`], a
-//!    [`bundled::Bundled`]): a table of files and, under the cargo feature `native`, a
-//!    table of code. The crate `flm-extensions` gives these tables for the extensions
-//!    shipped with FLM.
+//! The package `std` can only be used as a whole, or left out of the initial list. To
+//! leave out a single feature of `std`, switch the feature off in the settings of the
+//! document, as in `flm: {features: {preview: false}}`.
 //!
-//! The places 2 and 3 are empty by default, so a request offers only the extensions of its
-//! search path until the program adds its own. The module [`bundled`] describes the places
-//! 2 and 3.
+//! # Where extensions are found
+//!
+//! An extension provides packages that are not compiled into the program. The host looks
+//! for an extension in three places, in this order:
+//!
+//! 1. the folders of the *search path*, which is a list of folders given in the request
+//!    ([`session::Request::extension_folders`]; module [`extensions`]);
+//! 2. the collections of extensions that the program loaded
+//!    (`session::Request::collections`, cargo feature `wasm`). A collection is one
+//!    WebAssembly module that contains several extensions. The program reads a
+//!    collection with `flm_ext::wasm::Collection::read`;
+//! 3. the extensions compiled into the program ([`session::Request::bundled`]), given as a
+//!    table of files and, under the cargo feature `native`, a table of code
+//!    ([`bundled::Bundled`]). The crate `flm-extensions` provides these tables for the
+//!    extensions shipped with FLM.
+//!
+//! The whole extension, that is, its manifest, its files and its code, is taken from the
+//! first place that contains an extension of the requested name. All three places are
+//! empty in a new [`session::Request`]: the program adds the folders, the collections and
+//! the tables of the extensions that it offers.
+//!
+//! # The front matter and the settings
+//!
+//! The settings of a document are written as data: for each feature, a map from a
+//! settings key to its value ([`flm_core::core::settings`]). The documentation of the
+//! following modules describes where settings are written:
+//!
+//! - [`seed`]: the keys allowed under `flm` in a front matter;
+//! - [`extensions`]: the keys of the manifest of an extension, and the folders in which an
+//!   extension is looked for;
+//! - [`settings`]: the sources of settings and their precedence;
+//! - [`stdpkg`]: the default settings of the program, where they differ from the defaults
+//!   of `flm_core`.
+//!
+//! [`seed::front_matter_schema`] and [`packages::extension_schema`] return the JSON
+//! Schemas of a front matter and of the manifest of an extension. Both schemas are
+//! assembled from the settings declarations of the features. The section "Configuration
+//! files and document front matter" of the guide chapter "The flm command-line tool"
+//! describes these files for the users of the `flm` program.
+//!
+//! # Programs for WebAssembly and programs with one thread
+//!
+//! Only the module [`files`] reads the files of a document from the disk
+//! ([`files::DiskFiles`]), and only the module [`output`] writes outputs to the disk
+//! ([`output::DiskSink`]). Both types are compiled under the cargo feature `fs`, which is
+//! on by default. Without `fs`, this crate reads and writes no file of a document, and
+//! compiles for WebAssembly (`wasm32-unknown-unknown`). A program for WebAssembly reads
+//! the files of a document from a [`files::MemoryFiles`] value, and receives the outputs
+//! in an [`output::MemorySink`]. Two components can still access the disk without `fs`:
+//! the citation provider (cargo feature `citations`) stores its cache file in the folder
+//! given in the request, and a cache manager over a folder on disk, which the program
+//! creates and gives in [`session::Request::cache`], stores the caches in that folder.
+//!
+//! The standard library of `wasm32-unknown-unknown` has no clock. In a program for this
+//! target, therefore, give a clock to the downloads of the request
+//! ([`download::Downloads::with_clock`]) and to the host of the engine `js`
+//! (`flm_ext::quickjs::JsHost::with_clock`, cargo feature `js`). Without a clock, an
+//! address whose download failed is requested again at each use, and the engine `js`
+//! fails to load an extension that has a time budget, as every extension has with the
+//! default settings.
+//!
+//! A program with one thread, such as a WebAssembly module, cannot create a thread. For
+//! such a program, use this crate without its default features, and turn on the features
+//! that the program needs, for instance `docs` and the engines that it runs. Before the
+//! first call into `flm_core`, mark the thread of the program as a worker thread with
+//! [`mark_worker_thread`](flm_core::lang::guard::mark_worker_thread); the argument of this
+//! function contains the size of the stack of the thread. Each step of a build then runs
+//! on that thread.
+//! The section "Threads, the `parallel` feature, and WebAssembly" of the guide chapter
+//! "Embedding flm-core" describes such a program.
 //!
 //! # Cargo features
 //!
 //! | Feature | What it adds |
 //! |---|---|
-//! | `fs` (default) | reading files from the disk and writing outputs to it ([`files::DiskFiles`], [`output::DiskSink`]), and the host service `programs`; without it, the crate performs no input or output and compiles for WebAssembly |
-//! | `parallel` (default) | the thread pool of `flm-core` (its feature `parallel`), on which the builds run their per-tree work |
-//! | `docs` (default) | the documentation texts of declarations (the feature `docs` of `flm-core`), which the documentation views show |
-//! | `graphics` | image files: the module `graphics` and the feature `graphics-files` of the package `std` |
-//! | `svg2pdf` | the converter `svg2pdf` of the module `graphics`, which turns an SVG drawing into a PDF file in the program itself; turns on `graphics` |
-//! | `resvg` | the converter `resvg` of the module `graphics`, which turns an SVG drawing into a PNG image in the program itself; turns on `graphics` |
-//! | `citations` | the details of cited works: the module `citations` and the feature `citations-standard` of the package `std` |
-//! | `watch` | the live preview's loop, file watcher and server (the module [`watch`]); turns on `fs` |
+//! | `fs` (default) | reading files from the disk ([`files::DiskFiles`]), writing outputs to the disk ([`output::DiskSink`]), the host service `programs`, and the author's settings file ([`author_settings`]) |
+//! | `parallel` (default) | the feature `parallel` of `flm-core`: with it, parts of a build run in parallel on a thread pool |
+//! | `docs` (default) | the feature `docs` of `flm-core`: with it, the declarations in the registry contain their documentation texts, which `flm info` shows |
+//! | `graphics` | the module `graphics` for image files, and the feature `graphics-files` of the package `std` |
+//! | `svg2pdf` | the converter `svg2pdf` of the module `graphics`, which converts an SVG drawing into a PDF file within the program; turns on `graphics` |
+//! | `resvg` | the converter `resvg` of the module `graphics`, which converts an SVG drawing into a PNG image within the program; turns on `graphics` |
+//! | `citations` | the module `citations`, and the feature `citations-standard` of the package `std` |
+//! | `watch` | the loop, the file watcher and the server of the live preview (module [`watch`]); turns on `fs` |
 //! | `js` | the engine `js`, which runs extensions written in JavaScript |
-//! | `wasm` | the engine `wasm`, which runs extensions compiled to WebAssembly, and the collections of a request |
-//! | `native` | the table of code of [`bundled::Bundled`], and the engine `native`, which runs the extensions written in Rust and compiled into the program |
-//! | `sqlite` | the SQLite engine of the caches, on a cache manager over a folder on disk |
+//! | `wasm` | the engine `wasm`, which runs extensions compiled to WebAssembly, and the collections of extensions in a request |
+//! | `native` | the engine `native`, which runs extensions written in Rust and compiled into the program, and the table of code of [`bundled::Bundled`] |
+//! | `sqlite` | the SQLite storage of the caches, for a cache manager over a folder on disk |
 //! | `download` | the downloader that connects to the internet (`download::network_downloader`) |
 //!
-//! The engines `js`, `wasm` and `native` are off by default: a program chooses the
-//! engines it runs. Each compiles for WebAssembly (`wasm32-unknown-unknown`); `js`
-//! compiles the C sources of QuickJS, so it needs a C compiler for the target, a `clang`
-//! that has the target `wasm32` and `llvm-ar`. A program that offers extensions written
-//! in Rust from its tables turns `native` on. The `flm` program, with its default
-//! features, turns on every feature of this crate.
-//!
-//! A program with one thread, such as a WebAssembly module, which cannot create a thread,
-//! builds this crate without its default features, adding those it needs (`docs`, the
-//! engines), and marks its thread as a worker thread, with the size of its stack and the
-//! reserved share that its extensions need on it, before its first call into the library
-//! ([`mark_worker_thread`](flm_core::lang::guard::mark_worker_thread)): each step of a
-//! build then runs in place on that thread. The section "Threads, the `parallel` feature,
-//! and WebAssembly" of the guide chapter "Embedding flm-core", in the documentation of
-//! `flm_core`, describes such a program.
-//!
-//! # The front matter and the settings
-//!
-//! A document's settings are written as data, one map per feature from a settings key to its
-//! value ([`flm_core::core::settings`]); a key is always one that the feature declares. The
-//! keys a front matter may hold under `flm` are documented in [`seed`]; the keys of an
-//! extension's manifest and where one is looked for, in [`extensions`]; the settings sources and their ranks,
-//! in [`settings`]; the defaults the program sets where they differ from the library's, in
-//! [`stdpkg`]. The JSON Schema of a front matter ([`seed::front_matter_schema`]) and of a
-//! extension's manifest ([`packages::extension_schema`]) are assembled from the same parts, each
-//! feature's part from the feature's own settings declaration. The command-line guide
-//! (section "Configuration files and document front matter") describes the same files for
-//! a user of the `flm` program.
-//!
-//! # What the host adds to a run, as features
-//!
-//! Everything the host adds to a run is a [feature](flm_core::core::registry::FlmFeature) of
-//! its package `std` ([`stdpkg`]), registered like the features of any other package and
-//! configured with settings in the same way. The package holds the library's standard
-//! features ([`flm_core::stdlib`]), then six features of the host:
-//!
-//! - the feature `compose`, the library's ([`flm_core::stdlib::features::compose`]),
-//!   which `std` registers, assembles each output's
-//!   [output regions](flm_core::core::region::Regions) through a compose template (a text
-//!   with named places for the regions); for an output it serves, [`session::prepare`] adds
-//!   to the plan a preference for its stage over the backend's own
-//!   final stage (the stage that assembles the output in the backend's own layout; see
-//!   [`flm_core::core::region`]),
-//!   and selects, as the [pieces](flm_core::core::piece::Piece) the output's backend builds
-//!   (document-level values placed beside the content, such as the title or the list of
-//!   footnotes), the pieces the chosen template accepts;
-//! - the feature `compose-standard` ([`stdpkg::compose_standard`]) contributes the
-//!   template engine `minijinja` and the host's own compose templates to the feature
-//!   `compose`;
-//! - the feature `write` ([`stdpkg::write`]) hands the output's files to the sink, and
-//!   contributes the naming scheme ([`output::Naming`]) to the library's
-//!   [service slot](flm_core::core::services) `flm.artifacts.namer` (a declared name to
-//!   which features contribute shared values), from which a stage of any feature can learn where an artifact
-//!   will be written;
-//! - under the cargo feature `graphics`, the feature `graphics-files` contributes the
-//!   services of the module `graphics` that find, inspect and convert image files;
-//! - the feature `preview` ([`stdpkg::preview`]) declares the script and the stylesheet of
-//!   the live preview's page;
-//! - under the cargo feature `citations`, the feature `citations-standard` contributes the
-//!   host's provider of citation entries to the library's feature `citations`, and the
-//!   outputs `bibtex` and `csl-json`.
-//!
-//! A [service](flm_core::core::services) of the registry is made once, by *prepare*, and
-//! serves every build. It reads files through a [`files::ServiceFiles`], to which each build
-//! attaches its own file reader ([`files::BuildFiles`]), so the files a service reads appear
-//! on that build's list of files read. The output folder given by the request
-//! ([`session::Request::output_folder`], an [`output::OutputFolder`]) is what the address is
-//! computed from when an output refers to an image file instead of holding the image (the
-//! graphics strategy `reference`). Every document uses the packages of its initial list
-//! before those it lists under `use`: the request's ([`session::Request::initial_use`]),
-//! else the front matter's `initial_use`, else the host's default
-//! ([`session::Request::default_initial_use`]), which is `std` unless the host sets another
-//! ([`packages`]). A document takes the whole package `std` or leaves it out of its initial
-//! list; it leaves out a single feature by switching it off in the settings. The package
-//! `std` holds no feature that processes mathematics, without which each formula of a
-//! document is an Error. Such a feature belongs to a *math processor*, a package chosen apart from the
-//! initial list ([`seed::MathChoice`]): by the request ([`session::Request::math`]), else by
-//! the front matter's `math`, else by the host's default
-//! ([`session::Request::default_math`]), which is no processor unless the host sets one, for
-//! example `passthrough`, the library's package `math-passthrough`, which the catalog
-//! carries. The processor's package is used after the packages of the initial list and
-//! before those of `use`. The packages that the request adds ([`session::Request::uses`])
-//! are used after those of `use`, as if the front matter listed them last there.
-//!
-//! # Documents of several files
-//!
-//! A document brings in other files with `\input`, which the library parses where the
-//! command is written. The library reads no file: for each `\input` it asks an
-//! [input resolver](flm_core::lang::InputResolver). [`session::build`] gives the library's
-//! assembling operation ([`flm_core::model::assemble`]) the host's input resolver,
-//! [`inclusion::Inclusion`], made over that build's file reader. It finds each file
-//! relative to the file holding the command, reads it and its front matter through
-//! [`files`] and [`seed`], and so every included file appears on the build's list of files
-//! read.
-//!
-//! # Watching a document
-//!
-//! The module [`watch`] holds the live preview. Its loop, `watch::Watch` (cargo feature
-//! `watch`), builds the document, then builds it again whenever a file the build read
-//! changes or its caller asks for a build, and hands its caller each build as a value, mainly
-//! an [`watch::update::Update`], which says what an open page must do to show the new
-//! build. It keeps what *prepare* made as long as [`session::Prepared::is_current`] says it
-//! is valid. The comparison of two builds, [`watch::update`], is compiled without the cargo
-//! feature. `watch::server` serves the output the loop holds to a browser on the same
-//! machine, keeps every open page up to date through a stream of messages, and opens a
-//! document's file in the editor at a given position (`watch::editor`); the script of the preview's
-//! page is declared by the feature [`stdpkg::preview`]. The command-line guide (section
-//! "Watching a document: the live preview") describes the preview for a user of the `flm`
-//! program.
+//! The engines `js`, `wasm` and `native` are off by default: turn on the engines that your
+//! program runs. Each engine compiles for WebAssembly. The build of the engine `js`
+//! compiles the C sources of QuickJS, and therefore needs a C compiler for the target: for
+//! WebAssembly, a `clang` that supports the target `wasm32`, together with `llvm-ar`. The
+//! default features of the `flm` program turn on every feature of this crate.
 
+// The documentation is written for a build with every feature, and links items that
+// exist only under some of them. A build that leaves one of these features off keeps
+// those links unresolved, and is not refused for them; the build with every feature
+// checks them.
+#![cfg_attr(
+    not(all(
+        feature = "svg2pdf",
+        feature = "resvg",
+        feature = "citations",
+        feature = "watch",
+        feature = "js",
+        feature = "wasm"
+    )),
+    allow(rustdoc::broken_intra_doc_links)
+)]
+
+#[cfg(feature = "fs")]
+pub mod author_settings;
 pub mod cache;
 #[cfg(feature = "citations")]
 pub mod citations;

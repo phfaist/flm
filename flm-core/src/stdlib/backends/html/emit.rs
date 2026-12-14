@@ -217,131 +217,157 @@ use super::stages::{HtmlSegment, StageFailed};
 
 // --- conditions ---------------------------------------------------------------------------
 
-/// Condition `flm.html.invalid-name` (Error): a name the emitter would write
-/// into the page is not a valid name of its kind, and writing it unchanged
-/// could produce markup nobody asked for.
+/// The error that is reported when a name that the HTML emitter would write
+/// into the page is not a valid name of its kind (id `flm.html.invalid-name`).
 ///
-/// Four kinds of name are checked, and each has its own recovery:
+/// A name written unchanged into the markup could end a tag early or add
+/// markup that nobody wrote. The emitter therefore checks the following names
+/// before it writes them:
 ///
-/// - the **tag** or an **attribute** name a [construct node](super::construct)
-///   carries. Such a name is writable when it is an ASCII letter followed by
-///   ASCII letters, digits and `-` (an attribute name also `_`, `:` and `.`);
-///   anything else could end the tag early or begin something the rule did not
-///   write. Recovery: the node is written as the unsupported stand-in, an
-///   empty `<span class="flm-pres-unsupported">` naming the element.
-/// - a **role** or a **kind** a presentation node's payload carries, which is
-///   written as one class or as one token of `data-flm-kind`. Such a name is
-///   writable when it is one token — not empty and holding no whitespace
-///   ([`is_valid_token`]), since both of those attributes separate their
-///   tokens by whitespace. Recovery: that one class or that one token is left
-///   out (and when no kind is left, the `data-flm-kind` attribute is not
-///   written at all), while everything else about the node is written as
-///   usual. The condition's `recovery` field says which of those happened.
-/// - a **tag** a host maps a heading kind to, in
-///   [`HtmlRenderOptions::heading_tags`]. Recovery: the heading is written with
-///   the tag of its level counted from the root heading level, `<h1>` to
-///   `<h6>`.
-/// - the name of a **custom style** a cell of a table of cells carries, which
-///   is written as the attribute `data-flm-style-<name>` on the cell. Such a
-///   name is writable when the whole attribute name is, as for a construct
-///   node's attribute above. Recovery: that one attribute is left out, and
-///   the cell is written otherwise as usual.
+/// - The tag name and the attribute names of a [construct
+///   node](super::construct). A tag name must consist of an ASCII letter
+///   followed by ASCII letters, digits and `-` ([`is_valid_tag_name`]). An
+///   attribute name may also contain `_`, `:` and `.`
+///   ([`is_valid_attribute_name`]). If a name is invalid, the node is written
+///   as an empty `flm.pres.unsupported` element, and its content is not
+///   written.
+/// - The tag that the host gives for a heading kind in the render option
+///   [`heading_tags`](HtmlRenderOptions::heading_tags). If this tag is not a
+///   valid tag name, the heading is written with the tag of its level, `<h1>`
+///   to `<h6>`.
+/// - The role and the kinds in the payload of a presentation node, which are
+///   written as a class and as tokens of the attribute `data-flm-kind`. A role
+///   or a kind may not be empty or contain whitespace ([`is_valid_token`]). An
+///   invalid role adds no class. An invalid kind is left out of
+///   `data-flm-kind`, and the attribute is not written when no kind is left.
+/// - The name of a custom style of a cell in a table of cells, which is
+///   written as the attribute `data-flm-style-<name>`. If this attribute name
+///   is not valid, the attribute is not written.
 ///
-/// None of these names is document text: the feature whose lowering rule
-/// staged the node wrote it, or the host gave it in its render options, so this
-/// condition reports a mistake in a feature or a host rather than in a
-/// document. It is reported at the node's position.
+/// In the last three cases, the rest of the node is written as usual. The
+/// names come from the features that produce the nodes, from the
+/// configuration of these features, or from the render options of the host.
+/// Reported at the position of the node.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.html.invalid-name",
-    message = "the {what} name `{name}` cannot be written into the HTML page: a tag name must be \
-               an ASCII letter followed by ASCII letters, digits and `-`, an attribute name may \
-               also contain `_`, `:` and `.`, and a role or a kind must be one word, not empty \
-               and without whitespace"
-)]
+#[diagnostic(id = "flm.html.invalid-name")]
 pub struct InvalidName {
-    /// The kind of name that was refused: `tag`, `attribute`, `role` or
-    /// `kind`.
+    /// The kind of name: `tag`, `attribute`, `role` or `kind`.
     pub what: String,
-    /// The name, as the payload or the render options gave it.
+    /// The invalid name. For a custom style of a cell, this is the whole
+    /// attribute name `data-flm-style-<name>`.
     pub name: String,
-    /// What the emitter wrote instead, in words (data for a reader of the
-    /// diagnostic; the message does not include it).
+    /// A description of what the emitter wrote in place of the name, as data
+    /// for a program that reads the diagnostic. The message does not include
+    /// it.
     pub recovery: String,
 }
 
-/// Condition `flm.html.refused-address` (Error): a link's or an image's address
-/// has a scheme that the [address policy](super::check_address) does not allow
-/// under the render option [`HtmlAllowedUrlSchemes`], such as `javascript`.
+/// Writes the message of the error, with the rule that applies to the kind of
+/// name given by [`what`](InvalidName::what).
+impl fmt::Display for InvalidName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = &self.name;
+        match self.what.as_str() {
+            "tag" => write!(
+                f,
+                "Invalid HTML tag name ‘{name}’: tag names must consist of an \
+                 ASCII letter followed by ASCII letters, digits and ‘-’"
+            ),
+            "attribute" => write!(
+                f,
+                "Invalid HTML attribute name ‘{name}’: attribute names must \
+                 consist of an ASCII letter followed by ASCII letters, digits, \
+                 ‘-’, ‘_’, ‘:’ and ‘.’"
+            ),
+            what @ ("role" | "kind") => write!(
+                f,
+                "Invalid {what} name ‘{name}’: {what} names may not be empty or \
+                 contain whitespace"
+            ),
+            what => write!(f, "Invalid {what} name ‘{name}’ for the HTML page"),
+        }
+    }
+}
+
+/// The error that is reported when the address of a link or an image has a
+/// URL scheme that is not allowed in the HTML output (id
+/// `flm.html.refused-address`).
 ///
-/// Reported at the link's or the image's position. Recovery: the address is
-/// not written. The link keeps its text and the image its alternative text, so
-/// the content stays and only the address is lost.
+/// The allowed schemes are set with the render option
+/// [`HtmlAllowedUrlSchemes`], and [`check_address`] checks each address. By
+/// default, an address may have no scheme or one of the schemes listed in
+/// [`DEFAULT_ALLOWED_URL_SCHEMES`](super::DEFAULT_ALLOWED_URL_SCHEMES), such
+/// as `https`, and the address of an image may also be a `data:image/…`
+/// address. The check prevents, for instance, a `javascript:` link, which
+/// runs a program in the browser of the reader when the reader follows it.
+///
+/// Reported at the position of the link or the image. The address is not
+/// written: a link is written with its text and without a target, and an
+/// image is written with its alternative text and without this address.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.refused-address",
-    message = "the address `{address}` in the `{attribute}` attribute uses the scheme `{scheme}`, which is \
-               not allowed; the allowed addresses are {allowed}"
+    message = "Disallowed URL scheme ‘{scheme}’ in address ‘{address}’ (allowed: {allowed})"
 )]
 pub struct AddressRefused {
-    /// The address as the link or image gives it.
+    /// The address, as given in the link or the image.
     pub address: String,
-    /// The scheme, in lower case and without its colon.
+    /// The URL scheme of the address, in lower case and without the colon,
+    /// e.g. `javascript`.
     pub scheme: String,
-    /// The attribute the address would have been written in: `href`, `src` or
-    /// `srcset`.
+    /// The HTML attribute in which the address would have been written: `href`
+    /// for a link, `src` or `srcset` for an image.
     pub attribute: String,
-    /// The addresses allowed under the value of [`HtmlAllowedUrlSchemes`] in
-    /// effect, in words, as the message gives them.
+    /// A description of the addresses that the current value of
+    /// [`HtmlAllowedUrlSchemes`] allows, as the message gives it.
     pub allowed: String,
 }
 
-/// Condition `flm.html.refused-in-math` (Error): an attribute value the
-/// emitter would write inside a formula contains a sequence that would break
-/// the formula.
+/// The error that is reported when the value of an HTML attribute inside a
+/// formula contains a sequence that would end the formula early (id
+/// `flm.html.refused-in-math`).
 ///
-/// Content inside a formula is written as HTML inside the formula's LaTeX
-/// ([the module documentation](self#mathematics)). The formula renderer
-/// searches all the characters of the formula, attribute values included, for
-/// the closing delimiter the emitter wrote and for its `<tex-html>` tag. Text
-/// holding one of those sequences is broken up with an empty element where it
-/// is written; an attribute value cannot be broken up that way, because an
-/// element written into it would reach the reader as characters.
+/// Content inside a formula, such as the text of `\text{…}`, is written as
+/// HTML inside the LaTeX of the formula, in a `<tex-html>` element (see [the
+/// module documentation](self#mathematics)). The formula renderer in the
+/// browser searches all characters of the formula, including attribute
+/// values, for the closing delimiter of the formula and for the tags
+/// `<tex-html` and `</tex-html`. Where such a sequence occurs in text, the
+/// emitter breaks it up by writing an empty element into it. An attribute
+/// value cannot be broken up in this way, so an attribute whose value
+/// contains such a sequence is not written.
 ///
-/// Reported at the node's position, or at the formula's when the element
-/// belongs to no node of its own. Recovery: that one attribute is left out,
-/// and everything else about the element, its content above all, is written
-/// as usual.
+/// Reported at the position of the node that the element belongs to, or at
+/// the position of the formula when the element belongs to no node. The
+/// attribute is not written. The element and its content are written as
+/// usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.refused-in-math",
-    message = "an attribute value inside a formula must not contain `{sequence}`, which the \
-               formula renderer would read as the end of the formula or as its own tag: the \
-               value of the `{attribute}` attribute contains it"
+    message = "Invalid value of HTML attribute ‘{attribute}’ inside mathematics: the \
+               value may not contain ‘{sequence}’"
 )]
 pub struct RefusedInMath {
-    /// The attribute that was left out, by the name it would have been
-    /// written under: `id`, `class`, a `data-flm-…` attribute, or an attribute
-    /// a lowering rule asked for.
+    /// The name of the attribute that is not written, e.g. `id`.
     pub attribute: String,
-    /// The characters in the value that the formula renderer would read as
-    /// the end of the formula or as its own tag: the closing delimiter of the
-    /// surrounding formula (`\)`, `\]` or `\end{<env>}`), `<tex-html` or
-    /// `</tex-html`.
+    /// The sequence found in the value: the closing delimiter of the formula
+    /// (`\)`, `\]` or `\end{<env>}`), `<tex-html` or `</tex-html`.
     pub sequence: String,
 }
 
-/// Condition `flm.html.worker-thread-unavailable` (Error): the emitter could
-/// not run, because the calling thread is not a worker thread and the
-/// operating system refused to create one.
+/// The error that is reported when the operating system fails to create a
+/// worker thread for writing HTML (id `flm.html.worker-thread-unavailable`).
 ///
-/// A worker thread is a thread marked with the size of its stack
-/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
-/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack,
-/// when the calling thread is not one. The emitter needs one because its walk
-/// recurses as deeply as the tree nests, and its depth limit is read from the
-/// stack that the thread declares. Reported at no position in a document. Recovery: nothing is written for the tree.
+/// The HTML emitter walks a tree recursively, so [`emit_tree`] runs the walk
+/// on a worker thread, a thread that declared the size of its stack (see
+/// [`on_worker_thread`](crate::lang::guard::on_worker_thread)). When the
+/// calling thread is not a worker thread, [`emit_tree`] creates one with a
+/// stack of [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE)
+/// bytes. This error is reported when the operating system fails to create
+/// this thread.
+///
+/// Reported by [`emit_tree`] at no position in the document. [`emit_tree`]
+/// returns no HTML for the tree.
 // The emitter creates the worker thread itself rather than requiring the
 // caller to run it on one, so that a deeply nested document never crashes the
 // process. The refusal is the operating system's and cannot be provoked without
@@ -349,11 +375,11 @@ pub struct RefusedInMath {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.worker-thread-unavailable",
-    message = "writing HTML needs a thread with a large stack, and the operating system \
-               refused to create one: {detail}"
+    message = "Failed to create a thread with a sufficiently large stack for writing HTML: \
+               {detail}"
 )]
 pub struct NoWorkerThread {
-    /// The operating system's error.
+    /// The error message of the operating system.
     pub detail: String,
 }
 
@@ -364,23 +390,24 @@ pub struct NoWorkerThread {
 /// remains for guarded operations when it starts, divided by this estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// Condition `flm.html.nesting-too-deep` (Error): a lowered tree nests deeper
-/// than the emitter's depth limit, which the walk reads when it starts from
-/// the stack that remains on its thread (see the [module
-/// documentation](self#limits-on-nesting)). The detail gives the limit, in
-/// levels.
+/// The error that is reported when a lowered tree is nested too deeply to be
+/// written as HTML (`flm.html.nesting-too-deep`).
 ///
-/// Every recursive tree walk in this library is bounded in this way, and each
-/// reports its own condition, so a diagnostic says which step ran out of room.
-/// Recovery: nothing is written for that tree, and one Error is reported at
-/// its root.
+/// The HTML emitter limits the depth of its recursive walk of the tree. The
+/// limit is computed when the walk starts, from the stack that remains on the
+/// worker thread (see [limits on nesting](self#limits-on-nesting)). The other
+/// recursive walks of a tree in the library report conditions of their own,
+/// for instance `flm.lowering.nesting-too-deep` for the lowering.
+///
+/// Reported by [`emit_tree`] at the root of the tree. [`emit_tree`] returns no
+/// HTML for the tree.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.nesting-too-deep",
-    message = "the content nests too deeply to be written as HTML: {detail}"
+    message = "Content too deeply nested to be written as HTML ({detail})"
 )]
 pub struct NestingTooDeep {
-    /// The limit that was exceeded, in words.
+    /// The limit that was exceeded, in the form `more than N levels`.
     pub detail: String,
 }
 
@@ -1158,7 +1185,7 @@ impl<'o> Emitter<'o> {
             StageFailed {
                 stage: String::from(super::stages::EMIT_STAGE),
                 detail: format!(
-                    "the element `{}` reached the HTML emitter, which cannot write it",
+                    "Unsupported element ‘{}’",
                     element_of(node).name
                 ),
             },
@@ -2647,7 +2674,7 @@ impl<'o> Emitter<'o> {
     /// ([`writable_in_math`](Emitter::writable_in_math)): a value holding the
     /// closing delimiter of the surrounding formula would end that formula
     /// early, and only the emitter knows which delimiter it wrote. A body given
-    /// as [`Markup`] is written unchanged, there as anywhere else: the code
+    /// as [`Markup`](TagBody::Markup) is written unchanged, there as anywhere else: the code
     /// that staged the node created those bytes and is responsible for them
     /// ([`HtmlTagPayload`] says what that means inside a formula).
     ///

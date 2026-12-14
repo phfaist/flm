@@ -1,0 +1,72 @@
+# The desktop application of FLM: a window per document, which shows the live preview of
+# the document (the tools page of `flm watch`) in a web view, with Tauri.
+#
+# A crate of its own, outside the repository's workspace (its own empty `[workspace]`
+# table below): Tauri needs a newer Rust than the workspace's floor, and the system's web
+# view libraries (on Linux, WebKitGTK and GTK), which the checks of the workspace do not
+# install. `scripts/check.sh app` runs its tests and clippy. Its build folder is
+# `flm-app/target/`.
+#
+# The lockfile `Cargo.lock` beside this file is committed: when the version or the
+# dependencies of the workspace's crates change, regenerate it with
+#
+#     cargo generate-lockfile --manifest-path flm-app/Cargo.toml --offline
+[package]
+name = "flm-app"
+description = "The desktop application of FLM: the live preview of a document in a window"
+# The version of the workspace (its `Cargo.toml`, `[workspace.package]`).
+version = "0.8.0"
+edition = "2024"
+# The floor of the plugin `tauri-plugin-dialog` (Tauri's own is 1.92).
+rust-version = "1.94"
+authors = ["Philippe Faist"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/phfaist/flm"
+publish = false
+
+[[bin]]
+name = "flm-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The preview of one document (`flm::preview`), as `flm watch` runs it, with the extensions
+# shipped with FLM.
+flm = { path = "../flm" }
+# The watch loop's handle and the port of a preview (the live preview, feature `watch`), the
+# stop of the programs that extensions started (feature `fs`), and the request of the check
+# for updates (feature `download`).
+flm-host = { path = "../flm-host", default-features = false, features = ["fs", "watch", "download"] }
+# The windows and their web views.
+tauri = { version = "2", features = [] }
+# The system's dialogs: the choice of a document to open, the place of an export, and the
+# message of a failure.
+tauri-plugin-dialog = "2"
+# One process of the app per user session: a second start hands its arguments to the
+# running app and ends.
+tauri-plugin-single-instance = "2"
+# The system's browser, for the addresses that a window does not show; the crate with which
+# `flm watch` opens the browser.
+open = "5"
+# The app's own file (`.flm/app.json` of the home folder), the data of the app's own pages,
+# and GitHub's description of a release.
+serde_json = "1"
+# The versions of the app and of a release, compared by the check for updates.
+semver = "1"
+# The day in the author's time zone, which a starter document's copy holds
+# (`chrono::Local`; the crate `time` gives no local offset in a process with several threads),
+# and the time of the last check for updates.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(unix)'.dependencies]
+# The function `setsid` of the C library, for the login shell that gives the app its program
+# search path (`src/search_path.rs`).
+libc = "0.2"
+
+[dev-dependencies]
+# The progress scope of a build, for the test that builds the starter documents.
+flm-core = { path = "../flm-core", default-features = false }
+
+[workspace]

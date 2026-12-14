@@ -8,7 +8,8 @@
 //! loads with `\usepackage`: the package requests ([`super::packages`]), the
 //! declarations of the characters written as UTF-8 ([`super::escape`]), the
 //! definition pieces the lowering rules required ([`super::preamble`]), the
-//! definitions a feature writes from its configuration, and the user
+//! definitions a feature writes from the settings (a feature's
+//! configuration or option values), and the user
 //! definitions the recomposed LaTeX calls ([`super::names`]).
 //!
 //! A user customizes what the file defines without editing it. Every
@@ -42,7 +43,7 @@
 //! 5. the declarations of the characters written as UTF-8, from the
 //!    [`Declared`] record of the escaping;
 //! 6. the definition pieces, in the order given;
-//! 7. the definitions a feature writes from its configuration;
+//! 7. the definitions a feature writes from the settings;
 //! 8. the recomposed user definitions;
 //! 9. the author's LaTeX for the end of the file
 //!    ([`ExtraPreamble::at_end`]), followed by `\endinput`.
@@ -178,11 +179,12 @@ pub struct RecomposedDefinition {
     /// expandable one. An environment is neither: it is always changed with
     /// `\RenewDocumentEnvironment`.
     pub robust: bool,
-    /// The feature that wrote the definition from its own configuration, where
-    /// the document declared none (`defterm` for the environment of a defined
-    /// term): such a definition is guarded, and the style file writes it
-    /// before the document's own definitions, its comment line giving the
-    /// feature's name. `None` for a user definition.
+    /// The feature that wrote the definition from the settings (a feature's
+    /// configuration or option values), where the document declared none
+    /// (`defterm` for the environment of a defined term): such a definition
+    /// is guarded, and the style file writes it before the document's own
+    /// definitions, its comment line giving the feature's name. `None` for a
+    /// user definition.
     pub feature: Option<String>,
     /// Whether the definition is a feature's **declaration** — LaTeX that
     /// makes something other than a command definition, such as
@@ -212,8 +214,8 @@ impl RecomposedDefinition {
         }
     }
 
-    /// The same definition written by the feature `feature` from its own
-    /// configuration ([`feature`](field@Self::feature)).
+    /// The same definition written by the feature `feature` from the
+    /// settings ([`feature`](field@Self::feature)).
     pub fn of_feature(mut self, feature: impl Into<String>) -> RecomposedDefinition {
         self.feature = Some(feature.into());
         self
@@ -603,12 +605,12 @@ pub fn style_body(
         }
     }
 
-    // A feature's definitions, written from its configuration, stand apart
+    // A feature's definitions, written from the settings, stand apart
     // from the document's own and before them, guarded like a piece.
     let (by_features, by_document): (Vec<&RecomposedDefinition>, Vec<&RecomposedDefinition>) =
         definitions.iter().partition(|definition| definition.feature.is_some());
     if !by_features.is_empty() {
-        out.push_str("% --- definitions written from the configuration of FLM features ---\n");
+        out.push_str("% --- definitions written from the settings of FLM features ---\n");
         for definition in by_features {
             let RecomposedDefinition { name, text, robust, feature, declaration, .. } =
                 definition;
@@ -624,12 +626,12 @@ pub fn style_body(
             if *declaration {
                 // A declaration defines no command a user redefines as a
                 // whole; the comment says what its test does.
-                out.push_str(" feature's, written from its configuration): declared unless \\");
+                out.push_str(" feature's, written from the settings): declared unless \\");
                 out.push_str(name);
                 out.push_str(" is already defined, so a definition made earlier under that name is kept\n");
             } else {
                 out.push_str(
-                    " feature's, written from its configuration): defined unless the name is \
+                    " feature's, written from the settings): defined unless the name is \
                      already taken, so a definition of it made before this file is loaded wins; ",
                 );
                 out.push_str(renew);
@@ -1110,8 +1112,8 @@ mod tests {
             ],
             &ExtraPreamble::default(),
         );
-        let expected = "% --- definitions written from the configuration of FLM features ---\n\
-            % lemma (the theorems feature's, written from its configuration): declared unless \
+        let expected = "% --- definitions written from the settings of FLM features ---\n\
+            % lemma (the theorems feature's, written from the settings): declared unless \
             \\lemma is already defined, so a definition made earlier under that name is kept\n\
             \\ifcsname lemma\\endcsname\\else\\newtheorem{lemma}[theorem]{Lemma}\\fi\n\
             % --- user definitions ---\n";

@@ -6,8 +6,7 @@
 
 import { signal } from '@preact/signals';
 import type { BuildEvent, BuildState } from './build';
-import type { ExportAction } from '../../shared/export';
-import type { LastExport } from './export';
+import type { Export } from './export';
 import { INITIAL, SLOW_BUILD_MS, step } from './build';
 import type { Side, Sizes } from './layout';
 import type { LabelFilter } from './outline';
@@ -95,20 +94,4 @@ export function showSettingsOf(name: string): void {
 }
 
 /** The Export tab's state, kept while the tab is hidden. */
-export interface Export {
-  /** The build type chosen in the tab, or `null` for the build type shown. */
-  profile: string | null;
-  /** Whether the checkbox that confirms an export despite the errors is checked. */
-  confirmed: boolean;
-  /** The action of the export under way, or `null` while none runs. */
-  running: ExportAction | null;
-  /**
-   * The last export and its result, or `null` before any, after a download, and after a
-   * refusal for the document's errors once the stream reports the problems again (the next
-   * `hello` or `update`: `resultAfterBuild`). The tab shows the result only under the build
-   * type exported (`resultFor`).
-   */
-  last: LastExport | null;
-}
-
 export const exporting = signal<Export>({ profile: null, confirmed: false, running: null, last: null });

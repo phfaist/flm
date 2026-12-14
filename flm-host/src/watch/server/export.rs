@@ -1,8 +1,10 @@
 //! The requests of the export: `GET` of [`EXPORT`](super::EXPORT), the name and the command
 //! lines of an export; `POST` of [`EXPORT`](super::EXPORT), an export carried out by the
-//! watch loop ([`Handle::export`](crate::watch::Handle::export)); and `POST` of
-//! [`EXPORT_OPEN`](super::EXPORT_OPEN), the main file of the last export saved opened
-//! through the program's services
+//! watch loop ([`Handle::export`](crate::watch::Handle::export)), at a place that the
+//! program's services choose for *Export as…*
+//! ([`Services::place_chooser`](crate::watch::services::Services::place_chooser)); and
+//! `POST` of [`EXPORT_OPEN`](super::EXPORT_OPEN), the main file of the last export saved
+//! opened through the program's services
 //! ([`Services::open_file`](crate::watch::services::Services::open_file)).
 
 use std::io::{Cursor, Read, Write};
@@ -60,22 +62,45 @@ pub(super) fn describe(shared: &Shared, request: Request) {
     }
 }
 
-/// Answers a request to export the document: the watch loop builds it, and the answer names
-/// the files saved, or carries the file or the archive to download, or says why nothing was
-/// written. See the [module documentation](super), "Exporting the document".
+/// Answers a request to export the document: the watch loop builds it, at the place that
+/// the program's services choose for the action `save_as`, and the answer names the files
+/// saved, or carries the file or the archive to download, or says why nothing was written.
+/// See the [module documentation](super), "Exporting the document".
 pub(super) fn export(shared: &Shared, mut request: Request) {
     let mut body = Vec::new();
     let read = request.as_reader().take(EXPORT_BODY_LIMIT + 1).read_to_end(&mut body);
-    let Some(order) = read.ok().filter(|_| body.len() as u64 <= EXPORT_BODY_LIMIT).and_then(|_| order_of(&body)) else {
+    let Some(asked) = read.ok().filter(|_| body.len() as u64 <= EXPORT_BODY_LIMIT).and_then(|_| asked_of(&body)) else {
         let reason = "The body must be a JSON object of at most 4 KiB with a build type (‘profile’), an action \
-                      (‘save’ or ‘download’) and ‘continue_with_errors’ (true or false)";
+                      (‘save’, ‘save_as’ or ‘download’) and ‘continue_with_errors’ (true or false)";
         reply(request, 400, Some("text/plain"), None, reason.as_bytes());
         return;
     };
+    let action = match asked.action {
+        Action::Save => ExportAction::SaveAsSibling,
+        Action::Download => ExportAction::Download,
+        Action::SaveAs => {
+            let Some(chooser) = shared.services.place_chooser() else {
+                let reason = "Missing way to choose where an export is saved in this preview";
+                reply(request, 501, Some("text/plain"), None, reason.as_bytes());
+                return;
+            };
+            // The export's name prepares the build type, before the author chooses a place.
+            let suggested = match shared.handle.export_place(asked.profile.as_str()) {
+                Ok(suggested) => suggested,
+                Err(error) => return refuse(request, &error),
+            };
+            match chooser.choose(&suggested) {
+                Some(path) => ExportAction::SaveAt { path },
+                None => return reply(request, 204, None, None, b""),
+            }
+        }
+    };
+    let order = ExportOrder { profile: asked.profile, action, continue_with_errors: asked.continue_with_errors };
     match shared.handle.export(order) {
-        Ok(Exported::Saved { name, files, main }) => {
+        Ok(Exported::Saved { name, folder, files, main }) => {
             shared.state().exported = Some(main);
-            let answer = json!({ "name": name, "files": files });
+            let folder = to_system(&folder).map(|system| system.display().to_string()).unwrap_or(folder);
+            let answer = json!({ "name": name, "files": files, "folder": folder });
             reply(request, 200, Some("application/json"), None, answer.to_string().as_bytes());
         }
         Ok(Exported::Download { name, stem, files }) => download(request, &name, &stem, &files),
@@ -103,19 +128,38 @@ pub(super) fn open(shared: &Shared, request: Request) {
     }
 }
 
-/// The export a request's body orders, `{"profile": NAME, "action": "save" | "download",
-/// "continue_with_errors": BOOL}`, the name a text that is not empty; `None` when the body
-/// is not that.
-fn order_of(body: &[u8]) -> Option<ExportOrder> {
+/// The action that a request's body names.
+enum Action {
+    /// `save`: *Save as sibling*.
+    Save,
+    /// `save_as`: a save at the place that the program's services choose.
+    SaveAs,
+    /// `download`: *Download*, the files given back in the answer.
+    Download,
+}
+
+/// What a request's body asks for: the build type, the action, and whether the export
+/// continues with errors.
+struct Asked {
+    profile: String,
+    action: Action,
+    continue_with_errors: bool,
+}
+
+/// The export a request's body asks for, `{"profile": NAME, "action": "save" | "save_as" |
+/// "download", "continue_with_errors": BOOL}`, the name a text that is not empty; `None`
+/// when the body is not that. The body names no place.
+fn asked_of(body: &[u8]) -> Option<Asked> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let profile = value.get("profile")?.as_str().filter(|profile| !profile.is_empty())?;
     let action = match value.get("action")?.as_str()? {
-        "save" => ExportAction::SaveAsSibling,
-        "download" => ExportAction::Download,
+        "save" => Action::Save,
+        "save_as" => Action::SaveAs,
+        "download" => Action::Download,
         _ => return None,
     };
     let continue_with_errors = value.get("continue_with_errors")?.as_bool()?;
-    Some(ExportOrder { profile: profile.to_owned(), action, continue_with_errors })
+    Some(Asked { profile: profile.to_owned(), action, continue_with_errors })
 }
 
 /// Answers a request of the export that wrote nothing, the reason on the first line and the

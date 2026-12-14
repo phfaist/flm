@@ -250,11 +250,11 @@
 //!    `new StageDecl("wc.count", Effect.Compute, Scope.PerTree).writes("wc.words")`.
 //!    Another associated constructor is a static method of the same name:
 //!    `Definition.macro_("shout", [ArgDef.mandatory("text")])`,
-//!    `Artifact.bytes(new ArtifactId("typst", "document"), "application/x-typst", text).as_entry()`. A field whose
-//!    name a builder method takes is held under the name with a trailing
-//!    underscore (`def.docs_`); `toJSON()` answers the Rust names. A value
-//!    read back from Rust (a span, a walk entry, a node's address, the map
-//!    `ud.definition()` answers) is a plain object of its shape:
+//!    `Artifact.bytes(new ArtifactId("typst", "document"), "application/x-typst", text).as_entry()`.
+//!    A field whose name a builder method takes is held under the name with a
+//!    trailing underscore (`def.docs_`); `toJSON()` answers the Rust names. A
+//!    value read back from Rust (a span, a walk entry, a node's address, the
+//!    map `ud.definition()` answers) is a plain object of its shape:
 //!    `node.span()` is `{ start, end }`. The constructors `UserDefinition::new`
 //!    and `DefinitionBindings::new` answer objects held in Rust:
 //!    `new UserDefinition(definition)` and `new DefinitionBindings(site, variant)`
@@ -333,7 +333,8 @@
 //!    (`TemplateModule`) are such objects too, given to `b.contribute_to` or
 //!    `b.peer_slot`; the Rust method `name()` of these two traits is a
 //!    property of the object, `name`, by which the binding finds the object
-//!    again and the messages name it ([A citation provider](#a-citation-provider),
+//!    again and the messages name it
+//!    ([A citation provider](#a-citation-provider),
 //!    [A compose template written as a module](#a-compose-template-written-as-a-module)).
 //!
 //!    `Expansion.Default` keeps the use site: with `expand_in_tree_rule_for`
@@ -351,10 +352,10 @@
 //!    boolean; listed when absent) and `toc_title(node)` (a `ContentRef` or
 //!    `null`; no title when absent). Whether the object has `in_toc` and
 //!    `toc_title` is read when `register` gives it to FLM: either one added
-//!    to the object later is never called. An aspect handler is called on the thread that runs the
-//!    stage asking for it (the reference points and the table of contents),
-//!    and is lent the node alone: it has no context, no lowerer and no
-//!    durable table. A build hook is an object as well:
+//!    to the object later is never called. An aspect handler is called on the
+//!    thread that runs the stage asking for it (the reference points and the
+//!    table of contents), and is lent the node alone: it has no context, no
+//!    lowerer and no durable table. A build hook is an object as well:
 //!    `b.late_init({ late_init(lang, diags) {…} })`, called once the
 //!    language is built, with the built language and a `diags` whose
 //!    `push(diagnostic)` adds to the registry's build diagnostics (rule 11);
@@ -363,11 +364,12 @@
 //! 8. **`Result<T, E>`** is `T`, or a thrown `FlmError`: `error.kind` is the
 //!    `ExtError` variant's name (`"handler"`, `"stale_handle"`,
 //!    `"argument"`, `"name_outside_extension"`, `"value"`, `"core"`,
-//!    `"host"`, `"unsupported"`, `"stale_durable"`; for a failure followed by what the
-//!    queued jobs met, the failure's own), `error.message` its text, `error.data` its
-//!    [`data`](crate::ExtError::data) map: `read_chars(nodes)` over a node
-//!    that is not characters throws kind `"core"` with that node's index in
-//!    its tree (not its position in `nodes`) at `error.data.data.node`. A handler may catch it; uncaught, the handler
+//!    `"host"`, `"unsupported"`, `"stale_durable"`; for a failure followed by
+//!    what the queued jobs met, the failure's own), `error.message` its text,
+//!    `error.data` its [`data`](crate::ExtError::data) map: `read_chars(nodes)`
+//!    over a node that is not characters throws kind `"core"` with that node's
+//!    index in its tree (not its position in `nodes`) at
+//!    `error.data.data.node`. A handler may catch it; uncaught, the handler
 //!    fails and the diagnostic's data holds it under `data.flm_error`.
 //! 9. **`Option<T>`** is `T` or `null`. A `Vec<T>` is an array; a tuple is an
 //!    array of its elements. Two kinds of object stand for the collections
@@ -406,7 +408,8 @@
 //!     `{ text }`, or `{ base64 }` (bytes of any kind).
 //! 11. **A diagnostic** a handler reports is the plain object
 //!     `{ id, severity, message, data, at }` (`data` and `at` optional, `at` a
-//!     node): `out.diags({ id: "wc.empty", severity: Severity.Warning, message: "the tree has no words" })`.
+//!     node):
+//!     `out.diags({ id: "wc.empty", severity: Severity.Warning, message: "the tree has no words" })`.
 //!     Its `id` is any identifier, a library condition's included.
 //! 12. **A `const` name** is a constant of the same name and value:
 //!     `MATH === "flm.math"` in `flm:stdlib/features/math`,
@@ -556,10 +559,10 @@
 //!   `b.table_named(name, StandardTable.LoweredTrees, docs)`;
 //! - the emit stage is a stage object, as `b.stage` takes one: it reads the
 //!   lowered trees (`cx.get(name).lowered`, an object with `trees()`,
-//!   `tree(id)`, `requires(id)`, `rounds(id)` and `node_at(addr)`), walks the nodes of each
-//!   tree from its `root()` (`element_name()`, `payload()`, `slot_count()`,
-//!   `slot_content_nodes(i)`, …) and pushes the text it writes into a table
-//!   of the extension's own;
+//!   `tree(id)`, `requires(id)`, `rounds(id)` and `node_at(addr)`), walks the
+//!   nodes of each tree from its `root()` (`element_name()`, `payload()`,
+//!   `slot_count()`, `slot_content_nodes(i)`, …) and pushes the text it writes
+//!   into a table of the extension's own;
 //! - the final stage is a stage object too: it reads that text and pushes the
 //!   output's files into a table declared with `StandardTable.ArtifactSet`, one
 //!   push per file (`Artifact.bytes(new ArtifactId(owner, name), media_type,
@@ -643,12 +646,12 @@
 //! through which a handler reaches what the sandbox keeps out; the one this
 //! crate defines are `files` ([`crate::host::files`]) and `download`
 //! ([`crate::host::download`], the file at an `https` address), and a program
-//! may offer others (the `flm` program also offers `cache`, which stores and reads the
-//! values of the caches a package declares, and `programs`, which finds and
-//! runs a program installed on the machine; see [Trust](crate#trust)). A package declares the
-//! services its handlers call in its package object's `host` list: a package
-//! declaring a service the program does not offer does not load, and the
-//! list enters the digest.
+//! may offer others (the `flm` program also offers `cache`, which stores and
+//! reads the values of the caches a package declares, and `programs`, which
+//! finds and runs a program installed on the machine; see
+//! [Trust](crate#trust)). A package declares the services its handlers call in
+//! its package object's `host` list: a package declaring a service the program
+//! does not offer does not load, and the list enters the digest.
 //!
 //! A stage's context, a citation provider's context and a template module's
 //! context answer `cx.host(name)`: the service `name` as an object valid for
@@ -673,9 +676,9 @@
 //! of `flm:host` ([`api::host::path`](crate::api::host::path)) joins a
 //! relative path to the module's folder and answers its qualified path:
 //! `path(import.meta, "./style.css")` is `"self:templates/html/style.css"`.
-//! The document's files are read
-//! through the program's file reader, so a program that watches the files a
-//! build read (a live preview) builds again when one changes. Text and "nothing there" cross; bytes do not (a
+//! The document's files are read through the program's file reader, so a
+//! program that watches the files a build read (a live preview) builds again
+//! when one changes. Text and "nothing there" cross; bytes do not (a
 //! template module's shipped files are read by the binding, see below). A
 //! failure of the service is a thrown `FlmError` of kind `host`, whose text
 //! is "`files.read_text`: DETAIL".
@@ -790,8 +793,7 @@
 //!   extension, media_type, text }` (a text it computed) or `{ name, file,
 //!   media_type }` (a file at the qualified path `file`, read by the
 //!   binding; `media_type` optional, given by the file's extension
-//!   otherwise). The program names them and writes
-//!   them beside the page.
+//!   otherwise). The program names them and writes them beside the page.
 //! - `render(data, cx)` answers the page, a text. `data` is `{ html, regions:
 //!   [[name, text], …], pieces: [{ name, place, text, words }, …],
 //!   metadata, config, artifacts: [[name, path], …] }`, `artifacts` holding the
@@ -1025,8 +1027,8 @@
 //!
 //! With [`JsSettings::strict`], every outermost handler call runs on a fresh
 //! engine instance, dropped after the call: module-level state never
-//! survives a call. It is meant for tests of an extension, to show that nothing it computes
-//! depends on what an earlier call left behind.
+//! survives a call. It is meant for tests of an extension, to show that
+//! nothing it computes depends on what an earlier call left behind.
 //!
 //! # The rehearsal
 //!

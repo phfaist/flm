@@ -1,6 +1,6 @@
 //! What the program does for the preview's gestures: finding the editors and opening a
 //! place of the document's files in one of them (`watch::editor` and the server's address
-//! `/.flm-preview/open`), and
+//! `/.flm-preview/open`, and the same opening asked for by the program), and
 //! the labels of the page's elements each update carries, for copying a reference. The
 //! loop is driven over files held in memory, each of its events handed to the server, and
 //! the requests are sent over plain connections of this machine. Each editor is a script of
@@ -26,10 +26,11 @@ use editor::{failing_editor, fake_editor, folder, recorded};
 use flm_host::files::MemoryFiles;
 use flm_host::output::Naming;
 use flm_host::session::{Input, Request};
-use flm_host::watch::editor::{EDITORS, EditorCommand, Editors, UnknownEditor};
+use flm_host::watch::editor::{EDITORS, EditorCommand, EditorName, Editors, Spot, UnknownEditor};
 use flm_host::watch::server::{OPEN, Opening, Port, Server, VIEWER};
 use flm_host::watch::settings::DocumentSettings;
-use flm_host::watch::{Event, Handle, Watch};
+use flm_host::watch::viewer::{SharedViewer, ViewerFile};
+use flm_host::watch::{Event, Handle, Watch, build_settings};
 
 /// The upper bound of every wait.
 const BOUND: Duration = Duration::from_secs(30);
@@ -81,8 +82,9 @@ impl Preview {
         let mut request = Request::new(Input::File(String::from(name)));
         request.default_math = flm_host::seed::MathChoice::processor("passthrough");
         request.naming = Naming::Folder;
+        request.continue_with_errors = true;
         let files = Arc::new(files);
-        let watch = Watch::new(request, files.clone(), Vec::new());
+        let watch = Watch::new(request, files.clone(), Vec::new()).preview_settings(build_settings());
         let handle = watch.handle();
         let (tell, openings) = channel();
         // The settings are read and never saved here.
@@ -93,6 +95,7 @@ impl Preview {
                 name,
                 handle.clone(),
                 editors,
+                &SharedViewer::new(ViewerFile::in_memory()),
                 move |opening| {
                     let _ = tell.send(opening);
                 },
@@ -168,7 +171,7 @@ fn change_viewer(address: SocketAddr, changes: serde_json::Value) -> (u16, Strin
 
 /// The editors found on the search path `folder` alone.
 fn on_path(folder: &std::path::Path) -> Editors {
-    Editors::find(None, Some(folder.as_os_str()), &[]).unwrap()
+    Editors::find(None, Some(folder.as_os_str()), &[])
 }
 
 /// The path the editor is given for the file named `name`.
@@ -234,6 +237,33 @@ fn the_program_is_told_what_became_of_each_request_to_open_a_place() {
     let (status, message) = open(preview.address(), "doc/other.flm", 0);
     assert_eq!(status, 403);
     assert_eq!(preview.opening(), Opening::Refused { reason: message });
+    preview.stop();
+}
+
+#[test]
+fn the_program_opens_a_place_as_a_page_does_and_is_given_the_outcome() {
+    let folder = folder("the_program_opens_a_place");
+    let record = folder.join("record");
+    fake_editor(&folder, "code", &record);
+    let preview = Preview::start(on_path(&folder));
+    let opener = preview.server.opener();
+    assert_eq!(opener.document(), "doc/paper.flm");
+    // The document's first line.
+    let opened = Opening::Opened { editor: String::from("code"), file: String::from("doc/paper.flm"), line: 1, column: 1 };
+    assert_eq!(opener.open(opener.document(), Spot::LineColumn { line: 1, column: 1 }), opened);
+    assert_eq!(preview.opening(), opened);
+    assert_eq!(recorded(&record), ["--goto", &format!("{}:1:1", given("doc/paper.flm"))]);
+    // A file the build did not read, refused as a page's request is.
+    let refused = opener.open("doc/other.flm", Spot::LineColumn { line: 1, column: 1 });
+    assert!(matches!(&refused, Opening::Refused { .. }), "{refused:?}");
+    assert_eq!(preview.opening(), refused);
+    preview.stop();
+    // Without an editor, the place to open.
+    let preview = Preview::start(Editors::none());
+    let opener = preview.server.opener();
+    let unopened = opener.open("doc/paper.flm", Spot::LineColumn { line: 1, column: 1 });
+    assert!(matches!(&unopened, Opening::Unopened { place, .. } if *place == format!("{}:1:1", given("doc/paper.flm"))), "{unopened:?}");
+    assert_eq!(preview.opening(), unopened);
     preview.stop();
 }
 
@@ -309,7 +339,7 @@ fn every_editor_is_looked_for_on_the_search_path_then_among_the_applications() {
     fake_editor(&apps, "Sublime Text.app/Contents/SharedSupport/bin/subl", &record);
     not_executable(&apps, "Visual Studio Code.app/Contents/Resources/app/bin/code");
     assert_eq!(EDITORS, ["code", "cursor", "codium", "zed", "emacsclient", "subl", "gvim", "mvim", "vim", "nvim"]);
-    let editors = Editors::find(None, Some(path.as_os_str()), &[apps.clone(), more_apps.clone()]).unwrap();
+    let editors = Editors::find(None, Some(path.as_os_str()), &[apps.clone(), more_apps.clone()]);
     let found: Vec<(&str, &str, PathBuf)> =
         editors.iter().map(|editor| (editor.name(), editor.label(), editor.program().to_path_buf())).collect();
     assert_eq!(
@@ -327,7 +357,7 @@ fn every_editor_is_looked_for_on_the_search_path_then_among_the_applications() {
     let names = |editors: &Editors| editors.iter().map(|editor| editor.name()).collect::<Vec<_>>();
     assert_eq!(names(&on_path(&path)), ["subl", "gvim"]);
     // The preview release of Zed, when Zed's release is in no folder.
-    let editors = Editors::find(None, Some(path.as_os_str()), std::slice::from_ref(&apps)).unwrap();
+    let editors = Editors::find(None, Some(path.as_os_str()), std::slice::from_ref(&apps));
     assert_eq!(editors.get("zed").unwrap().program(), apps.join("Zed Preview.app/Contents/MacOS/cli"));
 }
 
@@ -339,7 +369,7 @@ fn the_editor_chosen_is_the_one_asked_for_when_it_is_found_else_the_first_found(
         fake_editor(&folder, name, &record);
     }
     let path = folder.as_os_str();
-    let editors = Editors::find(None, Some(path), &[]).unwrap();
+    let editors = Editors::find(None, Some(path), &[]);
     let chosen = |asked: &[&str]| editors.choose(asked, None).map(|chosen| chosen.name());
     assert_eq!(chosen(&[]), Some("subl"));
     assert_eq!(chosen(&["gvim"]), Some("gvim"));
@@ -349,11 +379,12 @@ fn the_editor_chosen_is_the_one_asked_for_when_it_is_found_else_the_first_found(
     assert_eq!(chosen(&["code"]), Some("subl"));
     // A name that is no editor's, `emacs` among them, is refused.
     for name in ["nano", "emacs"] {
-        assert_eq!(Editors::find(Some(name), Some(path), &[]), Err(UnknownEditor { name: String::from(name) }));
+        assert_eq!(EditorName::parse(name), Err(UnknownEditor { name: String::from(name) }));
     }
-    assert_eq!(Editors::find(Some("gvim"), Some(path), &[]).unwrap().preferred(), Some("gvim"));
+    let gvim = EditorName::parse("gvim").unwrap();
+    assert_eq!(Editors::find(Some(gvim), Some(path), &[]).preferred(), Some(gvim));
     // No editor found: none chosen.
-    let none = Editors::find(Some("subl"), Some(folder.join("nothing").as_os_str()), &[]).unwrap();
+    let none = Editors::find(Some(EditorName::parse("subl").unwrap()), Some(folder.join("nothing").as_os_str()), &[]);
     assert!(none.is_empty());
     assert_eq!(none.choose(&["subl"], None), None);
 }
@@ -364,7 +395,7 @@ fn a_place_opens_in_the_editor_of_the_command_line_until_a_page_chooses_another(
     let (code, zed) = (folder.join("code-record"), folder.join("zed-record"));
     fake_editor(&folder, "code", &code);
     fake_editor(&folder, "zed", &zed);
-    let preview = Preview::start(Editors::find(Some("zed"), Some(folder.as_os_str()), &[]).unwrap());
+    let preview = Preview::start(Editors::find(Some(EditorName::parse("zed").unwrap()), Some(folder.as_os_str()), &[]));
     let start = content(PAPER).find("\\emph").unwrap();
     let file = given("doc/paper.flm");
     assert_eq!(preview.server.editor(), Some("zed"));

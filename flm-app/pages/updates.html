@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Check for Updates</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="updates.css">
+  <script src="updates.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 id="heading"></h1>
+    <p id="message"></p>
+    <p id="release">Release page: <a id="page"></a></p>
+    <label class="frequency">Check for updates:
+      <select id="frequency">
+        <option value="weekly">Weekly</option>
+        <option value="daily">Daily</option>
+        <option value="never">Never</option>
+      </select>
+    </label>
+    <div class="buttons" id="offer">
+      <a class="button" href="close">Not now</a>
+      <a class="button" id="skip">Skip version</a>
+      <a class="button primary" id="install">Install manually</a>
+    </div>
+    <div class="buttons" id="no-offer">
+      <a class="button primary" id="ok" href="close">OK</a>
+    </div>
+  </main>
+</body>
+</html>

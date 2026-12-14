@@ -718,8 +718,8 @@ node inside it that is not source: a node whose element carries the
 ordinary content that the lowering rules have been through. `flm.pres.math-text` is the
 one element of the vocabulary that carries this aspect, and it occurs among the direct
 children of a `flm.pres.math-passthrough` body. The emitter writes the source around it and its
-content itself. The plain-text backend writes `\command{…}` around the content, printed on
-one line, and nothing at all for a node with no content.
+content itself. The plain-text backend writes `\command{…}` around the content, printed as
+in a paragraph and on one line, and nothing at all for a node with no content.
 
 ## Decorations
 
@@ -1527,14 +1527,20 @@ prints whole and never splits across two lines.
   block instead.
 - A display `math-passthrough` (a displayed formula) prints its source inside `\[…\]`, or
   inside `\begin{env}…\end{env}` for a math environment, on lines of its own indented by
-  two columns, wherever it stands in inline content (a paragraph, or the inline content of
-  a run of blocks): the text before it ends its line, the text after it starts a new line,
-  and no blank line separates the formula from either. Content inside the formula (a text
-  command's argument, an equation line's tag) is printed as the text it became, inside its
-  command (`\text{…}`), so that markup written inside it and the escapes an author typed
-  there do not show in this output. Under the math processors `math-passthrough` and
-  `math-mathjax`, an equation line's number or tag is written at the end of the line's
-  source as `\tag*{…}`: `\begin{equation}E=mc^2\tag*{(1)}\end{equation}`.
+  two columns (for an environment whose source spans several lines, `\end{env}` is on a
+  line of its own at the indentation of `\begin{env}`, and the whitespace that ends the
+  source is not printed), wherever it stands in inline content (a paragraph, or the inline
+  content of a run of blocks): the text before it ends its line, the text after it starts
+  a new line, and no blank line separates the formula from either. Content inside the
+  formula (a text command's argument, an equation line's tag) is printed as the text it
+  became, inside its command (`\text{…}`), so that markup written inside it and the
+  escapes an author typed there do not show in this output. That content prints as the
+  same content prints in a paragraph, decorations included, on one line, with one space at
+  each edge of the argument where the argument begins or ends with whitespace:
+  `\text{ such that }` stays `\text{ such that }`. Under the math processors
+  `math-passthrough` and `math-mathjax`, an equation line's number or tag is written at
+  the end of the line's source as `\tag*{…}`:
+  `\begin{equation}E=mc^2\tag*{(1)}\end{equation}`.
 - A decoration mark prints the decoration attached at that mark. A run-in decoration
   prints as `content.` followed by a breakable space; the stop after it is the render
   option `run_in_stop`, added only where the content does not already end in `.`, `,`,
@@ -2458,16 +2464,25 @@ a [displayed item](crate::guide::language_syntax#displayed-items): the `mathml`
 mode of the `math-mathjax` extension, for example, writes a display-math
 environment as a `<div>`. The emitter decides the tag for each paragraph from
 what the paragraph holds, so no lowering rule has to know of HTML's restriction.
-The class and the attributes are the same for both tags, and the tag is not part
-of [the HTML contract](#the-html-contract), so a stylesheet selects a paragraph
-by the class `flm-pres-par`, never by the tag `p`.
+Both tags carry the class `flm-pres-par` and, for a paragraph that has an anchor,
+its `id`; only the `<div>` carries the attribute `role`. The tag is not part of
+[the HTML contract](#the-html-contract), so a stylesheet selects a paragraph by
+the class `flm-pres-par`, never by the tag `p`.
 
 The paragraphs are built before lowering, by the block-structure pass
 ([`crate::lang::rewrites::blocks`]), and lowered to `flm.pres.par` nodes. A displayed
 formula, written `\[…\]` or with a display-math environment, stands inside its
 paragraph, at the place where the author wrote it, and the whitespace the author wrote
-beside it is removed. Whether the top level of a fragment is made of paragraphs depends on
-the layout declared for it ([`FragmentLayout`](crate::model::doc::FragmentLayout)):
+beside it is removed. On the `html` backend, under the library's math processor
+[`math-passthrough`](crate::math_passthrough), the formula is the `<span>` of a
+`flm.pres.math-passthrough` node with `data-flm-display="display"`. The stylesheet
+`flm.html.style.math-passthrough` sets that `<span>` as a block, on lines of its own. A
+host that replaces this stylesheet with its own must also set that `<span>` as a block
+(`display: block`). Otherwise the browser shows the formula inline, directly against the
+text before and after it, with no space between them.
+
+Whether the top level of a fragment is made of paragraphs depends on the layout declared
+for it ([`FragmentLayout`](crate::model::doc::FragmentLayout)):
 
 - under `Blocks`, the top level is made of paragraphs and blocks;
 - under `Inline`, the top level is inline content and holds no paragraph;
@@ -3546,7 +3561,9 @@ the `<tex-html>` tag itself, so the class, the identifier and the command are wr
 the `<span>` inside it. A node with an identifier and no content is that same `<span>`,
 empty: an invisible point in the formula that a link can lead to, which is how the start
 of an equation line is marked. The math stylesheet keeps an empty one at zero size, so
-that it moves nothing.
+that it moves nothing. It sets the text of a non-empty one on one line with its spaces as
+written, as TeX sets the argument of a text command, so that the spaces at the edges of
+`\text{ such that }` stay in the formula.
 
 #### What `math-passthrough` stages for this backend
 
@@ -5940,20 +5957,24 @@ author typed, each for a reason given in its section:
 - a call of a user definition is written in a fixed shape, under a name of its own, and the
   definition is written into the style file ([User definitions in the recomposed
   LaTeX](#user-definitions-in-the-recomposed-latex));
-- with the default render options, headings, labels and references are written through
-  *LaTeX hooks*, macros of the style file that a user may redefine ([The LaTeX
-  hooks](#the-latex-hooks)), and every label is written under a generated name, its safe label
-  ([References and safe labels](#references-and-safe-labels));
+- with the default render options, headings, labels, references and most other constructs
+  (notes, hyperlinks, images, floats, code blocks, tables of cells, citations, term links,
+  proof titles) are written through *LaTeX hooks*, macros of the style file that a user may
+  redefine ([The LaTeX hooks](#the-latex-hooks)); one render option per construct writes it
+  as ordinary LaTeX instead ([The switches of the LaTeX
+  hooks](#the-switches-of-the-latex-hooks)). Every label is written under a generated name,
+  its safe label ([References and safe labels](#references-and-safe-labels));
 - the syntax of every macro call and environment is normalized ([What the backend writes,
   and from which tree](#what-the-backend-writes-and-from-which-tree)).
 
 The chapter covers, in order: the LaTeX family the backend is built on; what each element
 is written as, then one section per feature with LaTeX of its own (lists, xnotes,
 hyperlinks, defined terms, theorems, quotations, annotations, images, floats, tables of
-cells, citations, pieces); the LaTeX hooks; escaping and the Unicode modes; references and
-safe labels; mathematics; user definitions; verbatim content; the stages, tables and
-artifacts; the render options; and an example rendering one document both as plain text
-and as LaTeX.
+cells, citations, pieces), where the section of each feature whose LaTeX hooks a render
+option turns off also gives the ordinary LaTeX written with the hooks off; the LaTeX hooks;
+escaping and the Unicode modes; references and safe labels; mathematics; user definitions;
+verbatim content; the stages, tables and artifacts; the render options; and an example
+rendering one document both as plain text and as LaTeX.
 
 ### What the LaTeX family provides
 
@@ -6081,7 +6102,7 @@ definitions in the recomposed LaTeX](#user-definitions-in-the-recomposed-latex))
 | a blank line | one blank line | [`ParbreakRule`](crate::stdlib::backends::latex_recomposed::ParbreakRule) |
 | `\emph{…}`, `\textbf{…}`, `\textit{…}`, `\texttt{…}` | the same command around the recomposed argument | [`textstyles::latex`](crate::stdlib::features::textstyles::latex) |
 | `\%`, `\#`, `\&`, `\$`, `\ `, `\{`, `\}`, `\textbackslash`, `~`, `\@` | the spelling as written, followed by the whitespace that followed a command name | [`literals::latex`](crate::stdlib::features::literals::latex) |
-| `\section*{T}\label{sec:a}` | `\flmHeading[toc=true]`, a newline, `\section*{T}{\flmLabels{\label{ref1}}}`: the heading's LaTeX hook on a line of its own with the heading's `toc` key; the LaTeX command the heading kind maps to ([`HeadingsLatexOptions`](crate::stdlib::features::headings::latex::HeadingsLatexOptions); by default the heading kind's own name), starred when the heading is not numbered (written with a star or with `numbered=false`); the title; a group holding each label under its safe label ([References and safe labels](#references-and-safe-labels)). The heading's bracket of key-values is not written back | [`headings::latex`](crate::stdlib::features::headings::latex), [`refs::latex`](crate::stdlib::features::refs::latex) |
+| `\section*{T}\label{sec:a}` | `\flmHeading[toc=true]`, a newline, `\section*{T}{\flmLabels{\label{ref1}}}`: the heading's LaTeX hook on a line of its own with the heading's `toc` key; the LaTeX command the heading kind maps to ([`HeadingsLatexOptions`](crate::stdlib::features::headings::latex::HeadingsLatexOptions); by default the heading kind's own name), starred when the heading is not numbered (written with a star or with `numbered=false`); the title; a group holding each label under its safe label ([References and safe labels](#references-and-safe-labels)). The heading's bracket of key-values is not written back; its `alt`, and the title as shown again where the title holds a footnote, are keys of the hook ([The LaTeX hooks](#the-latex-hooks)) | [`headings::latex`](crate::stdlib::features::headings::latex), [`refs::latex`](crate::stdlib::features::refs::latex) |
 | `\ref[S,cap=Figure]{sec:a}` | `\flmRef[S,cap={Figure}]{ref1}`: the reference hook around the safe label, the options in FLM's own vocabulary with their text escaped ([The LaTeX hooks](#the-latex-hooks) says how the hook's default translates them) | [`refs::latex`](crate::stdlib::features::refs::latex) |
 | `\(…\)`, `\[…\]`, `$…$`, `\ensuremath{…}` written in text | `\(…\)` or `\[…\]` (`\ensuremath{…}` for `\ensuremath{…}`), the content written from its nodes, byte for byte except where a user definition is used | [`math::latex`](crate::stdlib::features::math::latex) |
 | `\begin{align}…\end{align}` and the other display-math environments | rebuilt line by line: each line's content, its tag as `\tag*{(A)}`, its labels as one group `\flmLabels{\label{ref1}\label{ref2}}`, `\nonumber`, the line's `\\` ([Mathematics in the recomposed LaTeX](#mathematics-in-the-recomposed-latex)) | [`math::latex`](crate::stdlib::features::math::latex) |
@@ -6198,8 +6219,8 @@ The default hands the note to the LaTeX command of the xnote kind
 makes a label refer to the footnote: a reference to it prints "footnote 1". The definition
 is guarded with `\ProvideDocumentCommand`, so a definition of the command made before the
 style file is loaded is the one the document uses; after loading the style file,
-`\RenewDocumentCommand` replaces it. The command is robust, so an xnote in a heading's title
-reaches the table of contents as the command itself. The definition piece requests no LaTeX package: an
+`\RenewDocumentCommand` replaces it. The command is robust, so it survives an argument that
+LaTeX writes to an auxiliary file and reads back. The definition piece requests no LaTeX package: an
 xnote kind handed to a command that a package defines (an `endnote` kind handed to
 `\endnote`) needs that package in the author's own preamble, or in the render options
 `extra_packages` and `extra_preamble`.
@@ -6237,10 +6258,47 @@ needs them gives `\flmXNfootnote` a definition of their own before loading the s
   `\providecommand\flmUDnoted{a definition's text\flmXNfootnote{…}}` for a definition
   `\noted` of `a definition's text\footnote{…}`, so LaTeX sets the note at each call, as the
   other outputs do;
-- the display text of `\flmLabelsWithDisplayText` (the term of a defined term, the caption
-  of an unnumbered float) is written as the author wrote it, a note included, as the heading
-  hook reuses a heading's title; LaTeX prints the display text at every reference to the
-  labels, so it sets the note again there.
+- the display text of `\flmLabelsWithDisplayText` for the term of a defined term is written
+  as the author wrote it, a note included; LaTeX prints the display text at every reference
+  to the labels, so it sets the note again there.
+
+**An xnote in a heading's title** is written in the title, where LaTeX sets it. The title
+is also written a second time, as shown again: the title with the note left out, as the
+other outputs show it in a table of contents. With the heading hook, the copy is its key
+`movable`, which reaches the table of contents, the running head, the PDF bookmark and
+what a reference to an unnumbered heading prints ([The LaTeX hooks](#the-latex-hooks)).
+With the heading hook off, the copy is the optional argument of the sectioning command of
+an unstarred heading, which reaches the table of contents, the running head and the PDF
+bookmark; a starred heading has no optional argument, and a reference to an unnumbered
+heading prints what LaTeX recorded last, not the title. The note is therefore set once,
+where the title is.
+
+**An xnote in a float's caption** is written in the caption, where LaTeX sets its mark; the
+caption is also written a second time, as shown again, with the note left out, with or
+without the float hook. A numbered float's caption is `\caption[<caption as shown
+again>]{<caption>}`, so the list of figures holds the copy. The display text of an
+unnumbered float's labels is the copy, where the caption has no `alt`, so a reference to the
+float prints the caption without the note's mark ([Floats in the recomposed
+LaTeX](#floats-in-the-recomposed-latex)).
+
+**Without the hooks.** With the render option
+[`xnote_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::xnote_hooks)
+off, an xnote is written as its hook's default runs: the LaTeX command of its xnote kind,
+with its labels first inside the argument, in the form that `label_hooks` selects, and the
+style file holds no definition of `\flmXN<kind>`:
+
+```latex
+The claim holds in every case.\footnote{Except the empty one, which we exclude by convention.} The next sentence goes on.
+
+A labeled note.\footnote{\flmLabels{\label{ref1}}See the appendix.} See \flmRef{ref1}.
+```
+
+The same holds for an xnote of a kind that another feature contributes and writes through
+an element of its own. LaTeX's `\footnote` is fragile where the hook is robust: in an
+argument that LaTeX writes to an auxiliary file, it stops the compilation. A heading's title
+and a float's caption are not such places, since their copy without the note is what is
+written there. One place is, and stays yours to avoid: a note in the term of a defined term,
+which reaches the auxiliary file as the display text of the definition's labels.
 
 **A labeled xnote in a user definition's template.** A label in the template of a kept
 definition (a user definition written as a LaTeX definition) is refused: the template is
@@ -6290,6 +6348,23 @@ as the HTML output does: the display is the link's target without one leading `h
 `\flmUrl{https://example.com/?\#}` shows `example.com` and `\flmEmail{a@b.c/}` shows
 `a@b.c`, as the text and HTML outputs do. The derivation is an internal helper of the style
 file; to show something else, redefine the hook, which receives the address.
+
+**Without the hooks.** With the render option
+[`href_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::href_hooks)
+off, the three commands are written with the commands of `hyperref`, which the style file
+requests, and the style file holds no definition of the three hooks:
+
+| written | recomposed without the hooks |
+|---|---|
+| `\href{https://example.com}{the \emph{example} site}` | `\href{https://example.com}{the \emph{example} site}` |
+| `\url{https://example.com/}` | `\url{https://example.com/}` |
+| `\email{someone@example.com}` | `\href{mailto:someone@example.com}{\nolinkurl{someone@example.com}}` |
+
+The address is escaped as with the hooks. Where a `\url` or an `\email` is written, the style
+file also tells `hyperref` what `\url` and `\nolinkurl` contribute to a PDF bookmark: the
+address. `\url` then shows the whole address, scheme and trailing `/` included, where
+`\flmUrl` shows its display, and in a PDF bookmark the address is the text that `hyperref`
+makes of it (`_` and a backslash dropped, `~` a space).
 
 An address is read as characters, so a user definition whose template puts a placeholder
 into an address (`\href{https://doi.org/#1}{#1}`, `\url{#1}`) has each use site expanded,
@@ -6346,7 +6421,7 @@ compiled document shows therefore follows the configuration:
 The definition is guarded, so a definition of `defterm` made in the class or preamble
 before the style file is loaded is the one used, and `\RenewDocumentEnvironment` after
 loading replaces it. The style file writes it in a block of its own, the definitions that a
-feature writes from its configuration, after the definition pieces and before the
+feature writes from the settings, after the definition pieces and before the
 document's own definitions. The feature's definition piece requests what the body uses:
 the `hyperref` package, which defines `\phantomsection` (so a document holding a
 definition loads `hyperref`, and a document that loads it itself with options lists it in
@@ -6370,6 +6445,21 @@ holds, so the document compiles, LaTeX reports an undefined reference, and FLM r
 unresolved term. Each hook is robust, so it works in a moving argument such as a heading's
 title, and contributes only its text to a PDF bookmark. Redefine either hook, before or
 after loading the style file, to set term links differently.
+
+**Without the hooks.** With the render option
+[`term_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::term_hooks)
+off, a term link is written as the references feature writes a reference that shows the
+author's words: `\flmHyperref{ref1}{the entropy}` while `label_hooks` is on, and
+`\hyperref[ref1]{the entropy}`, with `hyperref` requested, while it is off. A term link
+inside the definition of its own term is `\emph{Entropy}`. The style file holds no
+definition of the two hooks, and a redefinition of either has no effect; the `defterm`
+environment, which is not a hook, is written and defined as above. With `label_hooks` on:
+
+```latex
+\begin{defterm}{Temperature}\phantomsection\flmLabelsWithDisplayText{Temperature}{\flmLabels{\label{ref4}}}\ignorespaces
+What a thermometer reads; not the \flmHyperref{ref1}{entropy}.
+\end{defterm}
+```
 
 A user definition whose template holds a term link with a placeholder in its term
 (`\term[#1]{this term}`, `\term{#1}`, `\term[\emph{#1} chain]{it}`) is not written as a
@@ -6436,8 +6526,26 @@ chooses:
   "Proof (Sketch)". The heading template of the theorem class is not used on this output:
   the heading is LaTeX's, and the proof title hook is the only place a title joins it.
 
+**A proof's title without the hook.** With the render option
+[`proof_title_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::proof_title_hook)
+off, the optional argument is the title itself, as the hook's default in the form in use
+writes it, and the style file holds no definition of the hook:
+
+| written | authored form | resolved form |
+|---|---|---|
+| `\begin{proof}[Sketch]` | `\begin{proof}[Sketch]` | `\begin{proof}[\proofname\space (Sketch)]` |
+| `\begin{proof}[*thm:a]` | `\begin{proof}[*ref1]` | `\begin{proof}[{\proofname\space (\flmRef{ref1})}]` |
+| `\begin{proof}[*starred title]` | `\begin{proof}[{}*starred title]` | `\begin{proof}[\proofname\space (*starred title)]` |
+
+A back-reference in the authored form is not a hook and is written as the author wrote it.
+**A title that begins with a star** and is not a well-formed back-reference (FLM shows it as
+a title on every output) would be read by `phfthm` as a back-reference; in the authored form
+it is written after an empty group, `[{}*starred title]`, which `phfthm` sets as a title. The
+same holds for a title that is one brace group beginning with a star, whose braces LaTeX
+removes: `[{}{*grouped title}]`.
+
 **Declarations.** Each theorem kind that the document uses is declared in the style file,
-in the block of definitions a feature writes from its configuration. Its display name is
+in the block of definitions a feature writes from the settings. Its display name is
 the theorem kind's word, lowered as content. Every declaration is guarded on the name it
 declares (`\ifcsname lemma\endcsname\else … \fi`), so a theorem kind that the document
 class, a package or the author's preamble defines before the style file is loaded keeps
@@ -6484,9 +6592,10 @@ that definition; to set up a theorem kind differently, define it first.
 - The declarations do not number the theorem kinds within sections: LaTeX numbers each
   counter in one sequence, regardless of the configured numbering.
 
-**Reference types.** Each numbered theorem kind's declaration also makes the kind a
-reference type of its own for `zref-clever`, the LaTeX package with which the reference
-hook sets references, with the theorem kind's words:
+**Reference types.** Where references are `zref-clever`'s (the default; see [References
+and safe labels](#references-and-safe-labels)), each numbered theorem kind's declaration
+also makes the kind a reference type of its own for `zref-clever`, the LaTeX package with
+which the reference hook sets references, with the theorem kind's words:
 `\zcRefTypeSetup{lemma}{Name-sg={Lemma},name-sg={lemma},Name-pl={Lemmas},name-pl={lemmas},Name-sg-ab={Lem.},…}`.
 The words map as for every reference type of the family
 ([`reference_type_words`](crate::stdlib::features::refs::reference_type_words)):
@@ -6648,6 +6757,19 @@ with its option `export`, which makes `max width` a key of `\includegraphics`: a
 never wider than the line. Define `\flmIncludeGraphics` before loading the style file, or
 redefine it after, to show images differently.
 
+**Without the hook.** With the render option
+[`image_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::image_hook)
+off, an image is written with `\includegraphics` itself, with the same keys and path, and the
+style file requests `graphicx` alone:
+
+```latex
+\includegraphics[width=5cm]{figures/plot.png}
+
+\includegraphics{figures/plot.png}
+```
+
+An image wider than the line is then not reduced to the line's width.
+
 ### Floats in the recomposed LaTeX
 
 A float ([`floats::latex`](crate::stdlib::features::floats::latex)) is written as the
@@ -6663,43 +6785,121 @@ The four cases are `NumCap`, `NumOnly`, `CapOnly` and `Bare`:
 | `\begin{figure}\includegraphics{d.png}\end{figure}` | `\begin{flmFloat}{figure}{Bare}\flmIncludeGraphics{d.png}\end{flmFloat}` |
 
 The float's content is recomposed through the ordinary rules, followed by the caption (its
-full content), followed by the labels:
+full content), followed by the labels.
+
+A caption that holds content tied to its place, such as a footnote, is also written as
+shown again: the copy of the caption that FLM's other outputs show away from the float,
+with the note left out. A numbered float's caption is then
+`\caption[<caption as shown again>]{<caption>}`, so that the list of figures holds the
+copy: `\caption[A photo]{A photo\flmXNfootnote{Taken in 2020.}}`. An unnumbered float's
+caption has no optional argument, which the default `flmFloat` would set as the caption.
+The caption's `alt` is never written as the optional argument: it is what a reference to
+an unnumbered float prints.
+
+Where the labels are written depends on the case:
 
 - A numbered float's labels follow its caption inside the labels hook, so that they refer
   to its number. A numbered float without a caption gets an empty `\caption{}`, so that
   LaTeX shows its number.
 - A captioned float without a number has no number to refer to, so its labels follow
   `\phantomsection` inside the display-text hook. The display text is the caption's `alt`
-  where the author wrote one, and the caption's content otherwise, as the author wrote it,
-  so that a reference to the float prints the caption's words as FLM's other outputs do. A
-  footnote in that text is part of it, and LaTeX sets the footnote again at every reference
-  to the float; to keep it out, write the caption's alternative text without it
-  (`\caption[alt=A photo]{A photo\footnote{…}}`). For such a float with labels, the
-  style file requests `hyperref`, which defines `\phantomsection`; a document that loads
+  where the author wrote one, else the caption as shown again where the caption holds a
+  note, and else the caption's content as the author wrote it, so that a reference to the
+  float prints the caption's words as FLM's other outputs do. For such a float with labels,
+  the style file requests `hyperref`, which defines `\phantomsection`; a document that loads
   `hyperref` itself with options lists it in `skip_packages`.
 - A float with neither number nor caption writes its labels in the plain labels hook.
 
 `\nonumber` is never written: the case carries it. The case follows the float type's
 policy, regardless of the numbers the run's counters hold, since LaTeX numbers the float
 itself. A footnote inside a float's caption shows its mark and not its text in the PDF, and
-a reference to a label on it is undefined: that is how LaTeX sets a note in a caption.
+a reference to a label on it is undefined: that is how LaTeX sets a note in a float, and it
+is the author's to handle.
 
 **The definitions in the style file.** The style file defines the environment with
-`\ProvideDocumentEnvironment{flmFloat}{m m}`. The environment asks
-`\flmFloatSetUseConfig<case>{<type>}{<placement>}` how to set a float of the case,
-`<placement>` being `\flmFloatPlacementArgs<case>` (`[tbph]` for the numbered cases, `[h]`
-for the others), and centers the content with `\centering`. By default:
+`\ProvideDocumentEnvironment{flmFloat}{m m}`, whose first argument is the LaTeX float
+environment (the float type's name, starred for a wide float, below) and whose second is the
+case. The environment asks `\flmFloatSetUseConfig<case>{<environment>}{<placement>}` how to
+set a float of the case, `<placement>` being `\flmFloatPlacementArgs<case>`, then begins the
+float's content with `\flmFloatPreamble`. By default:
 
-- a numbered float is set in the environment of its float type's name, at its placement;
+- a numbered float is set in its LaTeX float environment, at its placement;
 - an unnumbered float is set where it is written, in a `center` environment in which
-  `\caption` works as in a float of the float type (`\@captype`);
+  `\caption` works as in a float of the float type, without the star (`\@captype`);
 - a captioned float without a number has its caption set without a number, as `\caption*`
   of the `caption` package, which the style file requests.
 
-No default definition reads the placement of the unnumbered cases, `[h]`, because those
-floats are not set in a float environment; the placement exists for a redefinition that
-sets one. Redefine any of the eight commands, or the environment, before or after loading
-the style file.
+The defaults of the four commands `\flmFloatPlacementArgs<case>` and of `\flmFloatPreamble`
+come from two render options, and the float's rule writes them as one declaration in the
+block of definitions written from the settings, with `\providecommand`, guarded as a whole:
+
+```latex
+\ifcsname flm@float@defaults\endcsname\else\providecommand\flmFloatPlacementArgsNumCap{[tbph]}\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}\providecommand\flmFloatPlacementArgsCapOnly{[tbph]}\providecommand\flmFloatPlacementArgsBare{[tbph]}\providecommand\flmFloatPreamble{\centering}\def\flm@float@defaults{}\fi
+```
+
+- [`float_placement`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_placement),
+  `tbph` by default, is the placement of every case, written `[tbph]`; an empty placement
+  makes the four commands empty. One placement serves the four cases: a placement of `h`
+  alone makes LaTeX report "`h` float specifier changed to `ht`" for each float, and `tbph`
+  already lets LaTeX try `h` first. No default definition reads the placement of the
+  unnumbered cases, because those floats are not set in a float environment; the placement
+  exists for a redefinition that sets one.
+- [`float_preamble`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_preamble),
+  `\centering` by default, is `\flmFloatPreamble`, which centers a float's content; an empty
+  value makes it empty.
+
+Redefine any of these commands, or the environment, before or after loading the style file;
+a definition made before loading takes precedence over the declared defaults, as for every
+hook.
+
+**Wide floats.** Where the render option
+[`float_starred_past_width`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_starred_past_width)
+is set (a physical length, such as `9cm`), a float whose content is shown wider than that
+length is written in the starred environment of its type, which LaTeX sets across both
+columns of a two-column page:
+
+```latex
+\begin{flmFloat}{figure*}{NumCap}\flmIncludeGraphics[width=12cm]{figures/wide-a.png}\caption{A wide photo}\flmLabels{\label{ref1}}\end{flmFloat}
+```
+
+The default definitions set a numbered starred float in `figure*`, and an unnumbered one
+where it is written, as an unstarred one. The width of the content is a *content property*
+that the float's content handler reports
+([`ContentProperties`](crate::stdlib::features::floats::ContentProperties)): an image's width
+is the size at which it is shown, as for the image hook; a float whose content has no known
+width (a table of cells, an image of unknown size) is never starred. A starred float's
+reference type, counter and words are those of its type. Unset, the default, no float is
+starred.
+
+**Without the hook.** With the render option
+[`float_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::float_hook)
+off, a float is written in LaTeX's float environment of its type, starred as above, with
+`float_placement` as its optional argument and `float_preamble` on a line of its own:
+
+```latex
+\begin{figure}[tbph]
+\centering
+\flmIncludeGraphics{figures/a.png}\caption{A photo}\flmLabels{\label{ref1}}\end{figure}
+
+\begin{figure}[tbph]
+\centering
+\flmIncludeGraphics{figures/c.png}\caption*{A photo of \emph{C}}\phantomsection\flmLabelsWithDisplayText{Photo C}{\flmLabels{\label{ref3}}}\end{figure}
+```
+
+- An empty `float_placement` writes no optional argument, and an empty `float_preamble`
+  writes nothing. Where both are empty, the content begins with `\relax`, so that content
+  beginning with `[` is not read as the placement: `\begin{table}\relax[A] opens the
+  numbered table.…`.
+- The caption is `\caption{…}` for a numbered float (with the caption as shown again as
+  its optional argument where the caption holds a note, as with the hook), `\caption{}` for
+  a numbered float without one, `\caption*{…}` for an unnumbered float with a caption (the
+  style file then requests `caption`), and nothing for an unnumbered float without one.
+- The labels are written as with the hook, `\phantomsection` and display text included, in
+  the form that `label_hooks` selects, and the reference type is declared as with the hook.
+- The style file holds no definition of `flmFloat` and its commands.
+
+Every float is then a LaTeX float, which LaTeX places, an unnumbered one included; the
+default hook sets an unnumbered float where it is written.
 
 A numbered float inside content that LaTeX sets in a box (a footnote's text, a cell of a
 table) stops LaTeX with "Not in outer par mode", because a float environment cannot be
@@ -6709,8 +6909,9 @@ set-up that does not float, such as a `minipage` of the line's width holding `\c
 and the `caption` package's `\captionof`; a `center` environment cannot be placed in a cell
 of a table either.
 
-**Reference types.** Each float type that the document uses declares its words for
-`zref-clever` once, guarded:
+**Reference types.** Where references are `zref-clever`'s (the default; see [References
+and safe labels](#references-and-safe-labels)), each float type that the document uses
+declares its words for `zref-clever` once, guarded:
 `\zcRefTypeSetup{figure}{Name-sg={Figure},name-sg={Fig.},Name-pl={Figures},name-pl={Figs.}}`.
 The float type's words are mapped as a theorem kind's are ([Theorems in the recomposed
 LaTeX](#theorems-in-the-recomposed-latex)), each word without the tie (`~`) that joins it to
@@ -6749,7 +6950,10 @@ The hook's four arguments are:
    one at each edge where a cell style draws a rule (`hline` above and below, `vline` left
    and right). Rows and columns are counted from 1;
 4. its rows, between `\toprule` and `\bottomrule`, the cells separated by `&` and each row
-   ended by `\\`; a position left empty or covered by a spanning cell is written empty.
+   ended by `\\`; a position left empty or covered by a spanning cell is written empty. A
+   row whose first cell's text begins with `[` or `*` begins with `\relax`
+   (`\relax[Anna]&Rome\\`), so that `\toprule`, or the `\\` that ends the row before, does
+   not read that text as its optional argument or its star.
 
 A cell's text is one `\flmCellsSet{<name>}` for each custom cell style it carries, in the
 order of its style tokens, then its content recomposed through the ordinary rules: a
@@ -6760,16 +6964,49 @@ are written before the call, each as a comment line
 place is reported, and its content shown where it is written or a dropped mark written
 there.
 
-**The definitions in the style file.** The definition piece `flm.latex.def.cells` defines
-the hook with `\ProvideDocumentCommand`. The hook sets the table in `tblr` at its natural
+**The definitions in the style file.** They are divided into three definition pieces, so
+that the style file holds only what the document's tables use. `flm.latex.def.cells`, which
+every table requires, requests `tabularray` and loads its `booktabs` and `counter`
+libraries. `flm.latex.def.cells.styles`, which a table requires where a cell carries a
+custom cell style, defines `\flmCellsSet` and `\flmCellsStyleKeys` with the shipped
+colors, and requests `xcolor` (see below). `flm.latex.def.cells.table`, which a table
+written through the hook requires, defines the hook with
+`\ProvideDocumentCommand`. The hook sets the table in `tblr` at its natural
 width; where that is wider than `\flmCellsMaxWidth` (`0.96\linewidth`), it sets the table
 again at that width with the fitted columns. It sets the table between
 `\flmCellsBeginCenter` and `\flmCellsEndCenter` (a `center` environment), except where
 LaTeX sets a single line, such as a cell of another table set at its natural width, where
-no paragraph can begin. A header cell is set in `\flmCellsHeaderFont` (`\bfseries`). The
-definition piece requests `tabularray`, whose `booktabs` and `counter` libraries it loads, and
-`xcolor`. Define `\flmCellsTable` before loading the style file, or redefine it after, to
+no paragraph can begin. A header cell is set in `\flmCellsHeaderFont` (`\bfseries`).
+Define `\flmCellsTable` before loading the style file, or redefine it after, to
 set tables differently; each of the four other commands changes one thing.
+
+**Without the hook.** With the render option
+[`cells_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::cells_hook)
+off, a table is written as the hook's default sets it at its natural width: a `tblr`
+environment whose first option is the natural column specification, followed by the same
+options and rows, a header cell's font written `font=\bfseries`:
+
+```latex
+\begin{tblr}{colspec={cc},hspan=minimal,
+  cell{1}{1}={}{m, font=\bfseries},
+  cell{1}{2}={}{m, font=\bfseries},
+  hline{2}={1}{.4pt,solid},
+  hline{2}={2}{.4pt,solid}}\toprule
+A&B\\
+\relax[1]&2\\
+\bottomrule
+\end{tblr}
+```
+
+The table is set once, at its natural width, so a table wider than the line is not set again
+at the line's width. It is not centered by itself: inside a float, the float's preamble
+(`\centering` by default, the render option `float_preamble`) centers it. The style file
+requires `flm.latex.def.cells`, and `flm.latex.def.cells.styles` where a cell carries a
+custom cell style, which is written `\flmCellsSet{<name>}` in this form too; it holds no
+definition of `\flmCellsTable` and its four commands. `tblr` takes its body as an argument,
+so a code block in a cell is written through `\flmVerbatimBlock`, as in an argument of the
+hook ([Verbatim content in the recomposed
+LaTeX](#verbatim-content-in-the-recomposed-latex)).
 
 **Custom cell styles.** A custom cell style reaches LaTeX as the table command
 `\flmCellsSet{<name>}`, which `tabularray` reads only at the head of a cell's text. It
@@ -6777,11 +7014,12 @@ applies the `tabularray` cell keys held in `\flmCellsKeys<name>` (a background `
 font `font=`, a command around the text `cmd=`, of which a cell takes one: of two styles
 that set it, the later one wins), and nothing where no keys are held.
 `\flmCellsStyleKeys{<name>}{<keys>}` registers the keys of a cell style where none are
-registered yet, as `\providecommand` defines a command. The definition piece registers the shipped
+registered yet, as `\providecommand` defines a command. The piece of the cell styles registers the shipped
 cell styles `green`, `blue`, `yellow` and `red` as the background colors
 `flmCellsColor<name>` (declared with `\providecolor`, so a color defined first is the one
 used). A host's own cell style is registered by a definition piece of the host's, which
-the cell style's declaration requires on this backend:
+the cell style's declaration requires on this backend and which requires the piece of the
+cell styles:
 `\flmCellsStyleKeys{<name>}{<keys>}`. To give a cell style other keys, define
 `\flmCellsKeys<name>` before loading the style file, or redefine it after; for a name that
 holds a digit, write `\csname flmCellsKeys<name>\endcsname`, since a command name written
@@ -6849,6 +7087,14 @@ To change how citations are set, redefine the hooks:
 - `\flmRefCite{<word>}{<citations>}`, to set a citation used as a noun differently; with
   `\flmCite` printing bare numbers, the default prints `refs. 1, 2` unchanged.
 
+The default of `\flmCitePreSpace` is the render option
+[`citation_pre_space`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::citation_pre_space),
+`\unskip~` by default. The citations' rule writes it as a guarded declaration in the block of
+definitions written from the settings,
+`\ifcsname flm@cite@defaults\endcsname\else\ProvideDocumentCommand\flmCitePreSpace{}{\unskip~}\def\flm@cite@defaults{}\fi`,
+so that setting the option and redefining the hook do the same thing. The declaration is
+written where a chunk of `\cite` calls is written; `\R` alone needs none.
+
 **A citation in a heading set in capitals** (a running head under
 `\pagestyle{headings}`, which uses `\MakeUppercase`): the style file adds `\flmCite` to the
 LaTeX kernel's list of commands whose argument a change of case leaves alone, the list in
@@ -6858,6 +7104,24 @@ command, so the citation keys stay as written and the note is uppercased with th
 protection instead, and the citation's keys are then uppercased, as for LaTeX's own
 `\cite`. Where `hyperref` is loaded, a citation contributes nothing to a PDF bookmark, the
 word of `\flmRefCite` included.
+
+**Without the hooks.** With the render option
+[`citation_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::citation_hooks)
+off, each call is written `\cite[<note>]{<keys>}` (the brackets left out where the call has
+no note), a chunk of `\cite` calls begins with `citation_pre_space` (nothing where it is
+empty), and `\R` is its word followed by the calls. The style file holds no definition of the
+three hooks and requests no package for a citation:
+
+| written | recomposed without the hooks |
+|---|---|
+| `A chunk with notes \cite[Thm 4]{a,b}\cite{c}.` | `A chunk with notes\unskip~\cite[Thm 4]{a,b}\cite{c}.` |
+| `See \R\cite{a,b,c}` | `See refs.~\cite{a,b,c}` |
+| `\R[S]\cite{a}\cite{b}` | `Refs.~\cite{a}\cite{b}` |
+
+A citation in a heading's title then contributes to the heading's PDF bookmark what
+`hyperref` makes of `\cite` and of `citation_pre_space`: `hyperref` warns "Token not allowed
+in a PDF string" and writes the note and the keys into the bookmark, where the hooks
+contribute nothing.
 
 **The bibliography is LaTeX's.** No bibliography is written: the list of the cited works
 and its citation entries lower to nothing on this backend. The list is made by LaTeX
@@ -6914,34 +7178,40 @@ sections and `\flmIndent` ([Quotations in the recomposed
 LaTeX](#quotations-in-the-recomposed-latex)), one hook per xnote kind, `\flmXN<kind>`
 ([Xnotes in the recomposed LaTeX](#xnotes-in-the-recomposed-latex)), the image hook
 `\flmIncludeGraphics` ([Images in the recomposed LaTeX](#images-in-the-recomposed-latex)),
-the float environment `flmFloat` with its eight commands ([Floats in the recomposed
+the float environment `flmFloat` with its nine commands ([Floats in the recomposed
 LaTeX](#floats-in-the-recomposed-latex)), the table hook `\flmCellsTable` with its four
 commands that each change one thing and the table command of a custom cell style ([Tables
 of cells in the recomposed LaTeX](#tables-of-cells-in-the-recomposed-latex)), the formatting
-hook of each verbatim kind, `\flmFmtVRB<kind>`, and `\flmVerbatimCodeSetup` for a code
-block ([Verbatim content in the recomposed
-LaTeX](#verbatim-content-in-the-recomposed-latex)), and the three hooks of a citation
-([Citations in the recomposed LaTeX](#citations-in-the-recomposed-latex)).
+hook of each verbatim kind, `\flmFmtVRB<kind>`, the code block environment
+`flmVerbatimCode` with `\flmVerbatimCodeSetup`, and `\flmVerbatimBlock` ([Verbatim content
+in the recomposed LaTeX](#verbatim-content-in-the-recomposed-latex)), and the three hooks of
+a citation ([Citations in the recomposed LaTeX](#citations-in-the-recomposed-latex)).
 
-| LaTeX hook | where the recomposed LaTeX writes it | what its default does | redefine it to |
-|---|---|---|---|
-| `\flmHeading` | on the line before every sectioning command: `\flmHeading[toc=true]`, then `\section*{Title}{\flmLabels{\label{ref1}}}` on the next line (the newline is for the reader; LaTeX reads the same tokens) | runs the sectioning command as written, then makes the heading's labels refer to it: by its number where the document class numbered it, by its **title** where it did not; lists a starred heading written `toc=true` in the table of contents; takes a key-value argument of its own, described below | change what a heading does |
-| `\flmLabels` | around every group of labels | runs them in text; on a line of a display-math environment, runs the first label and makes every further label an alias of it | change what a group of labels does (`\def\flmLabels#1{#1}` restores plain LaTeX behavior) |
-| `\flmLabelsWithDisplayText` | at the head of a term definition's body ([Defined terms in the recomposed LaTeX](#defined-terms-in-the-recomposed-latex)), after the caption of a captioned float without a number ([Floats in the recomposed LaTeX](#floats-in-the-recomposed-latex)); `\flmHeading` calls it | makes the labels refer to the current place with a given text as what a reference prints, by stepping a private counter whose printed form is that text | change how a label with a display text is made |
-| `\flmRef` | for every reference: `\flmRef[S]{ref1}` | sets the reference with `\zcref` of the `zref-clever` package, translating FLM's reference options into that package's options where a counterpart exists and dropping any other | send references elsewhere: another package, another wording, no link |
-| `\flmHyperref` | for every reference that shows the author's own words: `\flmHyperref{ref1}{the \emph{first} part}` | links that text through `\hyperref` where the document loaded the `hyperref` package, and prints the text alone where it did not | link such references differently: another package, a footnote, no link |
-| `\flmHref`, `\flmUrl`, `\flmEmail` | for every hyperlink: `\flmUrl{https://example.com/}` | links through `hyperref`'s `\href`; the last two derive the address's display, as the HTML output shows it, and typeset it with `\nolinkurl` | typeset or link hyperlinks differently, or show something other than the display |
-| `\flmTerm`, `\flmTermInDefterm` | for every term link: `\flmTerm{ref1}{entropy}`, and inside the definition of its own term `\flmTermInDefterm{Entropy}` | the first through `\flmHyperref`, the second as `\emph` with no link | set term links, or the term being defined, differently |
-| `\flmProofTitle` | for every proof's title: `\begin{proof}[{\flmProofTitle{Sketch}}]`; with `resolved_proof_refs` on, also around the reference hook of a back-reference the proof shows, `[{\flmProofTitle{\flmRef{ref1}}}]` | with `resolved_proof_refs` on, over `amsthm`: `\proofname\space (#1)`, "Proof (Sketch)", as FLM's other outputs set a proof's title; off, over `phfthm`, which words the heading itself: the title alone, `#1`, "Proof of Sketch" | set a proof's title differently (`\renewcommand\flmProofTitle[1]{#1}` sets the title alone in the resolved form) |
-| `\flmQuoteText`, `\flmQuoteLines`, `\flmQuoteAttributed`, `\flmQuoteBlock` | for every quotation section, inside its environment: `\begin{quote}\flmQuoteText{To be.}\flmQuoteAttributed{Shakespeare}\end{quote}` | the passage ending a paragraph, `#1\par`; the lines without paragraph indentation, the paragraph started first so that an empty first line has a line to end, `\par\begingroup\setlength{\parindent}{0pt}\leavevmode#1\par\endgroup`; the attribution on a line of its own, to the right, after a dash, `\par\begingroup\raggedleft---~#1\par\endgroup`; the paragraphs indented as the one item of a list without a label, with a left margin of `4em`, `\par\list{}{\itemindent\parindent\leftmargin=4em\relax}\item\relax #1\endlist` | set a quotation section differently |
-| `\flmIndent` | before the content of every indented line of a lines section: `\flmIndent{1\flmTabWidth}` | space of that length that no line break removes, `\hspace*{#1}` | indent lines differently |
-| `\flmXN<kind>` | for every xnote of that xnote kind: `\flmXNfootnote{…}` | hands the note to LaTeX's `\footnote`, or to the command the xnote kind gives | set that xnote kind differently |
-| `\flmIncludeGraphics` | for every image: `\flmIncludeGraphics[width=5cm]{plot.png}` | `\includegraphics[max width=\linewidth,#1]{#2}`, over `graphicx` and `adjustbox` | show images differently |
-| `flmFloat`, `\flmFloatSetUseConfig<case>`, `\flmFloatPlacementArgs<case>` | around every float: `\begin{flmFloat}{figure}{NumCap}…\end{flmFloat}` | a numbered float in the environment of its float type at `[tbph]`; an unnumbered float in a `center` environment where it is written, its caption through `\caption*`; the content centered | set floats, or one case of them, differently |
-| `\flmCellsTable`, `\flmCellsHeaderFont`, `\flmCellsBeginCenter`, `\flmCellsEndCenter`, `\flmCellsMaxWidth` | for every table of cells: `\flmCellsTable{cc}{X[-1]X[-1]}{hspan=minimal,…}{\toprule …\bottomrule}` | sets the table in `tabularray`'s `tblr` at its natural width, and again with the fitted columns at `\flmCellsMaxWidth` (`0.96\linewidth`) where it is too wide, between `\flmCellsBeginCenter` and `\flmCellsEndCenter` (a `center` environment) except where LaTeX sets a single line; a header cell in `\flmCellsHeaderFont` (`\bfseries`) | set tables differently, or change one of those four commands |
-| `\flmCellsSet{<name>}`, `\flmCellsStyleKeys{<name>}{<keys>}`, `\flmCellsKeys<name>` | at the head of a cell's text, for each custom cell style it carries: `\flmCellsSet{green}Berlin` | applies the `tabularray` cell keys held in `\flmCellsKeys<name>`, which `\flmCellsStyleKeys` registers where none are registered yet; the shipped `green`, `blue`, `yellow` and `red` set the background colors `flmCellsColor<name>` | give a cell style other keys |
-| `\flmFmtVRB<kind>`, `\flmVerbatimCodeSetup` | around every inline verbatim content of that verbatim kind: `\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{verbcode}]{…}`; at the start of every code block, with its language tag | `\flmFmtVRBverbtext` nothing, `\flmFmtVRBverbcode` `\ttfamily`, `\flmFmtVRBverba` `\itshape`; `\flmVerbatimCodeSetup` nothing | set a verbatim kind, or code blocks, differently |
-| `\flmCite`, `\flmCitePreSpace`, `\flmRefCite` | for every citation: `\flmCitePreSpace\flmCite[Thm 4]{a,b}`, and for a citation used as a noun `\flmRefCite{refs.~}{\flmCite{a,b}}` | `\cite`, with the note where there is one; `\unskip~`; the word, then the citations | cite through another package, show the entries in place, or set superscript citations |
+The last column of the table names the render option that writes a construct without its
+hooks, as ordinary LaTeX ([The switches of the LaTeX hooks](#the-switches-of-the-latex-hooks));
+"none" marks a hook that is always written where its construct is.
+
+| LaTeX hook | where the recomposed LaTeX writes it | what its default does | redefine it to | turned off by |
+|---|---|---|---|---|
+| `\flmHeading` | on the line before every sectioning command: `\flmHeading[toc=true]`, then `\section*{Title}{\flmLabels{\label{ref1}}}` on the next line (the newline is for the reader; LaTeX reads the same tokens) | runs the sectioning command as written, then makes the heading's labels refer to it: by its number where the document class numbered it, by its **title** where it did not; lists a starred heading written `toc=true` in the table of contents; takes a key-value argument of its own (`toc`, `alt`, `movable`), described below | change what a heading does | `heading_hook` |
+| `\flmLabels` | around every group of labels | runs them in text; on a line of a display-math environment, runs the first label and makes every further label an alias of it | change what a group of labels does (`\def\flmLabels#1{#1}` restores plain LaTeX behavior) | `label_hooks` |
+| `\flmLabelsWithDisplayText` | at the head of a term definition's body ([Defined terms in the recomposed LaTeX](#defined-terms-in-the-recomposed-latex)), after the caption of a captioned float without a number ([Floats in the recomposed LaTeX](#floats-in-the-recomposed-latex)); `\flmHeading` calls it | makes the labels refer to the current place with a given text as what a reference prints, by stepping a private counter whose printed form is that text | change how a label with a display text is made | `label_hooks` |
+| `\flmRef` | for every reference: `\flmRef[S]{ref1}` | sets the reference with `\zcref` of the `zref-clever` package, translating FLM's reference options into that package's options where a counterpart exists and dropping any other | send references elsewhere: another package, another wording, no link | `label_hooks` |
+| `\flmHyperref` | for every reference that shows the author's own words: `\flmHyperref{ref1}{the \emph{first} part}` | links that text through `\hyperref` where the document loaded the `hyperref` package, and prints the text alone where it did not | link such references differently: another package, a footnote, no link | `label_hooks` |
+| `\flmHref`, `\flmUrl`, `\flmEmail` | for every hyperlink: `\flmUrl{https://example.com/}` | links through `hyperref`'s `\href`; the last two derive the address's display, as the HTML output shows it, and typeset it with `\nolinkurl` | typeset or link hyperlinks differently, or show something other than the display | `href_hooks` |
+| `\flmTerm`, `\flmTermInDefterm` | for every term link: `\flmTerm{ref1}{entropy}`, and inside the definition of its own term `\flmTermInDefterm{Entropy}` | the first through `\flmHyperref`, the second as `\emph` with no link | set term links, or the term being defined, differently | `term_hooks` |
+| `\flmProofTitle` | for every proof's title: `\begin{proof}[{\flmProofTitle{Sketch}}]`; with `resolved_proof_refs` on, also around the reference hook of a back-reference the proof shows, `[{\flmProofTitle{\flmRef{ref1}}}]` | with `resolved_proof_refs` on, over `amsthm`: `\proofname\space (#1)`, "Proof (Sketch)", as FLM's other outputs set a proof's title; off, over `phfthm`, which words the heading itself: the title alone, `#1`, "Proof of Sketch" | set a proof's title differently (`\renewcommand\flmProofTitle[1]{#1}` sets the title alone in the resolved form) | `proof_title_hook` |
+| `\flmQuoteText`, `\flmQuoteLines`, `\flmQuoteAttributed`, `\flmQuoteBlock` | for every quotation section, inside its environment: `\begin{quote}\flmQuoteText{To be.}\flmQuoteAttributed{Shakespeare}\end{quote}` | the passage ending a paragraph, `#1\par`; the lines without paragraph indentation, the paragraph started first so that an empty first line has a line to end, `\par\begingroup\setlength{\parindent}{0pt}\leavevmode#1\par\endgroup`; the attribution on a line of its own, to the right, after a dash, `\par\begingroup\raggedleft---~#1\par\endgroup`; the paragraphs indented as the one item of a list without a label, with a left margin of `4em`, `\par\list{}{\itemindent\parindent\leftmargin=4em\relax}\item\relax #1\endlist` | set a quotation section differently | none |
+| `\flmIndent` | before the content of every indented line of a lines section: `\flmIndent{1\flmTabWidth}` | space of that length that no line break removes, `\hspace*{#1}` | indent lines differently | none |
+| `\flmXN<kind>` | for every xnote of that xnote kind: `\flmXNfootnote{…}` | hands the note to LaTeX's `\footnote`, or to the command the xnote kind gives | set that xnote kind differently | `xnote_hooks` |
+| `\flmIncludeGraphics` | for every image: `\flmIncludeGraphics[width=5cm]{plot.png}` | `\includegraphics[max width=\linewidth,#1]{#2}`, over `graphicx` and `adjustbox` | show images differently | `image_hook` |
+| `flmFloat`, `\flmFloatSetUseConfig<case>`, `\flmFloatPlacementArgs<case>`, `\flmFloatPreamble` | around every float: `\begin{flmFloat}{figure}{NumCap}…\end{flmFloat}`, the first argument being the LaTeX float environment (`figure*` for a wide float) and the second the case | a numbered float in its LaTeX float environment at `\flmFloatPlacementArgs<case>` (`[tbph]`, the render option `float_placement`); an unnumbered float in a `center` environment where it is written, its caption through `\caption*`; the content begun with `\flmFloatPreamble` (`\centering`, the render option `float_preamble`) | set floats, or one case of them, differently, or change the placement or what begins a float's content | `float_hook` |
+| `\flmCellsTable`, `\flmCellsHeaderFont`, `\flmCellsBeginCenter`, `\flmCellsEndCenter`, `\flmCellsMaxWidth` | for every table of cells: `\flmCellsTable{cc}{X[-1]X[-1]}{hspan=minimal,…}{\toprule …\bottomrule}` | sets the table in `tabularray`'s `tblr` at its natural width, and again with the fitted columns at `\flmCellsMaxWidth` (`0.96\linewidth`) where it is too wide, between `\flmCellsBeginCenter` and `\flmCellsEndCenter` (a `center` environment) except where LaTeX sets a single line; a header cell in `\flmCellsHeaderFont` (`\bfseries`) | set tables differently, or change one of those four commands | `cells_hook` |
+| `\flmCellsSet{<name>}`, `\flmCellsStyleKeys{<name>}{<keys>}`, `\flmCellsKeys<name>` | at the head of a cell's text, for each custom cell style it carries: `\flmCellsSet{green}Berlin` | applies the `tabularray` cell keys held in `\flmCellsKeys<name>`, which `\flmCellsStyleKeys` registers where none are registered yet; the shipped `green`, `blue`, `yellow` and `red` set the background colors `flmCellsColor<name>` | give a cell style other keys | none |
+| `\flmFmtVRB<kind>` | around every inline verbatim content of that verbatim kind: `\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{verbcode}]{…}` | `\flmFmtVRBverbtext` nothing, `\flmFmtVRBverbcode` `\ttfamily`, `\flmFmtVRBverba` `\itshape` | set a verbatim kind differently | none |
+| `flmVerbatimCode`, `\flmVerbatimCodeSetup` | around every code block, `\begin{flmVerbatimCode}[python]`, the brackets empty where the block has no language; the setup hook at its start, with the language tag | sets the lines with `fancyvrb` in the typewriter family; `\flmVerbatimCodeSetup` nothing | set code blocks differently | `code_block_hook` |
+| `\flmVerbatimBlock[<options>]{<environment>}{<lines>}` | for a code block inside an argument, where LaTeX cannot read verbatim lines: `\flmVerbatimBlock{verbatim}{…}`; `<options>` given exactly where the environment takes an optional argument (`[python]` or `[]` for `flmVerbatimCode`, `[language=c]` or `[]` for `lstlisting`), not at all for `verbatim` | rebuilds `\begin{<environment>}[<options>] … \end{<environment>}` and runs it where it is, the brackets written only where it received `<options>` | carry a block differently; to set the block, redefine its environment instead | none: written in both forms of `code_block_hook`, with the environment of the form in use |
+| `\flmCite`, `\flmCitePreSpace`, `\flmRefCite` | for every citation: `\flmCitePreSpace\flmCite[Thm 4]{a,b}`, and for a citation used as a noun `\flmRefCite{refs.~}{\flmCite{a,b}}` | `\cite`, with the note where there is one; `\unskip~` (the render option `citation_pre_space`); the word, then the citations | cite through another package, show the entries in place, or set superscript citations | `citation_hooks` |
 
 **Why the heading hook.** A LaTeX label records the last thing that was numbered. A
 heading that the document class did not number (`\section*`, or a level below the class's
@@ -6949,7 +7219,8 @@ heading that the document class did not number (`\section*`, or a level below th
 after it records the number of the last thing numbered before it, and a reference to it prints the
 wrong number without any warning. `\flmHeading` asks the LaTeX kernel whether the
 sectioning command stepped a counter (`\@currentcounter`, which `\refstepcounter` sets)
-and, where it did not, gives the labels the heading's title instead. A reference to an
+and, where it did not, gives the labels the heading's title instead (the title as shown
+again, where the title holds a note; see the key `movable` below). A reference to an
 unnumbered section therefore reads "Introduction". Nothing of LaTeX is patched, and the
 test works on `article`, `report`, `book`, KOMA-Script, `memoir` and `titlesec`, with and
 without `hyperref`
@@ -6963,39 +7234,48 @@ argument of its own, written on the hook and never on the sectioning command:
 \section{A long and \emph{fancy} title}{\flmLabels{\label{ref1}}}
 ```
 
-The argument has two keys:
+The argument has three keys:
 
 - `toc=true|false` says whether the heading is listed in the table of contents. The
   recomposed LaTeX writes it on every heading, from the heading's own `toc` key-value. LaTeX
   never lists a starred sectioning command, so after a starred heading written `toc=true`
   the hook writes `\addcontentsline{toc}{section}{Title}`, with the sectioning command's own
-  name and the alternative title where `alt` was written, otherwise the title; under
-  `hyperref` the line links to the anchor that the starred command placed at the title. The
-  hook does not remove an unstarred heading from the table of contents: `toc=false` there
-  leaves the heading listed, and the hook writes a LaTeX package warning saying so. Without
-  the key (a document written by hand), a heading is listed as LaTeX lists it.
+  name and the alternative title where `alt` was written, otherwise `movable` where it was
+  written, otherwise the title; under `hyperref` the line links to the anchor that the
+  starred command placed at the title. The hook does not remove an unstarred heading from
+  the table of contents: `toc=false` there leaves the heading listed, and the hook writes a
+  LaTeX package warning saying so. Without the key (a document written by hand), a heading
+  is listed as LaTeX lists it.
 - `alt` is an **alternative title**: the shorter or plainer form of the title that LaTeX
   puts in the table of contents, in the running head and in the PDF bookmark, while the
   page keeps the full title. The hook passes it to the sectioning command as that command's
-  own optional argument, so `alt` does what `\section[Short title]{A long title}` does and
-  nothing more. On a starred heading the hook does not pass the key to the sectioning
-  command, because a starred sectioning command takes no optional argument: given one,
-  `\section*[Short]{Long}` takes the opening bracket alone as the heading and runs `Short`,
-  the closing bracket and `Long` into the following paragraph, without an error. A starred
-  heading uses `alt` only as its table-of-contents line, where it is written `toc=true`
-  (the key `toc` above). Writing the key on the hook gives starred and unstarred headings
-  one shape.
+  own optional argument, braced so that a `]` in it cannot end the argument, so `alt` does
+  what `\section[Short title]{A long title}` does and nothing more. On a starred heading the
+  hook does not pass the key to the sectioning command, because a starred sectioning command
+  takes no optional argument: given one, `\section*[Short]{Long}` takes the opening bracket
+  alone as the heading and runs `Short`, the closing bracket and `Long` into the following
+  paragraph, without an error. A starred heading uses `alt` only as its table-of-contents
+  line, where it is written `toc=true` (the key `toc` above). Writing the key on the hook
+  gives starred and unstarred headings one shape.
+- `movable` is the **title as shown again**: the title with what is tied to its place left
+  out, such as a footnote, as FLM's other outputs show it in a table of contents. Where
+  `alt` is not written, the hook uses `movable` as it uses `alt`: as the sectioning
+  command's optional argument, and as a starred heading's table-of-contents line. It is
+  also what a reference to an unnumbered heading prints. A note in a title is therefore set
+  once, where the title is, and not again in the table of contents, the running head, the
+  PDF bookmark or at a reference.
 
-Whether the key `alt` was written decides, not what it holds: `alt={}` is an empty
-alternative title, and the hook passes `[]` to the sectioning command, which is LaTeX's way
-of asking for an empty table-of-contents entry. A hook written without the key, or with an
+Whether a key was written decides, not what it holds: `alt={}` is an empty alternative
+title, and the hook passes `[]` to the sectioning command, which is LaTeX's way of asking
+for an empty table-of-contents entry. A hook written without `alt` and `movable`, or with an
 empty key list (`\flmHeading[]`), passes nothing, and the sectioning command runs exactly
-as written. Writing `alt` without a value is a LaTeX error, because the key requires one.
-An unnumbered heading's labels take the *full* title as what a reference prints, not the
-alternative title, so a reference to an unnumbered heading prints what the page shows. The
-values, and the record that `alt` was written, are cleared at every call, so one heading's
-keys never apply to the next heading; a key that the style file does not define is a LaTeX
-error, reported at the heading that wrote it.
+as written. Writing `alt` or `movable` without a value is a LaTeX error, because the key
+requires one. An unnumbered heading's labels take as what a reference prints the title as
+shown again where `movable` was written, and the *full* title otherwise, never the
+alternative title, so a reference to an unnumbered heading prints what the page shows,
+without its notes. The values, and the record that `alt` or `movable` was written, are
+cleared at every call, so one heading's keys never apply to the next heading; a key that the
+style file does not define is a LaTeX error, reported at the heading that wrote it.
 
 The recomposed LaTeX writes `alt` after `toc` where the heading was written with an
 alternative title (the heading key `alt`; see [the language syntax
@@ -7004,7 +7284,46 @@ title}]{A long title}` is written `\flmHeading[toc=true,alt={Short title}]`. Whe
 alternative title holds a command, the whole optional argument is braced, as every
 optional argument holding a command is, so that a `]` inside it cannot end it:
 `\flmHeading[{toc=true,alt={Short \emph{title}}}]`; LaTeX removes those braces when it
-reads the argument. With the render option `heading_hook` off, nothing carries the key.
+reads the argument. It writes `movable` last, where the title is not movable content (it
+holds an element tied to its place, such as a footnote), whatever else the heading writes:
+
+```latex
+\flmHeading[toc=true,alt={Short title},movable={A long title}]
+\subsubsection{A long title\flmXNfootnote{Note on the long title.}}{\flmLabels{\label{ref3}}}
+```
+
+**A title that cannot be shown again.** The copy carries no label, since a label belongs to
+one place: a footnote's copy is nothing, and a labeled equation's copy is the equation
+without its `\label`. An element that keeps its label in a copy, such as a `defterm`
+environment written in a title, makes the copy fail. The heading's rule then fails, with the
+Error `flm.lowering.rule-failed` at the heading, and the recomposed LaTeX holds
+`% flm: unsupported element flm.heading` in its place, as the plain-text and HTML outputs
+also refuse such a heading.
+
+**Without the hook.** With the render option
+[`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::heading_hook)
+off, the sectioning command is written on its own, with the heading's labels after it, and
+the hook's keys become the sectioning command's optional argument where LaTeX takes one:
+
+```latex
+\section[{Short \emph{title}}]{A long and \emph{fancy} title}\flmLabels{\label{ref1}}
+
+\subsection*{A starred long title}
+
+\section[Results]{Results\flmXNfootnote{Note on the results.}}\flmLabels{\label{ref2}}
+```
+
+- An unstarred heading written with the key `alt` gets the alternative title as the
+  optional argument.
+- An unstarred heading written without `alt` whose title is not movable content gets the
+  title as shown again as the optional argument, for every sectioning command
+  (`\paragraph[Method]{Method\footnote{…}}` included), so that the note stays out of the
+  table of contents, the running head and the PDF bookmark.
+- A starred heading has no optional argument, and needs none: its alternative title is not
+  written. The key `toc` is not written either: a starred heading is not listed in the table
+  of contents, and `toc=false` on an unstarred heading has no effect.
+- Nothing gives an unnumbered heading's labels a display text, so a reference to one prints
+  the number of the last thing LaTeX numbered, with no warning.
 
 **Why the labels hook.** The LaTeX package `amsmath` keeps one label per line of a
 display-math environment: given two, it raises the error "Multiple \label's: label 'x'
@@ -7081,21 +7400,51 @@ loading the style file. To have the package loaded for you, request it with the 
 option `extra_packages`
 ([`hyperref_piece`](crate::stdlib::backends::latex::preamble::hyperref_piece)).
 
-**Turning the hooks off.** Two render options, both on by default, control these hooks:
+**Turning the hooks off.** Each construct's hooks have a render option, on by default,
+that writes the construct without them, as ordinary LaTeX: the LaTeX that the hook's default
+definition runs, leaving out what needs definitions of the style file. The last column of
+the table above names it, and [The switches of the LaTeX
+hooks](#the-switches-of-the-latex-hooks) lists them with their options. A switch governs the
+hooks of its own construct only: where a construct written without its hooks holds another
+construct, that one is written in the form its own switch selects (the labels of a float
+written without `flmFloat` stay inside `\flmLabels` while `label_hooks` is on). For the two
+switches of this section:
 
 - [`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::heading_hook)
   off writes the sectioning command on its own, `\section*{Title}`, with the heading's
-  labels after it. The hook's test is then not run and nothing replaces it.
+  labels after it and its alternative title, or its title as shown again, as the optional
+  argument of an unstarred heading (above). The hook's test is then not run and nothing
+  replaces it.
 - [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
-  off writes bare `\label{ref1}` commands; `\zcref[…]{ref1}` for a reference, requesting
-  `zref-clever`; and `\hyperref[ref1]{…}` for a reference showing the author's words,
-  requesting `hyperref`. A term definition's labels are written bare after
-  `\phantomsection`, with no display text.
+  off writes bare `\label{ref1}` commands; a reference as one of three commands, which its
+  options select ([References and safe labels](#references-and-safe-labels)); and
+  `\hyperref[ref1]{…}` for a reference showing the author's words, requesting `hyperref`. A
+  term definition's labels are written bare after `\phantomsection`, with no display text.
 
-With both off, the recomposed LaTeX holds only standard LaTeX, and the style file holds only
-what the document's own content needs. [Options that make you responsible for a LaTeX
-behavior](#options-that-make-you-responsible-for-a-latex-behavior) says what each of the two
-options, when off, leaves to you.
+**A default definition that assumes another option.** The default `\flmHeading` makes a
+reference to an unnumbered heading print its title through a reference type of
+`zref-clever`, so it assumes that references are `zref-clever`'s: `label_hooks` is on, or
+the render option `ref_nohook_command` is unset. Where the heading hook is in use (a heading
+is written with `heading_hook` on) and references are not `zref-clever`'s (`label_hooks` off
+and `ref_nohook_command` set), the render reports one Warning per document, with no position
+in the source,
+[`flm.latex-recomposed.default-hook-option`](crate::stdlib::backends::latex_recomposed::DefaultHookUnsupportedOption):
+
+```text
+Unsupported render option ‘ref_nohook_command’ for the default definition of ‘\flmHeading’; define ‘\flmHeading’ in the LaTeX preamble, or set ‘heading_hook’ to false
+```
+
+The Warning is reported whether or not you define `\flmHeading` yourself, since the library
+cannot see the document's preamble: only you know whether it applies. No other default
+definition assumes the state of another option; in particular the default `\flmTerm` runs
+`\flmHyperref`, which the style file defines whatever `label_hooks` says.
+
+With every switch off, the recomposed LaTeX holds LaTeX's and its packages' own commands,
+apart from the hooks that no switch turns off (marked "none" in the table above) and the
+constructs that are not hooks (theorem environments, `defterm`, user definitions written
+under their prefix, inline verbatim content through `\EscVerb`). [Options that make you
+responsible for a LaTeX behavior](#options-that-make-you-responsible-for-a-latex-behavior)
+says what each switch, when off, leaves to you.
 
 ### Escaping and the Unicode modes
 
@@ -7200,11 +7549,67 @@ written.
   `key={value}`, the key and the value's text escaped; the default of `\flmRef` translates
   them ([The LaTeX hooks](#the-latex-hooks)). A user whose reference command reads the options
   differently maps them in their own definition of `\flmRef`, the only place where the
-  recomposed LaTeX refers to a reference command.
+  recomposed LaTeX with the label hooks refers to a reference command.
 - `\hyperref[sec:a]{the \emph{first} part}` becomes
   `\flmHyperref{ref1}{the \emph{first} part}`: the same safe label, and the author's words
   recomposed as the content they are, so a formatting command, a special character or a user
   definition inside them is written as anywhere else.
+
+**References without the label hooks.** With the render option
+[`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
+off, a reference is a command followed by the safe labels of its targets in braces, and no
+option is written. The reference's options select the command, in this order:
+
+1. with `noprefix`, LaTeX's own `\ref{ref1}`, which prints the number alone; a reference to
+   several targets is one `\ref` per target, separated by a comma and a space;
+2. with `S` or `capital`, the **capitalized command**, `\zcref[S]{…}` by default;
+3. in every other case, the **reference command**, `\zcref{…}` by default.
+
+Any other option (`lowercase`, `abbreviated`, a variant that a configuration declares) has
+no effect on what is written, so nothing an author writes on a reference stops the LaTeX
+compilation. For instance, in a document whose section `sec:a`, lemma `lem:v`, exercise
+`x:v` and figure `figure:f` have the safe labels `ref1`, `ref2`, `ref3` and `ref4`, the
+sentence
+
+```text
+See \ref{sec:a}, \ref[noprefix]{sec:a,lem:v,figure:f}, \ref[S]{lem:v}, \ref[capital]{lem:v,x:v}, \ref[abbreviated]{lem:v}, \ref[S,abbreviated]{x:v} and \ref[short]{x:v}.
+```
+
+is written
+
+```latex
+See \zcref{ref1}, \ref{ref1}, \ref{ref2}, \ref{ref4}, \zcref[S]{ref2}, \zcref[S]{ref2,ref3}, \zcref{ref2}, \zcref[S]{ref3} and \zcref{ref3}.
+```
+
+Two render options give the two commands, each LaTeX text written with its backslash, which
+stands before the braced safe labels:
+
+- [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+  is the reference command. Unset, the default, it is `\zcref`.
+- [`ref_nohook_command_capitalized`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command_capitalized)
+  is the capitalized command. Unset, it is `\zcref[S]` while `ref_nohook_command` is unset
+  too, and the value of `ref_nohook_command` otherwise, because `\zcref[S]` belongs to a
+  package that a document with a reference command of its own may not load.
+
+A document that uses `cleveref` sets them to `\cref` and `\Cref`, and the same document is
+then written `See \cref{ref1}, \ref{ref1}, \ref{ref2}, \ref{ref4}, \Cref{ref2},
+\Cref{ref2,ref3}, \cref{ref2}, \Cref{ref3} and \cref{ref3}.`; a document that uses
+`hyperref`'s `\autoref` sets the first one only. Both have no effect while the label hooks are
+on.
+
+**Whether references are `zref-clever`'s** decides what the style file sets up for them.
+They are while `label_hooks` is on, or while `ref_nohook_command` is unset
+([`references_are_zref_clever`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::references_are_zref_clever)).
+Then the style file requests `zref-clever` and declares what the package needs: the reference
+type of each float type and theorem kind (`\zcRefTypeSetup`), and the counter mapping of a
+theorem kind's environment (`\zcsetup{countertype=…}`). Otherwise nothing is requested and
+nothing is declared for your commands: you load the package that defines them, for instance
+through `extra_packages`, and give it the names it prints. With the label hooks off, a proof's
+resolved back-reference is written with the same command as a reference without options
+(`\flmProofTitle{\cref{ref2}}`). The default `\flmHeading` uses `zref-clever` whatever these
+options say, and its warning is described in [The LaTeX
+hooks](#the-latex-hooks); a document that must not load `zref-clever` turns off
+`heading_hook` as well as `label_hooks`.
 
 **A reference in a user definition's template.** In the template of a user definition, a
 reference whose target a placeholder completes (`(see \ref{#1})`, `\ref{sec:#1}`,
@@ -7874,12 +8279,57 @@ argument would consume the line end after which the verbatim content must begin.
 a block reaches LaTeX inside a group LaTeX reads as tokens, it is written as one call of
 `\flmVerbatimBlock` instead, which rebuilds the block where it is ([User definitions in the
 recomposed LaTeX](#user-definitions-in-the-recomposed-latex), "A code block works wherever
-it is placed").
+it is placed"): `\flmVerbatimBlock[<options>]{<environment>}{<lines>}`, whose optional
+argument is the environment's own optional argument, given exactly where the environment
+takes one (`[python]`, or `[]` where the block gives no language, for `flmVerbatimCode`), and
+whose definition writes the brackets only where it received the argument.
 
 The family's verbatim definition piece, which every verbatim rule requires, defines the
 formatting hooks, the environments and `\flmVerbatimBlock`. `\EscVerb` itself comes from
 `fvextra` 1.5 (of 2022) or later; the definition piece requires the package and does not test its
 version.
+
+**Code blocks without the hook.** With the render option
+[`code_block_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::code_block_hook)
+off, a code block is written in the environment that the render option
+[`code_block_nohook_environment`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::code_block_nohook_environment)
+selects. Both the verbatim feature's rule for `{verbatimcode}` and the emitter, for a block
+that another rule stages as verbatim code, follow the two options.
+
+- `verbatim`, the default: LaTeX's own environment. The block's language is not written,
+  and no package is requested.
+
+  ```latex
+  \begin{verbatim}
+  [1, 2]
+  def f(x):
+      return {x} % 2
+  \end{verbatim}
+  ```
+
+- `lstlisting`: the environment of the `listings` package, which the style file requests.
+  The language is written `[language=<lang>]` as the author wrote it, and the brackets are
+  always written, empty where the block gives no language, for the reason given above.
+
+  ```latex
+  \begin{lstlisting}[language=python]
+  [1, 2]
+  def f(x):
+      return {x} % 2
+  \end{lstlisting}
+
+  \begin{lstlisting}[]
+  no language
+  \end{lstlisting}
+  ```
+
+A code block inside an argument is written through `\flmVerbatimBlock` in both forms, with
+the environment of the form in use, since LaTeX cannot read a verbatim environment inside an
+argument: `\flmVerbatimBlock{verbatim}{…}` with no optional argument, and
+`\flmVerbatimBlock[language=c]{lstlisting}{…}`. The style file then holds the verbatim
+definitions only where inline verbatim content or `\flmVerbatimBlock` needs them. Inline
+verbatim content is written through `\EscVerb` in both forms, and a block of verbatim text
+keeps the environment `flmVerbatimText`.
 
 ### The stages, the tables and the artifact set
 
@@ -7973,8 +8423,10 @@ something, and each starts with a comment line that states what the block holds:
 5. the `\newunicodechar` declarations of the `Declare` mode;
 6. the definition pieces that the rules and the declared characters required, in the order
    the registry holds them, each with the definition pieces it needs in turn;
-7. the definitions that a feature writes from its configuration (the `defterm` environment,
-   the theorem declarations, the annotators' commands, the reference types of float types);
+7. the definitions that a feature writes from the settings (a feature's configuration or
+   option values): the `defterm` environment, the theorem declarations, the annotators'
+   commands, the reference types of float types, the defaults of the LaTeX hooks that a
+   render option sets;
 8. the recomposed user definitions, in order of first use;
 9. the author's own LaTeX for the end of the file (`at_end`), followed by `\endinput`.
 
@@ -8074,7 +8526,9 @@ the style file that this library did not write is the three parts of `extra_prea
 [`MathRecomposeOptions`](crate::stdlib::features::math::MathRecomposeOptions) are render
 options ([`Bind::Render`](crate::model::options::Bind::Render)): their values are supplied
 when the plan is built, through [`Overrides`](crate::core::plan::Overrides), and each is
-part of the plan's identity.
+part of the plan's identity. The switches of the LaTeX hooks and the options that go with
+them, also fields of `LatexRecomposedRenderOptions`, have a table of their own below ([The
+switches of the LaTeX hooks](#the-switches-of-the-latex-hooks)).
 
 | option | held by | default | effect |
 |---|---|---|---|
@@ -8088,8 +8542,6 @@ part of the plan's identity.
 | `robust_names` | `LatexRecomposedRenderOptions` | none | user definitions written as robust commands, not as expandable macros |
 | `style_stem` | `LatexRecomposedRenderOptions` | `flmrecomposed` | the style file's own name, before its hash; the host's naming service may add a prefix (`paper-flmrecomposed.1a2b3c4d.sty`) |
 | `style_file` | `LatexRecomposedRenderOptions` | `WhenNeeded` | whether a style file that holds nothing is written |
-| `heading_hook` | `LatexRecomposedRenderOptions` | on | headings written through `\flmHeading` |
-| `label_hooks` | `LatexRecomposedRenderOptions` | on | labels and references written through `\flmLabels`, `\flmRef` and `\flmHyperref` |
 | `drop_math_labels_without_refs` | `LatexRecomposedRenderOptions` | off | in a registry without the `refs` feature, the labels of an equation line not written at all; no effect where that feature is loaded |
 | `resolved_proof_refs` | `LatexRecomposedRenderOptions` | off | a proof's back-reference written as written, over `phfthm`, or resolved into the proof title hook, `\flmProofTitle{\flmRef{ref1}}`, over `amsthm` alone |
 | `safe_label_types` | `RefsRecomposeOptions` | none | label types written as written instead of under a safe label |
@@ -8109,6 +8561,64 @@ features' render options also change this output:
 [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions) ([Pieces in
 the recomposed LaTeX](#pieces-in-the-recomposed-latex)).
 
+#### The switches of the LaTeX hooks
+
+Most constructs that the recomposed LaTeX writes through LaTeX hooks have a **switch**, a
+render option on by default: off, the construct is written as ordinary LaTeX, the LaTeX that
+the hook's default definition runs ([The LaTeX hooks](#the-latex-hooks)). The hooks of
+quotations, of indented lines, of cell styles and of inline verbatim content have no switch.
+Further options set what the ordinary LaTeX holds. The options are named by one scheme:
+
+- a switch is named `<construct>_hook`, or `<construct>_hooks` where the construct is
+  written through several different hooks (`float_hook`, `href_hooks`);
+- an option that has an effect in both forms has a plain name (`float_placement`): in the
+  hook form it gives the default of a LaTeX hook, in the other form it is written in place;
+- an option that has an effect only where its construct is written without its hooks is
+  named `<construct>_nohook_<what>` (`code_block_nohook_environment`).
+
+All are fields of
+[`LatexRecomposedRenderOptions`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions),
+set in one place: in a settings file or on the command line under the feature
+`latex-recomposed` (`-O latex-recomposed.float_hook=false`). A document that wants ordinary
+LaTeX turns the switches off.
+
+| option | value | default | effect |
+|---|---|---|---|
+| `heading_hook` | switch | on | headings written through `\flmHeading`; off, the sectioning command alone, with `alt` or the title as shown again as its optional argument ([The LaTeX hooks](#the-latex-hooks)) |
+| `label_hooks` | switch | on | labels and references written through `\flmLabels`, `\flmLabelsWithDisplayText`, `\flmRef` and `\flmHyperref`; off, bare `\label`, one of three reference commands, and `\hyperref` ([References and safe labels](#references-and-safe-labels)) |
+| `ref_nohook_command` | LaTeX text, optional | unset (`\zcref`) | the reference command, with `label_hooks` off; set, references are not `zref-clever`'s |
+| `ref_nohook_command_capitalized` | LaTeX text, optional | unset (`\zcref[S]`, or `ref_nohook_command` where that is set) | the command of a reference written `S` or `capital`, with `label_hooks` off |
+| `float_hook` | switch | on | floats written through `flmFloat`; off, LaTeX's float environment of the type ([Floats in the recomposed LaTeX](#floats-in-the-recomposed-latex)) |
+| `float_placement` | placement | `tbph` | both forms: the placement of every float, the default of `\flmFloatPlacementArgs<case>` or the environment's optional argument |
+| `float_preamble` | LaTeX text | `\centering` | both forms: what begins every float's content, the default of `\flmFloatPreamble` or a line after the environment's beginning |
+| `float_starred_past_width` | physical length, optional | unset | both forms: a float whose content is shown wider than this is written in the starred environment of its type |
+| `image_hook` | switch | on | images written through `\flmIncludeGraphics`; off, `\includegraphics` ([Images in the recomposed LaTeX](#images-in-the-recomposed-latex)) |
+| `xnote_hooks` | switch | on | xnotes written through `\flmXN<kind>`; off, the xnote kind's LaTeX command ([Xnotes in the recomposed LaTeX](#xnotes-in-the-recomposed-latex)) |
+| `href_hooks` | switch | on | hyperlinks written through `\flmHref`, `\flmUrl` and `\flmEmail`; off, `hyperref`'s `\href` and `\url` ([Hyperlinks in the recomposed LaTeX](#hyperlinks-in-the-recomposed-latex)) |
+| `code_block_hook` | switch | on | code blocks written in `flmVerbatimCode`; off, in the environment of the next option ([Verbatim content in the recomposed LaTeX](#verbatim-content-in-the-recomposed-latex)) |
+| `code_block_nohook_environment` | `verbatim` or `lstlisting` | `verbatim` | with `code_block_hook` off: the environment of a code block |
+| `cells_hook` | switch | on | tables of cells written through `\flmCellsTable`; off, a `tblr` environment ([Tables of cells in the recomposed LaTeX](#tables-of-cells-in-the-recomposed-latex)) |
+| `citation_hooks` | switch | on | citations written through `\flmCite`, `\flmCitePreSpace` and `\flmRefCite`; off, `\cite` ([Citations in the recomposed LaTeX](#citations-in-the-recomposed-latex)) |
+| `citation_pre_space` | LaTeX text | `\unskip~` | both forms: what stands before a chunk of `\cite` calls, the default of `\flmCitePreSpace` or written in place |
+| `term_hooks` | switch | on | term links written through `\flmTerm` and `\flmTermInDefterm`; off, as a reference that shows the author's words, and `\emph` ([Defined terms in the recomposed LaTeX](#defined-terms-in-the-recomposed-latex)) |
+| `proof_title_hook` | switch | on | a proof's title written through `\flmProofTitle`; off, the title itself ([Theorems in the recomposed LaTeX](#theorems-in-the-recomposed-latex)) |
+
+Three kinds of value are typed, and an invalid value is refused when the options are read,
+so that no rule checks one:
+
+- a **placement** ([`FloatPlacement`](crate::stdlib::backends::latex_recomposed::FloatPlacement))
+  is a possibly empty sequence of the letters `h`, `t`, `b`, `p`, `H` and `!`, written as
+  given; `H` needs the `float` package, which the style file does not request;
+- a **physical length**
+  ([`PhysicalLength`](crate::stdlib::backends::pres::PhysicalLength)) is a length in a
+  physical unit, such as `9cm`; a length in `tab` or `em` is refused;
+- **LaTeX text** ([`LatexText`](crate::stdlib::backends::latex_recomposed::LatexText)) is a
+  string that holds no `%` starting a LaTeX comment (write `\%` for a percent sign). It is
+  written as given: that it is valid LaTeX where it is written is yours to ensure.
+
+With every switch on and the other options at their defaults, the recomposed LaTeX is the
+one the rest of this chapter describes.
+
 #### What the default options aim for
 
 With every option at its default, the aim is that the recomposed LaTeX and its style file
@@ -8118,12 +8628,10 @@ character printed. The library's own tests compile its reference outputs with `p
 and with `lualatex`, each with and without `hyperref`, on the `article` class of one TeX Live
 installation, and require that the run finishes with no error and no undefined reference.
 This is an aim and not a guarantee: the classes and packages a user may load are unbounded.
-Two things are outside the aim even with the default options, both written unchanged:
-
-- a document whose own mathematics uses a command that its preamble does not provide
-  ([Mathematics in the recomposed LaTeX](#mathematics-in-the-recomposed-latex); request the
-  package with `extra_packages`);
-- a `\ref` option that the hook has no translation for and that `zref-clever` refuses.
+One thing is outside the aim even with the default options, and is written unchanged: a
+document whose own mathematics uses a command that its preamble does not provide
+([Mathematics in the recomposed LaTeX](#mathematics-in-the-recomposed-latex); request the
+package with `extra_packages`).
 
 Every character that the Unicode-to-LaTeX table spells is inside the aim: each entry of
 the table compiles and prints its glyph with the preamble the table asks for. A character
@@ -8140,16 +8648,65 @@ and in their reference documentation, with what you must then provide:
 - **`heading_hook` off. You own this.** Nothing gives an unnumbered heading a display text,
   so a reference to one prints the number of the last thing LaTeX numbered, with no warning.
   You must provide either a document with no unnumbered heading among its reference
-  targets, or a mechanism of your own that gives them one.
+  targets, or a mechanism of your own that gives them one. The key `toc` is not written: a
+  starred heading is not listed in the table of contents, and `toc=false` on an unstarred
+  heading has no effect. The alternative title of a starred heading is not written. With
+  the option on, the default `\flmHeading` assumes that references are `zref-clever`'s;
+  where they are not (`label_hooks` off and `ref_nohook_command` set), a render that writes a
+  heading reports the Warning `flm.latex-recomposed.default-hook-option` ([The LaTeX
+  hooks](#the-latex-hooks)): define `\flmHeading` for your reference command, or turn this
+  option off.
 - **`label_hooks` off. You own this.** Labels are written bare, and several labels on one
   line of a display-math environment are left to LaTeX: `amsmath` raises an error, keeps the
   last label of the line and loses the others, so the run fails and references to the lost
   labels print `??`. You must provide either one label per line, or an aliasing of your
-  own. A reference's options also reach `\zcref` untranslated, so you must write options in
-  `zref-clever`'s vocabulary: `\ref[noprefix]{…}` stops the compilation, where the hook
-  would have made it `noname`. A `\hyperref` is written as the `hyperref` package's own
-  command, with the package requested by the style file, so you must provide a document that
-  can load that package from the style file, beside the packages you load yourself.
+  own. A reference prints what its command prints for the safe labels; of FLM's reference
+  options, only `noprefix`, `S` and `capital` have an effect, and the others are not
+  written. A `\hyperref` is written as the `hyperref` package's own command, with the
+  package requested by the style file, so you must provide a document that can load that
+  package from the style file, beside the packages you load yourself.
+- **`ref_nohook_command` or `ref_nohook_command_capitalized` set. You own this.** Nothing is
+  requested and nothing is declared for your commands: you load the package that defines
+  them (through `extra_packages`, for instance) and give it the names it prints for each kind
+  of target. The text is written as given, before a brace group of safe labels, and nothing
+  checks that it is valid LaTeX there.
+- **`float_hook` off. You own this.** Every float is a LaTeX float, which LaTeX places, an
+  unnumbered one included, where the default hook sets an unnumbered float where it is
+  written. The `caption` package is requested only for `\caption*`.
+- **`float_preamble` set. You own this.** The text is written as given, and nothing checks
+  that it is valid LaTeX at the start of a float. The same holds for every option of LaTeX
+  text.
+- **`image_hook` off. You own this.** An image wider than the line is not reduced to the
+  line's width, which the default hook does with `adjustbox`.
+- **`xnote_hooks` off. You own this.** The xnote kind's command is written as it is, and it
+  may be fragile where the hook is robust: LaTeX's own `\footnote` stops the compilation in an
+  argument that LaTeX writes to an auxiliary file. A heading's title and a float's caption
+  are not such arguments, since their copy without the note is what reaches the auxiliary
+  files. A note in the term of a defined term is: you must keep notes out of that place, or
+  keep the hook on.
+- **`href_hooks` off. You own this.** `\url` shows the whole address, where the default hook
+  shows it without its scheme and its trailing `/`, `#` and `?`. In a PDF bookmark, the
+  address is the text that `hyperref` makes of it (`_` and a backslash dropped, `~` a
+  space), where the hook writes its display exactly.
+- **`code_block_hook` off. You own this.** The environment leaves out what it cannot carry:
+  with `verbatim`, the block's language.
+- **`code_block_nohook_environment` set to `lstlisting`. You own this.** The language is
+  written as the author wrote it; naming one that `listings` knows is yours, and `listings`
+  stops the compilation on a language it does not know.
+- **`cells_hook` off. You own this.** A table wider than the line is not set again at the
+  line's width, and a table is centered only by a float's preamble.
+- **`citation_hooks` off. You own this.** A citation in a heading's title contributes to the
+  heading's PDF bookmark what `hyperref` makes of `\cite` and of `citation_pre_space`:
+  `hyperref` warns "Token not allowed in a PDF string" and writes the note and the keys into
+  the bookmark, where the hooks contribute nothing.
+- **`citation_pre_space` set. You own this.** The text is written as given, and nothing
+  checks that it is valid LaTeX before a citation.
+- **`term_hooks` off. You own this.** A term link is written as the references feature
+  writes a reference that shows the author's words; a redefinition of `\flmTerm` or
+  `\flmTermInDefterm` has no effect.
+- **`proof_title_hook` off. You own this.** A proof's title is set as the form's package
+  (`phfthm` or `amsthm`) sets its optional argument; a redefinition of `\flmProofTitle` has no
+  effect.
 - **`drop_math_labels_without_refs` on. You own this**, in a registry that does not hold the
   references feature; where that feature is loaded the option does nothing and the output is
   unchanged. The labels written on the lines of a display-math environment are then left out

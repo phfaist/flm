@@ -36,8 +36,10 @@
 //! nothing is reported: the xnote reports its problems where it was written.
 //!
 //! On the recomposed LaTeX the node writes nothing
-//! ([`MarkOfLatexRule`](super::latex::MarkOfLatexRule)), because no rule of
-//! the standard features lowers content shown again on that backend.
+//! ([`MarkOfLatexRule`](super::latex::MarkOfLatexRule)): the one content shown
+//! again there among the standard features is a heading's title, written
+//! again for the places LaTeX sets it a second time, which shows no mark of
+//! its notes.
 
 use std::sync::{Arc, OnceLock};
 

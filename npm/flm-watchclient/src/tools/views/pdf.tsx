@@ -1,6 +1,7 @@
 // The PDF view: the output's entry file at `/`, when it is a PDF file, drawn by pdf.js
 // (`pdf-pages.ts`), which is loaded when the view first shows. A line above the pages gives
-// the page read, the number of pages and the zoom, with the buttons that change the zoom.
+// the page read, the number of pages and the zoom, with the buttons that step the zoom from
+// where it is, however it was changed (the wheel and a pinch change it too, in `pdf-pages.ts`).
 // The view reads the file again at each change of the output served; the reading position
 // and the zoom stay, and the earlier file shows until the changed one is drawn.
 

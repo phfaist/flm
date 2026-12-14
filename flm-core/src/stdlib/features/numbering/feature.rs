@@ -78,39 +78,44 @@ fn settings() -> SettingsDecl {
         .markup("counters.*.within.counter.joiner.template")
 }
 
-/// The configuration of the [`numbering`](super) feature: counter styles to be
-/// used in place of declared counter styles.
+/// A `NumberingConfig` is the configuration of the [`numbering`](super)
+/// feature. It contains counter styles that replace the counter styles
+/// declared in features. With this configuration, a host program can change a
+/// declared counter style without writing a feature.
 ///
 /// A counter style ([`CounterStyleDecl`]) specifies how the numbers of a
 /// counter are written: the number format, the word before the number (e.g.,
 /// `Eq.~`), the delimiters (e.g., parentheses), and the texts that join
-/// several numbers. Counter styles are declared in the features that number
-/// constructs, such as the headings feature. With this configuration, a host
-/// program can change a declared counter style without writing a feature.
+/// several numbers. Counter styles are declared in the features that provide
+/// numbered constructs, such as the headings feature. The [numbering
+/// guide](crate::guide::numbering#the-counters-of-the-standard-features) lists
+/// the counter styles of the standard features.
+///
 /// Each entry of [`styles`](NumberingConfig::styles) is a complete counter
-/// style that is used in place of the declared counter style with the same
-/// name. If no
-/// counter style with this name is declared in any feature, the registry build
-/// fails.
+/// style, which is used in place of the declared counter style with the same
+/// name. If no counter style with this name is declared in any feature, the
+/// registry build fails.
 ///
 /// The configuration is fixed when the registry is built, because the texts
 /// of the counter styles are parsed at that time ([settings, options and
 /// configuration](crate::guide::concepts_overview#settings-options-and-configuration)).
-/// The counter styles cannot be changed for a single document. The numbering
-/// options of a document ([`NumberingOptions`](super::NumberingOptions)) can
-/// only change the counters within which a counter is numbered, how their
-/// numbers are written before the number of the counter, and the initial
+/// Therefore the counter styles cannot be changed for a single document. To
+/// change the numbering of a single document, set the numbering options
+/// ([`NumberingOptions`]) on the document. With these options, you can change
+/// the counters within which a counter is numbered, the
+/// [within-joiner](super::WithinJoiner) with which the numbers of these
+/// counters are written before the number of the counter, and the initial
 /// value of the counter.
 ///
 /// A host program passes the configuration as the `numbering` field of
-/// [`StdlibConfig`](crate::stdlib::StdlibConfig), or in settings data as
-/// the settings key `styles` of the `numbering` feature. In settings data,
-/// `styles` is a map from the name of a counter style to its replacement. The
-/// fields missing from an entry take the defaults of
-/// [`CounterStyleDecl::new`] (a decimal number, no word, no delimiters, the
-/// default join texts), and not the values of the declared counter style.
-/// Therefore each field of the declared counter style that is to be kept must
-/// be repeated in the entry.
+/// [`StdlibConfig`](crate::stdlib::StdlibConfig). In [settings
+/// data](crate::core::settings), the configuration is the value of the
+/// settings key `styles` of the `numbering` feature: a map from the name of a
+/// counter style to its replacement. A field that is missing from an entry
+/// takes its default value from [`CounterStyleDecl::new`] (a decimal number,
+/// with no word before it and no delimiters), and not the value of the
+/// declared counter style. Therefore, to keep a field of the declared counter
+/// style, repeat its value in the entry.
 ///
 /// # Examples
 ///
@@ -432,8 +437,12 @@ struct Validate {
 }
 
 impl Validate {
-    /// Returns the error with the message `detail`, attributed to the
-    /// numbering feature, with which the registry build fails.
+    /// Returns a [`BuildError::Feature`] error that contains the message
+    /// `detail` and the name of the numbering feature.
+    /// [`finalize`](Finalizer::finalize) returns this error when one of its
+    /// checks fails. The registry build then fails, and its
+    /// [`RegistryBuildError`](crate::core::registry::RegistryBuildError)
+    /// contains this error.
     fn refuse(&self, b: &FeatureBuilder<'_>, detail: String) -> BuildError {
         BuildError::Feature { feature: b.feature().clone(), detail }
     }
@@ -629,8 +638,7 @@ impl Finalizer for Validate {
         if self.shared.declared.set(declared).is_err() {
             return Err(self.refuse(
                 b,
-                "Finalizer of feature ‘numbering’ called twice for one registration"
-                    .into(),
+                "Finalizer called twice for one registration".into(),
             ));
         }
         b.late_init(Arc::new(compile))?;
@@ -672,7 +680,7 @@ impl LateInit for Compile {
         let Some(declared) = self.shared.declared.get() else { return Ok(()) };
         let language = TemplateLanguage::new(lang).map_err(|errors| {
             LateInitError::new(format!(
-                "Failed to build the template language of the numbering feature: {}",
+                "Failed to build the template language: {}",
                 errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
             ))
         })?;
@@ -681,7 +689,7 @@ impl LateInit for Compile {
             let style = decl
                 .compile_with(lang, &language, &declared.writers)
                 .map_err(|error| {
-                    LateInitError::new(format!("Invalid counter style ‘{name}’: {error}"))
+                    LateInitError::new(format!("{error} [in counter style ‘{name}’]"))
                 })?;
             for warning in style.warnings() {
                 diags.push(warning.clone());
@@ -695,7 +703,7 @@ impl LateInit for Compile {
             let Some(declared_within) = &decl.within else { continue };
             let joiner = compile_within(declared_within, name.as_str(), &cx).map_err(|error| {
                 LateInitError::new(format!(
-                    "Invalid within-joiner of counter ‘{name}’: {error}"
+                    "{error} [in the within-joiner of counter ‘{name}’]"
                 ))
             })?;
             // Under every chain the counter may have, the joiner may write only
@@ -716,7 +724,7 @@ impl LateInit for Compile {
         for (name, decl) in &declared.counters {
             let joiner = compile_nesting(decl, &cx).map_err(|error| {
                 LateInitError::new(format!(
-                    "Invalid nesting joiner of counter ‘{name}’: {error}"
+                    "{error} [in the nesting joiner of counter ‘{name}’]"
                 ))
             })?;
             if let Some(named) = nesting_outside(joiner.as_ref(), name, |counter| {

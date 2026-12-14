@@ -1,0 +1,250 @@
+/* The welcome page of the app. The colors, the text and the buttons are those of `base.css`. */
+
+:root {
+  --page-margin: 40px;
+  --page-padding: 32px var(--page-margin) 32px;
+  --logo-height: 72px;
+  --section-gap: 32px;
+  --card-width: 140px;
+  --card-gap: 14px;
+  --group-gap: 24px;
+  --sheet-ratio: 1.294; /* the height of a letter sheet over its width */
+  --sheet-radius: 3px;
+  --lift: 3px;
+}
+
+main {
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: none;
+  padding: var(--page-padding);
+}
+
+/* The logo, and the text beside it. */
+header {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.logo {
+  flex: none;
+  height: var(--logo-height);
+  width: auto;
+}
+
+.logo .letter {
+  fill: var(--logo-letter);
+}
+
+.logo .l {
+  fill: var(--logo-l);
+}
+
+.logo .slash {
+  fill: var(--logo-slash);
+  fill-opacity: 0.4;
+}
+
+/* The heading runs into the paragraph that follows it. */
+.intro {
+  text-wrap: pretty;
+  color: var(--quiet-text);
+}
+
+.intro h1,
+.intro p {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+}
+
+h1 {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.intro a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.intro a:hover,
+.intro a:focus-visible {
+  text-decoration: underline;
+}
+
+section {
+  margin-top: var(--section-gap);
+}
+
+/* A heading, then a line to the end of the text's width. */
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
+}
+
+h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--quiet-text);
+}
+
+/* The starters stand in one row, which scrolls sideways when it is wider than the window. It
+   reaches from one side of the window to the other, so that a card that does not fit is cut
+   at the window's edge; its first card is in line with the text. */
+.starters {
+  display: flex;
+  gap: var(--group-gap);
+  margin-inline: calc(-1 * var(--page-margin));
+  padding: 0 var(--page-margin) 4px;
+  overflow: auto hidden;
+  overscroll-behavior: none;
+  scroll-padding-inline: var(--page-margin);
+}
+
+.group {
+  flex: none;
+}
+
+.cards {
+  display: flex;
+  gap: var(--card-gap);
+  padding-top: var(--lift);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: var(--card-width);
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sheet,
+.place {
+  width: var(--card-width);
+  height: calc(var(--card-width) * var(--sheet-ratio));
+  border-radius: var(--sheet-radius);
+}
+
+.sheet {
+  display: block;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--paper);
+  border: 1px solid var(--paper-border);
+  box-shadow: var(--paper-shadow);
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+/* The white of the thumbnail takes the color of the sheet. */
+.sheet img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 0 0;
+  mix-blend-mode: multiply;
+}
+
+/* The sheet of a starter without a thumbnail: a title and the lines of a text. */
+.sheet.plain {
+  padding: 18px 15px;
+}
+
+.sheet.plain::before,
+.sheet.plain::after {
+  content: "";
+  display: block;
+}
+
+.sheet.plain::before {
+  width: 60%;
+  height: 6px;
+  margin-bottom: 14px;
+  background: var(--paper-line);
+}
+
+.sheet.plain::after {
+  height: 114px;
+  background: repeating-linear-gradient(var(--paper-line) 0 2px, transparent 2px 8px);
+}
+
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 0 2px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.card:hover .sheet {
+  transform: translateY(calc(-1 * var(--lift)));
+  box-shadow: var(--paper-shadow-lifted), 0 0 0 1px var(--accent);
+}
+
+.card:focus-visible .sheet {
+  box-shadow: var(--paper-shadow), 0 0 0 var(--focus-ring) var(--accent);
+}
+
+.card:focus-visible .name {
+  color: var(--accent);
+}
+
+/* The last place of the row: no card, the folder of the author's own starters. */
+.place {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px dashed var(--paper-border);
+  font-size: 11px;
+  text-align: center;
+  color: var(--quiet-text);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.place code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* A button that opens a menu: a small arrow after its text. */
+.menu-button::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 0 3px 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}

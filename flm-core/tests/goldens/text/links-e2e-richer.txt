@@ -26,8 +26,8 @@ A heading about disorder
 A note holds links.¹ Another defines a term.² See note term and list term.
 
   \begin{equation}
-  S = k \log W \text{where a link and entropy stand}
-  \tag*{(1)}\end{equation}
+  S = k \log W \text{ where a link <https://example.com/f> and entropy stand}\tag*{(1)}
+  \end{equation}
 
 Through definitions: see entropy; 10.1000/xyz-1 <https://doi.org/10.1000/xyz-1>;
 example.com/c/#sec-intro; DOI <https://doi.org/10.1000/a%20b#c>; this term.

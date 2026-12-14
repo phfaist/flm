@@ -1,19 +1,21 @@
 // The Export tab: the build type, the box that states the problems of the preview's last
 // build, or the errors for which the server refused the last export (with the checkbox that
-// confirms an export despite the errors), Save as sibling and Download, the result of the
-// last export, and the command line that writes the same files from a terminal. The server
-// names and places the export; the tab sends no path.
+// confirms an export despite the errors), Save as sibling and, when the program gives a place
+// chooser, Export as… (else Download), the result of the last export, and the command line
+// that writes the same files from a terminal. The server names and places the export, at the
+// place that the program asks the author for with Export as…; the tab sends no path.
 
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ExportAction, ExportName } from '../../shared/export';
 import { useCopy } from '../controls/copy-ref';
 import { Icon } from '../controls/icon';
+import { ProfileOptions } from '../controls/profiles';
 import type { Answer } from '../requests';
 import { exportDocument, exportName, openExported } from '../requests';
 import { counts } from '../state/build';
 import type { ExportResult, ProblemsBox as Box } from '../state/export';
-import { commandShown, exportForm, refusedForErrors, resultFor } from '../state/export';
+import { afterExport, commandShown, exportButtons, exportForm, refusedForErrors, resultFor } from '../state/export';
 import { exporting, preview, showTab } from '../state/store';
 
 /** The build type the tab exports: the one chosen in it, else the one shown. */
@@ -21,10 +23,8 @@ function chosenProfile(): string | null {
   return exporting.value.profile ?? preview.value.profile;
 }
 
-/** The selector of the build type, among those the server reports. */
+/** The selector of the build type, among those the server reports (`ProfileOptions`). */
 function BuildType({ profile, disabled }: { profile: string | null; disabled: boolean }) {
-  const { profiles } = preview.value;
-  const names = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
   return (
     <label class="flm-export-type">
       <span>Build type</span>
@@ -37,12 +37,7 @@ function BuildType({ profile, disabled }: { profile: string | null; disabled: bo
           exporting.value = { ...exporting.value, profile: chosen, last: null };
         }}
       >
-        {profile === null && <option value="" disabled />}
-        {names.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
+        <ProfileOptions profile={profile} />
       </select>
     </label>
   );
@@ -89,37 +84,30 @@ function ProblemsBox({ box }: { box: Box }) {
   );
 }
 
-/**
- * Exports the document with the build type `profile`, as `action` says. An export refused
- * for the document's errors clears the checkbox, so that the errors it states are confirmed
- * afresh.
- */
+/** Exports the document with the build type `profile`, as `action` says (`afterExport`). */
 async function run(profile: string, action: ExportAction, continuing: boolean): Promise<void> {
   exporting.value = { ...exporting.value, running: action };
-  const result = await exportDocument({ profile, action, continue_with_errors: continuing });
-  const confirmed = refusedForErrors(result) ? false : exporting.value.confirmed;
-  const last = result !== null ? { profile, result } : null;
-  exporting.value = { ...exporting.value, running: null, last, confirmed };
+  const outcome = await exportDocument({ profile, action, continue_with_errors: continuing });
+  exporting.value = afterExport(exporting.value, profile, outcome);
 }
 
-/** Save as sibling and Download; while an export runs, the button that started it says so. */
+/** The two buttons (`exportButtons`); while an export runs, the button that started it says so. */
 function Buttons({ profile, name, enabled, continuing }: { profile: string; name: string | null; enabled: boolean; continuing: boolean }) {
   const { running } = exporting.value;
   const disabled = !enabled || running !== null;
   return (
     <div class="flm-export-buttons">
-      <button type="button" class="flm-button flm-button-primary" disabled={disabled} onClick={() => void run(profile, 'save', continuing)}>
-        {running === 'save' ? 'Saving…' : name !== null ? `Save as sibling “${name}”` : 'Save as sibling'}
-      </button>
-      <button type="button" class="flm-button" disabled={disabled} onClick={() => void run(profile, 'download', continuing)}>
-        {running === 'download' ? 'Downloading…' : 'Download'}
-      </button>
+      {exportButtons(preview.value.exportAs, running, name).map(({ action, label, primary }) => (
+        <button key={action} type="button" class={primary ? 'flm-button flm-button-primary' : 'flm-button'} disabled={disabled} onClick={() => void run(profile, action, continuing)}>
+          {label}
+        </button>
+      ))}
     </div>
   );
 }
 
 /**
- * The result of the last export: the name written, or why nothing was written. A refusal
+ * The result of the last export: the folder and the name written, or why nothing was written. A refusal
  * for the document's errors shows in the box instead (`ProblemsBox`).
  */
 function Result({ result, disconnected }: { result: ExportResult; disconnected: boolean }) {
@@ -130,7 +118,7 @@ function Result({ result, disconnected }: { result: ExportResult; disconnected: 
     return (
       <div class="flm-export-result flm-export-saved" role="status">
         <Icon name="check" size={14} />
-        <span>Successfully wrote “{result.name}”.</span>
+        <span>Successfully wrote “{result.name}” in “{result.folder}”.</span>
         <button type="button" class="flm-button flm-export-open" disabled={disconnected} onClick={openExported}>
           <Icon name="external-link" size={12} />
           Open in default app

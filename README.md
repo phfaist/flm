@@ -52,15 +52,25 @@ Remember, no warranties.)
 
 ## Install FLM
 
-Binaries are available for download on github's release page:
+Binaries for the `flm` command-line program as well as the **FLM Desktop App**
+are available for download on github's release page:
 <https://github.com/phfaist/flm/releases>
 
 (Note: macOS won't let you run these binaries because they are not signed; run
-`xattr -d com.apple.quarantine flm` to bypass macOS' quarantine.)
+`xattr -d com.apple.quarantine flm` to bypass macOS' quarantine for the cli
+binary.)
+
+The release page also has the FLM Desktop App (live preview and settings editor)
+for macOS, Windows, and Linux; download the files `flm-app-...`. These files are
+not signed either: see [how to install the
+app](flm-app/README.md#installing-the-application).
 
 If you have a rust toolchain set up, you can also directly install flm by typing
 `cargo install flm`.
 
+Building the FLM Desktop App from its source:
+install tauri-cli first (`cargo install tauri-cli --version "^2" --locked`)
+and then run `cargo tauri build --bundles app`.
 
 ## Getting started
 
@@ -94,12 +104,27 @@ the edges adjacent to a face, or plaquette, \(p\) of the lattice
 ...
 ```
 
-Type `flm surface-code.flm` and open the link it prints in your browser. You'll
-see a live preview of the document, which updates as you update your
+Open this file in the FLM desktop application to preview it and to render it to
+your preferred final format. The preview automatically updates as you edit the
+file. From a terminal, `flm app surface-code.flm` opens the file in the desktop
+application.
+
+Type `flm watch surface-code.flm` and open the link it prints in your browser.
+You'll see a live preview of the document, which updates as you update your
 `surface-code.flm` document. You can also play around with the FLM settings
 using the in-browser preview app's visual settings editor (change the template,
 loaded packages/features, change the numbering scheme for headings, figures,
-etc.).
+etc.). With `-o surface-code.html`, `flm watch` also writes the HTML page to
+disk after each change.
+
+The shortest form, `flm surface-code.flm`, opens the document in the desktop
+application if it is installed, and otherwise in the browser's live preview,
+with a warning that says why. To always use the browser, and silence the
+warning, set the key `"open_in"` to `"watch"` in your settings file
+`~/.flm/settings.json`, a JSON object such as `{"open_in": "watch"}` (the value
+`"app"` always asks for the desktop application).
+To render the document to a file, use `flm render surface-code.flm -o
+surface-code.html`, or the short form with `-o`.
 
 
 ## FLM syntax

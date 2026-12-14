@@ -15,5 +15,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let packages = vec![shout::factory().expect("the package shout")];
-    flm::run(std::env::args_os().skip(1), flm::Carried { packages, bundled: flm::shipped_extensions() })
+    // The desktop app carries no package `shout`: the program does not work with it.
+    let carried = flm::Carried { packages, bundled: flm::shipped_extensions(), works_with_app: false };
+    flm::run(std::env::args_os().skip(1), carried)
 }

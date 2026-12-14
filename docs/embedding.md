@@ -411,7 +411,9 @@ the style file (the `.sty` file written beside the recomposed LaTeX;
 which a user redefines in the document's preamble
 ([`preamble`](crate::stdlib::backends::latex::preamble)). With
 `resolved_proof_refs` set, the back-reference is written inside the LaTeX hook
-`\flmProofTitle`, which sets "Proof (theorem 1)" by default, and the recomposed
+`\flmProofTitle`, which sets "Proof (theorem 1)" by default (with the render
+option `proof_title_hook` off, it is written directly as the proof's title,
+"Proof (theorem 1)" built from `\proofname`), and the recomposed
 LaTeX needs only the package `amsthm` ([theorems in the recomposed
 LaTeX](crate::guide::rendering#theorems-in-the-recomposed-latex)). Whether or not
 `resolved_proof_refs` is set, the theorems of a numbered kind are set in the
@@ -2617,10 +2619,10 @@ service `download`, so a package that declares that service does not load. To gi
   address once and returns the bytes and the media type, or the text of the failure. A
   test gives a stand-in that answers from memory, so that it opens no connection.
 
-`Downloads::get` keeps each file in the request's cache for seven days
-(`flm_host::download::CACHE`, shared by documents), answers a kept file without a request,
-and answers the kept copy when a later download fails, with a warning once the copy is
-past its expiry. The clones of one
+`Downloads::get` keeps each file in the request's cache (`flm_host::download::CACHE`,
+shared by documents) and answers a kept file without a request. Once the kept copy is old,
+`Downloads::get` downloads the file again; when that download fails, it answers the kept
+copy, with a warning once the copy is past its lifetime in the cache. The clones of one
 `Downloads` share the record of the addresses whose download failed, which are not
 requested again for five minutes (`RETRY_AFTER`). The record measures that time with the
 clock that the `Downloads` value carries: by default the standard library's monotonic
@@ -3441,14 +3443,39 @@ command `flm cache clean`).
 A program that shows a document while its author writes it, such as a preview in
 a browser or an editor's side panel, can use the host library's module `watch`.
 
+A program that shows the live preview as `flm watch` shows it, with the same pages and
+the same tools, uses the module `flm::preview` of the crate `flm`. This module creates
+the watch loop and the server described below as `flm watch` creates them, from the
+build arguments of the command line (`flm::BuildArgs`), with the services of the `flm`
+program: the help pages, the command line of an export, the opening of an exported file,
+and, when your program gives one, the dialog that chooses the place of an export
+(*Export as…*). Its options (`flm::preview::PreviewOptions`) also say whether the pages
+carry each element's place in the source, whether each build continues through the
+document's errors, and where the files of each build are written, as the options
+`--no-source-spans`, `--no-continue-with-errors` and `-o` of `flm watch` do. It prints
+nothing and handles no signal, so your program decides what to show; FLM's desktop
+application runs one such preview per document. The rest of this
+section describes the parts of the host library, for a program that assembles a preview
+of its own.
+
 Its loop, `Watch` (cargo feature `watch`), builds the document, then builds it
 again whenever a file the last build read changes on the disk (the document, an
 included file, an extension's manifest or file, an image, a bibliography file), and whenever your
 program asks, one build at a time. It watches the document's file from the start,
 so that a change saved while the first build runs causes one more build, and then
 every path the last build read, found or not, also when that build stopped early.
-Each build continues through the document's errors, writes each element's
-position in its source into the page, and writes no file. When the front matter
+The loop uses the session request as your program sets it, with two exceptions:
+the output stays in memory, and the profile follows `Handle::set_profile`. Each
+build therefore continues through the document's errors only when the request's
+`continue_with_errors` is set, and gives the request's settings (`options`).
+`Watch::preview_settings(settings)` adds settings before the request's own, so
+that a setting of the request wins over them: a program that serves the preview
+gives `watch::build_settings()`, the settings of a page served by the preview
+(described below). By default, the loop writes no file. `Watch::writing_to(sink,
+naming)`, with the pair that `output::disk_destination` returns for a path, makes
+it write the files of each build to disk once the build has ended, as `flm render
+-o` writes them (the module `watch::written`); each `Built` event then gives the
+outcome of the write. When the front matter
 or an extension changes, the loop prepares again; otherwise it builds over the
 same registry. Every preparation and every build of the loop uses the caches of the
 request's manager (see [Caches in the host library](#caches-in-the-host-library)), so a
@@ -3506,12 +3533,15 @@ build read. It carries out a request that changes something only when the reques
 comes from a page the server itself served, or from no page.
 
 `Server::start` takes, besides the port and the loop's `Handle`, the editors found
-on the machine (`watch::editor::Editors::find`, with `Editors::with_command` for an
-editor command of the user's own), a function that receives the outcome of each request to open a
-place, the document's settings (`watch::settings::DocumentSettings::on_disk`, over
-the JSON Schema of a front matter), and your program's **services**, a value of the
-trait `watch::services::Services`. The services give the server what only your
-program knows, each with a default that gives nothing:
+on the machine (`watch::editor::Editors::find`, given the preferred editor as a
+`watch::editor::EditorName`, made with `EditorName::parse`, and
+`Editors::with_command` for an editor command of the user's own), the **viewer
+settings** of the process (`watch::viewer::SharedViewer`), a function that receives
+the outcome of each request to open a place, the document's settings
+(`watch::settings::DocumentSettings::on_disk`, over the JSON Schema of a front
+matter), and your program's **services**, a value of the trait
+`watch::services::Services`. The services give the server what only your program
+knows, each with a default that gives nothing:
 
 - `help` returns the help pages of the document's environment (the trait
   `watch::services::Help`: an index of the pages, one page as HTML, and the page of
@@ -3520,17 +3550,31 @@ program knows, each with a default that gives nothing:
   which the tools page shows. Without it, the tools page shows none.
 - `open_file` opens a file with the system's default application, which the tools
   page asks for an export saved. Without it, the request is refused.
-- `home_folder` returns the user's home folder, in which the server reads and writes
-  the viewer settings, the file `.flm/watch.json`. Without it, the viewer settings
-  are kept in memory.
+- `place_chooser` returns a `watch::services::PlaceChooser`, which asks the author
+  where to save an export, for instance in the system's dialog for saving a file, and
+  returns the path of the export's main file. With it, the tools page offers *Export
+  as…*; without it, the tools page offers *Download*. The server takes the path of an
+  export from your program alone, never from the browser.
 
 A program that gives none of them passes `watch::services::NoServices`. The server
 calls the services on the threads that answer requests, never on the loop's thread.
 
-Every build of the loop adds the preview's page script to the page, through the
-HTML backend's render option `required_definitions` and the feature `preview` of
-the package `std` (`watch::build_settings` lists the settings the loop adds). The
-script brings each changed output region up to date in place, following the HTML
+The viewer settings are one value for your whole program: create it once, with
+`SharedViewer::new(ViewerFile::read(Some(path_in(&home))))` to read and write the
+user's settings file, `.flm/settings.json` in the home folder (`path_in` is
+`author_settings::path_in`), or with `ViewerFile::in_memory()` to keep them in
+memory, and give it to every server you start. The settings file holds one JSON
+object, which the module `author_settings` reads and writes: the viewer settings
+are keys at its top level, beside keys that a program reads itself, such as the
+key `open_in` of the `flm` program, and a change keeps every key it does not name. A change made through the tools page of one server writes the file once and
+reaches the pages of every server that has the value.
+
+The settings of `watch::build_settings()` add the preview's page script to the
+page, through the HTML backend's render option `required_definitions` and the
+feature `preview` of the package `std`, and write each element's position in its
+source into the page (`html.source_spans`). The page script starts only in a page
+served over HTTP; in a page written to disk and opened from there, it does nothing.
+The script brings each changed output region up to date in place, following the HTML
 backend's requirements for a page updated in place ([a page updated in
 place](crate::guide::rendering#a-page-updated-in-place)), marks the elements in which
 the build's problems lie, and opens the place of an element clicked with Ctrl or Cmd

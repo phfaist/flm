@@ -666,12 +666,12 @@ fn image_folders(env: &Environment) -> Option<ImageFolders> {
 
 /// The program's commands, with their options and positional arguments, as the command
 /// line's declaration gives them ([`Cli::command`]), in its order: each option with its
-/// spellings, the name of its value, its help and its default. A command made of
-/// subcommands is listed as its subcommands, each named with the command's name in front
-/// (`cache list`). The options and commands hidden from the help, and those the parser
-/// adds of itself (`--help`, `help`), are left out; the option `--json-messages`, which
-/// every command accepts, is listed under each. `flm dump`, whose arguments are not
-/// declared to the parser, is not listed.
+/// spellings, the name of its value, its help and its default; each command with its short
+/// help and the rest of its long help. A command made of subcommands is listed as its
+/// subcommands, each named with the command's name in front (`cache list`). The options and
+/// commands hidden from the help, and those the parser adds of itself (`--help`, `help`),
+/// are left out; the option `--json-messages`, which every command accepts, is listed under
+/// each. `flm dump`, whose arguments are not declared to the parser, is not listed.
 fn commands() -> Vec<ProgramCommand> {
     let mut command = Cli::command();
     command.build();
@@ -699,9 +699,14 @@ fn add_commands(command: &clap::Command, prefix: &str, commands: &mut Vec<Progra
             add_commands(subcommand, &name, commands);
             continue;
         }
+        // A doc comment of several paragraphs gives the short help its first paragraph and
+        // the long help all of them: the details are the paragraphs after the first.
+        let long_help = subcommand.get_long_about().map(ToString::to_string).unwrap_or_default();
+        let details = long_help.trim()[summary_of(&long_help).len()..].trim().to_string();
         commands.push(ProgramCommand {
             name,
-            help: subcommand.get_long_about().or(subcommand.get_about()).map(ToString::to_string).unwrap_or_default(),
+            help: subcommand.get_about().map(ToString::to_string).unwrap_or_default(),
+            details,
             options: subcommand
                 .get_arguments()
                 .filter(|arg| !arg.is_hide_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
@@ -742,9 +747,23 @@ fn environment_variables() -> Vec<EnvironmentVariable> {
             "The program that opens the address of the preview (flm watch), in place of the default browser.",
         ),
         variable(
+            crate::app::APP_VARIABLE,
+            "The program of the desktop app that flm app and the short form flm INPUT start, in place of the app \
+             installed on this system.",
+        ),
+        variable(
             MAGICK_VARIABLE,
             "The ImageMagick program that converts an image from one format into another, except a raster image into \
              PNG and an SVG drawing into PDF or PNG, which flm converts itself (default: magick).",
+        ),
+        variable(
+            crate::cache::CACHE_DIR_VARIABLE,
+            "The folder of the program's cache, when --cache-dir is not given.",
+        ),
+        variable(
+            crate::cache::XDG_CACHE_HOME_VARIABLE,
+            "The folder of a user's caches: when it contains an absolute path, the program's cache is its subfolder \
+             flm, unless --cache-dir or FLM_CACHE_DIR is given.",
         ),
         variable(
             COLUMNS_VARIABLE,
@@ -820,7 +839,7 @@ mod tests {
     fn every_command_of_the_parser_is_listed_with_its_options() {
         let commands = commands();
         let names: Vec<&str> = commands.iter().map(|command| command.name.as_str()).collect();
-        assert_eq!(names, ["watch", "render", "check", "schema", "info", "cache list", "cache clean"]);
+        assert_eq!(names, ["watch", "render", "check", "app", "schema", "info", "cache list", "cache clean"]);
         let info = commands.iter().find(|command| command.name == "info").unwrap();
         let recursive = info.options.iter().find(|option| option.names == ["-r", "--recursive"]).unwrap();
         assert_eq!(recursive.value_name, None);
@@ -834,9 +853,45 @@ mod tests {
         let of = schema.options.iter().find(|option| option.names == ["--of"]).unwrap();
         assert_eq!(of.default.as_deref(), Some("extension"));
         let watch = commands.iter().find(|command| command.name == "watch").unwrap();
-        assert!(watch.options.iter().all(|option| option.names != ["-o", "--output"]), "hidden");
+        assert!(watch.options.iter().any(|option| option.names == ["-o", "--output"]));
+        assert!(watch.options.iter().all(|option| option.names != ["-V", "--view"]), "hidden");
         let clean = commands.iter().find(|command| command.name == "cache clean").unwrap();
         assert!(clean.options.iter().any(|option| option.names == ["--all"]));
         assert!(clean.options.iter().any(|option| option.names == ["--json-messages"]));
+    }
+
+    /// A command whose help has several paragraphs: its short help is the summary of its
+    /// item on the page `program/`, the other paragraphs are its details, and the page
+    /// renders.
+    #[cfg(feature = "bundled-extensions")]
+    #[test]
+    fn a_command_s_short_help_is_its_summary_and_the_rest_its_details() {
+        let program = clap::Command::new("flm").subcommand(clap::Command::new("tidy").about("Tidy the folder").long_about(
+            "Tidy the folder.\n\nEvery file older than a day {or 50% of them} is removed.\n\nNothing else is touched.",
+        ));
+        let mut commands = Vec::new();
+        add_commands(&program, "", &mut commands);
+        assert_eq!(commands[0].help, "Tidy the folder");
+        assert_eq!(commands[0].details, "Every file older than a day {or 50% of them} is removed.\n\nNothing else is touched.");
+        let carried = Carried { packages: Vec::new(), bundled: crate::shipped_extensions(), works_with_app: false };
+        let mut request = Request::new(Input::Text(String::new()));
+        request.default_math = crate::default_math(&carried.bundled);
+        request.bundled = carried.bundled;
+        let prepared = prepare(request, Arc::new(DiskFiles), &[], &Scope::none()).expect("the environment is prepared");
+        let env = Environment::of_prepared(&prepared);
+        let tree = Tree::new(&env, Some(ProgramInfo { commands, ..ProgramInfo::default() }));
+        let page = tree.page("program/").expect("the page `program/`");
+        let source = source(&page, &SourceOptions::default());
+        assert!(
+            source.contains(
+                "\\docsummary{Tidy the folder}\n\n\\begin{docdetails}\nEvery file older than a day \\{or 50\\% of them\\} is \
+                 removed.\n\nNothing else is touched.\n\\end{docdetails}"
+            ),
+            "{source}"
+        );
+        let text = render(&page, "text", &[], &carried).expect("the page renders");
+        let positions: Vec<Option<usize>> =
+            ["Tidy the folder", "{or 50% of them}", "Nothing else is touched."].iter().map(|part| text.find(part)).collect();
+        assert!(positions.is_sorted() && positions.iter().all(Option::is_some), "{text}");
     }
 }

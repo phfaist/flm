@@ -33,7 +33,9 @@ use serde_json::json;
 pub const CHECK: &str = "math-techxt.check";
 
 /// The diagnostic `math-techxt.empty-line` (an Error): an equation line of a
-/// display-math environment holds no mathematics.
+/// display-math environment holds no mathematics. Its data holds
+/// `environment`, the name of the environment as written, and `line`, the
+/// number of the line among the lines of the environment, counting from 1.
 pub const EMPTY_LINE: &str = "math-techxt.empty-line";
 
 /// Declares the capability [`CHECK`], adds it to the collection
@@ -98,11 +100,12 @@ impl Stage for Check {
                     Diagnostic::error(
                         EMPTY_LINE,
                         format!(
-                            "Line {index} (counting from 0) of the ‘{name}’ environment must hold mathematics; a \
-                             ‘\\label’, ‘\\tag’ or ‘\\nonumber’ alone is not mathematics"
+                            "Missing mathematics on line {number} of the ‘{name}’ environment; ‘\\label’, \
+                             ‘\\tag’ and ‘\\nonumber’ do not count as mathematics",
+                            number = index + 1
                         ),
                     )
-                    .with_data(json!({ "environment": name, "line": index }))
+                    .with_data(json!({ "environment": name, "line": index + 1 }))
                     .at(content_nodes.first().unwrap_or(&node)),
                 )?;
             }

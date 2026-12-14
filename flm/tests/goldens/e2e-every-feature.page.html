@@ -873,6 +873,12 @@
     background: var(--flm-verbatim-background);
     border-radius: var(--flm-verbatim-radius);
   }
+  /* A block of code is an element <code> inside an element <pre>, which carries
+     the class.  A browser sets every <code> in a monospace font of its own, so
+     the inner element is told to take the font of the block. */
+  .flm-pres-verbatim[data-flm-kind="code"] > code {
+    font: inherit;
+  }
   .flm-pres-verbatim[data-flm-kind="code"][data-flm-display="inline"] {
     padding: var(--flm-verbatim-inline-padding);
   }

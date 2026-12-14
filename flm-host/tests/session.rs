@@ -601,6 +601,19 @@ fn the_profiles_listed_are_the_registry_s_workflows_and_the_profile_packages_fou
     assert_eq!(prepared.profiles(), profiles);
 }
 
+#[test]
+fn the_profiles_that_extensions_provide_are_those_of_the_extensions_in_use_and_of_the_profile_extensions_found() {
+    // `both`, in use, declares the workflow `both`; `profile-draft` is found on the search
+    // path, and loaded only while its profile runs.
+    let files = one_file("---\nflm:\n  use: [both]\n---\nHello.")
+        .with("defs/both.yaml", BOTH)
+        .with("defs/profile-draft.yaml", PROFILE_DRAFT);
+    for profile in [None, Some("draft")] {
+        let prepared = prepare(profiled(profile), Arc::new(files.clone()), &[], &Scope::none()).expect("prepared");
+        assert_eq!(prepared.extension_profiles(), ["both", "draft"], "{profile:?}");
+    }
+}
+
 // --- the packages the request adds ----------------------------------------------------------
 
 #[test]

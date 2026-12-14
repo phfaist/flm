@@ -1,10 +1,10 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.ee04b726.sty
+% flm: style file flmrecomposed.e03d1607.sty
 See \flmRefCite{refs.~}{\flmCite{a,b,c}}, \flmRefCite{Refs.~}{\flmCite{a}\flmCite{b}}, \flmRefCite{ref.~}{\flmCite{a}}, (\flmRefCite{}{\flmCite{a,b}}) and \flmRefCite{Ref.~}{\flmCite[Thm 4]{a}}.
 %%
-% ===== latex-recomposed:style flmrecomposed.ee04b726.sty =====
+% ===== latex-recomposed:style flmrecomposed.e03d1607.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.ee04b726}
+\ProvidesPackage{flmrecomposed.e03d1607}
 % --- commands and environments the library defines for the document ---
 % flm.latex.def.citations
 % Citations, written as the document wrote them. The list of the cited works
@@ -14,8 +14,9 @@ See \flmRefCite{refs.~}{\flmCite{a,b,c}}, \flmRefCite{Refs.~}{\flmCite{a}\flmCit
 %   commas, and its note where it has one; by default LaTeX's \cite. To show
 %   the entries in place, redefine it, with biblatex's \fullcite for instance.
 % \flmCitePreSpace: written before citations attached to the text before
-%   them; by default \unskip~, a space that does not break. For superscript
-%   citations, redefine it to \unskip.
+%   them. Its default is declared further down, from the render options of
+%   the recomposed LaTeX (by default \unskip~, a space that does not break).
+%   For superscript citations, redefine it to \unskip.
 % \flmRefCite{<word>}{<citations>}: citations used as a noun of the sentence,
 %   with the word written before them (refs.~, Refs.~, or nothing); by
 %   default the word, then the citations.
@@ -24,7 +25,6 @@ See \flmRefCite{refs.~}{\flmCite{a,b,c}}, \flmRefCite{Refs.~}{\flmCite{a}\flmCit
 % first brace group after the command, so where the note holds one
 % ([{...}], \emph{...}) the keys are changed too.
 \ProvideDocumentCommand\flmCite{o m}{\IfValueTF{#1}{\cite[{#1}]{#2}}{\cite{#2}}}
-\ProvideDocumentCommand\flmCitePreSpace{}{\unskip~}
 \ProvideDocumentCommand\flmRefCite{m m}{#1#2}
 % What a citation contributes to a PDF bookmark: nothing. The \AtBeginDocument
 % block below runs when the document begins, so that it also applies where

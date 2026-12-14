@@ -48,6 +48,8 @@ export interface BuildState {
   defaultProfile: string | null;
   /** The build types available, as the server reports them. */
   profiles: string[];
+  /** The build types among `profiles` that extensions provide, as the server reports them. */
+  extensionProfiles: string[];
   /** The digest of the document's environment, as the server reports it. */
   environment: string | null;
   /** The counter of the settings state, as the server reports it. */
@@ -60,6 +62,8 @@ export interface BuildState {
   labels: LabelEntry[] | null;
   /** Whether the program gives the help pages. */
   help: boolean;
+  /** Whether the program gives a place chooser for an export (*Export as…*). */
+  exportAs: boolean;
   /**
    * The line of the last request that failed, or that ended otherwise than asked without
    * failing (a place copied for want of an editor), until the next build or connection.
@@ -94,12 +98,14 @@ export const INITIAL: BuildState = {
   profile: null,
   defaultProfile: null,
   profiles: [],
+  extensionProfiles: [],
   environment: null,
   settings: 0,
   problems: [],
   outline: null,
   labels: null,
   help: false,
+  exportAs: false,
   notice: null,
 };
 
@@ -126,12 +132,14 @@ export function step(state: BuildState, event: BuildEvent): BuildState {
         profile: hello.profile,
         defaultProfile: hello.defaultProfile,
         profiles: hello.profiles,
+        extensionProfiles: hello.extensionProfiles,
         environment: hello.environment,
         settings: hello.settings,
         problems: hello.problems,
         outline: hello.outline,
         labels: hello.labels,
         help: hello.help,
+        exportAs: hello.exportAs,
         notice: null,
       };
     }
@@ -157,6 +165,7 @@ export function step(state: BuildState, event: BuildEvent): BuildState {
         profile: update.profile,
         defaultProfile: update.defaultProfile,
         profiles: update.profiles,
+        extensionProfiles: update.extensionProfiles,
         environment: update.environment,
         settings: update.settings,
         problems: update.problems,
@@ -221,6 +230,38 @@ export function counts(problems: readonly Problem[]): Counts {
     warnings: problems.filter((problem) => problem.severity === 'warning').length,
     notes: problems.filter((problem) => problem.severity === 'note').length,
   };
+}
+
+/** The counts in words, as the tooltip of the status bar's problems says them: `2 errors, 1 warning`, or `No problems`. */
+export function countsText({ errors, warnings, notes }: Counts): string {
+  const words = [
+    [errors, 'error'],
+    [warnings, 'warning'],
+    [notes, 'note'],
+  ] as const;
+  const parts = words.filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}${count === 1 ? '' : 's'}`);
+  return parts.length === 0 ? 'No problems' : parts.join(', ');
+}
+
+/** The build types that the selector of the build type lists first, in this order, when the document has them. */
+export const PREFERRED_PROFILES: readonly string[] = ['html', 'pdf-latex', 'text'];
+
+/**
+ * The build types that a selector of the build type on `profile` lists, in three groups,
+ * any of them empty: those of `PREFERRED_PROFILES`, in its order; then the others that
+ * extensions provide; then the rest, each of these two in name order. `profile` is listed
+ * even when the server does not list it, as when its preparation failed.
+ */
+export function profileGroups(state: Pick<BuildState, 'profiles' | 'extensionProfiles'>, profile: string | null): string[][] {
+  const { profiles, extensionProfiles } = state;
+  const names = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
+  const preferred = PREFERRED_PROFILES.filter((name) => names.includes(name));
+  const others = names.filter((name) => !PREFERRED_PROFILES.includes(name));
+  return [
+    preferred,
+    others.filter((name) => extensionProfiles.includes(name)),
+    others.filter((name) => !extensionProfiles.includes(name)),
+  ];
 }
 
 /**

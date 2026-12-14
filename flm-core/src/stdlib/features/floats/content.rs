@@ -49,6 +49,31 @@
 //! }
 //! ```
 //!
+//! # Content properties
+//!
+//! A handler that accepted a float's content may also report what it knows
+//! about that content: its **content properties** ([`ContentProperties`]),
+//! which a float's rule may use without knowing the kind of content. The
+//! properties of a float are those that the first handler of its type's list
+//! that accepts its content gives ([`Handlers::content_properties`]). One
+//! property is defined, the **shown width** of the content
+//! ([`ContentProperties::shown_width`]): `includegraphics` gives the width
+//! at which its image is shown, where that width is known as a physical
+//! length; `cells` and `any` give no property.
+//!
+//! A handler gives its properties with
+//! [`content_properties`](FloatContentHandler::content_properties), which may
+//! read the run's tables and options, and names what it reads with
+//! [`content_properties_reads`](FloatContentHandler::content_properties_reads).
+//! Both have default implementations, which give no property and read
+//! nothing. A float's rule that asks for content properties is declared
+//! once every handler is known, in the second round of the registry build,
+//! with every handler's reads merged into its declaration
+//! ([`ContentPropertiesReads::declare_in`]): the rule of the recomposed LaTeX
+//! ([`latex`](super::latex)) is one, which writes a float whose shown width
+//! is greater than the render option `float_starred_past_width` in the
+//! starred environment of its type.
+//!
 //! When the registry is built, the feature's build hook reads every
 //! contribution of the slot into a [`Handlers`] value that the feature's
 //! lowering rules share. The stage [`CHECK_HANDLERS`]
@@ -63,11 +88,15 @@ use techy::core::node::NodeRef;
 use techy::error::Diagnostic;
 
 use crate::core::data::store::StageOut;
+use crate::core::data::table::{TableKey, TableRef};
+use crate::core::lowering::{LowerError, Lowerer, LoweringDecl};
 use crate::core::plan::PlanCx;
 use crate::core::registry::{BuildError, FeatureBuilder, Finalizer};
 use crate::core::run::StageCx;
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use crate::lang::{Flm, FlmOrigin, nowhere};
+use crate::model::options::{OptionRef, Options};
+use crate::stdlib::backends::pres::PhysicalLength;
 use crate::stdlib::features::index::{ELEMENT_INDEX, walk_values_of};
 
 use super::config::FloatType;
@@ -109,6 +138,137 @@ pub trait FloatContentHandler: Send + Sync {
     /// one image`. The float's rule reports the refusals only where no
     /// handler of the type accepts the content.
     fn admit(&self, content: &[NodeRef<'_, Flm>]) -> Result<(), String>;
+
+    /// Returns the [content properties](ContentProperties) of `content`, the
+    /// float's content nodes as [`admit`](FloatContentHandler::admit) reads
+    /// them, which this handler accepted. The default returns no property.
+    ///
+    /// `lw` is the lowering context of the float's rule: it gives the
+    /// backend's name ([`Lowerer::backend`]), the address of a node
+    /// ([`Lowerer::addr_of`]), and read access to the run's tables and
+    /// options through `get` and `option`, defined on `dyn Lowerer`. The rule
+    /// declares every table and option that a contributed handler names in
+    /// [`content_properties_reads`](FloatContentHandler::content_properties_reads),
+    /// so a handler reads only those.
+    ///
+    /// # Errors
+    ///
+    /// A [`LowerError`] where a read fails or `content` is not of the
+    /// structure the handler accepted; the float's rule then fails as for
+    /// any error of its own.
+    fn content_properties(
+        &self,
+        content: &[NodeRef<'_, Flm>],
+        lw: &dyn Lowerer,
+    ) -> Result<ContentProperties, LowerError> {
+        let _ = (content, lw);
+        Ok(ContentProperties::default())
+    }
+
+    /// Returns the tables and options that
+    /// [`content_properties`](FloatContentHandler::content_properties) reads.
+    /// The default is none.
+    fn content_properties_reads(&self) -> ContentPropertiesReads {
+        ContentPropertiesReads::new()
+    }
+}
+
+/// The **content properties** of a float: what is known about its content
+/// that a float's rule may use without knowing the kind of content, each
+/// property `None` where it is not known.
+///
+/// The content handler of a float's type that accepts its content gives
+/// them ([`FloatContentHandler::content_properties`];
+/// [`Handlers::content_properties`]). A property is measured, computed, or
+/// written by the author (the width given to an image, for instance); the
+/// struct is non-exhaustive, so that further properties can join it.
+///
+/// # Examples
+///
+/// ```
+/// use flm_core::stdlib::backends::pres::{Length, PhysicalLength};
+/// use flm_core::stdlib::features::floats::ContentProperties;
+///
+/// let mut properties = ContentProperties::default();
+/// assert_eq!(properties.shown_width, None);
+/// properties.shown_width = PhysicalLength::new(Length::parse("5cm")?);
+/// assert_eq!(properties.shown_width.map(|width| width.to_string()).as_deref(), Some("5cm"));
+/// # Ok::<(), flm_core::stdlib::backends::pres::LengthError>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContentProperties {
+    /// The **shown width**: the width at which the content is shown, as a
+    /// physical length, where it is known.
+    pub shown_width: Option<PhysicalLength>,
+}
+
+/// The tables and options that a content handler reads to give the
+/// [content properties](ContentProperties) of a float's content
+/// ([`FloatContentHandler::content_properties_reads`]).
+///
+/// A float's rule that asks for content properties merges the reads of every
+/// contributed handler into its own declaration
+/// ([`declare_in`](ContentPropertiesReads::declare_in)), so that each read a
+/// handler makes is a read the rule declares.
+#[derive(Debug, Clone, Default)]
+pub struct ContentPropertiesReads {
+    /// The tables read, which the run must hold
+    /// ([`LoweringDecl::reads`]).
+    pub reads: Vec<TableRef>,
+    /// The tables read where the run holds them
+    /// ([`LoweringDecl::reads_opt`]).
+    pub reads_opt: Vec<TableRef>,
+    /// The option types read ([`LoweringDecl::option`]).
+    pub options: Vec<OptionRef>,
+}
+
+impl ContentPropertiesReads {
+    /// Returns no read.
+    pub fn new() -> ContentPropertiesReads {
+        ContentPropertiesReads::default()
+    }
+
+    /// Adds a table read, which the run must hold, and returns the reads.
+    pub fn reads(mut self, table: impl TableKey) -> ContentPropertiesReads {
+        self.reads.push(table.table_ref());
+        self
+    }
+
+    /// Adds a table read where the run holds it, and returns the reads.
+    pub fn reads_opt(mut self, table: impl TableKey) -> ContentPropertiesReads {
+        self.reads_opt.push(table.table_ref());
+        self
+    }
+
+    /// Adds the option type `T`, and returns the reads.
+    pub fn option<T: Options>(mut self) -> ContentPropertiesReads {
+        self.options.push(OptionRef::of::<T>());
+        self
+    }
+
+    /// Returns `decl` with these reads added, each that it does not already
+    /// declare. A table read that the run must hold replaces a read of the
+    /// same table where the run holds it.
+    pub fn declare_in(&self, mut decl: LoweringDecl) -> LoweringDecl {
+        for table in &self.reads {
+            decl.reads_opt.retain(|declared| declared != table);
+            if !decl.reads.contains(table) {
+                decl.reads.push(table.clone());
+            }
+        }
+        for table in &self.reads_opt {
+            if !decl.reads_opt.contains(table) && !decl.reads.contains(table) {
+                decl.reads_opt.push(table.clone());
+            }
+        }
+        for option in &self.options {
+            if !decl.options.contains(option) {
+                decl.options.push(option.clone());
+            }
+        }
+        decl
+    }
 }
 
 /// The content handler `any` ([`ANY_HANDLER`]), the only one the `floats`
@@ -185,6 +345,30 @@ impl Handlers {
             }
         }
         Verdict::Refused(refusals)
+    }
+
+    /// Returns the [content properties](ContentProperties) of a float's
+    /// `content`, given the `verdict` of its type's handlers on it: those
+    /// that the handler which accepted it gives
+    /// ([`FloatContentHandler::content_properties`]), and no property where
+    /// none did.
+    ///
+    /// # Errors
+    ///
+    /// The handler's [`LowerError`].
+    pub fn content_properties(
+        &self,
+        verdict: &Verdict,
+        content: &[NodeRef<'_, Flm>],
+        lw: &dyn Lowerer,
+    ) -> Result<ContentProperties, LowerError> {
+        match verdict {
+            Verdict::Admitted(name) => match self.get(name) {
+                Some(handler) => handler.content_properties(content, lw),
+                None => Ok(ContentProperties::default()),
+            },
+            Verdict::Refused(_) => Ok(ContentProperties::default()),
+        }
     }
 }
 
@@ -308,6 +492,25 @@ mod tests {
     fn the_any_handler_admits_everything() {
         assert_eq!(AnyContent.name(), "any");
         assert_eq!(AnyContent.admit(&[]), Ok(()));
+    }
+
+    #[test]
+    fn a_handler_reads_nothing_by_default_and_its_reads_join_a_declaration_once() {
+        use crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions;
+        use crate::stdlib::features::numbering::COUNTERS;
+        use crate::stdlib::features::refs::ANCHORS;
+
+        let none = AnyContent.content_properties_reads();
+        assert!(none.reads.is_empty() && none.reads_opt.is_empty() && none.options.is_empty());
+        let reads = ContentPropertiesReads::new()
+            .reads(ANCHORS)
+            .reads_opt(COUNTERS)
+            .option::<LatexRecomposedRenderOptions>();
+        let decl = LoweringDecl::new().reads_opt(ANCHORS).option::<LatexRecomposedRenderOptions>();
+        let decl = reads.declare_in(reads.declare_in(decl));
+        assert_eq!(decl.reads, [ANCHORS.table_ref()]);
+        assert_eq!(decl.reads_opt, [COUNTERS.table_ref()]);
+        assert_eq!(decl.options.len(), 1);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.0dae7048.sty
-\begin{flmFloat}{figure}{CapOnly}\flmIncludeGraphics{figures/c.png}\caption{C plot\flmXNfootnote{Note C.}}\phantomsection\flmLabelsWithDisplayText{C plot\flmXNfootnote{Note C.}}{\flmLabels{\label{ref1}}}\end{flmFloat}
+% flm: style file flmrecomposed.867975e0.sty
+\begin{flmFloat}{figure}{CapOnly}\flmIncludeGraphics{figures/c.png}\caption{C plot\flmXNfootnote{Note C.}}\phantomsection\flmLabelsWithDisplayText{C plot}{\flmLabels{\label{ref1}}}\end{flmFloat}
 
 \begin{defterm}{Entropy\flmXNfootnote{Note E.}}\phantomsection\flmLabelsWithDisplayText{Entropy\flmXNfootnote{Note E.}}{\flmLabels{\label{ref2}\label{ref3}}}\ignorespaces
 A measure.
@@ -10,9 +10,9 @@ A measure.
 
 See \flmRef{ref1} and \flmRef{ref1}; \flmRef{ref3} and \flmRef{ref3}; \flmRef{ref4} and \flmRef{ref4}.\flmXNfootnote{Last note.}
 %%
-% ===== latex-recomposed:style flmrecomposed.0dae7048.sty =====
+% ===== latex-recomposed:style flmrecomposed.867975e0.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.0dae7048}
+\ProvidesPackage{flmrecomposed.867975e0}
 % --- packages ---
 % flm.latex.pkg.adjustbox
 \RequirePackage[export]{adjustbox}
@@ -33,12 +33,12 @@ See \flmRef{ref1} and \flmRef{ref1}; \flmRef{ref3} and \flmRef{ref3}; \flmRef{re
 % flm.latex.def.defterm
 % Defined terms. A term definition is written as the environment defterm,
 % whose one argument is the term. This file defines the environment further
-% below, in the part headed "definitions written from the configuration of
-% FLM features"; the environment's opening text is the lead-in that the
+% below, in the part headed "definitions written from the settings of FLM
+% features"; the environment's opening text is the lead-in that the
 % document was recomposed with. The body of a term definition opens with
 % \phantomsection, so that a link to the term definition leads to it, and
-% with \flmLabelsWithDisplayText, so that a reference to one of its labels
-% prints the term.
+% with its labels; where they are written in \flmLabelsWithDisplayText, a
+% reference to one of them prints the term.
 % \flmTerm{<label>}{<shown>}: <shown>, a link to the definition of a term,
 %   <label> being a label of that definition, as \flmHyperref takes it.
 % \flmTermInDefterm{<shown>}: <shown> written inside the definition of its
@@ -67,21 +67,23 @@ See \flmRef{ref1} and \flmRef{ref1}; \flmRef{ref3} and \flmRef{ref3}; \flmRef{re
 % written as \begin{flmFloat}{<type>}{<case>} <content> \caption{<caption>}
 % <labels> \end{flmFloat}, <case> being NumCap (numbered, with a caption),
 % NumOnly (numbered, no caption: an empty \caption{} shows the number),
-% CapOnly (a caption, no number) or Bare (neither).
+% CapOnly (a caption, no number) or Bare (neither). <type> is the LaTeX float
+% environment: the type's name, with a star (figure*) for a float set
+% across both columns of a two-column page.
 % \flmFloatSetUseConfig<case>{<type>}{<placement>}: how a float of the case is
 %   set. By default a numbered float is set in the environment <type> at
 %   <placement>, and an unnumbered one where it is written, in a center
-%   environment in which \caption works as in the float <type>; a CapOnly
-%   float's caption is set with no number (\caption* of the caption package).
-% \flmFloatPlacementArgs<case>: the placement of a float of the case, [tbph]
-%   for the numbered cases and [h] for the others.
-% The content is centered. Redefine these commands to set floats differently.
-\providecommand\flmFloatPlacementArgsNumCap{[tbph]}
-\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}
-\providecommand\flmFloatPlacementArgsCapOnly{[h]}
-\providecommand\flmFloatPlacementArgsBare{[h]}
+%   environment in which \caption works as in the float <type> without its
+%   star; a CapOnly float's caption is set with no number (\caption* of the
+%   caption package).
+% \flmFloatPlacementArgs<case>: the placement of a float of the case, and
+% \flmFloatPreamble: the LaTeX that begins the content of every float. Their
+%   defaults are declared further down, from the render options of the
+%   recomposed LaTeX (by default [tbph] for every case, and \centering).
+% Redefine these commands to set floats differently.
 \def\flm@float@infloat#1#2{\edef\flm@float@begin{\noexpand\begin{#1}#2}\def\flm@float@end{\end{#1}}}
-\def\flm@float@incenter#1{\def\flm@float@begin{\begin{center}\def\@captype{#1}}\def\flm@float@end{\end{center}}}
+\def\flm@float@unstarred#1*#2\@nil{#1}
+\def\flm@float@incenter#1{\edef\flm@float@begin{\noexpand\begin{center}\def\noexpand\@captype{\flm@float@unstarred#1*\@nil}}\def\flm@float@end{\end{center}}}
 \def\flm@float@starcaption{\let\flm@float@caption\caption\def\caption{\flm@float@caption*}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumCap{m m}{\flm@float@infloat{#1}{#2}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumOnly{m m}{\flm@float@infloat{#1}{#2}}
@@ -90,7 +92,7 @@ See \flmRef{ref1} and \flmRef{ref1}; \flmRef{ref3} and \flmRef{ref3}; \flmRef{re
 \ProvideDocumentEnvironment{flmFloat}{m m}{%
   \edef\flm@float@placement{\csname flmFloatPlacementArgs#2\endcsname}%
   \csname flmFloatSetUseConfig#2\endcsname{#1}{\flm@float@placement}%
-  \flm@float@begin\centering}{\flm@float@end}
+  \flm@float@begin\flmFloatPreamble}{\flm@float@end}
 % flm.latex.def.refs
 % \flmRef[<options>]{<label>}: a reference that gives the name of its target
 % ("Section 2"), set by \zcref of the zref-clever package.
@@ -257,9 +259,11 @@ See \flmRef{ref1} and \flmRef{ref1}; \flmRef{ref3} and \flmRef{ref3}; \flmRef{re
   \ifcsname Z@R@#2\endcsname
     \global\expandafter\let\csname Z@R@#1\expandafter\endcsname\csname Z@R@#2\endcsname
   \fi}
-% --- definitions written from the configuration of FLM features ---
-% flm@float@reftype@figure (the floats feature's, written from its configuration): declared unless \flm@float@reftype@figure is already defined, so a definition made earlier under that name is kept
+% --- definitions written from the settings of FLM features ---
+% flm@float@defaults (the floats feature's, written from the settings): declared unless \flm@float@defaults is already defined, so a definition made earlier under that name is kept
+\ifcsname flm@float@defaults\endcsname\else\providecommand\flmFloatPlacementArgsNumCap{[tbph]}\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}\providecommand\flmFloatPlacementArgsCapOnly{[tbph]}\providecommand\flmFloatPlacementArgsBare{[tbph]}\providecommand\flmFloatPreamble{\centering}\def\flm@float@defaults{}\fi
+% flm@float@reftype@figure (the floats feature's, written from the settings): declared unless \flm@float@reftype@figure is already defined, so a definition made earlier under that name is kept
 \ifcsname flm@float@reftype@figure\endcsname\else\zcRefTypeSetup{figure}{Name-sg={Figure},name-sg={Fig.},Name-pl={Figures},name-pl={Figs.}}\def\flm@float@reftype@figure{}\fi
-% defterm (the defterm feature's, written from its configuration): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
+% defterm (the defterm feature's, written from the settings): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
 \ProvideDocumentEnvironment{defterm}{+m}{#1: }{}
 \endinput

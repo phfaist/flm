@@ -43,7 +43,7 @@ use crate::model::names::{BackendName, Name};
 use crate::stdlib::backends::pres::{CellAlign, CellEdge, CellHeader};
 use crate::stdlib::backends::{html, latex_recomposed, latex_rendered};
 
-use super::{LATEX_PIECE, STYLE, STYLES_SLOT};
+use super::{LATEX_STYLES_PIECE, STYLE, STYLES_SLOT};
 
 /// What a style token states about a cell: a fact that holds regardless of
 /// the output format, which each backend renders in its own way or
@@ -236,8 +236,8 @@ pub(super) fn is_style_name(name: &str) -> bool {
 /// `align`, `head`, `rule`; `l`, `c`, `r`, `H`, `rH`, `lvert`, `rvert`; and the
 /// four custom styles `green`, `blue`, `yellow`, `red`, each requiring the
 /// feature's style definition [`STYLE`] on HTML and on the rendered LaTeX
-/// (where the feature's piece delivers it) and its definition piece
-/// [`LATEX_PIECE`] on the recomposed LaTeX.
+/// (where the feature's piece delivers it) and the definition piece of its
+/// cell styles [`LATEX_STYLES_PIECE`] on the recomposed LaTeX.
 pub fn shipped() -> Vec<CellStyle> {
     let mut styles = vec![
         CellStyle::structural("align", "the cell's alignment: `align{left}`, `align{center}`, `align{right}`", Parameter::Align),
@@ -268,7 +268,7 @@ pub fn shipped() -> Vec<CellStyle> {
         styles.push(
             CellStyle::custom(color, format!("a {color} background, which sets the cell apart"))
                 .requires(html::BACKEND, [STYLE])
-                .requires(latex_recomposed::BACKEND, [LATEX_PIECE])
+                .requires(latex_recomposed::BACKEND, [LATEX_STYLES_PIECE])
                 .requires(latex_rendered::BACKEND, [STYLE]),
         );
     }
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(green.requirements_on(html::BACKEND).map(Name::as_str).collect::<Vec<_>>(), [STYLE]);
         assert_eq!(
             green.requirements_on(latex_recomposed::BACKEND).map(Name::as_str).collect::<Vec<_>>(),
-            [LATEX_PIECE]
+            [LATEX_STYLES_PIECE]
         );
         assert_eq!(
             green.requirements_on(latex_rendered::BACKEND).map(Name::as_str).collect::<Vec<_>>(),

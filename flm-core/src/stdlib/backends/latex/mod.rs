@@ -71,7 +71,7 @@
 //!   every piece follows.
 //! - [`style`]: the style file: [`assemble_style`] writes it from the merged
 //!   package requests, the declared characters, the definition pieces, the
-//!   definitions features write from their configuration, the recomposed user
+//!   definitions features write from the settings, the recomposed user
 //!   definitions and the LaTeX the author gives to be written as it is ([`ExtraPreamble`]); the file is named after a hash of its content.
 //! - [`names`]: the names a kept user definition
 //!   ([`kept`](crate::stdlib::features::userdefs::kept)) is written under

@@ -1,6 +1,7 @@
 // The requests of an export (`GET` and `POST /.flm-preview/export`, `POST
 // /.flm-preview/export/open`), as the tools page reads their answers. `PROTOCOL.md`
-// specifies them. The browser sends no path: the server names and places every export.
+// specifies them. The browser sends no path: the server names and places every export, at
+// the document's folder or at the place that the program running the server asks for.
 
 import { isObject } from './protocol';
 
@@ -21,8 +22,11 @@ export interface ExportName {
   commandContinuing: string | null;
 }
 
-/** What an export does with its files: write them beside the document, or answer them. */
-export type ExportAction = 'save' | 'download';
+/**
+ * What an export does with its files: write them beside the document (`save`), write them at
+ * a place that the author chooses in the program's dialog (`save_as`), or answer them.
+ */
+export type ExportAction = 'save' | 'save_as' | 'download';
 
 /** The body of `POST /.flm-preview/export`. */
 export interface ExportOrder {
@@ -46,9 +50,16 @@ export function readExportName(value: unknown): ExportName | null {
   };
 }
 
-/** The name of a saved export, from the answer of a save; `null` when it is not understood. */
-export function readSavedName(value: unknown): string | null {
-  return isObject(value) && typeof value.name === 'string' ? value.name : null;
+/** Where a save wrote an export: the main file, relative to the folder, and the folder, as the system writes paths. */
+export interface Saved {
+  name: string;
+  folder: string;
+}
+
+/** Where a save wrote an export, from its answer; `null` when it is not understood. */
+export function readSaved(value: unknown): Saved | null {
+  if (!isObject(value) || typeof value.name !== 'string' || typeof value.folder !== 'string') return null;
+  return { name: value.name, folder: value.folder };
 }
 
 /**

@@ -47,7 +47,8 @@ use techy::error::DiagnosticInfo;
     message = "Invalid ‘{key}’ in argument of ‘{construct}’"
 )]
 pub struct UnknownKey {
-    /// The list environment's name, or `item`.
+    /// The list environment's name, or the item's command as written
+    /// (`\item`).
     pub construct: String,
     /// The unknown key, as written. When the whole argument is reported, this
     /// is the text of the whole argument.
@@ -68,7 +69,8 @@ pub struct UnknownKey {
     message = "Missing value for key ‘{key}’ of ‘{construct}’: use the syntax ‘{key}=…’"
 )]
 pub struct MissingValue {
-    /// The list environment's name, or `item`.
+    /// The list environment's name, or the item's command as written
+    /// (`\item`).
     pub construct: String,
     /// The key as written.
     pub key: String,
@@ -92,7 +94,7 @@ pub struct MissingValue {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.lists.bad-label-form",
-    message = "Invalid short label form ‘{written}’ of ‘{environment}’ (short form labels must contain exactly one instance of a, A, i, I, or 1); use the ‘label={{{first}}}’ syntax instead"
+    message = "Invalid short label form ‘{written}’ of ‘{environment}’ (short form labels must contain at most one instance of a, A, i, I, or 1); use the ‘label={{{first}}}’ syntax instead"
 )]
 pub struct BadLabelForm {
     /// The list environment's name.

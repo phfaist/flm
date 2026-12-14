@@ -1,6 +1,6 @@
 //! The export of the live preview: a build by the watch loop of the document as `flm render
-//! -o` builds it, written beside the document or handed to the browser (cargo feature
-//! `watch`).
+//! -o` builds it, written beside the document or at a place the author chose, or handed to
+//! the browser (cargo feature `watch`).
 //!
 //! The preview's own output cannot be saved as it is: it carries each element's place in
 //! its source and the preview's page script. An *export* is therefore a build of its own,
@@ -8,35 +8,45 @@
 //! ([`Handle::export`](super::Handle::export)), with:
 //!
 //! - the session request as the program gave it to [`Watch::new`](super::Watch::new), none
-//!   of the preview's own settings added ([`build_settings`](super::build_settings)), its
-//!   profile set to the build type chosen and its format cleared, so that every output of
-//!   the build type's workflow is written;
-//! - the files named as `flm render -o STEM.EXT` names them ([`Naming::File`]), where
-//!   `STEM` is the document's file name without its extension and `EXT` the extension of
-//!   the entry file of the build type's *leading output*, the first output of its workflow
-//!   ([`Prepared::outputs`]); the export's *name* is `STEM.EXT`
-//!   ([`Handle::export_name`](super::Handle::export_name));
-//! - the document's folder as the output folder, the program's current folder kept from the
-//!   request's [`output_folder`](crate::session::Request::output_folder).
+//!   of the preview's own settings added
+//!   ([`Watch::preview_settings`](super::Watch::preview_settings)), its profile set to the
+//!   build type chosen and its format cleared, so that every output of the build type's
+//!   workflow is written;
+//! - the export's *name* `STEM.EXT` ([`Handle::export_name`](super::Handle::export_name)),
+//!   where `STEM` is the document's file name without its extension and `EXT` the extension
+//!   of the entry file of the build type's *leading output*, the first output of its
+//!   workflow ([`Prepared::outputs`]);
+//! - the output folder set to the folder of the export's place, with the program's current
+//!   folder kept from the request's [`output_folder`](crate::session::Request::output_folder),
+//!   so that the addresses at which the export refers to files it does not contain are
+//!   computed from the place's folder as `flm render -o` computes them
+//!   ([`OutputFolder::address_of`](crate::output::OutputFolder::address_of)).
 //!
-//! **Where the files go** ([`ExportAction`]). *Save as sibling* writes the files into the
-//! document's folder through [`DiskSink`], as `flm render -o` does: each delivery of the
-//! build is handed to the sink as the build made it. *Download* writes nothing and gives
-//! the files to the caller ([`Exported::Download`]).
+//! **Where the files go** ([`ExportAction`]). A save is carried out at a *place*: a folder,
+//! the output folder of the preparation, and the naming of its files. A *save at a path*
+//! (*Export as…*), the path of the main file that the program gives, is placed and named
+//! as `flm render -o PATH` places and names it ([`disk_destination`]); *Save as sibling* is
+//! the save at the document's folder, the files named after the export's name `STEM.EXT`
+//! ([`Naming::File`]). Either writes the files into the place's folder through
+//! [`DiskSink`], as `flm render -o` does: each delivery of the build is handed to the sink
+//! as the build made it. *Download* writes nothing and gives the files to the caller
+//! ([`Exported::Download`]). The place that *Export as…* suggests to the author is the
+//! document's folder and the export's name ([`ExportPlace`],
+//! [`Handle::export_place`](super::Handle::export_place)).
 //!
 //! **When nothing is written** ([`ExportError`]): the build type declares no output; a file
-//! of a save has the path of a file that the build of the document read (its own file, for
-//! a document named like its export); and, unless the export continues with errors:
+//! of a save is a file that the build of the document read, the same file on disk whatever
+//! path reaches it (such as the document's own file, for a document named like its export);
+//! and, unless the export continues with errors:
 //!
-//! - the document has errors under the build type, found before any file is produced or
-//!   any external program runs: the run stopped at its error gate
-//!   ([`RunOutcome::HaltedAtGate`]). This is the one
-//!   refusal that an export continuing with errors lifts
-//!   ([`ExportError::DocumentErrors`]);
+//! - the document has errors under the build type, found before any file is produced or any
+//!   external program runs: the run stopped at its error gate
+//!   ([`RunOutcome::HaltedAtGate`]). This is the one refusal that an export continuing with
+//!   errors lifts ([`ExportError::DocumentErrors`]);
 //! - the build fails: it stops, gives no entry file for the leading output, or reports an
 //!   error from a stage that writes files or runs an external program, such as a failed run
-//!   of LaTeX for the build type `pdf-latex` ([`ExportError::Failed`]). Such an error leaves
-//!   nothing written, whether or not the main file was produced.
+//!   of LaTeX for the build type `pdf-latex` ([`ExportError::Failed`]). Such an error
+//!   leaves nothing written, whether or not the main file was produced.
 //!
 //! An export that continues with errors is never stopped at the gate, and writes what its
 //! build delivered when the build gives the leading output's entry file. Each refusal for
@@ -45,8 +55,11 @@
 //! run of an external program quotes that program's log.
 //!
 //! **The preparation is kept.** The watch loop keeps the preparation of the last build type
-//! asked for, and builds every export of that build type over it while it is current
-//! ([`Prepared::is_current`]); asking for the name of an export prepares the build type.
+//! and place asked for, and builds every export of that build type at that place over it
+//! while it is current ([`Prepared::is_current`]). Asking for the name of an export
+//! prepares the build type, for *Save as sibling* and *Download*, only when no current
+//! preparation of it is kept, at whatever place, and never replaces one that is: the name
+//! depends on the build type alone.
 
 use std::fmt;
 use std::sync::mpsc::Sender;
@@ -58,19 +71,40 @@ use flm_core::core::run::RunOutcome;
 use flm_core::progress::Scope;
 use flm_core::techy::error::Severity;
 
+use super::written::read_by_build;
 use crate::files::{BuildFiles, Files};
-use crate::output::{DiskSink, NamedFile, Naming, OutputError, OutputFolder, Sink};
+use crate::output::{DiskSink, NamedFile, Naming, OutputError, OutputFolder, Sink, disk_destination};
 use crate::report;
 use crate::session::{Input, PrepareError, Prepared, Request, build, prepare};
 
 /// Where the files of an export go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportAction {
     /// Written into the document's folder, as `flm render -o STEM.EXT` writes them
-    /// (*Save as sibling*).
+    /// (*Save as sibling*): the save at the document's folder under the export's name.
     SaveAsSibling,
+    /// Written at the path given, as `flm render -o PATH` writes them (*Export as…*).
+    SaveAt {
+        /// The path of the export's main file, as the host writes paths ([`crate::files`]):
+        /// absolute, or relative to the process's current folder. A path that ends with `/`
+        /// or names an existing folder is that folder, the files named `index.EXT`.
+        path: String,
+    },
     /// Given to the caller, to be saved by the browser (*Download*).
     Download,
+}
+
+/// The place that *Export as…* suggests to the author: the document's folder and the
+/// export's name `STEM.EXT`, the place of *Save as sibling*. The watch loop gives it
+/// ([`Handle::export_place`](super::Handle::export_place)) and the program's place chooser
+/// reads it ([`PlaceChooser`](super::services::PlaceChooser)); no order carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportPlace {
+    /// The folder, as the host writes paths ([`crate::files`]): absolute, or relative to the
+    /// process's current folder; the empty path is the current folder.
+    pub folder: String,
+    /// The export's name, the name of its main file, without any folder.
+    pub name: String,
 }
 
 /// An export to carry out ([`Handle::export`](super::Handle::export)).
@@ -88,15 +122,21 @@ pub struct ExportOrder {
 /// What an export wrote or gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exported {
-    /// The files were written into the document's folder.
+    /// The files were written into a folder: the document's, or the folder of the path
+    /// given.
     Saved {
-        /// The export's name, `STEM.EXT`.
+        /// The path of the main file, the entry file of the leading output, relative to
+        /// `folder`: `STEM.EXT` for *Save as sibling*.
         name: String,
-        /// The path of each file written, relative to the document's folder, each once, in
-        /// the order written.
+        /// The folder the files were written into, as the host writes paths
+        /// ([`crate::files`]), resolved against the program's current folder when the
+        /// session request gives it ([`OutputFolder::current`]).
+        folder: String,
+        /// The path of each file written, relative to `folder`, each once, in the order
+        /// written.
         files: Vec<String>,
         /// The path of the entry file of the leading output (the *main file*), as the host
-        /// writes paths ([`crate::files`]): the document's folder joined with its path.
+        /// writes paths: `folder` joined with `name`.
         main: String,
     },
     /// The files, for the caller to hand over.
@@ -132,17 +172,18 @@ pub enum ExportError {
         /// The errors, in full.
         log: String,
     },
-    /// A file of a save has the path of a file that the build of the document read.
+    /// A file of a save is a file that the build of the document read: their canonical
+    /// paths are equal.
     ReadByBuild {
-        /// The file's path, relative to the document's folder.
+        /// The file's path, relative to the folder of the save.
         path: String,
     },
     /// The build type could not be prepared, the build failed, or it gave no entry file for
     /// the leading output. The build fails, too, when a stage that writes files or runs an
     /// external program reports an error and the export does not continue with errors.
     Failed {
-        /// The export's name, `STEM.EXT`, when the build type was prepared; else the build
-        /// type.
+        /// When the build type was prepared, the export's name `STEM.EXT`, or the path given
+        /// for a save at a path; else the build type.
         name: String,
         /// What failed, one line.
         reason: String,
@@ -197,18 +238,19 @@ impl fmt::Display for ExportError {
 impl std::error::Error for ExportError {}
 
 /// The first line of `text`.
-fn first_line(text: &str) -> &str {
+pub(super) fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
 /// A request to the watch loop about an export, with the channel on which it answers.
 pub(super) enum Job {
-    /// The name of the export of a build type.
-    Name {
+    /// The place of *Save as sibling* of a build type: the document's folder and the
+    /// export's name.
+    Place {
         /// The build type.
         profile: String,
         /// Where the answer goes.
-        reply: Sender<Result<String, ExportError>>,
+        reply: Sender<Result<ExportPlace, ExportError>>,
     },
     /// An export.
     Export {
@@ -239,13 +281,22 @@ impl Sink for Collected {
     }
 }
 
-/// The preparation kept for the exports of one build type.
+/// The place of a save: see the [module documentation](self).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    /// The output folder of the preparation, as the host writes paths.
+    folder: String,
+    /// The naming of the files.
+    naming: Naming,
+}
+
+/// The preparation kept for the exports of one build type at one place.
 struct Kept {
     /// The build type.
     profile: String,
-    /// The export's name, `STEM.EXT`.
-    name: String,
-    /// The preparation, its files named after `name`.
+    /// The place.
+    place: Place,
+    /// The preparation, at the place.
     prepared: Prepared,
 }
 
@@ -266,11 +317,22 @@ impl Exports {
         Exports { given, files, compiled, collected: Arc::new(Collected::default()), kept: None }
     }
 
+    /// The program's current folder, as the session request the program gave holds it
+    /// ([`OutputFolder::current`]).
+    pub(super) fn current(&self) -> &str {
+        &self.given.output_folder.current
+    }
+
     /// Carries out `job` and sends its answer.
     pub(super) fn carry_out(&mut self, job: Job) {
         match job {
-            Job::Name { profile, reply } => {
-                let _ = reply.send(self.kept(&profile).map(|kept| kept.name.clone()));
+            Job::Place { profile, reply } => {
+                let current = self.given.output_folder.current.clone();
+                let place = self.sibling(&profile).map(|(folder, name)| ExportPlace {
+                    folder: BuildFiles::resolve(&current, &folder),
+                    name,
+                });
+                let _ = reply.send(place);
             }
             Job::Export { order, reply } => {
                 let _ = reply.send(self.export(&order));
@@ -286,40 +348,59 @@ impl Exports {
         }
     }
 
-    /// The preparation of the build type `profile`, its files named after the export's
-    /// name: the one kept when it is of that build type and current, else a new one, which
+    /// The folder and the export's name of *Save as sibling* of the build type `profile`.
+    /// The name is read from the preparation kept when it is of that build type and current,
+    /// at whatever place; else from a preparation at the place of *Save as sibling*, which
     /// is kept.
-    fn kept(&mut self, profile: &str) -> Result<&mut Kept, ExportError> {
+    fn sibling(&mut self, profile: &str) -> Result<(String, String), ExportError> {
+        let (path, folder) = self.document()?;
+        let (stem, folder) = (stem_of(path), folder.to_owned());
         let current = self.kept.as_ref().is_some_and(|kept| kept.profile == profile && kept.prepared.is_current());
         if !current {
             self.kept = None;
             self.kept = Some(self.prepare(profile)?);
         }
+        let prepared = &self.kept.as_ref().expect("kept above").prepared;
+        let name = export_name(&stem, prepared).ok_or_else(|| ExportError::NoOutput { profile: profile.to_owned() })?;
+        Ok((folder, name))
+    }
+
+    /// The preparation of the build type `profile` at the place `place`: the one kept when
+    /// it is of that build type and place and current, else a new one, which is kept.
+    fn kept_at(&mut self, profile: &str, place: &Place) -> Result<&mut Kept, ExportError> {
+        let current =
+            self.kept.as_ref().is_some_and(|kept| kept.profile == profile && kept.place == *place && kept.prepared.is_current());
+        if !current {
+            self.kept = None;
+            let prepared = self.prepare_named(profile, &place.folder, place.naming.clone())?;
+            if prepared.outputs().is_empty() {
+                return Err(ExportError::NoOutput { profile: profile.to_owned() });
+            }
+            self.kept = Some(Kept { profile: profile.to_owned(), place: place.clone(), prepared });
+        }
         Ok(self.kept.as_mut().expect("kept above"))
     }
 
-    /// Prepares the build type `profile`, its files named as `flm render -o STEM.EXT` names
-    /// them. The extension comes from the preparation: the build type is first prepared
-    /// with the files named after `STEM`, which names them alike unless `STEM` itself ends
-    /// with the extension of an output; only then is it prepared again.
+    /// Prepares the build type `profile` at the place of *Save as sibling*, its files named
+    /// as `flm render -o STEM.EXT` names them. The extension comes from the preparation: the
+    /// build type is first prepared with the files named after `STEM`, which names them
+    /// alike unless `STEM` itself ends with the extension of an output; only then is it
+    /// prepared again.
     fn prepare(&self, profile: &str) -> Result<Kept, ExportError> {
         let (path, folder) = self.document()?;
         let stem = stem_of(path);
         let prepared = self.prepare_named(profile, folder, Naming::File { name: stem.clone() })?;
-        let Some(leading) = prepared.outputs().first() else {
-            return Err(ExportError::NoOutput { profile: profile.to_owned() });
-        };
-        let extension = prepared.registry().output(leading).map(|output| output.def.entry.extension.clone()).unwrap_or_default();
-        let name = if extension.is_empty() { stem.clone() } else { format!("{stem}.{extension}") };
-        let naming = Naming::File { name: name.clone() };
+        let name = export_name(&stem, &prepared).ok_or_else(|| ExportError::NoOutput { profile: profile.to_owned() })?;
+        let naming = Naming::File { name };
         let scope = NamingScope::of(prepared.registry(), prepared.plan().demands());
         let alike = naming.stem(&scope) == Naming::File { name: stem }.stem(&scope);
         let prepared = if alike {
             prepared
         } else {
-            self.prepare_named(profile, folder, naming)?
+            self.prepare_named(profile, folder, naming.clone())?
         };
-        Ok(Kept { profile: profile.to_owned(), name, prepared })
+        let place = Place { folder: folder.to_owned(), naming };
+        Ok(Kept { profile: profile.to_owned(), place, prepared })
     }
 
     /// Prepares the build type `profile` from the session request as the program gave it,
@@ -337,15 +418,25 @@ impl Exports {
 
     /// Carries out `order`: see the [module documentation](self).
     fn export(&mut self, order: &ExportOrder) -> Result<Exported, ExportError> {
-        let (path, folder) = self.document().map(|(path, folder)| (path.to_owned(), folder.to_owned()))?;
+        let path = self.document()?.0.to_owned();
+        let current = self.given.output_folder.current.clone();
         let collected = Arc::clone(&self.collected);
-        let kept = self.kept(&order.profile)?;
+        let (place, name) = match &order.action {
+            ExportAction::SaveAt { path } => {
+                let (sink, naming) = disk_destination(path);
+                (Place { folder: sink.location().to_owned(), naming }, path.clone())
+            }
+            ExportAction::SaveAsSibling | ExportAction::Download => {
+                let (folder, name) = self.sibling(&order.profile)?;
+                (Place { folder, naming: Naming::File { name: name.clone() } }, name)
+            }
+        };
+        let kept = self.kept_at(&order.profile, &place)?;
         kept.prepared.set_continue_with_errors(order.continue_with_errors);
         // What an earlier build delivered must not count as this one's.
         collected.take();
         let built = build(&kept.prepared, &Scope::none());
         let deliveries = collected.take();
-        let name = kept.name.clone();
         let built = built.map_err(|error| ExportError::Failed { name: name.clone(), reason: reason_of(&error), log: None })?;
         let errors: Vec<_> =
             built.diagnostics.iter().filter(|diagnostic| diagnostic.severity() == Severity::Error).collect();
@@ -372,25 +463,35 @@ impl Exports {
                 files.push(file.clone());
             }
         }
-        match order.action {
-            ExportAction::Download => Ok(Exported::Download { name, stem: stem_of(&path), files }),
-            ExportAction::SaveAsSibling => {
-                let read: Vec<&str> = built.files_read.iter().filter(|read| read.found).map(|read| read.path.as_str()).collect();
-                if let Some(file) = files.iter().find(|file| read.contains(&BuildFiles::resolve(&folder, &file.path).as_str())) {
-                    return Err(ExportError::ReadByBuild { path: file.path.clone() });
-                }
-                let sink = DiskSink::new(folder.clone());
-                for delivery in &deliveries {
-                    sink.receive(delivery, &Scope::none()).map_err(|errors| ExportError::NotWritten { errors })?;
-                }
-                Ok(Exported::Saved {
-                    name,
-                    files: files.into_iter().map(|file| file.path).collect(),
-                    main: BuildFiles::resolve(&folder, &main),
-                })
-            }
+        if order.action == ExportAction::Download {
+            return Ok(Exported::Download { name, stem: stem_of(&path), files });
         }
+        // A save, at the place of the preparation.
+        let folder = kept.place.folder.clone();
+        if let Some(file) = read_by_build(&current, &folder, &files, &built.files_read) {
+            return Err(ExportError::ReadByBuild { path: file.path.clone() });
+        }
+        let sink = DiskSink::new(folder.clone());
+        for delivery in &deliveries {
+            sink.receive(delivery, &Scope::none()).map_err(|errors| ExportError::NotWritten { errors })?;
+        }
+        let folder = BuildFiles::resolve(&current, &folder);
+        Ok(Exported::Saved {
+            main: BuildFiles::resolve(&folder, &main),
+            name: main,
+            folder,
+            files: files.into_iter().map(|file| file.path).collect(),
+        })
     }
+}
+
+/// The export's name `STEM.EXT` for the document's stem `stem` and a preparation
+/// `prepared` of the build type, at any place: `EXT` is the extension of the entry file of
+/// the preparation's leading output. `None` when the build type declares no output.
+fn export_name(stem: &str, prepared: &Prepared) -> Option<String> {
+    let leading = prepared.outputs().first()?;
+    let extension = prepared.registry().output(leading).map(|output| output.def.entry.extension.clone()).unwrap_or_default();
+    Some(if extension.is_empty() { stem.to_owned() } else { format!("{stem}.{extension}") })
 }
 
 /// `STEM`: the last name of the path `path` without its extension (the part from its last

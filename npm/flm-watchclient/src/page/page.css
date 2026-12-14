@@ -1,4 +1,4 @@
-/* The stylesheet of the live preview's page script: the marks on the elements a problem
+/* The stylesheet of the live preview's page script: the outline of the elements an error
    lies in, the flash of an element shown, the outline of the element Inspect selected,
    and the server's waiting page. Every color, size and duration is a custom property
    declared on `:root`, so a page changes it by setting the property. The script does not
@@ -9,7 +9,6 @@
   --flm-preview-mono: ui-monospace, Menlo, Consolas, monospace;
   --flm-preview-text: #1c2024;
   --flm-preview-error: #b3261e;
-  --flm-preview-warning: #8a5a00;
   --flm-preview-accent: #1f5fd1;
   --flm-preview-mark-width: 2px;
   --flm-preview-mark-offset: 2px;
@@ -22,13 +21,9 @@
   --flm-preview-waiting-line-height: 1.5;
 }
 
-[data-flm-preview-problem] {
+[data-flm-preview-problem="error"] {
   outline: var(--flm-preview-mark-width) dashed var(--flm-preview-error);
   outline-offset: var(--flm-preview-mark-offset);
-}
-
-[data-flm-preview-problem="warning"] {
-  outline-color: var(--flm-preview-warning);
 }
 
 [data-flm-preview-inspected] {

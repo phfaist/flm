@@ -267,7 +267,7 @@ fn two_consecutive_breaks_make_an_empty_line() {
     assert!(fragment.diags().is_empty(), "{:?}", fragment.diags());
     let run = checked(&registry, text);
     expect(run.diagnostics().iter(), "flm.math-passthrough.empty-line")
-        .data(json!({ "environment": "gather", "line": 1 }))
+        .data(json!({ "environment": "gather", "line": 2 }))
         .once();
     assert_eq!(run.diagnostics().iter().count(), 1);
     let lines = equation_lines(&environment(&fragment));
@@ -325,7 +325,7 @@ fn a_line_command_after_the_last_break_opens_an_empty_line_which_is_an_error() {
         let fragment = common::parse(registry.lang(), text);
         expect(checked(&registry, text).diagnostics().iter(), "flm.math-passthrough.empty-line")
             .at(at)
-            .data(json!({ "environment": "align", "line": 1 }))
+            .data(json!({ "environment": "align", "line": 2 }))
             .once();
         let lines = equation_lines(&environment(&fragment));
         assert_eq!(lines.len(), 2, "{text}");
@@ -377,7 +377,7 @@ fn a_body_without_a_break_is_one_line_and_an_empty_body_is_one_empty_line() {
     assert!(lines[0].linebreak.is_none());
     let fragment = common::parse(registry.lang(), "\\begin{equation}\\end{equation}");
     expect(checked(&registry, "\\begin{equation}\\end{equation}").diagnostics().iter(), "flm.math-passthrough.empty-line")
-        .data(json!({ "environment": "equation", "line": 0 }))
+        .data(json!({ "environment": "equation", "line": 1 }))
         .once();
     let lines = equation_lines(&environment(&fragment));
     assert_eq!(lines.len(), 1);
@@ -455,25 +455,25 @@ fn the_node_readers_answer_none_for_other_nodes() {
 // --- the two errors: the parse's and the check's -------------------------------------------------------------------------
 
 #[test]
-fn every_empty_segment_shape_is_reported_once_with_its_index() {
+fn every_empty_segment_shape_is_reported_once_with_its_line_number() {
     // A segment before the first `\\`, between two, or past the final `\\`
     // that holds nothing, or only line commands, is an empty line.
     let registry = std();
     for (text, line, at) in [
         // a leading `\\`: reported at the break that ends the empty line
-        ("\\begin{align}\\\\ a \\end{align}", 0, "\\\\"),
+        ("\\begin{align}\\\\ a \\end{align}", 1, "\\\\"),
         // `\\\\` in the middle: at the second break
-        ("\\begin{align} a \\\\\\\\ b \\end{align}", 1, "\\\\"),
+        ("\\begin{align} a \\\\\\\\ b \\end{align}", 2, "\\\\"),
         // a command past the final `\\`: at the command
-        ("\\begin{align} a \\\\ \\label{eq:z} \\end{align}", 1, "\\label{eq:z}"),
+        ("\\begin{align} a \\\\ \\label{eq:z} \\end{align}", 2, "\\label{eq:z}"),
         // a body of only a label: at the label
-        ("\\begin{equation} \\label{eq:x} \\end{equation}", 0, "\\label{eq:x}"),
+        ("\\begin{equation} \\label{eq:x} \\end{equation}", 1, "\\label{eq:x}"),
         // only line commands between two breaks: at the commands
-        ("\\begin{align} a \\\\ \\label{eq:x} \\tag{X} \\\\ b \\end{align}", 1, "\\label{eq:x} \\tag{X}"),
+        ("\\begin{align} a \\\\ \\label{eq:x} \\tag{X} \\\\ b \\end{align}", 2, "\\label{eq:x} \\tag{X}"),
         // whitespace and a comment are not content either: at the break
-        ("\\begin{align} a \\\\\n  %% c\n  \\\\ b \\end{align}", 1, "\\\\"),
+        ("\\begin{align} a \\\\\n  %% c\n  \\\\ b \\end{align}", 2, "\\\\"),
         // an entirely empty body: at the body
-        ("\\begin{gather}\\end{gather}", 0, ""),
+        ("\\begin{gather}\\end{gather}", 1, ""),
     ] {
         let fragment = common::parse(registry.lang(), text);
         let environment_name = if text.contains("{align}") {
@@ -501,11 +501,11 @@ fn a_label_or_tag_on_a_nonumber_line_is_reported_per_command() {
     assert_eq!(fragment.diags().iter().count(), 2, "{:?}", fragment.diags());
     expect(fragment.diags().iter(), "flm.math.label-without-number")
         .at("\\label{eq:a}")
-        .data(json!({ "environment": "align", "line": 0, "command": "label" }))
+        .data(json!({ "environment": "align", "line": 1, "command": "label" }))
         .once();
     expect(fragment.diags().iter(), "flm.math.label-without-number")
         .at("\\tag{A}")
-        .data(json!({ "environment": "align", "line": 0, "command": "tag" }))
+        .data(json!({ "environment": "align", "line": 1, "command": "tag" }))
         .once();
     // The tree and the lines keep what was written.
     let lines = equation_lines(&environment(&fragment));
@@ -524,10 +524,10 @@ fn a_label_or_tag_anywhere_in_a_starred_environment_is_reported() {
         let fragment = common::parse(registry.lang(), &text);
         assert_eq!(fragment.diags().iter().count(), 2, "{name}: {:?}", fragment.diags());
         expect(fragment.diags().iter(), "flm.math.label-without-number")
-            .data(json!({ "environment": name, "line": 0, "command": "label" }))
+            .data(json!({ "environment": name, "line": 1, "command": "label" }))
             .once();
         expect(fragment.diags().iter(), "flm.math.label-without-number")
-            .data(json!({ "environment": name, "line": 1, "command": "tag" }))
+            .data(json!({ "environment": name, "line": 2, "command": "tag" }))
             .once();
         assert_eq!(equation_lines(&environment(&fragment)).len(), 2, "{name}");
     }

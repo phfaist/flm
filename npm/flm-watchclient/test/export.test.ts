@@ -1,10 +1,11 @@
 // The Export tab's box, buttons and command line, for a document with errors, with warnings
-// alone, with neither, and after an export refused for the document's errors.
+// alone, with neither, and after an export refused for the document's errors; its buttons
+// with and without a place chooser; and its state after each outcome of an export.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExportResult } from '../src/tools/state/export';
-import { commandShown, exportForm, resultAfterBuild, resultFor } from '../src/tools/state/export';
+import type { Export, ExportResult } from '../src/tools/state/export';
+import { afterExport, commandShown, exportButtons, exportForm, resultAfterBuild, resultFor } from '../src/tools/state/export';
 
 const PROBLEMS = { kind: 'problems' } as const;
 
@@ -57,14 +58,42 @@ test('after an export refused for the document\'s errors, the box holds the serv
   // Another refusal, with the same line, is decided by its status alone: no box from it.
   const failed: ExportResult = { ...refused, documentErrors: false };
   assert.equal(exportForm({ errors: 0, warnings: 0, notes: 0 }, false, failed).box, null);
-  assert.equal(exportForm({ errors: 0, warnings: 0, notes: 0 }, false, { kind: 'saved', name: 'paper.pdf' }).box, null);
+  assert.equal(exportForm({ errors: 0, warnings: 0, notes: 0 }, false, { kind: 'saved', name: 'paper.pdf', folder: '/home/me/notes' }).box, null);
   // The refusal shows under the build type exported alone, and goes once the stream reports
   // the problems again; any other result stays.
   const last = { profile: 'pdf', result: refused };
   assert.equal(resultFor(last, 'pdf'), refused);
   assert.equal(resultFor(last, 'html'), null);
   assert.equal(resultAfterBuild(last), null);
-  for (const kept of [{ profile: 'pdf', result: failed }, { profile: 'pdf', result: { kind: 'saved', name: 'paper.pdf' } as const }]) {
+  for (const kept of [{ profile: 'pdf', result: failed }, { profile: 'pdf', result: { kind: 'saved', name: 'paper.pdf', folder: '/home/me/notes' } as const }]) {
     assert.equal(resultAfterBuild(kept), kept);
   }
+});
+
+test('with a place chooser, the buttons are Save as sibling and Export as…; without, Save as sibling and Download', () => {
+  const labels = (exportAs: boolean, running: Parameters<typeof exportButtons>[1], name: string | null) =>
+    exportButtons(exportAs, running, name).map(({ action, label, primary }) => [action, label, primary]);
+  assert.deepEqual(labels(true, null, 'paper.pdf'), [['save', 'Save as sibling “paper.pdf”', true], ['save_as', 'Export as…', false]]);
+  assert.deepEqual(labels(false, null, null), [['save', 'Save as sibling', true], ['download', 'Download', false]]);
+  // While an export runs, the button that started it says so.
+  assert.deepEqual(labels(true, 'save_as', 'paper.pdf'), [['save', 'Save as sibling “paper.pdf”', true], ['save_as', 'Exporting…', false]]);
+  assert.deepEqual(labels(true, 'save', 'paper.pdf'), [['save', 'Saving…', true], ['save_as', 'Export as…', false]]);
+  assert.deepEqual(labels(false, 'download', null), [['save', 'Save as sibling', true], ['download', 'Downloading…', false]]);
+});
+
+test('after Export as…, the tab shows where the export was written, is left as it was when the choice was cancelled, and shows a refusal', () => {
+  const earlier = { profile: 'pdf', result: { kind: 'saved', name: 'paper.pdf', folder: '/home/me/notes' } as const };
+  const running: Export = { profile: 'pdf', confirmed: true, running: 'save_as', last: earlier };
+  // Written: the result names the folder and the main file.
+  const written = { kind: 'saved', name: 'final.pdf', folder: '/home/me/out' } as const;
+  assert.deepEqual(afterExport(running, 'pdf', written), { profile: 'pdf', confirmed: true, running: null, last: { profile: 'pdf', result: written } });
+  // Cancelled: no export runs, and the tab is as it was, the earlier result included.
+  assert.deepEqual(afterExport(running, 'pdf', { kind: 'cancelled' }), { ...running, running: null });
+  // Refused: the result says why; a refusal for the document's errors clears the checkbox.
+  const failed: ExportResult = { kind: 'refused', reason: 'Failed to write ‘final.pdf’', log: null, documentErrors: false };
+  assert.deepEqual(afterExport(running, 'pdf', failed), { profile: 'pdf', confirmed: true, running: null, last: { profile: 'pdf', result: failed } });
+  const forErrors: ExportResult = { ...failed, documentErrors: true };
+  assert.deepEqual(afterExport(running, 'pdf', forErrors), { profile: 'pdf', confirmed: false, running: null, last: { profile: 'pdf', result: forErrors } });
+  // A download leaves no result.
+  assert.deepEqual(afterExport({ ...running, running: 'download' }, 'pdf', { kind: 'downloaded' }), { ...running, running: null, last: null });
 });

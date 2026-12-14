@@ -93,7 +93,9 @@
 //! The `\label`, `\tag` and `\nonumber` of an equation line are taken out of
 //! the line's content, and a final `\\` followed only by whitespace is not
 //! written ([`equation_lines`](super::lines::equation_lines)); the whitespace
-//! around them stays in the content. Where such a command stood on a line of
+//! around them stays in the content, except the whitespace written directly
+//! after `\nonumber`, which is part of the command's node, as after any
+//! command that takes no argument, and is not content of the line. Where such a command stood on a line of
 //! its own, the whitespace before it and the whitespace after it meet, and the
 //! content written as it was written would hold a blank line, which LaTeX
 //! refuses inside mathematics. Every LaTeX writer of an environment's lines
@@ -115,7 +117,9 @@
 //! - When the content is written in several parts (text around a staged
 //!   construct or a comment), only the last part can end the content, and
 //!   anything written between two text parts other than a comment is not a
-//!   line's end.
+//!   line's end. A last part made only of whitespace (after a staged
+//!   construct) is dropped when what was written just before it ends a line,
+//!   and is otherwise the run that ends the content.
 //!
 //! When the content of a line ends with a comment, the line's closing part is
 //! written after the comment's newline, on the next line: a comment never hides
@@ -495,7 +499,8 @@ fn is_run_char(ch: char) -> bool {
 ///   closing part, unless `inner` is `true` (this part is not the last of the
 ///   line's content, so it does not end the content).
 /// - A run that both begins and ends `content` (a part made only of
-///   whitespace) is treated as a run that begins it.
+///   whitespace) is dropped when `after_line_end` is `true`; otherwise it
+///   follows the rule of the run that ends `content`.
 /// - A run that holds no newline is kept as it is.
 ///
 /// # Examples
@@ -522,10 +527,8 @@ pub fn normalize_line_newlines(content: &str, after_line_end: bool, inner: bool)
             None => line.text.push_str(run),
             Some(last) => {
                 let normalized = &run[last..];
-                if at == 0 {
-                    if !after_line_end {
-                        line.text.push_str(normalized);
-                    }
+                if at == 0 && after_line_end {
+                    // Dropped: what was written just before ends a line.
                 } else if run_end == rest.len() && !inner {
                     line.trailing.push_str(normalized);
                 } else {
@@ -807,8 +810,9 @@ mod tests {
     fn the_run_that_begins_a_part_is_dropped_only_after_a_line_end() {
         assert_eq!(normalized("\n  b &= 2 \n", false, false), ("\n  b &= 2".into(), "\n".into()));
         assert_eq!(normalized("\n  b &= 2 \n", true, false), ("b &= 2".into(), "\n".into()));
-        // A content of whitespace only follows the rule for the run that begins it.
-        assert_eq!(normalized("\n  ", false, false), ("\n  ".into(), String::new()));
+        // A part made only of whitespace is dropped after a line end, and
+        // otherwise follows the rule for the run that ends the content.
+        assert_eq!(normalized("\n  ", false, false), (String::new(), "\n  ".into()));
         assert_eq!(normalized("\n  ", true, false), (String::new(), String::new()));
     }
 
@@ -880,6 +884,19 @@ mod tests {
         assert_eq!(rule.text("\n\n  x", true).text, "\n  x");
         rule.written("%c\n  ");
         assert_eq!(rule.text("\n  y", true).text, "y");
+    }
+
+    #[test]
+    fn a_last_part_of_whitespace_after_a_construct_goes_after_the_closing_part() {
+        // `a &= b \text{c}` / `\end{equation}`: the newline after the
+        // construct ends the content, so it is written after the tag.
+        let mut rule = NewlineRule::default();
+        assert_eq!(rule.text("\n  a &= b ", false).text, "\n  a &= b ");
+        rule.piece(false);
+        let line = rule.text("\n", true);
+        assert_eq!(line, NormalizedLine { text: String::new(), trailing: "\n".into() });
+        rule.line_end(true, &line.trailing);
+        assert!(rule.after_line_end);
     }
 
     #[test]

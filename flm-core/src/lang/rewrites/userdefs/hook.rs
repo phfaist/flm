@@ -1,36 +1,38 @@
-//! The [`Expand`] aspect, the [`Expander`] interface through which an `Expand`
-//! implementation works, and the [`PlaceholderBindings`] that say what each
-//! placeholder of a template is replaced by at one use site.
+//! This module defines the [`Expand`] aspect, which rewrites the use sites of
+//! an element during the [expand pass](super::expand), along with the
+//! interfaces that an implementation of this aspect works with: [`Expander`]
+//! and [`PlaceholderBindings`].
 //!
-//! An element whose use sites the [expand pass](super::expand) rewrites carries
-//! the [`Expand`] aspect (an
-//! [aspect](crate::guide::concepts_overview#elements-and-aspects) is a piece of
-//! behavior attached to an element and read back through a trait object). The
-//! pass visits every node of the tree, from the root down. At a node whose
-//! element carries the aspect, and whose expansion policy ([`ExpandPolicy`]) is
-//! among the policies this run of the pass expands ([`ExpandSet`]), the pass
-//! calls [`Expand::expand`]. The implementation works through the [`Expander`]
-//! it is handed: it instantiates a compiled template at the use site, or it
-//! replaces the use site by its literal source text and reports a problem. It
-//! then returns either the nodes that replace the use site
-//! ([`Expansion::Emit`]), which the pass inserts in place of the use site
-//! without a wrapper node, or the decision to leave the node as it is
+//! An [aspect](crate::guide::concepts_overview#elements-and-aspects) is a piece
+//! of behavior attached to an element. An implementation of the [`Expand`]
+//! aspect is called an *expansion hook*. The expand pass visits the nodes of a
+//! tree from the root down. At each node whose element carries an expansion
+//! hook (a *use site*), the pass calls [`Expand::expand`], provided that the
+//! [expansion policy](ExpandPolicy) of the hook is in the [`ExpandSet`] of this
+//! run of the pass. The hook returns the nodes that replace the use site
+//! ([`Expansion::Emit`]), or leaves the use site unchanged
 //! ([`Expansion::Default`]).
 //!
-//! The standard implementation of the aspect is
-//! [`UserDefinition`](super::UserDefinition), which instantiates the
-//! definition's template with the placeholder bindings of the use site
-//! ([`DefinitionBindings`](super::DefinitionBindings)). An extension crate may
-//! write its own implementation over the same interface, for example to compute
-//! the content of placeholder names of its own, with placeholder bindings that
-//! pass every other placeholder to `DefinitionBindings`: the values it computed,
-//! held in [`ExtraValues`](super::ExtraValues) and laid over
-//! `DefinitionBindings`, or bindings of its own. A template that refers
-//! to no argument of a use site (a value a feature compiled and fills by name)
-//! is instantiated with [`ValueBindings`](super::ValueBindings), which give each
-//! extra placeholder a finished tree, through the public
-//! [`instantiate`](fn@super::instantiate), from an expansion hook or from a
-//! lowering rule.
+//! An expansion hook usually instantiates a compiled template at the use site
+//! with [`Expander::instantiate`]. The [placeholder
+//! bindings](PlaceholderBindings) that the hook passes to this method return
+//! the value of each placeholder of the template at this use site. A hook
+//! reports a problem at the use site with [`Expander::recover`], which replaces
+//! the use site by its literal source text.
+//!
+//! The standard expansion hook is [`UserDefinition`](super::UserDefinition),
+//! the data of the element of a user definition. It instantiates the template
+//! of the definition with [`DefinitionBindings`](super::DefinitionBindings),
+//! which give each placeholder the content of the corresponding argument or of
+//! the body at the use site. A feature can attach an expansion hook of its own
+//! to the element of a definition, for instance to compute the values of the
+//! extra placeholders of the template
+//! ([`Definition::extra_placeholder`](super::Definition::extra_placeholder)).
+//! Such a hook lays the values that it computes over `DefinitionBindings` with
+//! [`ExtraValues::over`](super::ExtraValues::over), or implements
+//! [`PlaceholderBindings`] itself. The guide describes this case in [templates
+//! with values the feature
+//! computes](crate::guide::extending#templates-with-values-the-feature-computes).
 
 use std::fmt;
 
@@ -42,56 +44,61 @@ use crate::lang::BuiltLang;
 use crate::lang::origin::FlmDiagnostic;
 use crate::lang::rewrites::userdefs::template::{CompiledTemplate, PlaceholderTarget};
 
-/// The context through which the expand pass, and an [`Expand`]
-/// implementation, build nodes into the expanded tree (to *stage* them, in
-/// techy's terms; see [`Lowerer`](crate::core::lowering::Lowerer)): techy's
-/// restage context over the FLM language. The two unit type parameters say that
-/// FLM trees carry no annotations.
+/// The context through which an expansion hook builds the nodes that replace a
+/// use site.
+///
+/// `ExpandCx` is techy's [`RestageContext`] for FLM trees. Its two type
+/// parameters `()` are the annotation types of the input tree and of the
+/// expanded tree: FLM trees carry no annotations.
 pub type ExpandCx<'t> = RestageContext<'t, Flm, (), ()>;
 
-/// When a definition's use sites are expanded: `always`, in every plan, or
-/// `per-plan`, as each plan decides.
+/// An `ExpandPolicy` is the expansion policy of a user definition, which
+/// specifies the plans in which the use sites of the definition are expanded.
 ///
-/// The `flm.userdefs.expand-always` stage expands the `always` definitions in
-/// every plan. The `flm.userdefs.expand` stage expands the `per-plan`
-/// definitions in a plan that asks for expanded definitions
-/// (`flm.userdefs.expanded`, the default choice); in a plan that asks for kept
-/// definitions (`flm.userdefs.kept`), their use sites stay in the tree, and a
-/// lowering rule either writes each one to the output as a call of the
-/// definition or writes the instantiated template in its place.
+/// In settings, you give the expansion policy of a definition in its key
+/// `expand`, as `always` or `per-plan`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Deserialize)]
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExpandPolicy {
-    /// Expanded in every plan.
+    /// The use sites are expanded in every plan, by the rewrite stage
+    /// `flm.userdefs.expand-always`.
     Always,
-    /// Expanded or kept, as each plan decides: expanded unless the plan asks
-    /// for kept definitions. This is the default.
+    /// The use sites are expanded or kept in the tree, depending on the
+    /// lowering rule of the definition in the plan. On most backends, the
+    /// default lowering rule requires the use sites to be expanded by the
+    /// rewrite stage `flm.userdefs.expand`. On the `latex-recomposed` backend,
+    /// the default lowering rule requires the capability `flm.userdefs.kept`,
+    /// under which the use sites stay in the tree, and writes each use site to
+    /// the output, usually as a call of the definition. A program can select
+    /// another lowering rule by name in its plan request. This is the default
+    /// policy.
     #[default]
     PerPlan,
 }
 
-/// Which definitions one run of the [expand pass](super::expand) expands, by
-/// their expansion policy.
+/// An `ExpandSet` is a set of [expansion policies](ExpandPolicy). The caller of
+/// the [expand pass](super::expand) passes an `ExpandSet`, and the pass expands
+/// only the use sites whose expansion policy is in the set.
 ///
-/// The two rewrite stages of the
-/// [`userdefs` feature](crate::stdlib::features::userdefs) differ in this
-/// alone: `flm.userdefs.expand-always` runs the pass with
+/// The [`userdefs` feature](crate::stdlib::features::userdefs) runs the expand
+/// pass in two rewrite stages: `flm.userdefs.expand-always` runs it with
 /// [`Always`](ExpandSet::Always), and `flm.userdefs.expand` with
-/// [`PerPlan`](ExpandSet::PerPlan). A caller outside these stages, such as a
-/// lowering rule that expands one kept use site, uses [`Both`](ExpandSet::Both).
+/// [`PerPlan`](ExpandSet::PerPlan). A lowering rule that expands a use site
+/// left in the tree, such as `instantiate-at-lowering`, runs it with
+/// [`Both`](ExpandSet::Both).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExpandSet {
-    /// The definitions whose policy is [`ExpandPolicy::Always`].
+    /// The set that contains [`ExpandPolicy::Always`] alone.
     Always,
-    /// The definitions whose policy is [`ExpandPolicy::PerPlan`].
+    /// The set that contains [`ExpandPolicy::PerPlan`] alone.
     PerPlan,
-    /// Every definition.
+    /// The set that contains both policies.
     Both,
 }
 
 impl ExpandSet {
-    /// Whether this set expands a definition whose expansion policy is `policy`.
+    /// Returns whether this set contains `policy`.
     pub fn includes(self, policy: ExpandPolicy) -> bool {
         match self {
             ExpandSet::Always => policy == ExpandPolicy::Always,
@@ -101,56 +108,79 @@ impl ExpandSet {
     }
 }
 
-/// What an [`Expand`] implementation decided about one use site.
+/// The result that an expansion hook returns for one use site.
 #[derive(Debug)]
 pub enum Expansion {
-    /// Leave the node as it is: it is copied into the expanded tree, and the pass
-    /// continues into its children.
+    /// The use site stays unchanged: the expand pass copies the node into the
+    /// expanded tree, and then visits its children.
     Default,
-    /// These nodes, which the implementation built through the [`ExpandCx`],
-    /// replace the use site: the pass inserts them, in order, in place of the use
-    /// site. An empty list removes the use site.
+    /// The nodes, built through the [`ExpandCx`], that replace the use site.
+    /// The expand pass inserts them in order in place of the use site, without
+    /// a wrapper node. An empty list removes the use site.
+    ///
+    /// The expand pass does not visit these nodes. The nodes that
+    /// [`Expander::instantiate`] returns are already expanded.
     Emit(Vec<BuildId>),
 }
 
-/// A failure of an [`Expand`] implementation, or of the [`Expander`] it works
-/// through: the error type of the expand pass's traversal. The boxed
-/// [`Restage`](ExpandError::Restage) variant follows techy's pattern for errors
-/// of a recursive traversal.
+/// The error type of [`Expand::expand`] and of the methods of [`Expander`]. An
+/// `ExpandError` ends the expand pass, which then returns no tree
+/// ([`ExpandFailure`](super::ExpandFailure)).
 ///
-/// Every variant is an implementation failure, never a problem in the document:
-/// a problem in the document is reported as a diagnostic, and the use site is
-/// replaced by its literal source text ([`Expander::recover`]). An
-/// `ExpandError` that reaches the pass ends it with no tree, reported as
-/// `flm.userdefs.expansion-failed`, or as `flm.blocks.nesting-too-deep` for a
-/// refusal of the recursion guard ([`ExpandFailure`](super::ExpandFailure)).
+/// An `ExpandError` reports either content nested more deeply than the
+/// [recursion guard](crate::lang::guard) allows, or a fault in a program, such
+/// as a failure of an expansion hook. The expand pass reports the first case
+/// as `flm.blocks.nesting-too-deep`, and every other case as
+/// `flm.userdefs.expansion-failed`.
+///
+/// A problem at a use site is reported differently: the hook replaces the use
+/// site by its literal source text with a diagnostic ([`Expander::recover`]),
+/// and the expand pass continues.
+///
+/// The `?` operator converts a [`RestageError`] of an [`ExpandCx`] operation
+/// and a [`NodeBuildError`] of its node builder into an `ExpandError`.
 #[derive(Debug)]
 pub enum ExpandError {
-    /// An operation of the restage context failed: a region of a node could not be
-    /// attached to its new nodes, the [recursion guard](crate::lang::guard)
-    /// refused, or a node could not be built.
+    /// An operation of the restage context ([`ExpandCx`]) failed, or the
+    /// expansion of a nested use site failed. For instance, the [recursion
+    /// guard](crate::lang::guard) stopped the traversal, or the node builder
+    /// rejected the staged nodes.
     Restage(Box<RestageError<ExpandError>>),
-    /// Building a node directly through the context's node builder failed.
+    /// Building a node directly with the node builder of the [`ExpandCx`]
+    /// failed.
     Build(NodeBuildError),
-    /// A placeholder that the placeholder bindings could not give a value. The
-    /// substitution pass returns it, and [`Expander::instantiate`] turns it into the
-    /// use site's recovery; an implementation receives this error only if it
-    /// instantiates a template by other means.
+    /// A placeholder of a template has no value at this instantiation, for
+    /// instance because the placeholder bindings returned
+    /// [`PlaceholderValue::Unresolvable`] for it.
+    ///
+    /// The function [`instantiate`](fn@super::instantiate) returns this error.
+    /// [`Expander::instantiate`] reports it as a problem in the document
+    /// (`flm.userdefs.bad-placeholder`). An expansion hook therefore receives
+    /// this error only if it instantiates a template by other means, for
+    /// instance with the function `instantiate`.
     BadPlaceholder {
-        /// The placeholder as written.
+        /// The placeholder as written, without the leading `#`, for instance
+        /// `1` or `body`.
         reference: String,
     },
-    /// A failure of the implementation's own code (an operational error in
-    /// extension code).
+    /// The code of the expansion hook failed, for instance because a template
+    /// that the hook compiles when the registry is built is missing.
     Hook {
-        /// The failure, as text.
+        /// The description of the failure. The message of the error is
+        /// `<detail> [in an expansion hook]`. Therefore, write `detail` as a
+        /// complete message, with a capital letter first and no final period,
+        /// for instance `"Missing compiled template"`.
         detail: String,
     },
 }
 
 impl ExpandError {
-    /// The detail of a refusal of the [recursion guard](crate::lang::guard), when
-    /// this error, or a restage error it wraps at any depth, is one.
+    /// Returns the description of the limit that the [recursion
+    /// guard](crate::lang::guard) reached, if this error reports that the guard
+    /// stopped the traversal. Returns `None` otherwise.
+    ///
+    /// The error of the guard can be wrapped in nested
+    /// [`Restage`](ExpandError::Restage) errors at any depth.
     pub fn descent_refusal(&self) -> Option<&str> {
         match self {
             ExpandError::Restage(error) => match &**error {
@@ -162,10 +192,14 @@ impl ExpandError {
         }
     }
 
-    /// The placeholder that could not be given a value, when this error is a
-    /// [`BadPlaceholder`](ExpandError::BadPlaceholder) or wraps one, at any depth,
-    /// inside a restage error. A placeholder inside a conditional's branch or inside
-    /// a default value reaches the pass through the restage driver's own wrapping.
+    /// Returns the placeholder without a value, as written without the leading
+    /// `#`, if this error is a [`BadPlaceholder`](ExpandError::BadPlaceholder)
+    /// error. Returns `None` otherwise.
+    ///
+    /// The `BadPlaceholder` error can be wrapped in nested
+    /// [`Restage`](ExpandError::Restage) errors at any depth. For instance, the
+    /// function [`instantiate`](fn@super::instantiate) wraps it in this way for a
+    /// placeholder inside the branch of a conditional or inside a default value.
     pub fn bad_placeholder(&self) -> Option<&str> {
         match self {
             ExpandError::BadPlaceholder { reference } => Some(reference),
@@ -193,45 +227,62 @@ impl From<NodeBuildError> for ExpandError {
 impl fmt::Display for ExpandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ExpandError::Restage(error) => write!(f, "{error}"),
-            ExpandError::Build(error) => write!(f, "building the expanded nodes failed: {error}"),
+            // The error that a visitor returned is written without techy's
+            // prefix for visitor errors, so that the message is the message of
+            // the innermost error.
+            ExpandError::Restage(error) => match &**error {
+                RestageError::Visitor(inner) => write!(f, "{inner}"),
+                other => write!(f, "{other}"),
+            },
+            ExpandError::Build(error) => write!(f, "Failed to build the expanded nodes: {error}"),
             ExpandError::BadPlaceholder { reference } => {
-                write!(f, "placeholder ‘#{reference}’ has no value")
+                write!(f, "Missing value for placeholder ‘#{reference}’")
             }
-            ExpandError::Hook { detail } => {
-                write!(f, "the expansion code of a definition failed: {detail}")
-            }
+            ExpandError::Hook { detail } => write!(f, "{detail} [in an expansion hook]"),
         }
     }
 }
 
 impl std::error::Error for ExpandError {}
 
-/// The expansion aspect: the behavior of an element whose use sites are
-/// rewritten during the [expand pass](super::expand). It is attached by its trait-object type, like
-/// every aspect: `.with::<dyn Expand>(Arc::new(definition))`.
+/// The aspect that rewrites the use sites of an element during the [expand
+/// pass](super::expand). An implementation of `Expand` is called an *expansion
+/// hook*.
 ///
-/// [`UserDefinition`](super::UserDefinition) is the standard implementation.
+/// Attach an expansion hook to an element by its trait-object type, like every
+/// aspect, for instance with
+/// `ElementSpec::new(name).with::<dyn Expand>(Arc::new(hook))`
+/// ([`ElementSpec::with`](crate::model::element::ElementSpec::with)). To attach
+/// an expansion hook of your own to the element of a user definition, use
+/// [`UserDefinition::element_def_with`](super::UserDefinition::element_def_with).
+///
+/// The standard expansion hook is [`UserDefinition`](super::UserDefinition),
+/// which instantiates the template of a user definition at each use site.
 pub trait Expand: Send + Sync {
-    /// When this element's use sites are expanded ([`ExpandPolicy`]): per plan,
-    /// unless the implementation says otherwise.
+    /// Returns the expansion policy of the use sites of this element. The
+    /// default implementation returns [`ExpandPolicy::PerPlan`].
     fn policy(&self) -> ExpandPolicy {
         ExpandPolicy::PerPlan
     }
 
-    /// Expands one use site. The pass calls this, from the root of the tree down,
-    /// at every node of this element whose policy is among the policies the run
-    /// expands ([`ExpandSet`]). `node` is the use site in the input tree; `cx` is
-    /// the context through which the replacement nodes are built; `xp` is the
-    /// [`Expander`] through which the implementation instantiates a compiled
-    /// template or reports a problem.
+    /// Expands the use site `node`: returns the nodes that replace it, or
+    /// leaves it unchanged ([`Expansion`]).
+    ///
+    /// The expand pass calls this method at each node of this element, from the
+    /// root of the tree down, if the policy of this hook is in the
+    /// [`ExpandSet`] of the run. `node` is the use site in the input tree.
+    /// `cx` is the context through which the hook builds the replacement nodes.
+    /// `xp` provides the operations of the expand pass, for instance the
+    /// instantiation of a compiled template ([`Expander`]).
     ///
     /// # Errors
     ///
-    /// An [`ExpandError`] ends the pass and leaves no tree, so it is for an
-    /// implementation failure only ([`ExpandError::Hook`] for the implementation's
-    /// own). A problem in the *document* is reported by replacing the use site
-    /// through [`Expander::recover`], which returns normally.
+    /// Return an [`ExpandError`] for a fault in the program, for instance
+    /// [`ExpandError::Hook`] for a failure of the code of the hook, and pass on
+    /// the errors of the methods of `cx` and `xp` with the `?` operator. The
+    /// error ends the expand pass, which then returns no tree. Report a problem
+    /// in the document with [`Expander::recover`] instead, and return the nodes
+    /// that `recover` returns in [`Expansion::Emit`].
     fn expand(
         &self,
         node: NodeRef<'_, Flm>,
@@ -240,45 +291,58 @@ pub trait Expand: Send + Sync {
     ) -> Result<Expansion, ExpandError>;
 }
 
-/// The operations an [`Expand`] implementation uses at a use site: instantiate a
-/// compiled template, replace the use site by its literal source text with a
-/// diagnostic, or record a diagnostic. The expand pass implements this trait,
-/// and an implementation never sees the pass itself.
+/// An `Expander` provides the operations of the expand pass to an expansion
+/// hook at a use site.
+///
+/// With an `Expander`, a hook instantiates a compiled template at the use site
+/// ([`instantiate`](Expander::instantiate)), replaces the use site by its
+/// literal source text and reports a problem ([`recover`](Expander::recover)),
+/// or reports a diagnostic without replacing anything
+/// ([`diagnose`](Expander::diagnose)). The expand pass implements this trait,
+/// and passes itself to [`Expand::expand`].
 pub trait Expander {
-    /// The current expansion depth: 0 at the top level of the tree, one more inside
-    /// each instantiated template.
+    /// Returns the current expansion depth: 0 at the top level of the tree, and
+    /// one more within each template instance that the pass is expanding. For
+    /// instance, a use site in the template of another use site has depth 1.
     fn depth(&self) -> usize;
 
-    /// The expansion depth limit that applies
+    /// Returns the expansion depth limit
     /// ([`ExpandOptions::recursion_limit`](super::ExpandOptions::recursion_limit)).
+    /// [`Expander::instantiate`] enforces this limit.
     fn recursion_limit(&self) -> usize;
 
-    /// Instantiates `template` at the use site `site`, and returns the nodes that
-    /// replace the use site.
+    /// Instantiates `template` at the use site `site` with the placeholder
+    /// values of `bindings`, expands the result, and returns the nodes that
+    /// replace the use site. A hook usually returns these nodes in
+    /// [`Expansion::Emit`].
     ///
-    /// Each placeholder is replaced by the value that `bindings` gives it (already
-    /// parsed nodes, never parsed again), the conditionals are evaluated, and the
-    /// template's nodes are copied onto a new source created for this use: a
-    /// source with the template's text that records the use site's position as
-    /// the place where it was created; each copied node keeps its byte range in
-    /// that text. The result then goes
-    /// through the pass one level deeper, so that definitions used in the template
-    /// or in the substituted arguments are expanded in turn.
+    /// The instantiation replaces each placeholder by the value that `bindings`
+    /// returns for it, and each conditional by the branch that its test
+    /// selects. Content written at the use site is inserted as the parser read
+    /// it, and is not parsed again. The nodes of the template are copied onto a
+    /// new source created for this use site: this source contains the text of
+    /// the template and records the position of the use site. The method then
+    /// expands the instance one level deeper, so that the use sites in the
+    /// template and in the substituted content are expanded too.
     ///
-    /// The expansion depth limit is checked here, before any work: at the limit,
-    /// the use site is replaced by its literal source text and reported with
-    /// `flm.userdefs.recursion-limit`. A placeholder that `bindings` cannot give a
-    /// value, wherever it is (at the template's top level, inside a conditional's
-    /// branch, inside a default value), is a problem in the document: the use site
-    /// is replaced by its literal source text and reported with
-    /// `flm.userdefs.bad-placeholder`, and the replacement node is returned.
+    /// Two problems in the document are reported at the use site. In both
+    /// cases, the method replaces the use site by its literal source text and
+    /// returns this replacement:
+    ///
+    /// - The expansion depth has reached the limit
+    ///   ([`recursion_limit`](Expander::recursion_limit)). The method checks the
+    ///   limit before any other work, and reports
+    ///   `flm.userdefs.recursion-limit`.
+    /// - A placeholder has no value ([`PlaceholderValue::Unresolvable`]),
+    ///   anywhere in the template, including inside the branch of a conditional
+    ///   or inside a default value. The method reports
+    ///   `flm.userdefs.bad-placeholder`.
     ///
     /// # Errors
     ///
-    /// An [`ExpandError`] for an implementation failure only: a broken invariant
-    /// while building nodes, a refusal of the recursion guard, or a failure of an
-    /// expansion hook reached inside the instantiated template. Every problem in the
-    /// document is handled by replacing the use site instead.
+    /// Returns an [`ExpandError`], which ends the expand pass, if the recursion
+    /// guard stops the traversal, if building a node fails, or if an expansion
+    /// hook within the instance fails.
     fn instantiate(
         &mut self,
         cx: &mut ExpandCx<'_>,
@@ -288,14 +352,16 @@ pub trait Expander {
     ) -> Result<Vec<BuildId>, ExpandError>;
 
     /// Reports a problem in the document at the use site `site`: records
-    /// `diagnostic` and builds a text node holding the use site's literal source
-    /// text, spanned into the use site's own source so that its origin is unchanged.
-    /// Returns that node, as the replacement of the use site.
+    /// `diagnostic`, and returns a text node that contains the literal source
+    /// text of the use site, to replace the use site.
+    ///
+    /// The text node has the span of the use site, so its position in the
+    /// document is the position of the use site.
     ///
     /// # Errors
     ///
-    /// [`ExpandError::Build`] when building the text node fails, which is an
-    /// implementation failure and ends the pass.
+    /// Returns [`ExpandError::Build`] if building the text node fails. This
+    /// error ends the expand pass.
     fn recover(
         &mut self,
         cx: &mut ExpandCx<'_>,
@@ -303,89 +369,118 @@ pub trait Expander {
         diagnostic: FlmDiagnostic,
     ) -> Result<Vec<BuildId>, ExpandError>;
 
-    /// Records `diagnostic` without replacing anything: what an implementation that
-    /// keeps its node ([`Expansion::Default`]) uses to report a condition there.
+    /// Records `diagnostic` without replacing the use site. Use it to report a
+    /// condition at a use site that the hook leaves unchanged
+    /// ([`Expansion::Default`]).
     fn diagnose(&mut self, diagnostic: FlmDiagnostic);
 
-    /// The built language the expansion runs under: what a hook compiles a
-    /// template it computed at the use site against
+    /// Returns the built language with which the tree was parsed. A hook needs
+    /// it to compile a template that it computes at the use site
     /// ([`compile_template_with`](super::compile_template_with)).
     fn lang(&self) -> &BuiltLang;
 }
 
-/// The value of a placeholder at one use site, as
+/// The value of one placeholder at one instantiation of a template, as
 /// [`PlaceholderBindings::value`] returns it.
+///
+/// The value also determines the outcome of the conditionals that test the
+/// placeholder. `\IfNoValue…` holds only for
+/// [`NoValue`](PlaceholderValue::NoValue). `\IfBoolean…` holds for
+/// [`Provided`](PlaceholderValue::Provided), [`Tree`](PlaceholderValue::Tree)
+/// and [`Substitution`](PlaceholderValue::Substitution).
 #[derive(Debug, Clone, Copy)]
 pub enum PlaceholderValue<'a> {
-    /// The placeholder refers to an argument that was not written and has no
-    /// default value (the `-NoValue-` of LaTeX's `xparse` package): nothing is
-    /// substituted, and `\IfNoValue…` holds.
+    /// The placeholder has no value, and nothing is substituted. For an
+    /// argument, this means that the use site leaves the argument out and that
+    /// the argument has no default value, like the `-NoValue-` of LaTeX's
+    /// `xparse` package.
     NoValue,
-    /// Content written at the use site (an argument's or the body's content
-    /// nodes), or any other nodes the bindings can lend for the lifetime `'a`,
-    /// such as the nodes of a tree an expansion hook built. They are substituted as they are,
-    /// with their own positions in their sources.
+    /// Nodes that are substituted as they are, with their own positions in
+    /// their sources. These nodes are usually the content of an argument or of
+    /// the body written at the use site. They can also be any other nodes that
+    /// live for the lifetime `'a`, such as the nodes of a tree that an
+    /// expansion hook built.
     Provided(NodeSlice<'a, Flm>),
-    /// The argument was not written, and its declared default value applies: a
-    /// compiled template, with placeholders of its own, instantiated in place.
+    /// A compiled template that is instantiated in place of the placeholder,
+    /// with its own placeholders replaced in turn. This is the value of an
+    /// argument that the use site leaves out and that has a default value.
     Default(&'a CompiledTemplate),
-    /// Content an expansion hook computed, as **finished content**: the children of
-    /// the tree's root are substituted. They go through the substitution pass, so
-    /// that no placeholder node remains in the expanded tree. A placeholder node
-    /// among them belongs to no compiled template the pass entered, so the use site
-    /// is replaced by its literal source text and reported with
-    /// `flm.userdefs.bad-placeholder`; a conditional among them is evaluated. A hook
-    /// that wants placeholders given values returns a compiled template through
-    /// [`Default`](PlaceholderValue::Default) instead. The tree's nodes keep their
-    /// own positions in their sources (they are not the template's).
-    Tree(&'a NodeTree<Flm>),
-    /// The placeholder's own substitution argument (the bracketed content of
-    /// `#[…]{name}`, as parsed in the template) is the value: its nodes are the
-    /// template's, copied like content written at the use site, so they carry this
-    /// use's own source in the expanded tree. Written without a substitution
-    /// argument, the placeholder substitutes nothing.
+    /// Content that an expansion hook computed, as a finished tree: the
+    /// children of the root of the tree are substituted, with their own
+    /// positions in their sources.
     ///
-    /// [`PlaceholderBindings::value`] receives these nodes for reading only (they
-    /// exist for the duration of the call, not as long as the returned value), which
-    /// is why returning them takes this variant rather than
-    /// [`Provided`](PlaceholderValue::Provided).
+    /// The instantiation evaluates the conditionals in these nodes. A
+    /// placeholder in these nodes has no value: the use site is then replaced
+    /// by its literal source text and reported with
+    /// `flm.userdefs.bad-placeholder`. To give values to the placeholders of
+    /// computed content, return a compiled template in
+    /// [`Default`](PlaceholderValue::Default).
+    Tree(&'a NodeTree<Flm>),
+    /// The substitution argument of the placeholder (the content between the
+    /// brackets of `#[…]{name}`), as parsed in the template. Its nodes are
+    /// copied like the other nodes of the template, so in the expanded tree
+    /// they have positions in the source created for this use site. If the
+    /// placeholder has no substitution argument, nothing is substituted.
+    ///
+    /// This variant exists because [`PlaceholderBindings::value`] receives the
+    /// nodes of the substitution argument only for the duration of the call.
+    /// The bindings therefore cannot return these nodes in
+    /// [`Provided`](PlaceholderValue::Provided), whose nodes must live for the
+    /// lifetime `'a`.
     Substitution,
-    /// The placeholder has no value here (an expansion hook does not compute it).
-    /// The use site is replaced by its literal source text and reported with
-    /// `flm.userdefs.bad-placeholder`.
+    /// The bindings cannot give this placeholder a value. For instance,
+    /// [`DefinitionBindings`](super::DefinitionBindings) return `Unresolvable`
+    /// for an extra placeholder, whose value only an expansion hook computes.
+    ///
+    /// [`Expander::instantiate`] then replaces the use site by its literal
+    /// source text and reports `flm.userdefs.bad-placeholder`. The function
+    /// [`instantiate`](fn@super::instantiate) returns
+    /// [`ExpandError::BadPlaceholder`].
     Unresolvable,
 }
 
-/// What the placeholders of a template are replaced by at one use site.
+/// Placeholder bindings return the value of each placeholder of a template at
+/// one instantiation, for instance at one use site of a user definition.
 ///
-/// The template compiler resolves each placeholder to its target
-/// ([`PlaceholderTarget`]) in a fixed order: a name an expansion hook computes
-/// first, then the body, then a declared argument name, then an argument number
-/// ([`PlaceholderVocabulary::resolve`](super::PlaceholderVocabulary::resolve)).
-/// At each use, the bindings give each target its value.
-/// [`DefinitionBindings`](super::DefinitionBindings) are the bindings of a user
-/// definition's use site; an extension's [`Expand`] implementation supplies its
-/// own, usually built on top of them: either the values it computed for the
-/// extra placeholders, held in [`ExtraValues`](super::ExtraValues) and laid
-/// over them, or an implementation of this trait.
-/// [`ValueBindings`](super::ValueBindings)
-/// are the bindings of a template that has no use site's arguments: they give
-/// each extra placeholder a finished tree held by name, for a feature that
-/// instantiates a template it compiled itself
-/// ([`instantiate`](fn@super::instantiate)).
+/// When a template is compiled, each placeholder is resolved to its target
+/// ([`PlaceholderTarget`]): an argument, the body, or an extra placeholder
+/// whose value an expansion hook computes. During an instantiation, the
+/// bindings return the value of each target.
+///
+/// The library provides three kinds of placeholder bindings:
+///
+/// - [`DefinitionBindings`](super::DefinitionBindings) return the content of
+///   the arguments and of the body at a use site of a user definition, and the
+///   default values of the arguments that the use site leaves out.
+/// - [`ExtraValues::over`](super::ExtraValues::over) returns bindings that give
+///   the values that an expansion hook computed to the extra placeholders, and
+///   pass every other placeholder to other bindings, usually
+///   `DefinitionBindings`.
+/// - [`ValueBindings`](super::ValueBindings) give each extra placeholder a
+///   finished tree. Use them for a template without arguments or body that a
+///   feature instantiates itself with [`instantiate`](fn@super::instantiate),
+///   for instance in a lowering rule.
 pub trait PlaceholderBindings {
-    /// The value of `target` at this use site. `substitution` is the placeholder's
-    /// substitution argument (`#[…]{…}`) as parsed in the template, when one is
-    /// written: the data that a computed placeholder name reads. The arguments and
-    /// the body take none (the template compiler refuses one on them).
+    /// Returns the value of the placeholder target `target` at this
+    /// instantiation.
     ///
-    /// **The substitution nodes** are nodes of the compiled template being
-    /// instantiated, before they are copied onto the use's own source, and they are
-    /// lent for this call alone: they do not exist as long as the returned value, so
-    /// they cannot be returned as [`Provided`](PlaceholderValue::Provided). An
-    /// implementation that wants them substituted returns
-    /// [`Substitution`](PlaceholderValue::Substitution); the pass copies them, and
-    /// they carry this use's own source in the expanded tree.
+    /// `substitution` contains the nodes of the substitution argument of the
+    /// placeholder (`#[…]{name}`), as parsed in the template, if one is
+    /// written. The bindings of an extra placeholder can select the value with
+    /// it; for instance, [`ExtraValues`](super::ExtraValues) stores each value
+    /// under the name of the placeholder and the text of the substitution
+    /// argument. A placeholder of an argument or
+    /// of the body never has a substitution argument: the template compiler
+    /// rejects one.
+    ///
+    /// The nodes of `substitution` are borrowed only for the duration of the
+    /// call, so they cannot be returned in
+    /// [`PlaceholderValue::Provided`]. To substitute them, return
+    /// [`PlaceholderValue::Substitution`].
+    ///
+    /// The instantiation can call this method several times for the same
+    /// placeholder, for instance once for a conditional that tests the
+    /// placeholder and once to substitute it.
     fn value<'a>(
         &'a self,
         target: &PlaceholderTarget,

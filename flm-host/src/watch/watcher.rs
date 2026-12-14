@@ -89,7 +89,7 @@ impl fmt::Display for WatchError {
         match &self.condition {
             WatchCondition::Start => write!(f, "files cannot be watched: {}", self.detail),
             WatchCondition::Folder(folder) => {
-                write!(f, "the folder `{folder}` cannot be watched: {}", self.detail)
+                write!(f, "the folder ‘{folder}’ cannot be watched: {}", self.detail)
             }
             WatchCondition::Watching => write!(f, "the system reported a problem while watching files: {}", self.detail),
         }

@@ -364,77 +364,89 @@ fn project_part(part: &DefContent) -> SerialValue {
 
 // --- conditions -------------------------------------------------------------------------
 
-/// Condition `flm.html.unknown-requirement` (Error): an identifier that a
-/// lowering rule or the emitter required, or that the render option
-/// [`required_definitions`](super::HtmlRenderOptions::required_definitions)
-/// lists, is not the identifier of any style or script definition in the
-/// registry.
+/// The error that is reported when a style or script definition required for
+/// the HTML page is not declared in the registry (id
+/// `flm.html.unknown-requirement`).
 ///
-/// It reports a mistake in a feature, in the host's render option
-/// `required_definitions`, or in the way the registry was assembled, and never
-/// anything a document can write. Reported by
-/// [`ResolveDefinitionsStage`], at no position in a document. Recovery: the
-/// requirement is dropped (nothing is written for it, and it is left out of the
-/// definitions table) and the rest of the page is produced as usual.
+/// A definition is required for the page when a lowering rule or the HTML
+/// emitter requires it for a tree or a piece of the document, when it is
+/// listed in the render option
+/// [`required_definitions`](super::HtmlRenderOptions::required_definitions),
+/// or when it is the stylesheet of the page itself, [`STYLE_PAGE`].
+///
+/// A document cannot cause this error. It is caused by a lowering rule that
+/// requires a definition that is missing from the registry, for instance
+/// because the feature in which the definition is declared is not in the
+/// registry. It is also caused by an identifier in `required_definitions`
+/// that matches no definition.
+///
+/// Reported by [`ResolveDefinitionsStage`] once for each such identifier, at
+/// no position in the document. Nothing is written into the page for the
+/// identifier, and the definitions table [`DEFINITIONS_TABLE`] has no row for
+/// it. The rest of the page is written as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.unknown-requirement",
-    message = "the HTML page requires the stylesheet or script `{definition}` (for the document's \
-               content, for the page itself, or through the render option \
-               `required_definitions`), but no registered feature declares a stylesheet or \
-               script with that identifier"
+    message = "Missing style or script definition ‘{definition}’ required for the HTML page"
 )]
 pub struct UnknownRequirement {
-    /// The identifier that was required.
+    /// The identifier of the required definition.
     pub definition: String,
 }
 
-/// Condition `flm.html.unknown-definition` (Warning): an entry of the render
-/// option [`definitions`](super::HtmlRenderOptions::definitions) has an
-/// identifier that is not the identifier of any style or script definition in
-/// the registry.
+/// The warning that is reported when the render option
+/// [`definitions`](super::HtmlRenderOptions::definitions) contains an entry
+/// for an identifier that is not declared in the registry as a style or
+/// script definition (id `flm.html.unknown-definition`).
 ///
-/// Reported by [`ResolveDefinitionsStage`], at no position in a document.
-/// Recovery: that entry of the option is ignored. It is a Warning rather than
-/// an Error because nothing about the page changes: the likely cause is a
-/// misspelled identifier, or a host carrying settings for a feature the
-/// registry does not hold.
+/// Reported by [`ResolveDefinitionsStage`] once for each such entry, at no
+/// position in the document. The entry is ignored. Since the entry has no
+/// effect on the page, this condition is only a warning. The likely causes
+/// are a misspelled identifier, or an entry for a definition of a feature
+/// that is not in the registry.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.unknown-definition",
-    message = "the render option `definitions` lists `{definition}`, but no registered feature \
-               declares a stylesheet or script with that identifier"
+    message = "Unknown style or script definition ‘{definition}’ in the render option ‘definitions’"
 )]
 pub struct UnknownDefinition {
-    /// The identifier the option listed.
+    /// The identifier of the entry.
     pub definition: String,
 }
 
-/// Condition `flm.html.definition-part-missing` (Error): a part of a style or
-/// script definition the document requires is supplied by a table
-/// ([`DefContent::Table`]), and the run holds no text for it: the table is
-/// absent (no stage of the plan wrote it) or holds an empty text.
+/// The error that is reported when a style or script definition required for
+/// the HTML page has a part supplied by a table, and this table is absent or
+/// contains empty text (id `flm.html.definition-part-missing`).
 ///
-/// It reports a mistake in the feature that declares the definition (its stage
-/// did not run or wrote nothing), never anything a document can write.
-/// Reported by [`ResolveDefinitionsStage`], at no position in a document.
-/// Recovery: the part is empty; the definition's other parts, and the rest of
-/// the page, are written as usual.
+/// A part supplied by a table ([`DefContent::Table`]) refers to a
+/// document-scope table of the value type [`DefinitionText`]. This table is
+/// written by a stage of the feature in which the definition is declared, and
+/// [`ResolveDefinitionsStage`] replaces the part with the text of the table. A
+/// document cannot cause this error: it is caused by a mistake in the feature
+/// in which the definition is declared. The error is not reported for a
+/// definition whose delivery the host gives in the render option
+/// [`definitions`](super::HtmlRenderOptions::definitions), because the
+/// declared parts of such a definition are not used.
+///
+/// Reported by [`ResolveDefinitionsStage`] once for each such part, at no
+/// position in the document. The part is empty. The other parts of the
+/// definition and the rest of the page are written as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.definition-part-missing",
-    message = "the {kind} `{definition}` takes a part from the table `{table}`, but {condition}"
+    message = "Missing text for a part of {kind} ‘{definition}’ (table ‘{table}’): {condition}"
 )]
 pub struct DefinitionPartMissing {
-    /// What the definition is, `stylesheet` or `script`.
+    /// Whether the definition is a stylesheet or a script: `stylesheet` or
+    /// `script`.
     pub kind: String,
-    /// The definition's identifier.
+    /// The identifier of the definition.
     pub definition: String,
-    /// The table the part names.
+    /// The name of the table that supplies the part.
     pub table: String,
-    /// What the run found: `no stage wrote that table` where the table is
-    /// absent, or ``the table `<name>` holds no text`` where it holds an
-    /// empty text.
+    /// The reason why the part has no text, as the message gives it: `no stage
+    /// wrote the table` when the table is absent, or `the table contains empty
+    /// text`.
     pub condition: String,
 }
 
@@ -494,21 +506,21 @@ impl std::fmt::Display for NotInlinablePart {
             NotInlinablePart::File { path } => {
                 write!(
                     f,
-                    "the part is the file `{path}`, and this library does not read files; in the \
-                     render option `definitions`, give the file's content as text, or an address \
-                     the page loads, or mark the stylesheet or script as provided by the host's \
-                     own page"
+                    "unsupported file part ‘{path}’; in the render option \
+                     ‘definitions’, give the content of the file as an \
+                     ‘inline’ part or its address as a ‘url’ part, \
+                     or mark the definition as ‘provided-by-host’"
                 )
             }
             NotInlinablePart::ClosingTag { tag, at } => write!(
                 f,
-                "the part's text contains the closing tag `</{tag}` (in any letter case) at byte \
-                 {at}, which would end the `<{tag}>` element it is written into"
+                "text parts may not contain ‘</{tag}’ in any letter case (found at \
+                 byte {at})"
             ),
             NotInlinablePart::Table { table } => write!(
                 f,
-                "the part must be the text of the table `{table}`, and only the stage that \
-                 resolves the page's stylesheets and scripts reads that table"
+                "unsupported table part ‘{table}’; table parts may be used only in \
+                 the declared content of a definition"
             ),
         }
     }
@@ -536,30 +548,69 @@ impl ToDiagnosticValue for NotInlinablePart {
     }
 }
 
-/// Condition `flm.html.definition-not-inlinable` (Error): a part of a style or
-/// script definition the document requires cannot be written into the page,
-/// for the reason [`NotInlinablePart`] gives.
+/// The error that is reported when a part of a style or script definition
+/// cannot be written into the HTML page (id
+/// `flm.html.definition-not-inlinable`).
 ///
-/// It reports a mistake in a feature's declaration or in the host's settings,
-/// never anything a document can write. Reported by the regions stage
-/// ([`HtmlRegionsStage`](super::stages::HtmlRegionsStage)), at no position in a
-/// document. Recovery: nothing is written for that part; the definition's other
-/// parts, and the rest of the page, are written as usual.
+/// For each definition, the parts of its delivery
+/// ([`ResolvedDefinition::delivery`]) are written into the page. The delivery
+/// is the declared content of the definition, or the parts that the host
+/// gives in the render option
+/// [`definitions`](super::HtmlRenderOptions::definitions). A text part is
+/// written as a `<style>` or a `<script>` element, and an address part as a
+/// `<link rel="stylesheet">` or a `<script src>` element that loads the
+/// address. The page cannot contain the following parts, which
+/// [`NotInlinablePart`] describes:
 ///
-/// One condition serves both cases because the recovery is the same;
-/// [`part`](Self::part) says which case occurred and carries its facts, so that
-/// a host reads them rather than the message.
+/// - A file part ([`DefContent::File`]). This library does not read files.
+/// - A text part that contains the closing tag of its element (`</style` or
+///   `</script`, in any letter case). The content of these elements cannot be
+///   escaped, so the closing tag would end the element early.
+/// - A table part, that is, a part supplied by a table
+///   ([`DefContent::Table`]). [`ResolveDefinitionsStage`] replaces each table
+///   part of the declared content with the text of the table, so this case
+///   occurs only for a part that the host gives in the render option
+///   `definitions`.
+///
+/// A document cannot cause this error. Reported by the regions stage
+/// [`HtmlRegionsStage`](super::stages::HtmlRegionsStage) once for each such
+/// part, at no position in the document. Nothing is written for the part. The
+/// other parts of the definition and the rest of the page are written as
+/// usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.html.definition-not-inlinable",
-    message = "a part of the stylesheet or script `{definition}` cannot be written into the \
-               page: {part}"
-)]
+#[diagnostic(id = "flm.html.definition-not-inlinable")]
 pub struct DefinitionNotInlinable {
-    /// The definition's identifier.
+    /// The identifier of the definition.
     pub definition: String,
-    /// The part that could not be written, and why.
+    /// The part that cannot be written, and the reason.
     pub part: NotInlinablePart,
+}
+
+/// Writes the message of the error, with the rule that applies to the kind of
+/// part given by [`part`](DefinitionNotInlinable::part).
+impl std::fmt::Display for DefinitionNotInlinable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let definition = &self.definition;
+        match &self.part {
+            NotInlinablePart::File { path } => write!(
+                f,
+                "Unsupported file part ‘{path}’ in style or script definition ‘{definition}’; \
+                 in the render option ‘definitions’, give the content of the file as an \
+                 ‘inline’ part or its address as a ‘url’ part, or mark the definition as \
+                 ‘provided-by-host’"
+            ),
+            NotInlinablePart::ClosingTag { tag, at } => write!(
+                f,
+                "Invalid text part in style or script definition ‘{definition}’: text parts \
+                 may not contain ‘</{tag}’ in any letter case (found at byte {at})"
+            ),
+            NotInlinablePart::Table { table } => write!(
+                f,
+                "Unsupported table part ‘{table}’ in style or script definition ‘{definition}’: \
+                 table parts may be used only in the declared content of a definition"
+            ),
+        }
+    }
 }
 
 // --- the stage --------------------------------------------------------------------------
@@ -605,8 +656,8 @@ fn resolve_part(
         }
     };
     let condition = match &found {
-        None => String::from("no stage wrote that table"),
-        Some(text) if text.is_empty() => format!("the table `{table}` holds no text"),
+        None => String::from("no stage wrote the table"),
+        Some(text) if text.is_empty() => String::from("the table contains empty text"),
         Some(_) => String::new(),
     };
     if !condition.is_empty() {

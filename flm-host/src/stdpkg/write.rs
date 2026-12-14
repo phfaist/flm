@@ -102,8 +102,9 @@ pub const WRITTEN: &str = "flm.output.written";
 /// unwritten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteFailed {
-    /// The output's name.
-    pub output: String,
+    /// The name of the output, or `None` for an error of the sink that concerns no
+    /// file of one output, such as a delivery that the sink refuses as a whole.
+    pub output: Option<String>,
     /// The problem, as the placing of the output's files ([`place`]) or the sink states
     /// it.
     pub detail: String,
@@ -111,7 +112,10 @@ pub struct WriteFailed {
 
 impl fmt::Display for WriteFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the output `{}` cannot be written: {}", self.output, self.detail)
+        match &self.output {
+            Some(output) => write!(f, "{} [in output ‘{output}’]", self.detail),
+            None => f.write_str(&self.detail),
+        }
     }
 }
 
@@ -133,10 +137,10 @@ pub struct UnknownOutput {
 
 impl fmt::Display for UnknownOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let outputs: Vec<String> = self.outputs.iter().map(|output| format!("`{output}`")).collect();
+        let outputs: Vec<String> = self.outputs.iter().map(|output| format!("‘{output}’")).collect();
         write!(
             f,
-            "`{}` in the setting `write.output_names` must be the name of an output of the packages in use: {}",
+            "‘{}’ in the setting ‘write.output_names’ must be the name of an output of the packages in use: {}",
             self.name,
             outputs.join(", ")
         )
@@ -294,8 +298,8 @@ impl Stage for WriteStage {
         let namer = services.service_named::<dyn ArtifactNamer>(NAMER_SLOT);
         let sink = services.service_named::<dyn Sink>(SINK_SLOT);
         let scope = NamingScope::of(cx.registry(), cx.plan().demands());
-        let failed = |output: &str, detail: String| {
-            Diagnostic::error(WriteFailed { output: output.to_string(), detail }, nowhere())
+        let failed = |output: Option<&str>, detail: String| {
+            Diagnostic::error(WriteFailed { output: output.map(String::from), detail }, nowhere())
         };
         let mut files: Vec<NamedFile> = Vec::new();
         let reported = out.diags.len();
@@ -313,22 +317,22 @@ impl Stage for WriteStage {
         }
         for (entry, table) in demanded {
             let output = entry.def.name.to_string();
-            let failed = |detail: String| failed(&output, detail);
+            let failed = |detail: String| failed(Some(&output), detail);
             let (Some(namer), Some(_)) = (namer, sink) else {
-                out.diags.push(failed(String::from("the program gives no destination for its files")));
+                out.diags.push(failed(format!("Missing sink in service slot ‘{SINK_SLOT}’")));
                 continue;
             };
             let options = match &options {
                 Ok(options) => options,
                 Err(error) => {
-                    out.diags.push(failed(format!("the setting `write.output_names` cannot be read: {error}")));
+                    out.diags.push(failed(format!("Failed to read the setting ‘write.output_names’: {error}")));
                     continue;
                 }
             };
             let set = match cx.get(&table) {
                 Ok(Some(set)) => set,
                 Ok(None) => {
-                    out.diags.push(failed(String::from("none of its files was made")));
+                    out.diags.push(failed(String::from("Missing output files")));
                     continue;
                 }
                 Err(error) => {
@@ -346,8 +350,8 @@ impl Stage for WriteStage {
             }
         }
         for (earlier, later, path) in collisions(&files) {
-            let detail = format!("the output `{earlier}` and the output `{later}` must not write different content at one path, `{path}`");
-            out.diags.push(failed(later, detail));
+            let detail = format!("Conflicting file ‘{path}’: output ‘{earlier}’ has a different file at the same path");
+            out.diags.push(failed(Some(later), detail));
         }
         if out.diags.len() > reported {
             return;
@@ -355,10 +359,9 @@ impl Stage for WriteStage {
         let Some(sink) = sink else { return };
         if let Err(errors) = sink.receive(&files, cx.progress()) {
             for error in errors {
-                // A problem with no file of its own is the first output's.
+                // A problem with no file of its own concerns the whole delivery.
                 let file = error.path.as_deref().and_then(|path| files.iter().find(|file| file.path == path));
-                let output = file.or(files.first()).map_or("", |file| file.output.as_str());
-                out.diags.push(failed(output, error.detail));
+                out.diags.push(failed(file.map(|file| file.output.as_str()), error.detail));
             }
         }
     }

@@ -40,8 +40,9 @@
 //! program that reads the reports of another (an editor, a script): a diagnostic, a
 //! problem outside a document's diagnostics (one that stopped the work, or an error or a
 //! warning of the program itself), the counts that end a report, the link at which the
-//! live preview is viewed, the start of a build of the live preview, a line that tells what
-//! the program does, or the state of a build's progress. A program writes the records as a stream, one JSON value per line, and writes
+//! live preview is viewed, the start of a build of the live preview, the files of a build of
+//! the live preview written to disk, a line that tells what the program does, or the state
+//! of a build's progress. A program writes the records as a stream, one JSON value per line, and writes
 //! first the header of that stream, [`Record::meta`], which gives the version of FLM and of
 //! the records' format.
 //!
@@ -539,8 +540,8 @@ pub struct Frame {
 
 /// One thing a program reports, as data: see "Records" in the [module
 /// documentation](self). It serializes to a JSON map whose key `kind` gives the variant,
-/// in lowercase (`diagnostic`, `problem`, `summary`, `preview-link`, `build`, `log`,
-/// `progress`); a key with no value is left out.
+/// in lowercase (`diagnostic`, `problem`, `summary`, `preview-link`, `build`, `written`,
+/// `log`, `progress`); a key with no value is left out.
 // A record is made and written one at a time, never kept in numbers, so the size of its
 // largest variant costs nothing; boxing it would only complicate its fields.
 #[allow(clippy::large_enum_variant)]
@@ -605,6 +606,18 @@ pub enum Record {
         /// The time at which the build started, in milliseconds since the Unix epoch
         /// (1970-01-01 00:00 UTC).
         time: u64,
+    },
+    /// The files of a build of the live preview written to disk, once they are written, as
+    /// `flm watch -o OUTPUT` writes them: one record for each build whose files are written.
+    Written {
+        /// The number of the build, as the [`Record::Build`] of its start gives it.
+        number: u64,
+        /// The folder the files were written into, as the program writes paths: absolute,
+        /// or relative to the program's current folder.
+        folder: String,
+        /// The path of each file written, relative to `folder`, each once, in the order
+        /// written.
+        files: Vec<String>,
     },
     /// A line that tells what the program does, such as which files it read.
     Log {

@@ -1,13 +1,13 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.44d97421.sty
+% flm: style file flmrecomposed.87627e69.sty
 \flmHeading[toc=true]
 \section{A}{\flmLabels{\label{ref1}}}
 
 See \flmRef{ref1} and \(\authnorm{x} = 1\).
 %%
-% ===== latex-recomposed:style flmrecomposed.44d97421.sty =====
+% ===== latex-recomposed:style flmrecomposed.87627e69.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.44d97421}
+\ProvidesPackage{flmrecomposed.87627e69}
 % --- the author's own preamble: before the packages ---
 % passed to a package the block below requests
 \PassOptionsToPackage{leqno}{amsmath}
@@ -176,8 +176,8 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
 % optional argument, and giving one to \section* is not an error, it is
 % silently wrong -- \section*[Short]{Long} takes one token as its heading,
 % so the opening bracket alone becomes the heading and Short, the closing
-% bracket and Long all run together into the following paragraph. Two keys
-% are defined:
+% bracket and Long all run together into the following paragraph. Three
+% keys are defined:
 %
 %   toc=true|false     whether the heading is listed in the table of contents.
 %                      Absent, it is listed as LaTeX lists it. After a starred
@@ -185,20 +185,27 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
 %                      lists, \addcontentsline{toc}{<level>}{<entry>} adds it:
 %                      <level> is the command's own name (section for
 %                      \section), <entry> the alternative title if alt was
-%                      written, else the title; under hyperref the starred
-%                      command has already placed the anchor the line links
-%                      to. On an unstarred heading toc=false is not honored:
-%                      the heading stays listed and a warning says so.
+%                      written, else movable if it was written, else the
+%                      title; under hyperref the starred command has already
+%                      placed the anchor the line links to. On an unstarred
+%                      heading toc=false is not honored: the heading stays
+%                      listed and a warning says so.
 %
 %   alt={Short title}  an alternative title: what goes into the table of
 %                      contents, the running head and the PDF bookmark, while
 %                      the page keeps the full title. It is handed to the
 %                      sectioning command as its own optional argument, so it
 %                      does what \section[Short title]{Full title} does, and
-%                      nothing else: a reference to an unnumbered heading still
-%                      prints the full title. A starred heading does not hand
+%                      nothing else: a reference to an unnumbered heading
+%                      does not print it. A starred heading does not hand
 %                      it to the sectioning command; where it is written
 %                      toc=true, alt is its line in the table of contents.
+%
+%   movable={Title}    the title as shown again: the title with what is tied
+%                      to its place, such as a footnote, left out. Where alt
+%                      is not written, it does what alt does. A reference to
+%                      an unnumbered heading prints it where it is written,
+%                      and the full title where it is not.
 %
 % What counts is whether the key was written, not what it holds. alt={} is an
 % empty alternative title and is handed over as \section[]{Full title}, which
@@ -206,17 +213,20 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
 % at all, and an empty one ([]), hand nothing over and leave the sectioning
 % command exactly as it was. Writing alt with no value is LaTeX's own error,
 % as is a key that is not defined here, and a value of toc other than true or
-% false. The values and the record that alt was written are cleared at every
-% call, so one heading's keys never reach the next. The recomposed LaTeX writes
-% toc on every heading and alt where the heading was given an alternative
-% title; both keys are also there for a document written by hand and for a
-% user who redefines the hook.
+% false; the same holds for movable. The values and the record that alt or
+% movable was written are cleared at every call, so one heading's keys never
+% reach the next. The optional argument handed to the sectioning command is
+% braced, so that a ] in it does not end it. The recomposed LaTeX writes toc
+% on every heading, alt where the heading was given an alternative title, and
+% movable where the title holds something tied to its place; the keys are
+% also there for a document written by hand and for a user who redefines the
+% hook.
 %
 % Redefine \flmHeading to change what a heading does. The block below uses
 % expl3, LaTeX's programming layer, which is part of the format and needs no
 % package; its names read only between \ExplSyntaxOn and \ExplSyntaxOff.
 % \keys_define:nn declares the keys and \keys_set:nn reads a list of them;
-% \bool_if:NTF asks whether the key was written. The three declarations are
+% \bool_if:NTF asks whether the key was written. The five declarations are
 % guarded on their own names, as every declaration in this file is, so that two
 % of these style files can be loaded in one LaTeX run. The macros with @ in
 % their names are internals, not a customization point: redefine \flmHeading,
@@ -225,13 +235,18 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
 \ifcsname flm@heading@alt\endcsname\else\tl_new:N \flm@heading@alt\fi
 \ifcsname flm@heading@given\endcsname\else\bool_new:N \flm@heading@given\fi
 \ifcsname flm@heading@toc\endcsname\else\tl_new:N \flm@heading@toc\fi
+\ifcsname flm@heading@movable\endcsname\else\tl_new:N \flm@heading@movable\fi
+\ifcsname flm@heading@movable@given\endcsname\else\bool_new:N \flm@heading@movable@given\fi
 \keys_define:nn {flm/heading}
   {alt .code:n = {\tl_set:Nn \flm@heading@alt {#1}
                   \bool_set_true:N \flm@heading@given} ,
    alt .value_required:n = true ,
+   movable .code:n = {\tl_set:Nn \flm@heading@movable {#1}
+                      \bool_set_true:N \flm@heading@movable@given} ,
+   movable .value_required:n = true ,
    toc .choices:nn = {true, false} {\tl_set_eq:NN \flm@heading@toc \l_keys_choice_tl} ,
    toc .value_required:n = true}
-\def\flm@heading@withalt#1#2#3{#2[#1]{#3}}
+\def\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}
 % The contents line of a starred heading: <level> then <entry>.
 \def\flm@heading@addtoc#1#2{\addcontentsline{toc}{#1}{#2}}
 % toc=false on an unstarred heading: the heading stays listed.
@@ -241,6 +256,8 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
 \ProvideDocumentCommand\flmHeading{O{} m s m m}{%
   \tl_clear:N \flm@heading@alt
   \bool_set_false:N \flm@heading@given
+  \tl_clear:N \flm@heading@movable
+  \bool_set_false:N \flm@heading@movable@given
   \tl_clear:N \flm@heading@toc
   \keys_set:nn {flm/heading} {#1}%
   \def\@currentcounter{}%
@@ -250,13 +267,19 @@ See \flmRef{ref1} and \(\authnorm{x} = 1\).
        {\edef\flm@heading@level{\cs_to_str:N #2}%
         \bool_if:NTF \flm@heading@given
           {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@alt}
-          {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}
+          {\bool_if:NTF \flm@heading@movable@given
+             {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@movable}
+             {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}}
     {\str_if_eq:VnT \flm@heading@toc {false} {\flm@heading@notoc{#2}}%
      \bool_if:NTF \flm@heading@given
        {\exp_args:NV \flm@heading@withalt \flm@heading@alt #2{#4}}
-       {#2{#4}}}%
+       {\bool_if:NTF \flm@heading@movable@given
+          {\exp_args:NV \flm@heading@withalt \flm@heading@movable #2{#4}}
+          {#2{#4}}}}%
   \ifx\@currentcounter\@empty
-    \flmLabelsWithDisplayText{#4}{#5}%
+    \bool_if:NTF \flm@heading@movable@given
+      {\exp_args:NV \flmLabelsWithDisplayText \flm@heading@movable {#5}}
+      {\flmLabelsWithDisplayText{#4}{#5}}%
   \else
     #5%
   \fi}

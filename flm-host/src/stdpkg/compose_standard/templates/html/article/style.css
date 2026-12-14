@@ -1,0 +1,192 @@
+/* The look of an article typeset with LaTeX, in one column.  The rules are in
+   the cascade layer flm, after the stylesheets of the HTML backend and of the
+   features, whose custom properties they set; the sizes and the spaces follow
+   LaTeX's class article at 10pt, relative to the page's font size. */
+@layer flm {
+  :root {
+    --flm-page-family: "FLM Latin Modern Roman", "Times New Roman", Times, serif;
+    --flm-page-line-height: 1.4;
+    --flm-page-color: #000;
+    --flm-page-padding: 1rem;
+    --flm-page-padding-vertical: 3rem;
+    /* The headings: \Large, \large, then the size of the text. */
+    --flm-heading-size-1: 1.44em;
+    --flm-heading-size-2: 1.2em;
+    --flm-heading-size-3: 1em;
+    --flm-heading-size-4: 1em;
+    --flm-heading-space-above: 1.5rem;
+    --flm-heading-space-below: 0.75rem;
+    /* The title (\LARGE), the authors and the date (\large). */
+    --flm-metadata-title-size: 1.728rem;
+    --flm-metadata-title-space-below: 1.5rem;
+    --flm-metadata-line-size: 1.2rem;
+    --flm-metadata-line-indent: 0;
+    --flm-metadata-line-space: 1rem;
+    /* The code: the size of the text, with no background. */
+    --flm-verbatim-family: "FLM Latin Modern Mono", ui-monospace, Menlo, Consolas, monospace;
+    --flm-verbatim-size: 1em;
+    --flm-verbatim-background: none;
+    --flm-verbatim-inline-padding: 0;
+    --flm-verbatim-block-padding: 0;
+    /* A quotation: only indented. */
+    --flm-quote-indent: 2.5rem;
+    --flm-quote-background: none;
+    --flm-quote-padding-block: 0;
+    --flm-quote-padding-inline: 0rem;
+    --flm-quote-passage-style: normal;
+    /* The footnotes, under a line shorter than the text, which a rule below
+       draws. */
+    --flm-xnotes-list-rule: none;
+    --flm-xnotes-list-padding: 0;
+  }
+
+  /* The text: justified, with hyphenation where the page states its language. */
+  .flm-content {
+    text-align: justify;
+    hyphens: auto;
+  }
+  .flm-content > header,
+  .flm-toc,
+  .flm-pres-block--heading,
+  .flm-pres-cells,
+  .flm-pres-verbatim[data-flm-display="block"] {
+    hyphens: manual;
+  }
+  .flm-toc,
+  .flm-pres-block--heading,
+  .flm-pres-verbatim[data-flm-display="block"] {
+    text-align: left;
+  }
+
+  /* The paragraphs: no space between them, and the first line of a paragraph
+     that follows another is indented.  The indentation is inherited, so it is
+     taken back from what is inside the paragraph, such as a displayed formula
+     or a note beside the text. */
+  .flm-pres-par {
+    margin: 0;
+  }
+  .flm-pres-par + .flm-pres-par {
+    text-indent: 1.5em;
+  }
+  .flm-pres-par > * {
+    text-indent: 0;
+  }
+
+  /* A displayed formula, as a block of its own: Safari otherwise justifies the
+     line before it.  A formula written as MathML is a math element, which is a
+     block already and which this display would deprive of its math layout. */
+  span.flm-math-formula[data-flm-display="display"] {
+    display: block;
+  }
+
+  /* The header: the title, the authors side by side, and the date, all
+     centered, the title in the weight of the text. */
+  .flm-content > header {
+    margin-bottom: 2.5rem;
+    text-align: center;
+  }
+  .flm-content > header .flm-pres-block.flm-metadata-title {
+    font-weight: normal;
+  }
+  .flm-content > header .flm-metadata-author {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1rem 2rem;
+  }
+  .flm-content > header .flm-pres-block.flm-metadata-author > .flm-pres-lines + .flm-pres-lines {
+    margin-block-start: 0;
+  }
+  .flm-content > header .flm-metadata-author .flm-pres-line {
+    text-align: center;
+  }
+
+  /* The table of contents: in a box, centered under the header, a little
+     smaller than the text, under its title.  The box is as wide as its widest
+     entry, and half as wide as the text at least. */
+  .article-contents {
+    --flm-toc-space-below: 0;
+    box-sizing: border-box;
+    width: fit-content;
+    min-width: 50%;
+    max-width: 100%;
+    margin: 0 auto 2.5rem;
+    padding: 0.8rem 1.5rem 1rem;
+    border: 1px solid #bbb;
+    font-size: 0.9em;
+  }
+  .article-contents-title {
+    margin: 0 0 0.5em;
+    font-weight: bold;
+    text-align: center;
+  }
+  /* An entry: in the color of the text; its number, where it has one, in a
+     column whose width depends on the depth of the entry, as in LaTeX, and the
+     further lines of a long title indented by that width.  A space is written
+     after the number, which the width of the number leaves room for. */
+  .article-contents li {
+    --article-number-width: 1.5em;
+  }
+  .article-contents li li {
+    --article-number-width: 2.3em;
+  }
+  .article-contents li li li {
+    --article-number-width: 3.2em;
+  }
+  .article-contents .flm-toc .flm-pres-link {
+    display: block;
+    padding-inline-start: var(--article-number-width);
+    text-indent: calc(-1 * var(--article-number-width));
+    color: inherit;
+  }
+  .article-contents .flm-toc-entry-number {
+    display: inline-block;
+    min-width: calc(var(--article-number-width) - 0.333em);
+    text-indent: 0;
+  }
+
+  /* A raised or a lowered text, such as the mark of a footnote, does not push
+     its line apart from the lines around it. */
+  .flm-pres-span[data-flm-style="superscript"],
+  .flm-pres-span[data-flm-style="subscript"] {
+    line-height: 0;
+  }
+
+  /* The monospace text. */
+  .flm-pres-span[data-flm-style="monospace"] {
+    font-family: var(--flm-verbatim-family);
+  }
+
+  /* The theorems: the statement of a theorem-like block in italics, where an
+     emphasis is upright, its heading upright; the closing mark of a proof at
+     the right edge of the text. */
+  .flm-theorems-theorem {
+    font-style: normal;
+  }
+  .flm-theorems-theorem[data-flm-kind~="theoremlike"] {
+    font-style: italic;
+  }
+  .flm-theorems-theorem[data-flm-kind~="theoremlike"] .flm-pres-span[data-flm-style="emph"],
+  .flm-theorems-theorem[data-flm-kind~="theoremlike"] .flm-theorems-theorem-heading {
+    font-style: normal;
+  }
+  .flm-theorems-theorem-closing--mark {
+    float: right;
+  }
+
+  /* A caption: centered when it fits on one line, justified otherwise. */
+  .flm-floats-float > .flm-pres-block.flm-floats-float-caption {
+    width: fit-content;
+    margin-inline: auto;
+    text-align: justify;
+  }
+
+  /* The line above the footnotes. */
+  .flm-pres-block[data-flm-kind~="xnotes"][role="doc-endnotes"]::before {
+    content: "";
+    display: block;
+    width: 40%;
+    margin-bottom: 1rem;
+    border-top: 1px solid currentColor;
+  }
+}

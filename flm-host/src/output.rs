@@ -1,70 +1,56 @@
-//! Turning the artifacts of a command's outputs into named files, and handing them to a
-//! *sink*, which writes them to the disk or keeps them in memory.
+//! This module writes the outputs of a build: it computes the path of each output file,
+//! and passes the files to a *sink*, which writes them to disk or keeps them in memory.
 //!
-//! The library makes each output as an [`ArtifactSet`]: an
-//! [artifact](flm_core::core::artifact::Artifact) is one file's worth of output held as a
-//! value (a folder artifact holds the files of a folder), identified by its producer and a
-//! name and never by a path; an artifact set is the artifacts of one output, at most one of
-//! which is the entry artifact, the one that represents the output as a whole (the HTML
-//! page, the text, the LaTeX document). A command produces every output of its workflow, or
-//! the one it names. This module gives each artifact a path and hands the resulting files
-//! to their destination:
+//! A run produces each output as an [`ArtifactSet`]. An
+//! [artifact](flm_core::core::artifact::Artifact) is one output file held as a value,
+//! such as an HTML page or a copy of an image. The *entry artifact* of an output represents
+//! the output as a whole, such as the HTML page; the other artifacts are files that the
+//! entry artifact uses. A *folder artifact* contains the files of a folder. The module
+//! [`flm_core::core::artifact`] describes these terms.
 //!
-//! - a **naming scheme** ([`Naming`]) gives each artifact its path, relative to the output
-//!   folder. Every file of a command shares one *stem*, a file name without extension:
-//!   [`Naming::Folder`] gives the stem `index`; [`Naming::File`] gives the name it holds,
-//!   less the extension of one of the command's outputs when the name ends with one
-//!   (`paper.html`, `paper.txt` and `paper` all give `paper` to a command writing the
-//!   outputs `html` and `text`), and the name as written otherwise. The entry artifact of
-//!   each output is `STEM.EXT`, `EXT` being the output's extension (`paper.html`,
-//!   `paper.txt`); every other artifact, named `NAME` by its producer, is
-//!   `STEM-NAME.EXT` (`paper-plot-3fa9c2d1.png`, `index-flmrecomposed.1a2b3c4d.sty`), with
-//!   the extension its producer gives, else the one of its media type; a folder artifact
-//!   (the files of one folder shipped as one artifact) is `STEM-NAME`, with no extension.
-//!   An artifact that states a path of its own keeps it (the recomposed LaTeX's style file, which the
-//!   document loads by that name). [`Naming`] implements the library's [`ArtifactNamer`],
-//!   so a stage can ask where an artifact will be written before the artifact is made; the
-//!   outputs of the command reach it as the [`NamingScope`] of each call.
-//! - [`EntryNames`] wraps a naming scheme and gives the entry artifact of some outputs a
-//!   path of its own, taken exactly as written: the setting `write.output_names` of the
-//!   feature `write` ([`crate::stdpkg::write`]) sets those paths. Every other file of such
-//!   an output keeps the stem of the wrapped scheme, because the producers of those files
-//!   ask for their paths during the run, without knowing the output they belong to; only
-//!   the write stage names an entry artifact.
-//! - [`place`] turns one output's artifact set into [`NamedFile`]s, one for each file of a
-//!   folder artifact, each at its path resolved as text (`a/../b.css` is the file
-//!   `b.css`), and refuses two artifacts of the output given one file and a path that
-//!   leaves the output folder.
-//! - a **sink** ([`Sink`]) receives the named files of a command, every output's at once,
-//!   in one delivery: [`DiskSink`] writes them under a folder of the disk (cargo feature
-//!   `fs`), and [`MemorySink`] keeps them in memory. A program may implement its own sink;
-//!   the `flm` program has one that prints a command's one file on standard output.
+//! # Naming the files
 //!
-//! The feature `write` of the host's package ([`crate::stdpkg::write`]) calls [`place`] for
-//! every output the plan demands. Two outputs may hold a file at one path: when the two
-//! files have the same bytes and media type, they are one file, written once and listed
-//! under both outputs (a stylesheet that the compose templates of two outputs both ship);
-//! when they differ, nothing is written. The feature hands the files of every output to the sink of
-//! the request ([`Request::sink`](crate::session::Request::sink)) in one delivery, or hands
-//! nothing when any output cannot be placed: the files of a command are written together
-//! or not at all.
+//! A *naming scheme* computes the path of each artifact, relative to the output folder.
+//! The naming scheme of the host is [`Naming`]. The paths that [`Naming`] computes for a
+//! build all begin with one *stem*, which is a file name without extension. For
+//! instance, with `flm render -o out/paper.html`, the stem is `paper`: the HTML page is
+//! written as `out/paper.html`, and a copy of an image as `out/paper-plot-3fa9c2d1.png`.
 //!
-//! [`DiskSink`] writes each file first into a temporary folder inside the output folder,
-//! then moves it into place, and removes the temporary folder. It keeps one record per
-//! output: beside the output's entry artifact, a list of the files it wrote for that
-//! output. When it receives an output again, it removes the files of that output's
-//! previous record that no file of the new delivery holds; a path the delivery writes is
-//! never removed. A command that produces only one of the outputs reads and rewrites only
-//! that output's record, so it leaves the other outputs' files in place, except a file
-//! the two outputs shared that the one output no longer writes: that file is removed with
-//! the rest of the output's stale files, and rendering the other output again writes it
-//! back. [`MemorySink`] does the same with the files it holds.
+//! An artifact that has a [fixed path](flm_core::core::artifact::Artifact::fixed_path) is
+//! written at this path, for instance the style file that a LaTeX document loads by its
+//! name. [`EntryNames`] gives the entry artifacts of selected outputs paths of their own;
+//! the `write` feature uses it for the setting `write.output_names`.
 //!
-//! A file that is not the output of a document, such as the schema of the settings that
-//! `flm schema` writes, is written by [`write_file`], alone and without such a list.
-//! [`OutputFolder`] computes the address, seen from the output folder, of a file that the
-//! output refers to instead of holding it (such as an image under the graphics strategy
-//! `reference`).
+//! # Writing the files
+//!
+//! [`place`] computes the paths of the artifacts of one output, and returns the files with
+//! their paths as [`NamedFile`]s. A [`Sink`] receives the named files of all outputs of a
+//! build in one call. The files of one call are a *delivery*. [`DiskSink`] writes the
+//! files under a folder on disk, and [`MemorySink`] keeps them in memory. A program can
+//! implement its own sink: for instance, the `flm` program has a sink that prints one file
+//! on standard output.
+//!
+//! The `write` feature ([`crate::stdpkg::write`]) calls [`place`] for each output of the
+//! build, and passes the files to the sink of the request
+//! ([`Request::sink`](crate::session::Request::sink)). When the files of an output cannot
+//! be placed, the `write` feature passes no file to the sink, and no output of the build
+//! is written. Two outputs can contain a file at the same path, for instance when the
+//! compose templates of both outputs ship the same stylesheet. If the two files have the
+//! same bytes and media type, they are one file, which is written once. If the two files
+//! differ, the `write` feature reports an error and passes no file to the sink.
+//!
+//! A sink that keeps the files of earlier deliveries, such as [`DiskSink`] and
+//! [`MemorySink`], removes stale files: when it receives an output again, it removes each
+//! file of the previous delivery of this output that the new delivery does not contain.
+//!
+//! # Other files
+//!
+//! [`write_file`] writes one file that is not the output of a document, such as the schema
+//! of the settings that `flm schema` writes. [`OutputFolder`] computes the address at which
+//! an output refers to a file that it does not contain, such as an image under the
+//! graphics strategy `reference`.
+//!
+//! [`DiskSink`], [`write_file`] and [`disk_destination`] require the cargo feature `fs`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -80,13 +66,32 @@ use flm_core::progress::{Counted, Kind, Unit};
 use crate::files::{BuildFiles, resolved_as_text};
 use crate::files::system::to_system;
 
-/// A naming scheme: how the artifacts of a command's outputs are named, relative to the
-/// output folder. See the [module documentation](self).
+/// A `Naming` is the naming scheme of the host: it computes the path of each artifact that
+/// a build writes, relative to the output folder.
 ///
-/// It implements the library's [`ArtifactNamer`]; the host contributes it to the library's
-/// [service slot](flm_core::core::services) `flm.artifacts.namer` through the feature `write`
-/// ([`crate::stdpkg::write`]). [`disk_destination`] chooses one from a path given by the
-/// user.
+/// All paths that a `Naming` computes for a build begin with one *stem*, which is a file
+/// name without extension. The stem is `index` for [`Naming::Folder`], and is derived
+/// from a file name given by the user for [`Naming::File`]. The path of an artifact is the
+/// following:
+///
+/// - `STEM.EXT` for the entry artifact of an output, as in `paper.html`;
+/// - `STEM-NAME.EXT` for any other artifact, where `NAME` is the name of the artifact
+///   ([`ArtifactId::name`](flm_core::core::artifact::ArtifactId::name)), as in
+///   `paper-plot-3fa9c2d1.png`;
+/// - `STEM-NAME` for a folder artifact ([`ArtifactRef::folder`]), with no extension.
+///
+/// `EXT` is the extension given in the description of the artifact
+/// ([`ArtifactRef::extension`]), or, when none is given, the usual extension of the media
+/// type of the artifact, such as `png` for `image/png`. When neither is known, the path
+/// has no extension. For the entry artifact of an output, [`path_of`] gives the extension
+/// declared for the output.
+///
+/// Set the naming scheme of a build in
+/// [`Request::naming`](crate::session::Request::naming). The `write` feature
+/// ([`crate::stdpkg::write`]) contributes it to the [service
+/// slot](flm_core::core::services) `flm.artifacts.namer`, from which the stages obtain the
+/// paths of the artifacts.
+/// [`disk_destination`] returns the naming scheme for a path given by the user.
 ///
 /// # Examples
 ///
@@ -113,16 +118,21 @@ use crate::files::system::to_system;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Naming {
-    /// Every file is written into the output folder under the stem `index`: the entry
-    /// artifact of each output as `index.EXT`, every other artifact as `index-NAME.EXT`.
+    /// The stem is `index`: the entry artifact of each output is written as `index.EXT`,
+    /// and every other artifact as `index-NAME.EXT`. The `flm` program uses this variant
+    /// for `-o FOLDER/`.
     Folder,
-    /// The files are named after `name`, a file name given by the user: the stem is `name`
-    /// less the extension of one of the command's outputs, when `name` ends with one (the
-    /// first output of the scope whose extension, with its dot, ends `name`), else `name`
-    /// as written; it is `name` as written, too, when removing the extension would leave
-    /// nothing (`.html`). The entry artifact of each output is `STEM.EXT`, every other
-    /// artifact `STEM-NAME.EXT`: a file named this way always carries its output's
-    /// extension (`notes.txt` gives `notes.txt.html` to the output `html`).
+    /// The stem is derived from the file name `name` given by the user, as with the option
+    /// `-o FILE` of the `flm` program. If `name` ends with `.` and the extension of an
+    /// output of the build, the stem is `name` without this ending. Otherwise, the stem is
+    /// `name`. For instance, for a build that produces the outputs `html` and `text`, the
+    /// names `paper.html`, `paper.txt` and `paper` all give the stem `paper`. A name that
+    /// consists only of such an ending, such as `.html`, is the stem as it is.
+    ///
+    /// The entry artifact of each output always has the extension of the output, even when
+    /// `name` has another extension. For instance, for a build that produces only the
+    /// output `html`, the name `notes.txt` gives the stem `notes.txt`, and the entry
+    /// artifact is written as `notes.txt.html`.
     File {
         /// The file name, as the user gave it.
         name: String,
@@ -130,7 +140,8 @@ pub enum Naming {
 }
 
 impl Naming {
-    /// The stem every file of the command whose outputs are `scope` shares.
+    /// Returns the stem of the file names of a build that produces the outputs in `scope`
+    /// (see [`Naming`]).
     pub(crate) fn stem(&self, scope: &NamingScope) -> String {
         match self {
             Naming::Folder => String::from("index"),
@@ -145,18 +156,25 @@ impl Naming {
     }
 }
 
-/// Where an output is written: the output folder and the program's current folder, from
-/// which [`address_of`](OutputFolder::address_of) computes the address of a file the output
-/// refers to.
+/// An `OutputFolder` stores the folder in which an output is written, together with the
+/// current folder of the program. Its method [`address_of`](OutputFolder::address_of)
+/// computes the address at which the output refers to a file that the output does not
+/// contain, such as an image under the graphics strategy `reference`.
 ///
-/// A page that shows an image by reference refers to the image's file by an address
-/// relative to the page, that is, from the output folder to the file. The host reads a file
-/// at a path relative to the current folder, or absolute ([`crate::files`]); the output
-/// folder is relative to the current folder too, or absolute; both are written as the host
-/// writes paths, `/` between names. Only the program knows its
-/// current folder, and it gives it here, so that the address is right wherever the output
-/// is written, including above the current folder (the `flm` program's
-/// `-o ../site/page.html`). The request carries it as
+/// Such an address is relative to the output folder. For instance, a page written in the
+/// folder `out` refers to the image `figures/plot.png` by the address
+/// `../figures/plot.png`. The host reads a file at a path that is relative to the current
+/// folder or absolute, with `/` between the names ([`crate::files`](crate::files#paths)).
+/// The output folder is written in the same form.
+///
+/// When the output folder is above the current folder, as with the option
+/// `-o ../site/page.html` of the `flm` program, the address contains the name of the
+/// current folder. For instance, seen from the output folder `../site`, the file
+/// `plot.png` of the current folder `/home/me/paper` has the address `../paper/plot.png`.
+/// The host library does not read the current folder of the process, so the program gives
+/// its absolute path with [`with_current`](OutputFolder::with_current).
+///
+/// Set the output folder of a build in
 /// [`Request::output_folder`](crate::session::Request::output_folder).
 ///
 /// # Examples
@@ -174,10 +192,10 @@ impl Naming {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct OutputFolder {
-    /// The folder the output is written in: relative to [`current`](OutputFolder::current),
-    /// or absolute. The empty path, the default, is the current folder, which is also the
-    /// folder an output printed on standard output, or kept in memory, is taken to be read
-    /// from.
+    /// The folder in which the output is written: a path relative to the current folder, or
+    /// an absolute path. The empty path, which is the default, is the current folder. Use
+    /// the empty path also for an output that is printed on standard output or kept in
+    /// memory: the addresses are then relative to the current folder.
     pub folder: String,
     /// The program's current folder, as an absolute path; the empty path when the program
     /// does not give it.
@@ -185,8 +203,8 @@ pub struct OutputFolder {
 }
 
 impl OutputFolder {
-    /// Returns the output folder `folder`, relative to the current folder or absolute, with
-    /// no current folder given.
+    /// Returns an `OutputFolder` for the folder `folder`, a path relative to the current
+    /// folder or an absolute path. The current folder is not given.
     pub fn new(folder: impl Into<String>) -> OutputFolder {
         OutputFolder { folder: folder.into(), current: String::new() }
     }
@@ -197,15 +215,22 @@ impl OutputFolder {
         self
     }
 
-    /// Returns the address of the file at `path` (relative to the current folder, or
-    /// absolute) as seen from the output folder, its parts separated by `/`:
-    /// `../figures/plot.png`. Both paths are taken in the system's form
-    /// ([`to_system`]), which tells a drive or a network share from a folder, and their `..`
-    /// resolved as text, as a browser resolves the address. When the two paths alone cannot
-    /// give the address, because the current folder is not given and the output folder is
-    /// above it, because only one of the two paths is absolute, because they lie on two
-    /// drives, or because one has no system's form, the result is `path` joined to the
-    /// current folder ([`BuildFiles::resolve`]).
+    /// Returns the address of the file at `path`, relative to the output folder, with `/`
+    /// between the names, such as `../figures/plot.png`. `path` is relative to the current
+    /// folder, or absolute.
+    ///
+    /// The `.` and `..` names of both paths are resolved as text, without looking at the
+    /// file system, as a web browser resolves the address in a page.
+    ///
+    /// In the following cases, no relative address can be computed, and the method returns
+    /// `path` joined to the current folder ([`BuildFiles::resolve`]):
+    ///
+    /// - the output folder is above the current folder, and the current folder is not
+    ///   given;
+    /// - one of the two paths is absolute and the other is relative, which can happen only
+    ///   when the current folder is not given;
+    /// - the two paths are on different drives or network shares;
+    /// - one of the two paths has no form on this system ([`to_system`]).
     pub fn address_of(&self, path: &str) -> String {
         // Both paths are taken from the current folder, whose names an output's folder
         // lying above it needs (`../site` seen from `/a/doc` leads back through `doc`).
@@ -232,9 +257,10 @@ impl OutputFolder {
     }
 }
 
-/// The components of the system's path `path`, every `.` removed and every `..` removed
-/// with the name before it, where there is one, as text: `a/./b/../c` gives `a`, `c`, and
-/// `../c` gives `..`, `c`.
+/// Returns the components of the system path `path`, with each `.` removed and each `..`
+/// removed together with the name before it, without looking at the file system. A `..`
+/// with no name before it is kept. For instance, `a/./b/../c` gives `a`, `c`, and `../c`
+/// gives `..`, `c`.
 fn resolved(path: &Path) -> Vec<Component<'_>> {
     let mut parts: Vec<Component<'_>> = Vec::new();
     for component in path.components() {
@@ -249,8 +275,9 @@ fn resolved(path: &Path) -> Vec<Component<'_>> {
     parts
 }
 
-/// The file extension of an artifact of media type `media_type`. An unknown type gives
-/// no extension.
+/// Returns the usual file extension for the media type `media_type`, or `None` for a
+/// media type that is not listed. Parameters of the media type, such as `charset=utf-8`,
+/// are ignored.
 fn extension_of(media_type: &str) -> Option<&'static str> {
     let essence = media_type.split(';').next().unwrap_or_default().trim();
     Some(match essence {
@@ -272,12 +299,8 @@ fn extension_of(media_type: &str) -> Option<&'static str> {
 }
 
 impl ArtifactNamer for Naming {
-    /// The path of `artifact`: `STEM.EXT` for an entry artifact, `STEM-NAME.EXT` for any
-    /// other, `NAME` being the artifact's name ([`ArtifactId::name`](flm_core::core::artifact::ArtifactId::name))
-    /// and `STEM` the stem of `scope` (see [`Naming`]). `EXT` is the extension the
-    /// artifact gives, else the one of its media type; without either, the path has no
-    /// extension. A folder artifact ([`ArtifactRef::folder`]) is named with no extension:
-    /// `STEM-NAME`. The scheme does not read [`ArtifactRef::output`].
+    /// Returns the path of `artifact` for a build that produces the outputs in `scope`. The
+    /// documentation of [`Naming`] describes the paths.
     fn url_of(&self, artifact: &ArtifactRef<'_>, scope: &NamingScope) -> RelPath {
         let stem = self.stem(scope);
         let base = if artifact.entry { stem } else { format!("{stem}-{}", artifact.id.name) };
@@ -292,22 +315,27 @@ impl ArtifactNamer for Naming {
     }
 }
 
-/// A naming scheme that gives the entry artifacts of some outputs a path of their own, and
-/// every other artifact the path that another naming scheme gives: the paths that the
-/// setting `write.output_names` of the feature `write` sets ([`crate::stdpkg::write`]).
+/// An `EntryNames` is a naming scheme that gives the entry artifacts of selected outputs
+/// the paths listed in a map, and computes the path of every other artifact with another
+/// naming scheme. The `write` feature ([`crate::stdpkg::write`]) uses it to apply the
+/// setting `write.output_names`.
 ///
-/// `names` maps an output's name to the path, relative to the output folder, of that
-/// output's entry artifact, taken exactly as written: no stem, and no extension added or
-/// removed. The path applies when the artifact is an entry artifact
-/// ([`ArtifactRef::entry`]) and names its output ([`ArtifactRef::output`]) among the keys
-/// of `names`; any other artifact, including every other file of a renamed output, is
-/// named by `namer`.
+/// The map `names` maps the name of an output to the path of the entry artifact of this
+/// output, relative to the output folder. This path is used exactly as written: no stem is
+/// added, and no extension is added or removed. An artifact receives the path from `names`
+/// if it is an entry artifact ([`ArtifactRef::entry`]) and its output
+/// ([`ArtifactRef::output`]) is a key of `names`. Every other artifact receives the path
+/// that the wrapped naming scheme `namer` computes.
 ///
-/// Only the write stage names an entry artifact, and only it knows the output of the
-/// artifact it names: a producer that asks for a path during a run (a copied image, the
-/// recomposed LaTeX's style file, a compose template's shipped files) asks for a file
-/// other than an entry and gives no output. So the other files of a renamed output keep
-/// the stem of `namer`.
+/// The other files of an output whose entry artifact is renamed therefore keep the paths
+/// of the wrapped naming scheme. For instance, with the option `-o out/` of the `flm`
+/// program and the setting `write.output_names.html=page.html`, the page is written as
+/// `out/page.html`, and a stylesheet that its compose template ships as
+/// `out/index-style.css`. The reason is that stages obtain the paths of these files during
+/// the run, before the output to which each file belongs is known, and write the paths
+/// into other files: for instance, a page refers to the copy of an image by its path. The
+/// description of such a file ([`ArtifactRef`]) gives no output, so its path cannot depend
+/// on the output.
 ///
 /// # Examples
 ///
@@ -333,9 +361,9 @@ pub struct EntryNames<'n> {
 }
 
 impl<'n> EntryNames<'n> {
-    /// Returns the naming scheme that gives the entry artifact of each output that `names`
-    /// lists the path `names` gives it, and every other artifact the path that `namer`
-    /// gives.
+    /// Returns a naming scheme that gives the entry artifact of each output listed in
+    /// `names` the path that `names` maps this output to, and computes the path of every
+    /// other artifact with `namer`.
     pub fn new(names: &'n BTreeMap<String, String>, namer: &'n dyn ArtifactNamer) -> EntryNames<'n> {
         EntryNames { names, namer }
     }
@@ -348,9 +376,9 @@ impl fmt::Debug for EntryNames<'_> {
 }
 
 impl ArtifactNamer for EntryNames<'_> {
-    /// The path `names` gives the output of `artifact` when `artifact` is an entry
-    /// artifact of an output that `names` lists; else the path that the wrapped naming
-    /// scheme gives.
+    /// Returns the path that `names` maps the output of `artifact` to, if `artifact` is the
+    /// entry artifact of an output listed in `names`. Otherwise, returns the path that the
+    /// wrapped naming scheme computes.
     fn url_of(&self, artifact: &ArtifactRef<'_>, scope: &NamingScope) -> RelPath {
         // Only an output's entry file is renamed, at the path exactly as the setting writes
         // it: the output's other files are named during the run, before the output they
@@ -363,13 +391,12 @@ impl ArtifactNamer for EntryNames<'_> {
     }
 }
 
-/// One file of an output, ready to be written: its path relative to the output folder, the
-/// output it belongs to, its media type and its bytes. [`place`] makes them; a [`Sink`]
-/// receives them.
+/// A `NamedFile` is one file of an output, together with the path at which it is written.
+/// [`place`] creates the named files of an output, and a [`Sink`] receives them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedFile {
-    /// The path, relative to the output folder, its parts separated by `/`. A path that
-    /// [`place`] gives holds no `.`, `..` or empty part: it resolves them as text.
+    /// The path of the file, relative to the output folder, with `/` between the names. A
+    /// path returned by [`place`] contains no `.`, `..` or empty names.
     pub path: String,
     /// The name of the output the file belongs to, such as `html`.
     pub output: String,
@@ -381,14 +408,17 @@ pub struct NamedFile {
     pub bytes: Vec<u8>,
 }
 
-/// A problem placing an output's files ([`place`]) or writing them ([`Sink::receive`],
-/// [`write_file`]); its `Display` text is [`detail`](OutputError::detail).
+/// An `OutputError` describes an error that occurs while the files of an output are placed
+/// ([`place`]) or written ([`Sink::receive`], [`write_file`]). Its `Display` text is its
+/// message, [`detail`](OutputError::detail).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputError {
-    /// The path concerned, relative to the output folder (for [`write_file`], the path as
-    /// given), when there is one.
+    /// The path of the file concerned, relative to the output folder, or `None` if the
+    /// error does not concern one file. For an error of [`write_file`], this is the path
+    /// given to [`write_file`].
     pub path: Option<String>,
-    /// The problem, as a text for a reader.
+    /// The message that describes the error to the person who runs the build, such as
+    /// `Failed to write the file ‘index.html’: Permission denied (os error 13)`.
     pub detail: String,
 }
 
@@ -406,61 +436,63 @@ impl fmt::Display for OutputError {
 
 impl std::error::Error for OutputError {}
 
-/// Returns the path, relative to the output folder, of the file at `path`, a path relative
-/// to that folder with `/` between its names: `path` resolved as text
-/// ([`resolved_as_text`]), every `.` name and empty name left out and each `..` taking off
-/// the name before it, so that `a/./b.css`, `a//b.css` and `c/../a/b.css` all give
+/// Returns `path` resolved as text ([`resolved_as_text`]), if it is the path of a file
+/// inside the output folder. `path` is relative to the output folder, with `/` between the
+/// names. The resolved path contains no `.` or empty names, and each `..` is removed
+/// together with the name before it: `a/./b.css`, `a//b.css` and `c/../a/b.css` all give
 /// `a/b.css`.
 ///
 /// # Errors
 ///
-/// The [`OutputError`], at `path`, of a path that names no file inside the output folder:
-/// an absolute path ([`BuildFiles::is_absolute`]: `/x.css`, `~`, `~/x.css`), a path whose
-/// `..` climbs above the folder ([`BuildFiles::depth_within`]: `../x.css`,
-/// `a/../../x.css`), and a path that names the folder itself (the empty path, `.`,
-/// `a/..`).
+/// An [`OutputError`] for `path` in the following cases:
+///
+/// - `path` is absolute ([`BuildFiles::is_absolute`]);
+/// - a `..` of `path` leads above the output folder ([`BuildFiles::depth_within`]);
+/// - `path` resolves to the output folder itself.
 fn inside(path: &str) -> Result<String, OutputError> {
-    let leaves = || OutputError::at(path, format!("the path `{path}` must stay inside the output folder"));
+    let leaves = || OutputError::at(path, format!("Invalid path ‘{path}’: the path must stay inside the output folder"));
     if BuildFiles::is_absolute(path) {
         return Err(leaves());
     }
     match BuildFiles::depth_within(path) {
         None => Err(leaves()),
-        Some(0) => Err(OutputError::at(path, format!("the path `{path}` must name a file inside the output folder"))),
+        Some(0) => Err(OutputError::at(path, format!("Invalid path ‘{path}’: the path must refer to a file inside the output folder"))),
         Some(_) => Ok(resolved_as_text(path).into_owned()),
     }
 }
 
-/// Returns the named files of the artifact set `set` of the output `output`, in the set's
-/// order: each artifact at the path that [`path_of`] gives it, the path it states if it
-/// states one, else the path `namer` gives under `scope`, the outputs of the command
-/// ([`NamingScope::of`] over the registry and the plan's demands).
+/// Returns the named files of the artifact set `set` of the output `output`, in the order
+/// of the set.
 ///
-/// The namer receives, for the entry artifact, the output's declared extension, and for
-/// every other artifact the extension the artifact gives; for both, the output's name.
+/// The path of each artifact is the path that [`path_of`] returns: the fixed path of the
+/// artifact if it has one, or else the path that the naming scheme `namer` computes. Pass
+/// in `scope` the outputs of the build, obtained with [`NamingScope::of`] from the registry
+/// and the demands of the plan. Then `namer` returns the same paths as during the run.
 ///
-/// A folder artifact ([`ArtifactData::Files`]) gives one named file per file it holds, in
-/// its order, at `FOLDER/PATH`: `FOLDER` the path of the folder (the path it states, else
-/// the one `namer` gives it as a folder, [`ArtifactRef::folder`]), `PATH` the file's path
-/// within it, joined to it as the host joins paths ([`BuildFiles::resolve`]: an absolute
-/// `PATH` stands alone). Each file takes the media type of its own extension
-/// ([`media_type_of`]), `application/octet-stream` for an extension the table does not list
-/// or a file with none; none of them is an entry file.
+/// A folder artifact ([`ArtifactData::Files`]) gives one named file for each of its files,
+/// at the path `FOLDER/PATH`, where `FOLDER` is the path of the folder artifact and `PATH`
+/// is the path of the file inside the folder. The media type of such a file is derived
+/// from its extension with [`media_type_of`]. A file with no extension, or with an
+/// extension that [`media_type_of`] does not list, has the media type
+/// `application/octet-stream`. No file of a folder artifact is an entry file.
 ///
-/// The path of each named file ([`NamedFile::path`]) is that path resolved as text: its `.`
-/// names and its empty names are left out, and each `..` takes off the name before it
-/// (`FOLDER/../x.svg` is the file `x.svg`, `a//b.css` the file `a/b.css`). That is where
-/// the file is written, where two files clash and what the record of the written files
-/// lists; the messages name the path as the artifact gives it.
+/// Each path is resolved as text: its `.` and empty names are removed, and each `..` is
+/// removed together with the name before it. For instance, `FOLDER/../x.svg` gives `x.svg`.
+/// The [`path`](NamedFile::path) of each named file is the resolved path.
 ///
 /// # Errors
 ///
-/// Every problem found, one [`OutputError`] each: an artifact or a file of a folder
-/// artifact whose path names no file inside the output folder (an absolute path, a path
-/// whose `..` climbs above the output folder, a path that names the folder itself, such as
-/// the empty path), two artifacts or files whose paths name one file (`b.css` and
-/// `a/../b.css`), an artifact that holds no bytes (one that refers to a file instead of
-/// holding its content), a folder artifact that holds no file.
+/// The list of all errors found, one [`OutputError`] for each error. An error is reported
+/// in the following cases:
+///
+/// - the path of an artifact, or of a file of a folder artifact, is absolute, or a `..` of
+///   the path leads above the output folder, or the path resolves to the output folder
+///   itself;
+/// - two named files have the same resolved path;
+/// - the content of an artifact is a file reference ([`ArtifactData::FileRef`]);
+/// - a folder artifact contains no file.
+///
+/// The [`path`](OutputError::path) of each error is the path before it is resolved.
 pub fn place(
     output: &RegisteredOutput,
     set: &ArtifactSet,
@@ -477,11 +509,11 @@ pub fn place(
         let placed: Vec<(String, String, &Vec<u8>)> = match &artifact.data {
             ArtifactData::Bytes(bytes) => vec![(path, artifact.media_type.clone(), bytes)],
             ArtifactData::FileRef(_) => {
-                errors.push(OutputError::at(&path, format!("the file `{path}` must hold its bytes in memory, not refer to another file")));
+                errors.push(OutputError::at(&path, format!("Unsupported file reference in artifact ‘{}’ (path ‘{path}’)", artifact.id)));
                 continue;
             }
             ArtifactData::Files(within) if within.is_empty() => {
-                errors.push(OutputError::at(&path, format!("the folder artifact `{}` holds no file", artifact.id)));
+                errors.push(OutputError::at(&path, format!("Empty folder artifact ‘{}’: a folder artifact must contain at least one file", artifact.id)));
                 continue;
             }
             ArtifactData::Files(within) => within
@@ -501,9 +533,9 @@ pub fn place(
             };
             if let Some((earlier, _)) = files.iter().find(|(_, file)| file.path == path) {
                 let detail = if *earlier == given {
-                    format!("two files of the output must not have the same path `{given}`")
+                    format!("Duplicate path ‘{given}’ for two files")
                 } else {
-                    format!("two files of the output must not have the same path `{path}` (written `{earlier}` and `{given}`)")
+                    format!("Duplicate path ‘{path}’ for two files (given as ‘{earlier}’ and ‘{given}’)")
                 };
                 errors.push(OutputError::at(&given, detail));
                 continue;
@@ -515,10 +547,11 @@ pub fn place(
     if errors.is_empty() { Ok(files.into_iter().map(|(_, file)| file).collect()) } else { Err(errors) }
 }
 
-/// The media type of a file of a folder artifact, by the extension of the last part of its
-/// path `path` ([`media_type_of`]): what follows the last `.` of that part, when the `.`
-/// neither begins nor ends it. A file with no extension, or with one the table does not
-/// list, is `application/octet-stream`.
+/// Returns the media type of the file of a folder artifact at `path`, derived from its
+/// extension with [`media_type_of`]. The extension is the text after the last `.` of the
+/// last name of `path`, if this `.` is neither the first nor the last character of the
+/// name. A file with no extension, or with an extension that [`media_type_of`] does not
+/// list, has the media type `application/octet-stream`.
 fn media_type_by_extension(path: &str) -> &'static str {
     let last = path.rsplit('/').next().unwrap_or(path);
     let extension = match last.rfind('.') {
@@ -528,38 +561,57 @@ fn media_type_by_extension(path: &str) -> &'static str {
     media_type_of(extension).unwrap_or("application/octet-stream")
 }
 
-/// The destination of the named files of a command: the disk ([`DiskSink`]), memory
-/// ([`MemorySink`]), or any other place a program implements, such as standard output.
+/// A sink is the destination of the files that a build writes. It receives the
+/// [`NamedFile`]s of all outputs of the build. [`DiskSink`] writes the files to disk, and
+/// [`MemorySink`] keeps them in memory. A program can implement its own sink, for instance
+/// to print a file on standard output, as the `flm` program does.
 ///
-/// A sink receives the files of every output of one command at once, in one delivery. A
-/// sink that keeps files keeps one *record* per output present in the delivery, named by
-/// the path of that output's entry artifact (of its first file when it has none), and lists
-/// in it the output's paths; when it receives an output again, it removes the files that
-/// the previous record of that name held and that no file of the delivery holds
-/// ([`stale`]). A sink is shared across threads, so it must be `Send` and `Sync`.
+/// Set the sink of a build in [`Request::sink`](crate::session::Request::sink). The `write`
+/// feature ([`crate::stdpkg::write`]) places the files of all outputs of the build with
+/// [`place`], and then passes them to the sink in one call to [`receive`](Sink::receive).
+/// The files of one call are a *delivery*.
+///
+/// A sink that keeps the files of earlier deliveries should remove the files that an
+/// output does not contain any more. [`DiskSink`] and [`MemorySink`] do this with one
+/// *record* for each output of a delivery. The record lists the paths of the files of the
+/// output, and is identified by the path of the entry file of the output, or of its first
+/// file if the output has no entry file. When a delivery contains an output that has a
+/// record, the sink removes the files of the record that the delivery does not contain
+/// ([`stale`]), and then replaces the record.
+///
+/// A sink is shared between threads, and must therefore implement `Send` and `Sync`.
 pub trait Sink: Send + Sync {
-    /// Receives `files`, the files of one command's outputs, all at once. A file two
-    /// outputs share appears once per output, with the same path and bytes.
+    /// Receives `files`, the files of all outputs of one build. A file that two outputs
+    /// share appears once for each output, with the same path, bytes and media type.
     ///
-    /// `progress` is the scope of the row of the progress sheet that the write stage runs
-    /// under ([`flm_core::progress`]): a sink whose delivery takes time declares its rows
-    /// under it, as [`DiskSink`] does; a sink that keeps the files in memory declares none.
+    /// `progress` is the scope of the progress row of the stage that writes the files
+    /// ([`flm_core::progress`]). A sink whose work takes time declares rows of its own
+    /// under this scope, as [`DiskSink`] does. A sink that keeps the files in memory needs
+    /// no row.
     ///
     /// # Errors
     ///
-    /// One [`OutputError`] for each file that could not be written or removed.
+    /// One [`OutputError`] for each file that cannot be written or removed, and for each
+    /// problem that concerns no single file, such as a folder that cannot be created. The
+    /// `write` feature reports each error as a diagnostic `flm.write.failed`. When the
+    /// [`path`](OutputError::path) of the error is the path of a file of the delivery, the
+    /// message of the diagnostic ends with the name of the output that contains this file,
+    /// as in `… [in output ‘html’]`. Otherwise, the message is the
+    /// [`detail`](OutputError::detail) of the error, unchanged.
     fn receive(&self, files: &[NamedFile], progress: &Scope) -> Result<(), Vec<OutputError>>;
 }
 
-/// Returns the paths of `previous` that `files` does not hold: the files of an earlier
-/// delivery that the new one no longer contains.
+/// Returns the paths of `previous` at which the delivery `files` contains no file: the
+/// files of an earlier delivery that are not part of the delivery `files`. A sink that
+/// keeps files removes these files (see [`Sink`]).
 pub fn stale<'p>(previous: &'p [String], files: &[NamedFile]) -> Vec<&'p String> {
     previous.iter().filter(|path| !files.iter().any(|file| &file.path == *path)).collect()
 }
 
-/// The records of the delivery `files`: for each output present, in the order the outputs
-/// first appear, its record name (the path of its entry file, else of its first file) and
-/// the paths of its files.
+/// Returns the records of the delivery `files`, one for each output, in the order in which
+/// the outputs first appear. Each record consists of its name, which is the path of the
+/// entry file of the output or else of its first file, and the paths of the files of the
+/// output.
 fn records_of(files: &[NamedFile]) -> Vec<(String, Vec<String>)> {
     let mut outputs: Vec<&str> = Vec::new();
     for file in files {
@@ -577,7 +629,8 @@ fn records_of(files: &[NamedFile]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// The files of the delivery `files` at distinct paths: the first file of each path.
+/// Returns the files of the delivery `files` that have distinct paths: for each path, the
+/// first file at this path.
 fn distinct(files: &[NamedFile]) -> Vec<&NamedFile> {
     let mut seen: Vec<&NamedFile> = Vec::new();
     for file in files {
@@ -588,8 +641,12 @@ fn distinct(files: &[NamedFile]) -> Vec<&NamedFile> {
     seen
 }
 
-/// A [`Sink`] that keeps the files in memory, by path; [`files`](MemorySink::files) returns
-/// them. It keeps one record per output, as [`DiskSink`] does.
+/// A [`Sink`] that keeps the files in memory, by path. [`files`](MemorySink::files) returns
+/// the files. Use it to obtain the output files without a disk, for instance in a program
+/// for WebAssembly.
+///
+/// Like [`DiskSink`], a `MemorySink` keeps a record for each output, and removes the files
+/// of an output that a later delivery of this output does not contain (see [`Sink`]).
 #[derive(Debug, Default)]
 pub struct MemorySink {
     files: Mutex<BTreeMap<String, NamedFile>>,
@@ -597,13 +654,13 @@ pub struct MemorySink {
 }
 
 impl MemorySink {
-    /// Returns a sink holding no file.
+    /// Returns an empty sink.
     pub fn new() -> MemorySink {
         MemorySink::default()
     }
 
-    /// Returns a copy of the files the sink holds, by path. A file two outputs share is
-    /// held once, as the first output of the delivery gave it.
+    /// Returns a copy of the files in the sink, by path. A file that two outputs share is
+    /// stored once, as the first of these outputs in the delivery gives it.
     pub fn files(&self) -> BTreeMap<String, NamedFile> {
         self.files.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
@@ -629,24 +686,38 @@ impl Sink for MemorySink {
     }
 }
 
-/// The kind of the row of the progress sheet in which a [`DiskSink`] counts the files it
-/// writes, `flm.output.files`, titled "Writing files".
+/// The kind of the progress row in which a [`DiskSink`] counts the files that it writes.
+/// The name of the kind is `flm.output.files`, and its title is "Writing files".
 #[cfg(feature = "fs")]
 pub const FILES_KIND: Kind = Kind::titled("flm.output.files", "Writing files");
 
-/// A [`Sink`] that writes the files under a folder of the disk, the output folder (cargo
-/// feature `fs`).
+/// A [`Sink`] that writes the files under a folder on disk, which is the output folder. It
+/// requires the cargo feature `fs`.
 ///
-/// Each file is first written into a temporary folder inside the output folder, then moved
-/// into place; the temporary folder is removed afterwards. A file two outputs share is
-/// written once. The paths written for each output are listed in a hidden file beside the
-/// output's entry artifact, `.ENTRY.flm-written`; a later delivery of the same output
-/// reads that list and removes the files that no file of the delivery holds.
+/// Each file is first written into a temporary folder inside the output folder, and then
+/// moved to its path. The temporary folder is removed afterwards. A file that two outputs
+/// share is written once. When a file cannot be written, the sink still writes the other
+/// files of the delivery, and returns an error for this file.
 ///
-/// Under the scope it receives, the sink declares one row [`FILES_KIND`], labeled with its
-/// folder and counted in the distinct files of the delivery, which advances once for each
-/// file, when the file is in place or could not be written. The sink does not ask whether
-/// the build is cancelled: a delivery it has begun is written whole.
+/// The record of each output (see [`Sink`]) is a hidden file next to the entry file of the
+/// output, named `.ENTRY.flm-written`, where `ENTRY` is the name of the entry file: for
+/// instance, `.paper.html.flm-written`. For an output without an entry file, the first
+/// file of the output takes the place of the entry file. The record file lists the paths
+/// of the files of the output, one per line. A later delivery of the same output reads
+/// this list, removes the listed files that the delivery does not contain, and writes the
+/// list again.
+///
+/// A delivery that contains only some of the outputs, such as the delivery of the `flm`
+/// program narrowed to one output with `-f`, reads and writes only the records of these
+/// outputs. The files of the other outputs stay in place. The exception is a file that a
+/// delivered output shared with another output in an earlier delivery, and that the
+/// delivered output does not contain any more: the sink removes this file, and the next
+/// delivery of the other output writes it again.
+///
+/// Under the progress scope that it receives, the sink declares one row of the kind
+/// [`FILES_KIND`], labeled with the output folder. The row counts the distinct files of the
+/// delivery, and advances by one for each file, whether the file was written or not. The
+/// sink does not check whether the build was cancelled: it writes a delivery completely.
 #[cfg(feature = "fs")]
 #[derive(Debug, Clone)]
 pub struct DiskSink {
@@ -655,9 +726,9 @@ pub struct DiskSink {
 
 #[cfg(feature = "fs")]
 impl DiskSink {
-    /// Returns a sink that writes under the folder `location`, written as the host writes
-    /// paths ([`crate::files`]), which is created when it does not exist; the empty path is
-    /// the current folder.
+    /// Returns a sink that writes under the folder `location`, a path with `/` between the
+    /// names ([`crate::files`](crate::files#paths)). The empty path is the current folder.
+    /// If the folder does not exist, the sink creates it when it receives files.
     pub fn new(location: impl Into<String>) -> DiskSink {
         DiskSink { location: location.into() }
     }
@@ -667,18 +738,21 @@ impl DiskSink {
         &self.location
     }
 
-    /// The folder the sink writes under, as messages show it (`.` for the current folder).
+    /// Returns the folder of the sink as messages quote it: `.` for the current folder, and
+    /// otherwise the folder as given to [`new`](DiskSink::new).
     fn shown(&self) -> &str {
         if self.location.is_empty() { "." } else { &self.location }
     }
 
-    /// The system's path of the file `path`, relative to the sink's folder.
+    /// Returns the system path ([`to_system`]) of the file at `path`, a path relative to
+    /// the folder of the sink.
     fn system(&self, path: &str) -> Result<std::path::PathBuf, crate::files::system::ToSystemError> {
         to_system(&BuildFiles::resolve(&self.location, path))
     }
 
-    /// Returns the path, relative to the sink's folder, of the file that lists the files
-    /// written for the record name `record`.
+    /// Returns the path of the record file of the record named `record`, relative to the
+    /// folder of the sink. The record file is `.NAME.flm-written` in the folder of
+    /// `record`, where `NAME` is the last name of `record`.
     fn record_file(record: &str) -> String {
         let (folder, name) = match record.rfind('/') {
             Some(slash) => (&record[..=slash], &record[slash + 1..]),
@@ -692,7 +766,7 @@ impl DiskSink {
     fn write_all(&self, scratch: &Path, files: &[&NamedFile], row: &Counted) -> Vec<OutputError> {
         let mut errors = Vec::new();
         let failed = |path: &str, error: &dyn fmt::Display| {
-            OutputError::at(path, format!("the file `{path}` cannot be written: {error}"))
+            OutputError::at(path, format!("Failed to write the file ‘{path}’: {error}"))
         };
         for (index, file) in files.iter().enumerate() {
             let target = match self.system(&file.path) {
@@ -725,7 +799,7 @@ impl Sink for DiskSink {
         let distinct = distinct(files);
         let row = progress.child(&FILES_KIND, Some(self.shown())).start_counted(Unit::Items, distinct.len() as u64);
         let cannot_write = |error: &dyn fmt::Display| {
-            vec![OutputError { path: None, detail: format!("the folder `{}` cannot be written: {error}", self.shown()) }]
+            vec![OutputError { path: None, detail: format!("Failed to write to the folder ‘{}’: {error}", self.shown()) }]
         };
         let location = to_system(&self.location).map_err(|reason| cannot_write(&reason))?;
         let location = if location.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { location };
@@ -753,7 +827,7 @@ impl Sink for DiskSink {
                 let Some(system) = inside(path).ok().and_then(|path| self.system(&path).ok()) else { continue };
                 match std::fs::remove_file(system) {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => errors.push(
-                        OutputError::at(path, format!("the file `{path}` cannot be removed: {error}")),
+                        OutputError::at(path, format!("Failed to remove the stale file ‘{path}’: {error}")),
                     ),
                     _ => {}
                 }
@@ -766,7 +840,7 @@ impl Sink for DiskSink {
                 let shown = BuildFiles::resolve(&self.location, &record_file);
                 errors.push(OutputError {
                     path: None,
-                    detail: format!("the list of written files `{shown}` cannot be written: {error}"),
+                    detail: format!("Failed to write the list of written files ‘{shown}’: {error}"),
                 });
             }
         }
@@ -778,30 +852,41 @@ impl Sink for DiskSink {
     }
 }
 
-/// Writes `bytes` into the file at `path`, written as the host writes paths
-/// ([`crate::files`]), replacing the file if it exists (cargo feature `fs`). It is meant for
-/// one file that is not the output of a document, such as a schema; it keeps no list of
-/// written files.
+/// Writes `bytes` to the file at `path`, a path with `/` between the names
+/// ([`crate::files`](crate::files#paths)), and replaces the file if it exists. It requires
+/// the cargo feature `fs`.
+///
+/// Use this function for a single file that is not the output of a document, such as the
+/// schema of the settings that `flm schema -o` writes. The function writes no record of the
+/// file, and does not create the folder of the file.
 ///
 /// # Errors
 ///
-/// An [`OutputError`] when the file cannot be written.
+/// An [`OutputError`] when `path` has no form on this system ([`to_system`]), or when the
+/// file cannot be written, for instance because its folder does not exist.
 #[cfg(feature = "fs")]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
     let failed = |error: &dyn fmt::Display| OutputError {
         path: Some(path.to_string()),
-        detail: format!("the file `{path}` cannot be written: {error}"),
+        detail: format!("Failed to write the file ‘{path}’: {error}"),
     };
     let system = to_system(path).map_err(|reason| failed(&reason))?;
     std::fs::write(system, bytes).map_err(|error| failed(&error))
 }
 
-/// Returns the sink and the naming scheme for the files of a command written at `path` on
-/// the disk (cargo feature `fs`), `path` written as the host writes paths: when `path` ends
-/// with `/` or is an existing folder, a [`DiskSink`] for that folder with
-/// [`Naming::Folder`]; otherwise a [`DiskSink`] for the folder of `path`
-/// ([`BuildFiles::folder_of`]) with [`Naming::File`], whose name is the last name of
-/// `path`.
+/// Returns the sink and the naming scheme that write the files of a build at `path`, a
+/// path given by the user, as the option `-o` of the `flm` program does. It requires the
+/// cargo feature `fs`.
+///
+/// - If `path` ends with `/` or is an existing folder, the files are written into this
+///   folder, with the stem `index` ([`Naming::Folder`]). For instance, `out/` gives the
+///   page `out/index.html`.
+/// - Otherwise, the files are written into the folder of `path`
+///   ([`BuildFiles::folder_of`]), with names derived from the last name of `path`
+///   ([`Naming::File`]). For instance, `out/paper.html` gives the page `out/paper.html`
+///   and the image `out/paper-plot-3fa9c2d1.png`.
+///
+/// `path` has `/` between the names ([`crate::files`](crate::files#paths)).
 #[cfg(feature = "fs")]
 pub fn disk_destination(path: &str) -> (DiskSink, Naming) {
     if path.ends_with('/') || to_system(path).is_ok_and(|system| system.is_dir()) {

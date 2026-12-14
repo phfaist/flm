@@ -252,114 +252,221 @@ impl Table for RenderedPieces {
 
 // --- conditions -----------------------------------------------------------------------------
 
-/// Condition `flm.latex-rendered.stage-failed` (Error): a stage of this
-/// backend could not read or write a table or an option it declared, or the
-/// emitter met an element it does not write. Both report a mistake in the
-/// library or an extension. Recovery: the stage's output is absent, or the
-/// node writes nothing.
+/// The error that is reported when a stage of the `latex-rendered` backend
+/// fails (id `flm.latex-rendered.stage-failed`).
+///
+/// A document cannot cause this error; it indicates a fault in the library or
+/// in an extension. The error is reported in the following cases:
+///
+/// - A stage of this backend cannot read or write one of the tables that it
+///   declared, or cannot read the render options.
+/// - The regions stage [`LatexRenderedRegionsStage`] or the final stage
+///   [`LatexRenderedFinalStage`] cannot add a file to its set of output files
+///   ([`ArtifactSet`]).
+/// - The emitter ([`emit_tree`]) finds a node that it cannot write: a node of
+///   an element that it does not write, or a node without its payload.
+/// - The emitter finds raw LaTeX text, assembled by a lowering rule, that
+///   contains a `%` that would start a comment.
+///
+/// The emitter reports the error at the position of the node, and the stages
+/// report it at no position in the document. The consequences depend on the
+/// case:
+///
+/// - If the emit stage [`LatexRenderedEmitStage`] fails for a tree, the tree
+///   is absent from the output.
+/// - If the stage [`LatexRenderedEmitPiecesStage`] fails, the output contains
+///   no pieces.
+/// - If the regions stage or the final stage fails, no output document is
+///   produced.
+/// - If the emitter cannot write a node, nothing is written for the node.
+/// - Raw text that contains such a `%` is not written.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.latex-rendered.stage-failed", message = "the stage `{stage}` failed: {detail}")]
+#[diagnostic(id = "flm.latex-rendered.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
-    /// The name of the stage.
+    /// The name of the stage: `flm.latex-rendered.emit`,
+    /// `flm.latex-rendered.emit-pieces`, `flm.latex-rendered.regions` or
+    /// `flm.latex-rendered.final`. For a node that the emitter cannot write,
+    /// the name is `flm.latex-rendered.emit`, also when the emitter writes a
+    /// piece.
     pub stage: String,
-    /// What failed, as text.
+    /// The description of the failure.
     pub detail: String,
 }
 
-/// Condition `flm.latex-rendered.unknown-requirement` (Error): a rule, a piece
-/// or the emitter required an identifier that names no LaTeX package
-/// request, no definition piece, and no style or script definition.
-/// Recovery: the identifier is left out of the style file.
+/// The error that is reported when an identifier required for the LaTeX
+/// output has no definition in the registry (id
+/// `flm.latex-rendered.unknown-requirement`).
+///
+/// The lowering rules, the emitter and the definition pieces require
+/// identifiers for the content of the style file. [`resolve`] looks up each
+/// identifier as follows (see [the resolution of
+/// requirements](self#the-resolution-of-requirements)):
+///
+/// - An identifier that begins with `flm.latex.def.` must be the identifier of
+///   a definition piece ([`LatexPreambleDef`]), a block of LaTeX definitions.
+/// - An identifier that begins with `flm.latex.pkg.` must be the identifier of
+///   a package definition ([`LatexPackageDef`]), a LaTeX package with its
+///   options.
+/// - Any other identifier, such as `flm.theorems.style`, must be listed in
+///   the field
+///   [`delivers`](crate::stdlib::backends::latex::LatexPreambleDef::delivers)
+///   of a definition piece, or be the identifier of a style or script
+///   definition in the registry. In the second case, the identifier adds
+///   nothing to the LaTeX output.
+///
+/// A document cannot cause this error. It is caused by a lowering rule or a
+/// definition piece that requires an identifier that is not declared in the
+/// registry, for instance because the feature in which it is declared is not
+/// in the registry.
+///
+/// Reported by [`resolve`], which the regions stage
+/// [`LatexRenderedRegionsStage`] calls, once for each such identifier, at no
+/// position in the document. The style file contains nothing for the
+/// identifier, so the LaTeX output may fail to compile.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.unknown-requirement",
-    message = "the requirement `{id}` names no LaTeX package request, no definition piece, and \
-               no style or script definition"
+    message = "Missing definition for requirement ‘{id}’ of the LaTeX output"
 )]
 pub struct UnknownRequirement {
-    /// The requirement identifier.
+    /// The required identifier, e.g. `flm.latex.pkg.amsmath`.
     pub id: String,
 }
 
-/// Condition `flm.latex-rendered.conflicting-package-options` (Error): two
-/// requests for one LaTeX package give one option two values, which the one
-/// `\RequirePackage` line cannot hold. Recovery: the package is not
-/// requested.
+/// The error that is reported when two requests for one LaTeX package give
+/// one option two different values (id
+/// `flm.latex-rendered.conflicting-package-options`).
+///
+/// The style file contains one `\RequirePackage` line for each package. The
+/// options in this line are the options of all requests for the package, each
+/// option once (see
+/// [`merge_requests`](crate::stdlib::backends::latex::packages::merge_requests)).
+/// The requests come from the package definitions required for the document
+/// and from the render option
+/// [`extra_packages`](super::LatexRenderedRenderOptions::extra_packages). Two
+/// requests conflict when they give one option key different values. An
+/// option written without a value and an option with a value for the same key
+/// also count as different values, because the default value of the key is
+/// not known.
+///
+/// Reported by [`resolve`], which the regions stage
+/// [`LatexRenderedRegionsStage`] calls, once for each conflict, at no position
+/// in the document. The style file then contains no request for the package,
+/// except under a LaTeX engine to which only one of the two requests applies.
+/// The LaTeX output may therefore fail to compile.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.conflicting-package-options",
-    message = "two requests for the LaTeX package `{package}` give the option `{key}` the values \
-               `{first}` and `{second}`"
+    message = "Conflicting values for option ‘{key}’ of LaTeX package \
+               ‘{package}’: ‘{first}’ and ‘{second}’"
 )]
 pub struct ConflictingPackageOptions {
-    /// The package's name.
+    /// The name of the package, e.g. `geometry`.
     pub package: String,
-    /// The option key the requests disagree on.
+    /// The option key that has two different values, e.g. `papersize`.
     pub key: String,
-    /// The option as the first request wrote it.
+    /// The option as written in the earlier request.
     pub first: String,
-    /// The option as the second request wrote it.
+    /// The option as written in the later request.
     pub second: String,
 }
 
-/// Condition `flm.latex-rendered.style-path` (Error): the program's naming of
-/// files placed the style file at a path that is not a bare file name ending
-/// in `.sty`, which the document cannot load by its package name. Recovery:
-/// the style file is named `<stem>.<hash>.sty`.
+/// The error that is reported when the naming service of the host gives the
+/// style file a path that LaTeX cannot load (id
+/// `flm.latex-rendered.style-path`).
+///
+/// The LaTeX document loads the style file by its name from the folder of the
+/// document. The path of the style file must therefore be a file name ending
+/// in `.sty`, with no folder. The regions stage [`LatexRenderedRegionsStage`]
+/// obtains this path from the naming service of the host ([`ArtifactNamer`]),
+/// if the registry has one.
+///
+/// Reported by the regions stage at no position in the document. The style
+/// file then gets the path that it has without a naming service,
+/// `<stem>.<hash>.sty`, where `<stem>` is the render option
+/// [`style_stem`](super::LatexRenderedRenderOptions::style_stem) and `<hash>`
+/// is computed from the content of the file.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.style-path",
-    message = "the naming of files places the style file at `{path}`, which is not a bare file \
-               name ending in `.sty`; the document loads the style file by its package name"
+    message = "Invalid path ‘{path}’ for the LaTeX style file: the path must be a \
+               file name ending in ‘.sty’, with no folder"
 )]
 pub struct StylePathRefused {
-    /// The path the naming of files gave.
+    /// The path that the naming service gave.
     pub path: String,
 }
 
-/// Condition `flm.latex-rendered.missing-subtree` (Error): a
-/// `flm.pres.subtree` node places a tree that has no LaTeX for this backend.
-/// Recovery: nothing is written in the node's place.
+/// The error that is reported when a document tree placed inside another tree
+/// has no LaTeX (id `flm.latex-rendered.missing-subtree`).
+///
+/// A `flm.pres.subtree` node
+/// ([`SUBTREE`](crate::stdlib::backends::pres::SUBTREE)) places a document
+/// tree at its position. For instance, the lowering rule of `\input` creates
+/// such a node for a heading input (see the [`input`
+/// feature](crate::stdlib::features::input)). The regions stage
+/// [`LatexRenderedRegionsStage`] writes the LaTeX of the placed tree at this
+/// position. A tree has no LaTeX when the emit stage
+/// [`LatexRenderedEmitStage`] wrote none for it, for instance because the
+/// lowering of the tree failed, which another condition reports. This error
+/// is also reported when no tree has the identifier given in the node.
+///
+/// Reported by the regions stage once for each such placement, at no position
+/// in the document. Nothing is written at the position of the node.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.missing-subtree",
-    message = "the document tree `{tree}` is placed inside another tree, but it has no LaTeX to \
-               write there: no tree has that identifier, or that tree could not be converted to \
-               LaTeX"
+    message = "Missing LaTeX for document tree ‘{tree}’ placed inside another tree"
 )]
 pub struct MissingSubtree {
-    /// The placed tree.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.latex-rendered.subtree-cycle` (Error): a tree would be
-/// placed inside itself, directly or through other trees. Recovery: nothing
-/// is written in the node's place.
+/// The error that is reported when a document tree is placed inside itself
+/// (id `flm.latex-rendered.subtree-cycle`).
+///
+/// A `flm.pres.subtree` node places a document tree at its position (see
+/// [`MissingSubtree`]). This error is reported when the placed tree is already
+/// being written at this position, that is, when the node is inside the placed
+/// tree, directly or through other placed trees.
+///
+/// Reported by the regions stage [`LatexRenderedRegionsStage`] at no position
+/// in the document. Nothing is written at the position of the node. The trees
+/// that place each other are still written, after the other trees of the
+/// document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.subtree-cycle",
-    message = "the document tree `{tree}` must not be placed inside itself, but it is, \
-               directly or through other trees"
+    message = "Document tree ‘{tree}’ may not be placed inside itself (directly or \
+               through other trees)"
 )]
 pub struct SubtreeCycle {
-    /// The placed tree.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.latex-rendered.piece-placement` (Error): a
-/// `flm.pres.subtree` node is inside a piece, which is placed beside the
-/// document's content and never places a tree. Recovery: nothing is written
-/// in the node's place.
+/// The error that is reported when a piece places a document tree (id
+/// `flm.latex-rendered.piece-placement`).
+///
+/// A [piece](crate::core::piece::Piece) is a document-level value placed
+/// beside the content of the document, such as the title or a list of notes.
+/// A piece may not contain a `flm.pres.subtree` node, which places a document
+/// tree (see [`MissingSubtree`]).
+///
+/// Reported by the stage [`LatexRenderedEmitPiecesStage`] at the position of
+/// the node. Nothing is written at the position of the node, and the rest of
+/// the piece is written as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.piece-placement",
-    message = "the document tree `{tree}` cannot be placed inside `{piece}`, which the document \
-               places beside its content"
+    message = "Document tree ‘{tree}’ may not be placed inside piece \
+               ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The name of the piece.
+    /// The name of the piece, e.g. `flm.toc`.
     pub piece: String,
-    /// The tree the node places.
+    /// The identifier of the tree that the node places.
     pub tree: String,
 }
 

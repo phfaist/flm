@@ -344,6 +344,18 @@
 //! registry without the LaTeX features therefore still builds, and the rule is then not
 //! used. See [`latex`].
 //!
+//! Both rules can show the title again, away from the heading, as a copy of its
+//! content ([`ValueContent::Shown`]). A copy
+//! shown again holds no label of what it copies, and each element says through its
+//! [`InCopy`](crate::model::aspects::InCopy) aspect what stands in its place in a
+//! copy: a footnote stands as its mark, a display-math environment as itself without
+//! its `\label` fields. A title that holds an element whose copy still states a label,
+//! such as a `defterm` environment written in the title, cannot be shown again: the
+//! lowering refuses the copy, the heading's rule fails (`flm.lowering.rule-failed`, at
+//! the heading) and the heading is left out of the output. [`HeadingRule`] makes the
+//! copy for every heading; [`latex::HeadingLatexRule`] makes it only for a title that
+//! is not movable.
+//!
 //! # Settings
 //!
 //! The settings of the feature (its configuration and options in data form; see
@@ -413,7 +425,7 @@ use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature,
 use crate::core::run::MissingEntry;
 use crate::lang::{Flm, FlmSpan};
 use crate::lang::copy::{
-    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value,
+    CopyError, ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value,
     key_value_pieces,
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
@@ -2040,24 +2052,65 @@ impl HeadingRule {
 /// nested deeper than the [recursion guard](crate::lang::guard) allows (the
 /// parse refuses such content first), or if no thread can be started for it.
 fn alternate_text(node: &NodeRef<'_, Flm>) -> Result<Arc<NodeTree<Flm>>, LowerError> {
-    let copied = match heading_alt(node) {
-        Some(alt) => {
-            let pieces: Vec<ValuePiece<'_, '_>> = alt.iter().map(WrittenPiece::as_value_piece).collect();
-            on_worker_thread(|| copy_pieces_into_value(&pieces, node, ValueContent::Shown, GuardPolicy::StackBudget))
-        }
-        None => {
-            let title: Vec<NodeRef<'_, Flm>> = node
-                .argument_content_nodes_named(TITLE_ARG)
-                .ok()
-                .flatten()
-                .map(|nodes| nodes.iter().collect())
-                .unwrap_or_default();
-            on_worker_thread(|| copy_run_into_value(&title, node, ValueContent::Shown, GuardPolicy::StackBudget))
-        }
+    let Some(alt) = heading_alt(node) else {
+        return title_shown_again(node);
     };
-    copied
-        .map_err(|error| LowerError::other(format!("no thread for the copy of the heading's title: {error}")))?
+    let pieces: Vec<ValuePiece<'_, '_>> = alt.iter().map(WrittenPiece::as_value_piece).collect();
+    title_copy(on_worker_thread(|| {
+        copy_pieces_into_value(&pieces, node, ValueContent::Shown, GuardPolicy::StackBudget)
+    }))
+}
+
+/// Returns the copy of a heading's title that `copy` holds, made on a worker
+/// thread, or the lowering error that says why the thread or the copy failed.
+fn title_copy(
+    copy: std::io::Result<Result<Arc<NodeTree<Flm>>, CopyError>>,
+) -> Result<Arc<NodeTree<Flm>>, LowerError> {
+    copy.map_err(|error| LowerError::other(format!("no thread for the copy of the heading's title: {error}")))?
         .map_err(|error| LowerError::other(format!("the heading's title could not be copied: {error}")))
+}
+
+/// Returns the content nodes of the title of the heading `node`, none where a
+/// parse left the title absent.
+fn title_nodes<'t>(node: &NodeRef<'t, Flm>) -> Vec<NodeRef<'t, Flm>> {
+    node.argument_content_nodes_named(TITLE_ARG)
+        .ok()
+        .flatten()
+        .map(|nodes| nodes.iter().collect())
+        .unwrap_or_default()
+}
+
+/// Returns whether the title of the heading `node` is [movable
+/// content](crate::lang::movable): whether none of its nodes is tied to its
+/// place ([`tied_nodes`]). A title that holds a footnote is not movable.
+fn title_is_movable(node: &NodeRef<'_, Flm>) -> bool {
+    tied_nodes(title_nodes(node)).is_empty()
+}
+
+/// Returns the title of the heading `node` as shown again: a copy of the
+/// title's content made to be shown again ([`ValueContent::Shown`]), in a
+/// synthesized value, in which each element stands as what it says stands in
+/// its place in a copy (a footnote, for instance, as its mark).
+///
+/// Both lowering rules of headings call it: [`HeadingRule`] for the alternate
+/// title of a heading without an alternative title, and
+/// [`latex::HeadingLatexRule`] for a title that is not movable
+/// ([`title_is_movable`]).
+///
+/// # Errors
+///
+/// Returns [`LowerError`] if no thread can be started for the copy, or if the
+/// copy fails ([`CopyError`]): for content nested deeper than the [recursion
+/// guard](crate::lang::guard) allows (the parse refuses such content first),
+/// or for a fault in the program, such as a node extension that cannot be
+/// built. A title holding an element whose copy still states a label, such as
+/// a `defterm` environment, is copied without error; the caller's
+/// [`Lowerer::splice`] of the copy then refuses it.
+fn title_shown_again(node: &NodeRef<'_, Flm>) -> Result<Arc<NodeTree<Flm>>, LowerError> {
+    let title = title_nodes(node);
+    title_copy(on_worker_thread(|| {
+        copy_run_into_value(&title, node, ValueContent::Shown, GuardPolicy::StackBudget)
+    }))
 }
 
 /// Returns the number of the heading with the reference point `point`,

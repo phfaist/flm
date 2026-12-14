@@ -475,9 +475,13 @@ impl LoweredTreesFacade {
         LoweredTreesFacade { trees: table.trees.iter().map(|(id, tree)| (*id, tree.clone())).collect() }
     }
 
-    /// The lowered form of the document tree `id`.
+    /// The lowered form of the document tree whose id's display text is `id`.
     fn get(&self, id: &str) -> Option<&LoweredTree> {
-        let id = tree_id_of(id)?;
+        self.lowered(tree_id_of(id)?)
+    }
+
+    /// The lowered form of the document tree `id`.
+    fn lowered(&self, id: TreeId) -> Option<&LoweredTree> {
         self.trees.iter().find(|(held, _)| *held == id).map(|(_, tree)| tree)
     }
 }
@@ -504,12 +508,12 @@ impl LoweredTrees for LoweredTreesFacade {
     fn node_at<'s>(&self, addr: &str) -> Option<Box<dyn Node<'s> + 's>> {
         let (tree, index) = addr.rsplit_once('/')?;
         let index: u32 = index.parse().ok()?;
-        let at = LoweredAddr::at(tree_id_of(tree)?, index);
+        let tree = tree_id_of(tree)?;
         // Only the display text itself names the node (not `tree#0/+5`, `tree#0/05`).
-        if at.to_string() != addr {
+        if LoweredAddr::at(tree, index).to_string() != addr {
             return None;
         }
-        let lowered = self.get(tree)?;
+        let lowered = self.lowered(tree)?;
         // As `LoweredAddr::resolve` finds it, in the façade's copy of the entries.
         let node = lowered.tree.iter_storage_order().nth(index as usize)?;
         Some(Box::new(NodeFacade::shared(Arc::clone(&lowered.tree), node.id())))

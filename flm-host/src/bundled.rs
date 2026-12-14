@@ -150,8 +150,7 @@ impl BundledSource {
     /// The extension whose row has the identity `identity` and the stem `stem`, the files
     /// `files`, found for the locator `written`; its manifest the file `flmextension.yaml`
     /// of the row or, for an extension written as one file, `STEM.yaml`, which then holds no
-    /// file; the manifest given to the engine `native` when `native`. `None` when the row
-    /// holds neither file.
+    /// file. `None` when the row holds neither file.
     ///
     /// # Errors
     ///
@@ -162,15 +161,10 @@ impl BundledSource {
         identity: String,
         stem: &str,
         files: StaticFiles,
-        native: bool,
     ) -> Result<Option<FoundExtension>, SourceError> {
         let Some((path, in_folder)) = manifest_file(stem, |path| files.file(path).is_some()) else { return Ok(None) };
         let text = manifest_text(written, &identity, &path, files.file(&path).unwrap_or_default())?;
         let (manifest, place_of) = self.manifests.parse(written, stem, &identity, text)?;
-        #[cfg(feature = "native")]
-        let manifest = if native { for_the_engine_native(manifest) } else { manifest };
-        #[cfg(not(feature = "native"))]
-        debug_assert!(!native, "without the cargo feature `native`, no row is given to the engine `native`");
         // An extension written as one file has no files, as on the disk.
         let files = if in_folder { files } else { StaticFiles::new([], &identity, stem) };
         Ok(Some(FoundExtension { manifest, identity, files: Box::new(files), place_of: Some(place_of) }))
@@ -192,16 +186,17 @@ impl ExtensionSource for BundledSource {
             let Some(row) = collection.extensions().iter().find(|row| row.stem() == written) else { continue };
             let held = row.files().iter().map(|file| (file.path().to_string(), Arc::clone(file.bytes())));
             let files = StaticFiles::shared(held, row.identity(), row.stem());
-            return self.answer(written, row.identity().to_string(), row.stem(), files, false);
+            return self.answer(written, row.identity().to_string(), row.stem(), files);
         }
         let Some(extension) = self.bundled.find(written) else { return Ok(None) };
         let identity = format!("bundled:{}/{}", extension.folder, extension.stem);
         let files = StaticFiles::new(extension.files.iter().map(|file| (file.path, file.bytes)), &identity, extension.stem);
+        let found = self.answer(written, identity, extension.stem, files)?;
         #[cfg(feature = "native")]
-        let native = self.bundled.has_code(extension.stem);
-        #[cfg(not(feature = "native"))]
-        let native = false;
-        self.answer(written, identity, extension.stem, files, native)
+        if self.bundled.has_code(extension.stem) {
+            return Ok(found.map(|found| FoundExtension { manifest: for_the_engine_native(found.manifest), ..found }));
+        }
+        Ok(found)
     }
 }
 

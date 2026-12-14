@@ -162,6 +162,38 @@ fn with_the_label_hooks_off_the_optional_argument_holds_bare_labels() {
     assert_golden("xnotes-no-label-hooks.tex", &run);
 }
 
+#[test]
+fn without_the_xnote_hooks_an_xnote_is_its_kind_s_command_with_the_labels_first() {
+    let render = LatexRecomposedRenderOptions { xnote_hooks: false, ..LatexRecomposedRenderOptions::default() };
+    let run = recompose_with(&std(), &[WORKED], render);
+    assert_only_unchecked_output(&run);
+    let body = output(&run);
+    for written in [
+        "The claim holds in every case.\\footnote{Except the empty one, which we exclude by \
+         convention.} The next sentence goes on.",
+        "Two paragraphs.\\footnote{First paragraph.\n\nSecond paragraph.} And on.",
+        // The labels in the form the label hooks select, first in the
+        // argument, as the hook's default passes them.
+        "A labeled note.\\footnote{\\flmLabels{\\label{ref1}}See the appendix.}",
+    ] {
+        assert!(body.contains(written), "{written}: {body}");
+    }
+    assert!(!body.contains("flmXN"), "{body}");
+    let (style, _) = style(&run);
+    assert!(!style.contains("flmXN"), "{style}");
+    assert_golden("xnotes-no-hook.tex", &run);
+
+    let render = LatexRecomposedRenderOptions {
+        xnote_hooks: false,
+        label_hooks: false,
+        ..LatexRecomposedRenderOptions::default()
+    };
+    let run = recompose_with(&std(), &["A note.\\footnote[\\label{fn:a}\\label{fn:b}]{Text.} See \\ref{fn:a}."], render);
+    assert_only_unchecked_output(&run);
+    let body = output(&run);
+    assert!(body.contains("A note.\\footnote{\\label{ref1}\\label{ref2}Text.}"), "{body}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // the definition piece (design test 60)
 // ---------------------------------------------------------------------------------------------
@@ -296,28 +328,29 @@ const IN_DISPLAY_TEXT: &str = "\\begin{figure}\\nonumber\\includegraphics{figure
 
 #[test]
 fn an_xnote_in_a_display_text_is_written_as_in_the_element() {
-    // The display text is the element's own words as written, lowered as
-    // ordinary content, the note included — as a heading's title is reused
-    // by its hook; nothing is reported. The alternative text is written
-    // alone.
+    // A defined term's display text is the term as written, lowered as
+    // ordinary content, the note included; a float's caption that holds a
+    // note gives the caption as shown again, without the note; nothing is
+    // reported. The alternative text is written alone.
     let run = clean(&[IN_DISPLAY_TEXT]);
     let body = output(&run);
     for expected in [
-        "\\caption{C plot\\flmXNfootnote{Note C.}}\\phantomsection\\flmLabelsWithDisplayText{C plot\\flmXNfootnote{Note C.}}{",
+        "\\caption{C plot\\flmXNfootnote{Note C.}}\\phantomsection\\flmLabelsWithDisplayText{C plot}{",
         "\\begin{defterm}{Entropy\\flmXNfootnote{Note E.}}\\phantomsection\\flmLabelsWithDisplayText{Entropy\\flmXNfootnote{Note E.}}{",
         "\\caption{A photo\\flmXNfootnote{Note D.}}\\phantomsection\\flmLabelsWithDisplayText{A photo}{",
     ] {
         assert!(body.contains(expected), "{expected}\n{body}");
     }
-    assert_eq!(count(&body, "\\flmXNfootnote"), 6, "{body}");
+    assert_eq!(count(&body, "\\flmXNfootnote"), 5, "{body}");
     assert_golden("xnotes-in-display-text.tex", &run);
 }
 
 #[test]
 fn a_labeled_xnote_in_a_display_text_keeps_the_element() {
     // A labeled note in an unnumbered float's caption and in a defined term:
-    // the display text is written as ordinary content, the label included,
-    // and the float and the definition are both written back.
+    // the float's display text is the caption as shown again, without the
+    // note; the term's is written as ordinary content, the label included;
+    // the float and the definition are both written back.
     let run = recompose(
         &std(),
         &["\\begin{figure}\\nonumber\\includegraphics{figures/c.png}\\caption{C plot\\footnote[\\label{fn:c}]{Note C.}}\
@@ -330,7 +363,7 @@ fn a_labeled_xnote_in_a_display_text_keeps_the_element() {
     assert!(!body.contains("% flm: unsupported element"), "{body}");
     for expected in [
         "\\begin{flmFloat}",
-        "\\flmLabelsWithDisplayText{C plot\\flmXNfootnote[",
+        "\\flmLabelsWithDisplayText{C plot}{",
         "\\begin{defterm}{Entropy\\flmXNfootnote[",
         "\\flmLabelsWithDisplayText{Entropy\\flmXNfootnote[",
     ] {
@@ -686,21 +719,156 @@ const SHOWN_AGAIN: &str = "\\section*{Intro\\footnote{N.}}\\label{sec:a}\n\n\
     See \\ref{sec:a}, \\ref{figure:a}, \\ref{figure:b}, \\ref{topic:entropy} and \\ref{item:a}.";
 
 #[test]
-fn no_rule_lowers_content_shown_again_on_the_recomposed_latex() {
+fn of_the_content_shown_again_the_recomposed_latex_lowers_a_heading_s_title_and_a_float_s_caption_only() {
     let registry = with_probe();
     // The probe is live: the text output shows the content again, and the
     // probe fails there.
     let text = run_workflow(&registry, text::WORKFLOW, &[SHOWN_AGAIN], &probing("text"));
     assert!(identifiers(&text).iter().any(|id| id == "flm.lowering.rule-failed"), "{:?}", identifiers(&text));
-    // The recomposed LaTeX never lowers it. The note in the alternative text,
-    // which must be movable content, is reported.
-    let latex = run_workflow(&registry, WORKFLOW, &[SHOWN_AGAIN], &probing("latex-recomposed"));
+    // The recomposed LaTeX lowers the title of the heading and the caption of
+    // the unnumbered float as shown again, and of a numbered float the
+    // caption as shown again too, and nothing else of what a reference
+    // shows. The note in the alternative text, which must be movable
+    // content, is reported.
+    let (heading, rest) = SHOWN_AGAIN.split_once("\n\n").expect("the heading");
+    let (float, others) = rest.split_once("\n\n").expect("the float");
+    let numbered = float.replace("\\nonumber", "");
+    for shown_again in [heading.to_string(), float.to_string(), numbered] {
+        let document = format!("{shown_again}\n\nSee \\ref{{sec:a}}, \\ref{{figure:a}}.");
+        let document = if document.contains("\\label{sec:a}") {
+            document.replace(", \\ref{figure:a}", "")
+        } else {
+            document.replace("\\ref{sec:a}, ", "")
+        };
+        let latex = run_workflow(&registry, WORKFLOW, &[&document], &probing("latex-recomposed"));
+        assert!(
+            identifiers(&latex).iter().any(|id| id == "flm.lowering.rule-failed"),
+            "{document}: {}",
+            latex.diagnostics().render_all()
+        );
+    }
+    let others = others.replace("\\ref{sec:a}, \\ref{figure:a}, ", "");
+    let latex = run_workflow(&registry, WORKFLOW, &[&others], &probing("latex-recomposed"));
     assert_eq!(
         identifiers_but_unknown_size(&latex),
         [UNCHECKED_OUTPUT, "flm.movable.tied-to-place"],
         "{}",
         latex.diagnostics().render_all()
     );
+    // The title and the caption as shown again hold no note, and no mark of
+    // one: each note is written once, in the title or the caption.
+    let run = clean(&["\\section*{Intro\\footnote{N.} and more}\\label{sec:a}\n\nSee \\ref{sec:a}."]);
+    let body = output(&run);
+    assert!(
+        body.contains("\\flmHeading[toc=true,movable={Intro and more}]\n\\section*{Intro\\flmXNfootnote{N.} and more}"),
+        "{body}"
+    );
+    assert_eq!(count(&body, "N."), 1, "{body}");
+    let run = clean(&[&format!("{float}\n\nSee \\ref{{figure:a}}.")]);
+    let body = output(&run);
+    assert!(
+        body.contains("\\caption{A photo\\flmXNfootnote{P.}}\\phantomsection\\flmLabelsWithDisplayText{A photo}{"),
+        "{body}"
+    );
+    assert_eq!(count(&body, "P."), 1, "{body}");
+}
+
+/// A heading of each form whose title holds a note, each labeled and referred
+/// to: a numbered section, a starred one (listed in the table of contents), a
+/// subsubsection with an alternative title, and a paragraph.
+const HEADING_TITLES: &str = "\\section{Results\\footnote{Note on the results.}}\\label{sec:results}\n\n\
+    The results.\n\n\
+    \\section*{Background\\footnote{Note on the background.}}\\label{sec:background}\n\n\
+    The background.\n\n\
+    \\subsubsection[alt={Short title}]{A long title\\footnote{Note on the long title.}}\\label{sec:long}\n\n\
+    The long one.\n\n\
+    \\paragraph{Method\\footnote{Note on the method.}}\\label{sec:method}\n\
+    The method.\n\n\
+    See \\ref{sec:results}, \\ref{sec:background}, \\ref{sec:long} and \\ref{sec:method}.\n";
+
+#[test]
+fn a_title_that_holds_a_note_is_written_again_as_shown_in_each_form() {
+    let forms = [
+        (true, true, "xnotes-heading-titles.tex"),
+        (false, true, "xnotes-heading-titles-no-heading-hook.tex"),
+        (true, false, "xnotes-heading-titles-no-xnote-hooks.tex"),
+        (false, false, "xnotes-heading-titles-no-hooks.tex"),
+    ];
+    for (heading_hook, xnote_hooks, golden) in forms {
+        let render =
+            LatexRecomposedRenderOptions { heading_hook, xnote_hooks, ..LatexRecomposedRenderOptions::default() };
+        let run = recompose_with(&std(), &[HEADING_TITLES], render);
+        assert_only_unchecked_output(&run);
+        let body = output(&run);
+        let note = if xnote_hooks { "\\flmXNfootnote{" } else { "\\footnote{" };
+        // Each note is written once, in its title; no copy holds it.
+        assert_eq!(count(&body, "Note on the"), 4, "{golden}: {body}");
+        assert_eq!(count(&body, note), 4, "{golden}: {body}");
+        let results = format!("\\section{{Results{note}Note on the results.}}}}");
+        let background = format!("\\section*{{Background{note}Note on the background.}}}}");
+        let long = format!("{{A long title{note}Note on the long title.}}}}");
+        let method = format!("{{Method{note}Note on the method.}}}}");
+        if heading_hook {
+            for (keys, title) in [
+                ("[toc=true,movable={Results}]", results),
+                ("[toc=true,movable={Background}]", background),
+                ("[toc=true,alt={Short title},movable={A long title}]", long),
+                ("[toc=true,movable={Method}]", method),
+            ] {
+                assert!(body.contains(&format!("\\flmHeading{keys}\n")), "{golden}: {keys}: {body}");
+                assert!(body.contains(&title), "{golden}: {title}: {body}");
+            }
+        } else {
+            // The optional argument of an unstarred heading: the alternative
+            // title where it is written, else the title as shown again; a
+            // starred heading has none.
+            assert!(body.contains(&format!("\\section[Results]{{Results{note}")), "{golden}: {body}");
+            assert!(body.contains(&background), "{golden}: {body}");
+            assert!(body.contains(&format!("\\subsubsection[Short title]{long}")), "{golden}: {body}");
+            assert!(body.contains(&format!("\\paragraph[Method]{method}")), "{golden}: {body}");
+            assert!(!body.contains("movable"), "{golden}: {body}");
+        }
+        assert_golden(golden, &run);
+    }
+}
+
+/// A numbered float and an unnumbered labeled float, each with a caption
+/// that holds a note, each referred to, then a note outside the floats.
+const FLOAT_CAPTIONS: &str = "\\begin{figure}\\includegraphics{figures/a.png}\\caption{A plot\\footnote{Note on the plot.}}\
+    \\label{figure:plot}\\end{figure}\n\n\
+    \\begin{figure}\\nonumber\\includegraphics{figures/b.png}\\caption{A photo\\footnote{Note on the photo.}}\
+    \\label{figure:photo}\\end{figure}\n\n\
+    See \\ref{figure:plot} and \\ref{figure:photo}.\\footnote{Note on the text.}\n";
+
+#[test]
+fn a_caption_that_holds_a_note_is_written_again_as_shown_in_each_form() {
+    let forms = [
+        (true, true, "xnotes-float-captions.tex"),
+        (false, true, "xnotes-float-captions-no-float-hook.tex"),
+        (true, false, "xnotes-float-captions-no-xnote-hooks.tex"),
+        (false, false, "xnotes-float-captions-no-hooks.tex"),
+    ];
+    for (float_hook, xnote_hooks, golden) in forms {
+        let render =
+            LatexRecomposedRenderOptions { float_hook, xnote_hooks, ..LatexRecomposedRenderOptions::default() };
+        let run = recompose_with(&std(), &[FLOAT_CAPTIONS], render);
+        assert_eq!(identifiers_but_unknown_size(&run), [UNCHECKED_OUTPUT], "{}", run.diagnostics().render_all());
+        let body = output(&run);
+        let note = if xnote_hooks { "\\flmXNfootnote{" } else { "\\footnote{" };
+        // Each note is written once, in its caption; no copy holds it.
+        assert_eq!(count(&body, "Note on the"), 3, "{golden}: {body}");
+        assert_eq!(count(&body, note), 3, "{golden}: {body}");
+        // The numbered float's caption gets the copy as its optional
+        // argument; the unnumbered one's gets none, and the copy is its
+        // display text.
+        let plot = format!("\\caption[A plot]{{A plot{note}Note on the plot.}}}}");
+        let star = if float_hook { "" } else { "*" };
+        let photo = format!("\\caption{star}{{A photo{note}Note on the photo.}}}}");
+        for expected in [plot.as_str(), photo.as_str(), "\\flmLabelsWithDisplayText{A photo}{"] {
+            assert!(body.contains(expected), "{golden}: {expected}: {body}");
+        }
+        assert_golden(golden, &run);
+    }
 }
 
 #[test]

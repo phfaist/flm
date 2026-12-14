@@ -42,7 +42,8 @@
 //!
 //! **The editor a place opens in** is chosen by [`Editors::choose`], from the name the
 //! viewer settings or the program's command line give; the request to open a place names
-//! no editor.
+//! no editor. A name that a person types, on the command line, becomes an [`EditorName`]
+//! through [`EditorName::parse`].
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -209,7 +210,35 @@ impl PartialEq for Editor {
 
 impl Eq for Editor {}
 
-/// The error of [`Editors::find`] when the editor's name is neither one of [`EDITORS`] nor
+/// The name of an editor that the preview knows: one of [`EDITORS`], or [`CUSTOM`].
+///
+/// [`EditorName::parse`] makes an `EditorName` from a name as a person types it, such as
+/// the value of the option `--editor` of `flm watch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditorName(&'static str);
+
+impl EditorName {
+    /// Returns the editor named `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnknownEditor`] when `name` is neither one of [`EDITORS`] nor [`CUSTOM`].
+    pub fn parse(name: &str) -> Result<EditorName, UnknownEditor> {
+        EDITORS
+            .into_iter()
+            .chain([CUSTOM])
+            .find(|&known| known == name)
+            .map(EditorName)
+            .ok_or_else(|| UnknownEditor { name: name.to_owned() })
+    }
+
+    /// The editor's name: one of [`EDITORS`], or [`CUSTOM`].
+    pub fn name(&self) -> &'static str {
+        self.0
+    }
+}
+
+/// The error of [`EditorName::parse`] when the name is neither one of [`EDITORS`] nor
 /// [`CUSTOM`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownEditor {
@@ -405,8 +434,8 @@ impl Chosen<'_> {
 pub struct Editors {
     /// The editors found, in the order of [`EDITORS`].
     found: Vec<Editor>,
-    /// The name of the editor the command line asks for.
-    preferred: Option<String>,
+    /// The editor the command line asks for.
+    preferred: Option<EditorName>,
     /// The editor command the command line gives.
     command: Option<EditorCommand>,
     /// The application folders the editors were looked for in.
@@ -431,22 +460,7 @@ impl Editors {
     /// `Sublime Text.app/Contents/SharedSupport/bin/subl` and `MacVim.app/Contents/bin/mvim`;
     /// `gvim`, `vim` and `nvim` are looked for on the search path only. A program counts only
     /// when it is an executable file.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UnknownEditor`] when `preferred` is neither one of [`EDITORS`] nor
-    /// [`CUSTOM`].
-    pub fn find(
-        preferred: Option<&str>,
-        search_path: Option<&OsStr>,
-        application_folders: &[PathBuf],
-    ) -> Result<Editors, UnknownEditor> {
-        if let Some(name) = preferred
-            && !EDITORS.contains(&name)
-            && name != CUSTOM
-        {
-            return Err(UnknownEditor { name: name.to_owned() });
-        }
+    pub fn find(preferred: Option<EditorName>, search_path: Option<&OsStr>, application_folders: &[PathBuf]) -> Editors {
         let known: &'static [Known] = &KNOWN;
         let found: Vec<Editor> = known
             .iter()
@@ -457,7 +471,7 @@ impl Editors {
                 Some(Editor { known, program })
             })
             .collect();
-        Ok(Editors { found, preferred: preferred.map(str::to_owned), command: None, folders: application_folders.to_vec() })
+        Editors { found, preferred, command: None, folders: application_folders.to_vec() }
     }
 
     /// No editor: a preview with these editors and no editor command opens no place.
@@ -487,10 +501,11 @@ impl Editors {
         self.found.iter().find(|editor| editor.name() == name)
     }
 
-    /// The name of the editor that the program's command line asks for: it counts over the
-    /// one of the viewer settings, as the server reads them at start.
-    pub fn preferred(&self) -> Option<&str> {
-        self.preferred.as_deref()
+    /// The editor that the program's command line asks for: it counts over the one of the
+    /// viewer settings until a page of the server chooses an editor (see
+    /// [`Server`](super::server::Server), "The viewer settings").
+    pub fn preferred(&self) -> Option<EditorName> {
+        self.preferred
     }
 
     /// The editor command that the program's command line gives.
@@ -955,20 +970,20 @@ mod tests {
     #[test]
     fn a_name_that_is_no_editor_is_refused() {
         for name in ["nano", "emacs"] {
-            assert_eq!(Editors::find(Some(name), None, &[]), Err(UnknownEditor { name: String::from(name) }));
+            assert_eq!(EditorName::parse(name), Err(UnknownEditor { name: String::from(name) }));
         }
-        let none = Editors::find(None, None, &[]).unwrap();
+        let none = Editors::find(None, None, &[]);
         assert!(none.is_empty());
         assert_eq!(none.choose(&[], None), None);
         assert_eq!(none, Editors::none());
-        assert!(Editors::find(Some(CUSTOM), None, &[]).is_ok());
+        assert_eq!(EditorName::parse(CUSTOM).map(|name| name.name()), Ok(CUSTOM));
     }
 
     #[test]
     fn the_message_for_no_editor_says_where_the_editors_were_looked_for() {
         // The application folders given get through.
         let folders = [PathBuf::from("/nowhere/Applications"), PathBuf::from("/nowhere/home/Applications")];
-        let message = Editors::find(None, None, &folders).unwrap().none_found();
+        let message = Editors::find(None, None, &folders).none_found();
         for folder in &folders {
             assert!(message.contains(&folder.display().to_string()), "{message}");
         }

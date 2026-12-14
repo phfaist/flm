@@ -16,6 +16,9 @@
 //!    `ext+@acme/style`).
 //! 3. Any other path is a *bare path*. It holds no `:`.
 //!
+//! An empty path, and a root followed by nothing (`doc:`), are refused
+//! ([`PathErrorKind::Empty`]): a folder itself is written `.` (`.`, `doc:.`).
+//!
 //! # The roots
 //!
 //! | Root | The folder | The path after the root |
@@ -59,7 +62,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use crate::source::{ExtensionFiles, Outside, held_at, is_absolute};
+use crate::source::{Outside, SharedFiles, held_at, is_absolute};
 
 /// The prefix of the root of an extension's folder, `ext+NAME`.
 const EXT_PREFIX: &str = "ext+";
@@ -184,9 +187,10 @@ impl QualifiedPath {
 }
 
 impl fmt::Display for QualifiedPath {
-    /// `ROOT:PATH`.
+    /// `ROOT:PATH`; the folder of the root itself, an empty path, is written
+    /// `ROOT:.`, which [`WrittenPath::parse`] reads back.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.root, self.path)
+        write!(f, "{}:{}", self.root, written_folder(&self.path))
     }
 }
 
@@ -210,16 +214,21 @@ impl WrittenPath {
     ///
     /// # Errors
     ///
-    /// [`PathErrorKind::DriveLetter`] for a root of one letter, alone or after
-    /// `\`; [`PathErrorKind::UnknownRoot`] for a root that is none of the six;
-    /// and, under a base folder, the errors of [`QualifiedPath::new`].
+    /// [`PathErrorKind::Empty`] for an empty `text` and for a root followed by
+    /// nothing; [`PathErrorKind::DriveLetter`] for a root of one letter, alone
+    /// or after `\`; [`PathErrorKind::UnknownRoot`] for a root that is none of
+    /// the six; and, under a base folder, the errors of [`QualifiedPath::new`].
     pub fn parse(text: &str) -> Result<WrittenPath, PathError> {
+        let error = |kind| PathError { path: text.to_string(), kind };
+        if text.is_empty() {
+            return Err(error(PathErrorKind::Empty));
+        }
         if is_absolute(text) {
             return Ok(WrittenPath::Qualified(QualifiedPath { root: Root::Doc, path: text.to_string() }));
         }
         let Some((root, path)) = text.split_once(':') else { return Ok(WrittenPath::Bare(text.to_string())) };
-        let error = |kind| PathError { path: text.to_string(), kind };
         let root = match root {
+            "self" if path.is_empty() => return Err(error(PathErrorKind::Empty)),
             "self" => {
                 return held_at("", path).map(WrittenPath::Own).map_err(|outside| error(outside_at(outside, "self")))
             }
@@ -236,6 +245,9 @@ impl WrittenPath {
                 _ => return Err(error(PathErrorKind::UnknownRoot(root.to_string()))),
             },
         };
+        if path.is_empty() {
+            return Err(error(PathErrorKind::Empty));
+        }
         QualifiedPath::new(root, path).map(WrittenPath::Qualified)
     }
 
@@ -258,7 +270,7 @@ impl WrittenPath {
                 Ok(QualifiedPath { root: place.root.clone(), path })
             }
             WrittenPath::Own(path) => {
-                Err(PathError { path: format!("self:{path}"), kind: PathErrorKind::OwnOutsidePackage })
+                Err(PathError { path: format!("self:{}", written_folder(&path)), kind: PathErrorKind::OwnOutsidePackage })
             }
             WrittenPath::Bare(bare) => place.join(&bare),
         }
@@ -292,7 +304,8 @@ pub fn setting_path(written: &str, place: &QualifiedPath) -> Result<String, Path
     if written.starts_with("http://") || written.starts_with("https://") {
         return Ok(written.to_string());
     }
-    Ok(WrittenPath::parse(written)?.at(place)?.to_string())
+    let at = WrittenPath::parse(written)?.at(place).map_err(|error| PathError { path: written.to_string(), ..error })?;
+    Ok(at.to_string())
 }
 
 /// The bare path `bare` written in the file `file` of an extension (the
@@ -306,8 +319,14 @@ pub fn setting_path(written: &str, place: &QualifiedPath) -> Result<String, Path
 /// folder.
 pub(crate) fn own_beside(file: &str, bare: &str) -> Result<String, PathError> {
     held_at(file, bare)
-        .map(|path| format!("self:{path}"))
+        .map(|path| format!("self:{}", written_folder(&path)))
         .map_err(|outside| PathError { path: bare.to_string(), kind: outside_at(outside, "self") })
+}
+
+/// The path `path` as written after a root: `.` for the empty path, the
+/// folder of the root itself, which is not written empty.
+fn written_folder(path: &str) -> &str {
+    if path.is_empty() { "." } else { path }
 }
 
 /// Whether `root` is a drive letter: one ASCII letter, alone or after `\`.
@@ -340,7 +359,9 @@ fn outside_at(outside: Outside, root: &str) -> PathErrorKind {
 /// ([`PathErrorKind`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathError {
-    /// The path as written (a bare path that climbs: the bare path).
+    /// The path as written. Of `self:`, [`WrittenPath::at`] holds only the
+    /// path read ([`WrittenPath::Own`]) and gives `self:` and that path;
+    /// [`setting_path`] gives the text as written.
     pub path: String,
     /// Why the path has no meaning.
     pub kind: PathErrorKind,
@@ -349,6 +370,9 @@ pub struct PathError {
 /// Why a path has no meaning ([`PathError`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathErrorKind {
+    /// The path is empty, or a root is followed by nothing (`doc:`); a folder
+    /// itself is written `.` (`doc:.`).
+    Empty,
     /// The root, written, is none of the six.
     UnknownRoot(String),
     /// The root is a drive letter; the form of the path on Windows
@@ -375,6 +399,8 @@ impl fmt::Display for PathError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = &self.path;
         match &self.kind {
+            PathErrorKind::Empty if path.is_empty() => f.write_str("Missing path"),
+            PathErrorKind::Empty => write!(f, "Missing path after ‘{path}’"),
             PathErrorKind::UnknownRoot(root) => write!(
                 f,
                 "Unknown root ‘{root}’ of the path ‘{path}’ (the roots are ‘self’, ‘ext+NAME’, ‘std’, ‘doc’, ‘cwd’ \
@@ -405,10 +431,6 @@ impl fmt::Display for PathError {
 }
 
 impl std::error::Error for PathError {}
-
-/// The shared files of an extension, readable from any thread
-/// ([`ExtensionFiles::shared`]).
-pub type SharedFiles = Arc<dyn ExtensionFiles + Send + Sync>;
 
 /// The extensions of one preparation by their use names: the root `ext+NAME`.
 /// The [loader](crate::loader::ExtensionLoader) registers the shared files of
@@ -493,6 +515,26 @@ mod tests {
             let path = qualified(text);
             assert_eq!((path.root(), path.path()), (&Root::Doc, text));
         }
+    }
+
+    #[test]
+    fn an_empty_path_and_a_root_followed_by_nothing_are_refused() {
+        for text in ["", "doc:", "self:", "ext+x:", "std:", "cwd:", "https:"] {
+            let error = WrittenPath::parse(text).unwrap_err();
+            assert_eq!((error.path.as_str(), error.kind), (text, PathErrorKind::Empty));
+        }
+        assert_eq!(qualified("doc:.").path(), ".");
+        assert_eq!(WrittenPath::parse(".").unwrap(), WrittenPath::Bare(String::from(".")));
+    }
+
+    #[test]
+    fn the_folder_of_a_root_is_written_as_a_path_that_reads_back() {
+        let place = qualified("ext+x:flm.yaml");
+        for (written, at) in [(".", "ext+x:."), ("self:.", "ext+x:."), ("std:.", "std:.")] {
+            assert_eq!(setting_path(written, &place).unwrap(), at);
+            assert_eq!(qualified(at), WrittenPath::parse(written).unwrap().at(&place).unwrap());
+        }
+        assert_eq!(own_beside("letter.js", ".").unwrap(), "self:.");
     }
 
     #[test]

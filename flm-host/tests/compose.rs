@@ -94,7 +94,7 @@ fn the_none_template_gives_the_content_and_the_pieces_alone() {
 
 #[test]
 fn every_region_placed_carries_its_identifier_and_the_table_holds_its_html() {
-    for template in ["simple", "none"] {
+    for template in ["simple", "article", "none"] {
         let option = format!("compose.template={template}");
         let (built, page) = render(PAPER, "html", &[option.as_str()]);
         let table = built.run.table(HTML_REGIONS).unwrap().expect("the composer's table");
@@ -746,6 +746,45 @@ fn a_package_names_its_own_files_in_the_settings_of_the_compose_template_of_anot
     let linked = linked.unwrap_or_else(|| panic!("{page}"));
     let logo = received.iter().find(|file| file.path.ends_with(linked)).unwrap_or_else(|| panic!("{linked}: {received:?}"));
     assert_eq!(logo.bytes, b"the logo of mytemplate");
+}
+
+/// The files of a document that uses `paths`, whose compose template declares the path
+/// settings `logo`, of default `null`, and `banner`, of default `banner.png`, and shows
+/// whether each is `null`; the document's front matter writes `written` in the template's
+/// settings.
+fn path_settings(written: &str) -> MemoryFiles {
+    let description = "name: paths\noutput: html\nengine: minijinja\nmain: paths.html\naccepts: all\n\
+                       settings:\n  type: object\n  properties:\n    \
+                       logo: {type: [string, 'null'], default: null, x-flm-marks: [path]}\n    \
+                       banner: {type: [string, 'null'], default: banner.png, x-flm-marks: [path]}\n";
+    let doc = format!(
+        "---\nflm:\n  use: [paths]\n  features:\n    compose:\n      template: {{html: paths}}\n      \
+         template_config:\n        html:\n          paths: {written}\n---\nHello.\n"
+    );
+    MemoryFiles::new()
+        .with("doc/paper.flm", &doc)
+        .with("defs/paths/flmextension.yaml", "flm: {}\n")
+        .with("defs/paths/templates/html/paths/flmtemplate.yaml", description)
+        .with("defs/paths/templates/html/paths/paths.html", "[{{ config.logo is none }}][{{ config.banner is none }}]\n")
+}
+
+#[test]
+fn a_path_setting_whose_value_is_null_stays_null() {
+    let (page, _) = render_with_extensions(path_settings("{banner: null}"));
+    assert_eq!(page, "[True][True]\n");
+}
+
+#[test]
+fn an_empty_path_in_a_setting_is_refused_at_the_place_that_writes_it() {
+    let mut request = request("html", &[]);
+    request.extension_folders = vec![ExtensionFolder { path: String::from("defs"), required: false }];
+    let Err(error) = prepare(request, Arc::new(path_settings("{banner: ''}")), &[], &Scope::none()) else {
+        panic!("an empty path is refused")
+    };
+    assert_eq!(error.kind, PrepareErrorKind::Settings);
+    let [problem] = error.problems.as_slice() else { panic!("{:?}", error.problems) };
+    assert_eq!(problem.file.as_deref(), Some("doc/paper.flm"));
+    assert!(problem.place.is_some(), "{problem:?}");
 }
 
 #[test]

@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.06788627.sty
+% flm: style file flmrecomposed.ee1a1ad0.sty
 Before the list, a list in running text \begin{itemize}\item one\item two\end{itemize} and the sentence goes on.
 
 \begin{enumerate}
@@ -13,9 +13,9 @@ fn main() {}
 \item A nested list:
 \begin{itemize}\item\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{verbcode}]{inline} code\item\emph{emphasis}\end{itemize}
 \end{enumerate}%%
-% ===== latex-recomposed:style flmrecomposed.06788627.sty =====
+% ===== latex-recomposed:style flmrecomposed.ee1a1ad0.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.06788627}
+\ProvidesPackage{flmrecomposed.ee1a1ad0}
 % --- packages ---
 % flm.latex.pkg.fvextra
 \RequirePackage{fvextra}
@@ -123,8 +123,9 @@ fn main() {}
 % flm.latex.def.verbatim
 % Verbatim content. Inline content is written as
 %   \EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{<kind>}]{<escaped content>}
-% and block content as the flmVerbatimCode environment. \EscVerb comes with
-% fvextra 1.5 (2022) and later, which this file requires.
+% and a code block as the flmVerbatimCode environment, or as the environment
+% the settings select where code blocks are written without that hook.
+% \EscVerb comes with fvextra 1.5 (2022) and later, which this file requires.
 % \flmVRBFamily, the font family of the surrounding text, is given to fancyvrb
 % as fontfamily: fancyvrb keeps that family, and each kind's hook alone sets the
 % font. It is expandable, as fancyvrb's fontfamily needs.
@@ -153,9 +154,7 @@ fn main() {}
   {\end{Verbatim}}
 % flmVerbatimText[<lang>]: a block of plain verbatim text, set with the
 % verbtext hook in the font family of the surrounding text. It takes the same
-% optional argument as flmVerbatimCode and ignores it, so that one command
-% (\flmVerbatimBlock below), which always writes the brackets, serves either
-% environment.
+% optional argument as flmVerbatimCode and ignores it.
 \ProvideDocumentEnvironment{flmVerbatimText}{O{}}{%
   \VerbatimEnvironment
   \begin{Verbatim}[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{verbtext}]}%
@@ -166,9 +165,13 @@ fn main() {}
 % body-grabbing environment hands over, inside a definition's own body -- where
 % LaTeX has read the characters long before anything can say they are verbatim.
 % The three arguments:
-%   <options>     the block environment's own optional argument, always
-%                 written, [<lang>] or [];
-%   <environment> the environment's name, flmVerbatimCode for a code block;
+%   <options>     the block environment's own optional argument, given
+%                 exactly where the environment takes one ([<lang>] or [] for
+%                 flmVerbatimCode, [language=<lang>] or [] for lstlisting) and
+%                 not at all for one that takes none (verbatim);
+%   <environment> the environment's name: flmVerbatimCode for a code block,
+%                 or the environment the settings select where code blocks
+%                 are written without that hook (verbatim or lstlisting);
 %   <lines>       one brace group per line of the block, and inside each line
 %                 one brace group per tab-separated segment, every segment
 %                 written in the encoding \EscVerb reads (a backslash before
@@ -180,10 +183,11 @@ fn main() {}
 %                 brace groups survive both.
 % The command un-escapes every segment with fvextra's own un-escaper, joins the
 % segments of a line with a tab and the lines with a line feed, and hands
-% \begin{<environment>}[<options>] ... \end{<environment>} to \scantokens,
-% which offers that text to TeX as if it were a file: the environment is
-% entered for real, and fancyvrb reads its lines the way it reads them out of
-% any file. This is the only place this file uses \scantokens, and it is the
+% \begin{<environment>}[<options>] ... \end{<environment>}, the brackets
+% written only where the command received <options>, to \scantokens, which
+% offers that text to TeX as if it were a file: the environment is entered
+% for real, and fancyvrb reads its lines the way it reads them out of any
+% file. This is the only place this file uses \scantokens, and it is the
 % whole mechanism -- nothing is saved anywhere, no name is made up, nothing
 % outlives the call. The \begin and the \end are written as plain characters
 % (\string\begin\string{...) because \scantokens puts a space after every
@@ -205,13 +209,14 @@ fn main() {}
 \endgroup
 \let\flm@vrb@stop\relax
 \let\flm@vrb@leave\relax
-\ProvideDocumentCommand\flmVerbatimBlock{O{} m m}{%
+\ProvideDocumentCommand\flmVerbatimBlock{o m m}{%
   \ifhmode\let\flm@vrb@leave\leavevmode\else\let\flm@vrb@leave\relax\fi
   \begingroup
     \gdef\flm@vrb@acc{}\def\flm@vrb@lsep{}%
+    \IfValueTF{#1}{\def\flm@vrb@opt{[#1]}}{\let\flm@vrb@opt\@empty}%
     \flm@vrb@lines#3\flm@vrb@stop
     \xdef\flm@vrb@src{%
-      \string\begin\string{#2\string}[#1]\flm@vrb@nl
+      \string\begin\string{#2\string}\flm@vrb@opt\flm@vrb@nl
       \flm@vrb@acc\flm@vrb@nl\string\end\string{#2\string}}%
   \endgroup
   \edef\flm@vrb@restorenl{\newlinechar=\the\newlinechar\relax}%
@@ -244,10 +249,12 @@ fn main() {}
 % and no separator between the lines. The two definitions are in a hook that
 % runs when the document begins and does nothing where hyperref is absent, so
 % this file neither requires hyperref nor cares whether it is loaded before or
-% after it.
+% after it. A bookmark is made by expansion alone, so the block's definition
+% there is an expandable command, which reads the optional argument where the
+% call gives one.
 \AtBeginDocument{\ifdefined\pdfstringdefDisableCommands
   \pdfstringdefDisableCommands{%
     \def\EscVerb[#1]#2{#2}%
-    \def\flmVerbatimBlock[#1]#2#3{#3}%
+    \DeclareExpandableDocumentCommand\flmVerbatimBlock{o m m}{#3}%
   }\fi}
 \endinput

@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.df955911.sty
+% flm: style file flmrecomposed.4d9834e9.sty
 \flmHeading[toc=true]
 \section{Numbers}{\flmLabels{\label{ref1}}}
 
@@ -14,14 +14,12 @@ a&b\\
 \bottomrule
 }
 %%
-% ===== latex-recomposed:style flmrecomposed.df955911.sty =====
+% ===== latex-recomposed:style flmrecomposed.4d9834e9.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.df955911}
+\ProvidesPackage{flmrecomposed.4d9834e9}
 % --- packages ---
 % flm.latex.pkg.tabularray
 \RequirePackage{tabularray}
-% flm.latex.pkg.xcolor
-\RequirePackage{xcolor}
 % flm.latex.pkg.zref-clever
 \RequirePackage{zref-clever}
 % --- commands and environments the library defines for the document ---
@@ -31,7 +29,14 @@ a&b\\
 % Redefine it to set these notes another way.
 \ProvideDocumentCommand\flmXNfootnote{+O{} +m}{\footnote{#1#2}}
 % flm.latex.def.cells
-% Tables of cells. A table is written
+% Tables of cells. A table is set in the tblr environment of the tabularray
+% package, its rows between \toprule and \bottomrule of tabularray's booktabs
+% library. tabularray's counter library restores LaTeX's counters after the
+% passes in which tabularray sets a cell only to measure it.
+\UseTblrLibrary{booktabs}
+\UseTblrLibrary{counter}
+% flm.latex.def.cells.table
+% Tables of cells through a hook. A table is written
 % \flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}: <natural> and
 % <fitted> are two column specifications of the tblr environment of the
 % tabularray package (<natural> has c for each column, <fitted> has X[-1]
@@ -46,19 +51,7 @@ a&b\\
 % at its natural width, where no paragraph can begin. A header cell is set
 % in \flmCellsHeaderFont. Redefine \flmCellsTable to set tables another way,
 % or one of the four other commands to change one part of it.
-% A cell's custom style <name> is written \flmCellsSet{<name>} at the start
-% of the cell's text: a tabularray table command that applies the tabularray
-% cell keys held in \flmCellsKeys<name>. \flmCellsStyleKeys{<name>}{<keys>}
-% sets those keys unless keys are already set for <name>: define
-% \flmCellsKeys<name> before loading this file, or redefine it after, to
-% change how a style looks. The shipped styles green, blue, yellow and red
-% set the background colors flmCellsColor<name>, which you can define before
-% loading this file.
-% tabularray's counter library restores LaTeX's counters after the passes in
-% which tabularray sets a cell only to measure it.
 % The macros with @ in their names are internals, not a customization point.
-\UseTblrLibrary{booktabs}
-\UseTblrLibrary{counter}
 \providecommand\flmCellsHeaderFont{\bfseries}
 \providecommand\flmCellsBeginCenter{\begin{center}}
 \providecommand\flmCellsEndCenter{\end{center}}
@@ -70,27 +63,11 @@ a&b\\
     {\leavevmode\box0}
     {\begin{tblr}{width=\flmCellsMaxWidth,colspec={#2},#3}#4\end{tblr}}}
 \long\def\flm@cells@iflr#1#2{\mode_if_horizontal:TF {\mode_if_inner:TF {#1} {#2}} {#2}}
-\def\flm@cells@set#1{\ifcsname flmCellsKeys#1\endcsname
-  \exp_args:Nnv \tblr_set_cell:nn {} {flmCellsKeys#1}\fi}
 \ExplSyntaxOff
 \ProvideDocumentCommand\flmCellsTable{+m +m +m +m}{%
   \flm@cells@iflr
     {\flm@cells@fit{#1}{#2}{#3}{#4}}%
     {\flmCellsBeginCenter\flm@cells@fit{#1}{#2}{#3}{#4}\flmCellsEndCenter}}
-\ProvideDocumentCommand\flmCellsStyleKeys{m m}{%
-  \expandafter\providecommand\csname flmCellsKeys#1\endcsname{#2}}
-\ifcsname flmCellsSet\endcsname\else
-  \NewTableCommand\flmCellsSet[1]{\flm@cells@set{#1}}
-  \ProvideDocumentCommand\flmCellsSet{m}{}
-\fi
-\providecolor{flmCellsColorgreen}{RGB}{200,255,200}
-\providecolor{flmCellsColorblue}{RGB}{200,220,255}
-\providecolor{flmCellsColoryellow}{RGB}{255,255,200}
-\providecolor{flmCellsColorred}{RGB}{255,200,200}
-\flmCellsStyleKeys{green}{bg=flmCellsColorgreen}
-\flmCellsStyleKeys{blue}{bg=flmCellsColorblue}
-\flmCellsStyleKeys{yellow}{bg=flmCellsColoryellow}
-\flmCellsStyleKeys{red}{bg=flmCellsColorred}
 % flm.latex.def.refs
 % \flmRef[<options>]{<label>}: a reference that gives the name of its target
 % ("Section 2"), set by \zcref of the zref-clever package.
@@ -247,8 +224,8 @@ a&b\\
 % optional argument, and giving one to \section* is not an error, it is
 % silently wrong -- \section*[Short]{Long} takes one token as its heading,
 % so the opening bracket alone becomes the heading and Short, the closing
-% bracket and Long all run together into the following paragraph. Two keys
-% are defined:
+% bracket and Long all run together into the following paragraph. Three
+% keys are defined:
 %
 %   toc=true|false     whether the heading is listed in the table of contents.
 %                      Absent, it is listed as LaTeX lists it. After a starred
@@ -256,20 +233,27 @@ a&b\\
 %                      lists, \addcontentsline{toc}{<level>}{<entry>} adds it:
 %                      <level> is the command's own name (section for
 %                      \section), <entry> the alternative title if alt was
-%                      written, else the title; under hyperref the starred
-%                      command has already placed the anchor the line links
-%                      to. On an unstarred heading toc=false is not honored:
-%                      the heading stays listed and a warning says so.
+%                      written, else movable if it was written, else the
+%                      title; under hyperref the starred command has already
+%                      placed the anchor the line links to. On an unstarred
+%                      heading toc=false is not honored: the heading stays
+%                      listed and a warning says so.
 %
 %   alt={Short title}  an alternative title: what goes into the table of
 %                      contents, the running head and the PDF bookmark, while
 %                      the page keeps the full title. It is handed to the
 %                      sectioning command as its own optional argument, so it
 %                      does what \section[Short title]{Full title} does, and
-%                      nothing else: a reference to an unnumbered heading still
-%                      prints the full title. A starred heading does not hand
+%                      nothing else: a reference to an unnumbered heading
+%                      does not print it. A starred heading does not hand
 %                      it to the sectioning command; where it is written
 %                      toc=true, alt is its line in the table of contents.
+%
+%   movable={Title}    the title as shown again: the title with what is tied
+%                      to its place, such as a footnote, left out. Where alt
+%                      is not written, it does what alt does. A reference to
+%                      an unnumbered heading prints it where it is written,
+%                      and the full title where it is not.
 %
 % What counts is whether the key was written, not what it holds. alt={} is an
 % empty alternative title and is handed over as \section[]{Full title}, which
@@ -277,17 +261,20 @@ a&b\\
 % at all, and an empty one ([]), hand nothing over and leave the sectioning
 % command exactly as it was. Writing alt with no value is LaTeX's own error,
 % as is a key that is not defined here, and a value of toc other than true or
-% false. The values and the record that alt was written are cleared at every
-% call, so one heading's keys never reach the next. The recomposed LaTeX writes
-% toc on every heading and alt where the heading was given an alternative
-% title; both keys are also there for a document written by hand and for a
-% user who redefines the hook.
+% false; the same holds for movable. The values and the record that alt or
+% movable was written are cleared at every call, so one heading's keys never
+% reach the next. The optional argument handed to the sectioning command is
+% braced, so that a ] in it does not end it. The recomposed LaTeX writes toc
+% on every heading, alt where the heading was given an alternative title, and
+% movable where the title holds something tied to its place; the keys are
+% also there for a document written by hand and for a user who redefines the
+% hook.
 %
 % Redefine \flmHeading to change what a heading does. The block below uses
 % expl3, LaTeX's programming layer, which is part of the format and needs no
 % package; its names read only between \ExplSyntaxOn and \ExplSyntaxOff.
 % \keys_define:nn declares the keys and \keys_set:nn reads a list of them;
-% \bool_if:NTF asks whether the key was written. The three declarations are
+% \bool_if:NTF asks whether the key was written. The five declarations are
 % guarded on their own names, as every declaration in this file is, so that two
 % of these style files can be loaded in one LaTeX run. The macros with @ in
 % their names are internals, not a customization point: redefine \flmHeading,
@@ -296,13 +283,18 @@ a&b\\
 \ifcsname flm@heading@alt\endcsname\else\tl_new:N \flm@heading@alt\fi
 \ifcsname flm@heading@given\endcsname\else\bool_new:N \flm@heading@given\fi
 \ifcsname flm@heading@toc\endcsname\else\tl_new:N \flm@heading@toc\fi
+\ifcsname flm@heading@movable\endcsname\else\tl_new:N \flm@heading@movable\fi
+\ifcsname flm@heading@movable@given\endcsname\else\bool_new:N \flm@heading@movable@given\fi
 \keys_define:nn {flm/heading}
   {alt .code:n = {\tl_set:Nn \flm@heading@alt {#1}
                   \bool_set_true:N \flm@heading@given} ,
    alt .value_required:n = true ,
+   movable .code:n = {\tl_set:Nn \flm@heading@movable {#1}
+                      \bool_set_true:N \flm@heading@movable@given} ,
+   movable .value_required:n = true ,
    toc .choices:nn = {true, false} {\tl_set_eq:NN \flm@heading@toc \l_keys_choice_tl} ,
    toc .value_required:n = true}
-\def\flm@heading@withalt#1#2#3{#2[#1]{#3}}
+\def\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}
 % The contents line of a starred heading: <level> then <entry>.
 \def\flm@heading@addtoc#1#2{\addcontentsline{toc}{#1}{#2}}
 % toc=false on an unstarred heading: the heading stays listed.
@@ -312,6 +304,8 @@ a&b\\
 \ProvideDocumentCommand\flmHeading{O{} m s m m}{%
   \tl_clear:N \flm@heading@alt
   \bool_set_false:N \flm@heading@given
+  \tl_clear:N \flm@heading@movable
+  \bool_set_false:N \flm@heading@movable@given
   \tl_clear:N \flm@heading@toc
   \keys_set:nn {flm/heading} {#1}%
   \def\@currentcounter{}%
@@ -321,13 +315,19 @@ a&b\\
        {\edef\flm@heading@level{\cs_to_str:N #2}%
         \bool_if:NTF \flm@heading@given
           {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@alt}
-          {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}
+          {\bool_if:NTF \flm@heading@movable@given
+             {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@movable}
+             {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}}
     {\str_if_eq:VnT \flm@heading@toc {false} {\flm@heading@notoc{#2}}%
      \bool_if:NTF \flm@heading@given
        {\exp_args:NV \flm@heading@withalt \flm@heading@alt #2{#4}}
-       {#2{#4}}}%
+       {\bool_if:NTF \flm@heading@movable@given
+          {\exp_args:NV \flm@heading@withalt \flm@heading@movable #2{#4}}
+          {#2{#4}}}}%
   \ifx\@currentcounter\@empty
-    \flmLabelsWithDisplayText{#4}{#5}%
+    \bool_if:NTF \flm@heading@movable@given
+      {\exp_args:NV \flmLabelsWithDisplayText \flm@heading@movable {#5}}
+      {\flmLabelsWithDisplayText{#4}{#5}}%
   \else
     #5%
   \fi}

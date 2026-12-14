@@ -1,46 +1,43 @@
-//! This module provides [`parse_fragment`], which parses FLM source text into a
-//! [`Fragment`], along with its options ([`ParseOptions`]) and the errors that
-//! it returns ([`FragmentError`]).
+//! This module provides [`parse_fragment`] and [`parse_fragment_with_state`],
+//! which parse FLM source text into a [`Fragment`], along with their options
+//! ([`ParseOptions`]) and the errors that they return ([`FragmentError`]).
 //!
-//! [`parse_fragment`] parses one source with a [built language](BuiltLang): the
-//! language that [`crate::lang::build`] creates from the definitions declared in
-//! the registry. You usually obtain the built language with
+//! A parse uses a [built language](BuiltLang): the language that
+//! [`crate::lang::build`] creates from the definitions declared in the
+//! registry. You usually obtain the built language with
 //! [`FlmRegistry::lang`](crate::core::registry::FlmRegistry::lang). The
-//! returned [`Fragment`] contains the parsed tree, the source, and the
+//! returned [`Fragment`] contains the source, the parsed tree, and the
 //! [diagnostics](crate::guide::concepts_overview#diagnostics) reported during
 //! the parse. To parse a document made of several files, use
 //! [`crate::model::assemble`].
 //!
-//! A parse starts from a *parsing state*: the scope stack of packages that
-//! resolves the commands, the rules of the tokenizer, and the parsing mode.
-//! [`parse_fragment`] starts from the initial state of the built language
-//! ([`BuiltLang::initial_state`]); [`parse_fragment_with_state`] starts from a
-//! state that the caller derives from it with [`BuiltLang::derive_state`], for
-//! instance with a [scoped package](BuiltLang::scoped_package) added or with a
-//! scope stack of its own built from [`BuiltLang::base_scope`]. Every parse
-//! runs techy's standard root parser, whatever its state. A parse also has a
-//! *standard state*, which an argument or a body restores when its declaration
-//! carries the event [`StandardScope`](crate::lang::FlmEvent::StandardScope)
-//! or [`StandardState`](crate::lang::FlmEvent::StandardState): the initial
-//! state of the built language, unless
-//! [`ParseOptions::standard_state`] sets another one.
-//!
 //! A parse is *tolerant*: the parser reports each problem in the source as a
-//! diagnostic, stores the diagnostic in the fragment, and continues. The tree
-//! covers the whole input. A parse returns no tree only in the cases listed in
-//! [`FragmentError`], and an error in the syntax of the document causes none of
-//! these cases.
+//! diagnostic and continues. The tree therefore always covers the whole
+//! source. A parse returns an error and no fragment only in the three cases
+//! of [`FragmentError`]: the content is nested too deeply, a fault in the
+//! program aborts the parse, or the operating system fails to create a thread
+//! for the parse. An error in the syntax of the document never causes a
+//! `FragmentError`.
 //!
-//! The caller passes the source as an `Arc<FlmSource>`, not as a string. The
-//! source contains its [origin](crate::lang::FlmOrigin), and the canonical path
-//! of the origin identifies the source. For instance, the parser of `\input`
-//! uses the canonical path to detect a file that includes itself, and an
-//! embedding program can use it as the key of its own tables of sources.
+//! A parse starts from a *parsing state*, which contains the scope stack of
+//! the packages that resolve the commands, the rules of the tokenizer, and the
+//! parsing mode. [`parse_fragment`] starts from the initial state of the built
+//! language ([`BuiltLang::initial_state`]). [`parse_fragment_with_state`]
+//! starts from a state that the caller derives from the initial state with
+//! [`BuiltLang::derive_state`], for instance to add a [scoped
+//! package](BuiltLang::scoped_package).
 //!
-//! A parse runs on a *worker thread*: a thread that declared its stack size,
-//! from which the recursion guard takes its budget. If the calling thread is not a worker thread, the parse
-//! functions run the parse on a new worker thread, so the caller does not need
-//! to create one. See [`on_worker_thread`](crate::lang::guard::on_worker_thread).
+//! The source is passed as an `Arc<FlmSource>`. Besides the text, an
+//! [`FlmSource`] contains the [origin](crate::lang::FlmOrigin) of the text,
+//! usually the path of the file. Diagnostics use the origin to name the file,
+//! and the parser of `\input` uses it to detect a file that includes itself.
+//!
+//! A parse runs on a [worker
+//! thread](crate::lang::guard#the-worker-thread-requirement): a thread whose
+//! stack was declared with
+//! [`mark_worker_thread`](crate::lang::guard::mark_worker_thread). If the
+//! calling thread is not a worker thread, the parse functions run the parse on
+//! a new worker thread. The caller therefore does not need to create one.
 
 use std::fmt;
 use std::sync::Arc;
@@ -58,11 +55,12 @@ use crate::lang::guard::{self, NestingTooDeep};
 use crate::lang::input::{InputResolver, Placements};
 use crate::lang::origin::{FlmDiagnostic, FlmOrigin, FlmSource};
 
-/// The settings of one parse that can differ from the settings of the built
-/// language.
+/// A `ParseOptions` value contains the settings of one parse that replace the
+/// settings of the built language.
 ///
-/// `ParseOptions::default()` keeps every setting of the built language. A field
-/// set here applies to this parse only.
+/// A field that is `None` keeps the setting of the built language.
+/// `ParseOptions::default()` therefore keeps every setting of the built
+/// language.
 #[derive(Clone, Default)]
 pub struct ParseOptions {
     /// The maximum number of diagnostics that this parse stores. `None` keeps
@@ -70,26 +68,30 @@ pub struct ParseOptions {
     /// ([`LangInputs::diagnostics_limit`](crate::lang::LangInputs::diagnostics_limit)).
     /// Diagnostics beyond the cap are not stored, but they are counted.
     pub max_diagnostics: Option<usize>,
-    /// The input resolver for this parse, used in place of the input resolver
-    /// of the built language; see [`crate::lang::input`]. `None` keeps the
-    /// input resolver of the built language. For instance, an embedding program
-    /// that records the files read during a build can set here an input
-    /// resolver that records these files, for the parses of this build.
+    /// The input resolver of this parse: the object that finds and reads the
+    /// file that an `\input` command refers to ([`InputResolver`]). `None`
+    /// keeps the input resolver of the built language.
+    ///
+    /// For instance, a program that records the files read during a build can
+    /// set an input resolver that records each file that it reads.
     pub input_resolver: Option<Arc<dyn InputResolver>>,
-    /// The standard state of this parse: the state that the state events
+    /// The standard state of this parse: the parsing state that the events
     /// [`FlmEvent::StandardScope`](crate::lang::FlmEvent::StandardScope) and
     /// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState)
-    /// restore. `None` keeps the initial state of the built language
+    /// restore in an argument or a body whose declaration carries them. `None`
+    /// keeps the initial state of the built language
     /// ([`BuiltLang::initial_state`]).
     ///
     /// The state must be derived from the initial state of the built language
-    /// with [`BuiltLang::derive_state`]. A program that parses from a state
-    /// with a [scoped package](BuiltLang::scoped_package) added for the whole
-    /// parse sets that state here, so that a region that declares
-    /// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState) keeps
-    /// the package. The library sets it for the parse of a [user
-    /// definition](crate::lang::rewrites::userdefs::Definition)'s template, so
-    /// that the placeholders stay available in such a region.
+    /// with [`BuiltLang::derive_state`]. Set it when you parse from a state of
+    /// your own ([`parse_fragment_with_state`]) and the content read in the
+    /// standard state must keep a [scoped package](BuiltLang::scoped_package)
+    /// that you added to that state. For instance, when the library parses the
+    /// template of a [user
+    /// definition](crate::lang::rewrites::userdefs::Definition), it sets the
+    /// standard state to the parsing state of templates in text mode, which
+    /// contains the package of the placeholders. The placeholders therefore
+    /// remain available in content read in the standard state.
     pub standard_state: Option<Arc<ParsingState<Flm>>>,
 }
 
@@ -137,10 +139,11 @@ pub enum FragmentError {
     /// parse. The diagnostic has the condition [`NestingTooDeep`] and the
     /// position at which the guard stopped the parse.
     NestingTooDeep(FlmDiagnostic),
-    /// The parse was aborted because of an error in the program: a parser of an
-    /// extension broke a requirement of techy's parser, or a method of the
-    /// language failed. The [`ParseError`] is the error with which techy
-    /// aborted the parse.
+    /// A fault in the program aborted the parse. Either a construct parser
+    /// violated a requirement of techy's parser, or code that the language or
+    /// an extension supplies to techy failed, for instance the code that builds
+    /// the extension data of a node. The [`ParseError`] is the error with which
+    /// techy aborted the parse.
     Aborted(ParseError<FlmOrigin>),
     /// The parse did not run: the calling thread is not a worker thread, and
     /// the operating system failed to create one. The diagnostic has the
@@ -188,21 +191,20 @@ fn abort_diagnostic(error: &ParseError<FlmOrigin>) -> FlmDiagnostic {
     Diagnostic::error(condition, error.span().clone())
 }
 
-/// The error that is reported when a parse was aborted because of an error in
-/// the program (id `flm.lang.parse-aborted`).
+/// The error that is reported when a fault in the program or in an extension
+/// aborts a parse (id `flm.lang.parse-aborted`).
 ///
-/// A document cannot cause this error: it is caused by a faulty extension or by
-/// a faulty method of the language. [`FragmentError::diagnostic`] reports this
-/// error for [`FragmentError::Aborted`]. The fragment has no tree.
+/// A document cannot cause this error. techy aborts the parse with a
+/// [`ParseError`], and the parse function returns [`FragmentError::Aborted`]
+/// and no fragment. Reported by [`FragmentError::diagnostic`], at the span of
+/// the `ParseError`.
 ///
-/// The condition contains a copy of the identifier and of the message of the
-/// [`ParseError`] that aborted the parse. The `ParseError` itself, with techy's
-/// record of where the abort happened, is available in
-/// [`FragmentError::Aborted`].
+/// The condition contains the identifier and the message of the `ParseError`.
+/// The `ParseError` itself is available in [`FragmentError::Aborted`].
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.lang.parse-aborted",
-    message = "Parse aborted by a program error (‘{identifier}’): {message}"
+    message = "{message} (parse error ‘{identifier}’)"
 )]
 pub struct AbortCondition {
     /// The identifier of the condition of the [`ParseError`].
@@ -212,30 +214,34 @@ pub struct AbortCondition {
 }
 
 /// The error that is reported when the operating system fails to create a
-/// worker thread for a parse (id `flm.lang.worker-thread-unavailable`).
+/// worker thread for a parse or a rewrite pass (id
+/// `flm.lang.worker-thread-unavailable`).
 ///
-/// A parse runs on a worker thread, a thread that declared its stack size; see
-/// [`crate::lang::guard`]. When the calling thread is not a worker thread, the
-/// parse functions create one. If the operating system fails to create this
-/// thread, the parse does not run, and the parse functions return
-/// [`FragmentError::WorkerThread`] with this error. The fragment has no tree.
+/// The parse functions of this module, the expand pass
+/// ([`expand`](crate::lang::rewrites::userdefs::expand)) and the splicing pass
+/// ([`splice`](crate::lang::rewrites::input::splice)) run on a [worker
+/// thread](crate::lang::guard#the-worker-thread-requirement). When the calling
+/// thread is not a worker thread, these functions create one. If the operating
+/// system fails to create it, the parse or the pass does not run, and the
+/// function reports this error: a parse function returns
+/// [`FragmentError::WorkerThread`] and no fragment, and a pass returns no tree.
 ///
-/// In this case, the parse does not run on the calling thread either. The
-/// recursion guard limits how deeply a parse descends, but it does not check
-/// the size of the stack of the thread. On a thread with a smaller stack,
-/// deeply nested content could overflow the stack and end the process.
+/// The parse or the pass does not run on the calling thread instead. On a
+/// thread that is not a worker thread, the recursion guard has a small default
+/// budget and refuses content that is only moderately nested.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.lang.worker-thread-unavailable",
-    message = "Failed to create a thread with a sufficiently large stack for the parse: {detail}"
+    message = "Failed to create a thread with a sufficiently large stack: {detail}"
 )]
 pub struct WorkerThreadUnavailable {
     /// The operating system's error message.
     pub detail: String,
 }
 
-/// The techy [`Language`] that a parse uses: either the language of the
-/// [`BuiltLang`], borrowed, or a copy of it with the options of this parse.
+/// A `LanguageFor` is the techy [`Language`] that one parse uses. It borrows
+/// the language of the [`BuiltLang`] if the options of the parse change none
+/// of its settings, and owns a language built with these options otherwise.
 enum LanguageFor<'a> {
     Shared(&'a Language<Flm>),
     Owned(Language<Flm>),
@@ -250,6 +256,8 @@ impl LanguageFor<'_> {
     }
 }
 
+/// Returns the language for a parse with `lang` and `options`. A cap on
+/// diagnostics equal to the cap of `lang` does not count as a change.
 fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<'a> {
     let limit = match options.max_diagnostics {
         Some(limit) if Some(limit) != lang.driver().diagnostics_limit_setting() => Some(limit),
@@ -266,25 +274,23 @@ fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<
     }
 }
 
-/// Parses `source` with the built language `lang`, and returns the resulting
-/// fragment.
-///
-/// The parse starts from the initial parsing state of `lang`
-/// ([`BuiltLang::initial_state`]). `layout` ([`FragmentLayout`]) is stored in
-/// the fragment and is not used by the parse. It specifies how the
-/// block-structure rewrite pass lays out the top level of the fragment: as
-/// blocks, as inline content, or as inline content until a block appears.
-/// `options` can change the cap on diagnostics, the standard state and the
-/// input resolver for this parse; see [`ParseOptions`].
+/// Parses `source` with the built language `lang`, starting from the initial
+/// parsing state of `lang` ([`BuiltLang::initial_state`]), and returns the
+/// resulting fragment.
 ///
 /// The parse is tolerant: each problem in the source is reported as a
 /// diagnostic of the returned fragment ([`Fragment::diags`]). The parse runs on
 /// a worker thread; see the [module documentation](crate::lang::parse).
 ///
-/// To parse from another parsing state than the initial state, use
-/// [`parse_fragment_with_state`]. To parse a document made of several files,
-/// use [`crate::model::assemble`] ([`assemble_with_state`](crate::model::assemble::assemble_with_state)
-/// from another parsing state).
+/// `layout` specifies how the block-structure pass lays out the top level of
+/// the fragment: as blocks, as inline content, or as blocks only if the top
+/// level contains a block ([`FragmentLayout`]). The parse stores `layout` in
+/// the fragment and does not use it otherwise. `options` replaces settings of
+/// `lang` for this parse, such as the maximum number of stored diagnostics
+/// ([`ParseOptions`]).
+///
+/// To parse from another parsing state, use [`parse_fragment_with_state`]. To
+/// parse a document made of several files, use [`crate::model::assemble`].
 ///
 /// # Errors
 ///
@@ -292,7 +298,7 @@ fn language_for<'a>(lang: &'a BuiltLang, options: &ParseOptions) -> LanguageFor<
 ///
 /// - [`FragmentError::NestingTooDeep`] if the content is nested more deeply
 ///   than the recursion guard allows;
-/// - [`FragmentError::Aborted`] if an error in the program aborts the parse;
+/// - [`FragmentError::Aborted`] if a fault in the program aborts the parse;
 /// - [`FragmentError::WorkerThread`] if the operating system fails to create a
 ///   worker thread.
 ///
@@ -334,24 +340,26 @@ pub fn parse_fragment(
     parse_fragment_with_state(lang, source, layout, options, Arc::clone(lang.initial_state()))
 }
 
-/// Parses `source` with the built language `lang`, starting from the parsing
-/// state `state`, and returns the resulting fragment.
+/// Same as [`parse_fragment`], but starts the parse from the parsing state
+/// `state`.
 ///
 /// `state` must be derived from the initial parsing state of `lang` with
 /// [`BuiltLang::derive_state`]. A state derived in this way contains the
 /// packages of the features and the structural elements of the language. For
-/// instance, the library parses the template of a [user
-/// definition](crate::lang::rewrites::userdefs::Definition) from a derived
-/// state with the [`Template`](crate::lang::RestrictedInterior::Template)
-/// policy for restricted interiors and with the package of the placeholders.
-/// A program can add a [scoped package](BuiltLang::scoped_package) to the
-/// state, or give it a scope stack of its own that starts with
-/// [`BuiltLang::base_scope`]. To parse a whole document from a chosen state, use
-/// [`assemble_with_state`](crate::model::assemble::assemble_with_state).
+/// instance, you can add a [scoped package](BuiltLang::scoped_package) to the
+/// state, or replace its scope stack with a stack of your own that starts with
+/// [`BuiltLang::base_scope`]. The library parses the template of a [user
+/// definition](crate::lang::rewrites::userdefs::Definition) from such a state,
+/// which contains the package of the placeholders.
 ///
-/// The parameters `layout` and `options` and the behavior of the parse are the
-/// same as for [`parse_fragment`]. [`parse_fragment`] calls this function with
-/// the initial parsing state of `lang`.
+/// The standard state of the parse, which the event
+/// [`FlmEvent::StandardState`](crate::lang::FlmEvent::StandardState) restores
+/// in some arguments and bodies, remains the initial state of `lang`. To use
+/// another standard state, such as `state` itself, set
+/// [`ParseOptions::standard_state`].
+///
+/// To parse a whole document from a parsing state of your own, use
+/// [`assemble_with_state`](crate::model::assemble::assemble_with_state).
 ///
 /// # Errors
 ///
@@ -429,8 +437,8 @@ pub(crate) fn parse_with(
     }
 }
 
-/// Performs the parse of [`parse_with`]. The calling thread must be a worker
-/// thread; see [`crate::lang::guard`].
+/// Performs the parse of [`parse_with`] and of [`parse_fragment_with_state`].
+/// The calling thread must be a worker thread; see [`crate::lang::guard`].
 fn parse_in(
     language: &Language<Flm>,
     source: Arc<FlmSource>,

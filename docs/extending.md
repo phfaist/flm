@@ -4,16 +4,15 @@ This chapter is for the author of a feature or of a backend: a Rust programmer w
 FLM to read a new construct, compute new data about a document, or write a new output
 format.
 
-Everything FLM can do comes from **features**. A
-[registry](crate::core::registry) is the frozen record of everything the language and
-the pipeline consult for a set of features: the elements, stages, tables, capabilities,
-lowering rules, backends, outputs, workflows, option types and services the features
-declared, built once and shared by every document, plan and run. A feature
-([`FlmFeature`](crate::core::registry::FlmFeature)) is a Rust value that contributes a
-related bundle of things to a registry (elements, stages, tables, lowering rules,
-backends, services, settings) through the feature builder
-([`FeatureBuilder`](crate::core::registry::FeatureBuilder)). A program decides what FLM can
-do by choosing the features its registry is built from, usually grouped in
+Everything FLM can do comes from **features**. A [registry](crate::core::registry) is the
+frozen record of everything the language and the pipeline consult for a set of features:
+the elements, stages, tables, capabilities, lowering rules, backends, outputs, workflows,
+option types and services the features declared, built once and shared by every document,
+plan and run. A feature ([`FlmFeature`](crate::core::registry::FlmFeature)) is a Rust
+value that contributes a related bundle of things to a registry (elements, stages, tables,
+lowering rules, backends, services, settings) through the feature builder
+([`FeatureBuilder`](crate::core::registry::FeatureBuilder)). A program decides what FLM
+can do by choosing the features its registry is built from, usually grouped in
 [packages](#bundling-features-as-a-package).
 
 The standard features in [`stdlib`](crate::stdlib) register through the same interface
@@ -26,18 +25,18 @@ A feature is written in Rust and compiled into the host that uses it (a host is 
 program that embeds the library), or it comes from an *extension*: a set of files that a
 host finds by name while it processes a document, written as data (settings only), in
 JavaScript, or in Rust, compiled to WebAssembly or into the program (features with
-behavior), and read through
-the crate `flm-ext` (see
-[Extensions](#extensions)). The library offers no way today to load a compiled feature
-into a host that was not built with it.
+behavior), and read through the crate `flm-ext` (see [Extensions](#extensions)). The
+library offers no way today to load a compiled feature into a host that was not built with
+it.
 
 The chapter covers, in order: a complete feature in one example; writing a feature;
 declaring elements and their syntax; aspects; tables and stages; capabilities,
 collections, ordering and workflows; lowering rules and output formats; options, settings
 and services; the two build hooks; bundling features as a package; choosing packages at
-run time; extensions, written as data, in JavaScript, or in Rust compiled to WebAssembly or into the program; a table of the standard features to read for each extension point, with
-recipes that extend the numbering, headings, xnotes and cells features; and an extension
-of this repository written in Rust, `phfpack`, end to end.
+run time; extensions, written as data, in JavaScript, or in Rust compiled to WebAssembly
+or into the program; a table of the standard features to read for each extension point,
+with recipes that extend the numbering, headings, xnotes and cells features; and an
+extension of this repository written in Rust, `phfpack`, end to end.
 
 ## A feature, end to end
 
@@ -243,17 +242,15 @@ under [Build hooks](#build-hooks).
 ### Names
 
 Every entity a feature registers, other than an element, is identified by a
-[`Name`](crate::model::names::Name): a string, usually dotted and by convention
-lowercase, whose first segment says who owns it: `flm` for the standard features, a
-prefix of your own for anything you write. An element also has a name, its type name,
-but it is identified by its element value (see [Element values](#element-values)). Each
-kind of name has a Rust type of its own
-([`ElementName`](crate::model::names::ElementName),
-[`CapName`](crate::model::names::CapName),
-[`StageName`](crate::model::names::StageName),
+[`Name`](crate::model::names::Name): a string, usually dotted and by convention lowercase,
+whose first segment says who owns it: `flm` for the standard features, a prefix of your
+own for anything you write. An element also has a name, its type name, but it is
+identified by its element value (see [Element values](#element-values)). Each kind of name
+has a Rust type of its own ([`ElementName`](crate::model::names::ElementName),
+[`CapName`](crate::model::names::CapName), [`StageName`](crate::model::names::StageName),
 [`RuleName`](crate::model::names::RuleName), and the others of
-[`names`](crate::model::names)), so that a function that asks for a capability name
-cannot be given a stage name by mistake ([names and
+[`names`](crate::model::names)), so that a function that asks for a capability name cannot
+be given a stage name by mistake ([names and
 identity](crate::guide::concepts_overview#names-and-identity)).
 
 Capabilities, tables and collections share one set of names: declaring a table declares
@@ -266,17 +263,17 @@ The usual forms are `<owner>.<thing>` for an element and
 stage's name `flm.<feature>.<verb>`, as in `flm.refs.resolve`.
 
 Two kinds of name are also **a public interface for a stylesheet**: the name of a
-presentation element, and the **role** that a lowering rule puts in a presentation
-node's payload, a dotted name that says what a container is (`flm.heading.number` for
-the number of a heading; [`pres::payload`](crate::stdlib::backends::pres::payload);
-[decorations, roles and kinds](crate::guide::concepts_overview#decorations-roles-and-kinds)).
-The HTML backend
-derives a CSS class from each of them, with every hyphen doubled and every dot turned
-into one hyphen ([`class_of_role`](crate::stdlib::backends::html::names::class_of_role)):
-`flm.heading.number` becomes `flm-heading-number`, and a page's stylesheet selects on
-that class. Renaming a role therefore breaks every stylesheet written against it, as
-renaming a public function breaks its callers: choose the name once and keep it. The
-rendering guide describes the classes and attributes a stylesheet may rely on ([the HTML
+presentation element, and the **role** that a lowering rule puts in a presentation node's
+payload, a dotted name that says what a container is (`flm.heading.number` for the number
+of a heading; [`pres::payload`](crate::stdlib::backends::pres::payload); [decorations,
+roles and kinds](crate::guide::concepts_overview#decorations-roles-and-kinds)). The HTML
+backend derives a CSS class from each of them, with every hyphen doubled and every dot
+turned into one hyphen
+([`class_of_role`](crate::stdlib::backends::html::names::class_of_role)):
+`flm.heading.number` becomes `flm-heading-number`, and a page's stylesheet selects on that
+class. Renaming a role therefore breaks every stylesheet written against it, as renaming a
+public function breaks its callers: choose the name once and keep it. The rendering guide
+describes the classes and attributes a stylesheet may rely on ([the HTML
 contract](crate::guide::rendering#the-html-contract)).
 
 The class reads back to exactly one name only when the name is **well formed**: each of
@@ -347,16 +344,15 @@ definition](#fallbacks-and-replacing-another-features-definition)).
 ### Arguments
 
 Each argument is declared by an [`ArgDef`](crate::lang::mint::ArgDef): the parser that
-reads it (one of the standard kinds of [`ArgStdKind`](crate::lang::mint::ArgStdKind), or
-a parser of the feature's own,
-[`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser)), an optional name, the
-parsing mode it is read in, its layout, whether its content is kept as typed under an
-opaque wrapper, whether its content must be movable, its scoped packages (the last four
-described below), the state events
-it is read under (see [Reading an argument or a body in the standard
-state](#reading-an-argument-or-a-body-in-the-standard-state)), and documentation. Give an argument a name whenever anything reads it: a reader that
-finds an argument by name keeps working when the argument list changes later, and one
-that finds it by position does not.
+reads it (one of the standard kinds of [`ArgStdKind`](crate::lang::mint::ArgStdKind), or a
+parser of the feature's own, [`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser)),
+an optional name, the parsing mode it is read in, its layout, whether its content is kept
+as typed under an opaque wrapper, whether its content must be movable, its scoped packages
+(the last four described below), the state events it is read under (see [Reading an
+argument or a body in the standard
+state](#reading-an-argument-or-a-body-in-the-standard-state)), and documentation. Give an
+argument a name whenever anything reads it: a reader that finds an argument by name keeps
+working when the argument list changes later, and one that finds it by position does not.
 
 | standard kind ([`ArgStdKind`](crate::lang::mint::ArgStdKind)) | what it reads |
 |---|---|
@@ -458,35 +454,34 @@ list. A declaration read from a code keeps that code
 holds its standard kind, so that each can be written back in the form it was read from.
 
 A feature whose own settings declare commands reads their argument lists through these
-functions, as the `userdefs` feature does: it declares the settings field as
-`Vec<ArgDef>` read with
-[`deserialize_arg_list`](crate::lang::mint::deserialize_arg_list). It never reads an
-argument's syntax itself, so that a syntax means the same form of argument in every
-settings file.
+functions, as the `userdefs` feature does: it declares the settings field as `Vec<ArgDef>`
+read with [`deserialize_arg_list`](crate::lang::mint::deserialize_arg_list). It never
+reads an argument's syntax itself, so that a syntax means the same form of argument in
+every settings file.
 
 An extension in JavaScript, or in Rust written against the guest client `flm_ext::guest`
 (see [A Rust extension compiled to
 WebAssembly](#a-rust-extension-compiled-to-webassembly)), declares its arguments with the
-same data, since its declarations cross to FLM as data. In JavaScript, `new ArgDef(syntax)`
-and `ArgDef.named(name, syntax)` take a code (`"r()"`) or a structured syntax
-(`{ syntax: "chars-group" }`), and `arg_def_from_code(code)` answers the argument a code
-stands for. In Rust, `ArgDef::new(kind)` and `ArgDef::named(name, kind)` take a standard
-kind (`ArgStdKind::CharsGroup`), and `ArgDef::from_code(code)` and
+same data, since its declarations cross to FLM as data. In JavaScript,
+`new ArgDef(syntax)` and `ArgDef.named(name, syntax)` take a code (`"r()"`) or a
+structured syntax (`{ syntax: "chars-group" }`), and `arg_def_from_code(code)` answers the
+argument a code stands for. In Rust, `ArgDef::new(kind)` and `ArgDef::named(name, kind)`
+take a standard kind (`ArgStdKind::CharsGroup`), and `ArgDef::from_code(code)` and
 `ArgDef::named_from_code(name, code)` read a code where the argument is made, with the
 library's reader, `define` included; a text that is not a code is an error of kind
-`arg-code`, with the library's message. A tack-on
-argument is declared the same way, its fields as data: `{ syntax: "tack-on", fields: [{
-name: "label", args: [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }` in
-JavaScript, and `ArgStdKind::TackOn { fields }` in Rust, each field a
+`arg-code`, with the library's message. A tack-on argument is declared the same way, its
+fields as data:
+`{ syntax: "tack-on", fields: [{ name: "label", args: [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }`
+in JavaScript, and `ArgStdKind::TackOn { fields }` in Rust, each field a
 `TackOnField::new("label", args)` with its own `ArgDef`s. Both declare the state events of
 an argument with its method `event`, one call per event (see [What a feature in JavaScript
 adds to the output](#what-a-feature-in-javascript-adds-to-the-output)), and an argument
 whose content must be movable with its method `movable()` (see [A movable
-argument](#a-movable-argument)). When FLM gives an
-argument to an extension, in a declaration or as the answer of a function such as `label_fields_arg()`,
-it writes the argument in the form it was read from: with its code, with its structured
-syntax, or, for a parser of a feature's own, with neither; its events are written beside
-it under the key `events`.
+argument](#a-movable-argument)). When FLM gives an argument to an extension, in a
+declaration or as the answer of a function such as `label_fields_arg()`, it writes the
+argument in the form it was read from: with its code, with its structured syntax, or, for
+a parser of a feature's own, with neither; its events are written beside it under the key
+`events`.
 
 ### What an argument holds: its role
 
@@ -606,11 +601,10 @@ and the blocks layout on an argument read in mathematics mode
 ([`ArgDef::mode`](crate::lang::mint::ArgDef::mode);
 [`MintError::BlocksOnMathArgument`](crate::lang::mint::MintError::BlocksOnMathArgument)).
 The block-structure pass carries the content of both over untouched ([opaque
-regions](crate::guide::concepts_overview#opaque-regions)).
-The check of the tree contract
-([`check_block_contract`](crate::lang::rewrites::blocks::check_block_contract)) reports
-an argument whose content does not match its declared layout, as it does for an
-environment body.
+regions](crate::guide::concepts_overview#opaque-regions)). The check of the tree contract
+([`check_block_contract`](crate::lang::rewrites::blocks::check_block_contract)) reports an
+argument whose content does not match its declared layout, as it does for an environment
+body.
 
 An element that must know whether one of its arguments holds blocks (to choose its own
 block role, which the block-structure pass reads, and again to choose how it is rendered
@@ -621,12 +615,11 @@ inferred layout, by the same test the block-structure pass applies, and it retur
 same result on the tree before the pass and after it. The decision is therefore made in
 one place, and no element works it out again.
 
-The worked case is `\footnote`, which the
-[`xnotes`](crate::stdlib::features::xnotes) feature declares. Its content argument is
-inferred by default, since a note is usually one line of text and sometimes several
-paragraphs, and the feature's configuration may fix the layout for a kind of note. Its
-optional argument accepts the `\label{…}` of the note, and nothing else, through a
-scoped package (see [Scoped packages](#scoped-packages) below):
+The worked case is `\footnote`, which the [`xnotes`](crate::stdlib::features::xnotes)
+feature declares. Its content argument is inferred by default, since a note is usually one
+line of text and sometimes several paragraphs, and the feature's configuration may fix the
+layout for a kind of note. Its optional argument accepts the `\label{…}` of the note, and
+nothing else, through a scoped package (see [Scoped packages](#scoped-packages) below):
 
 ```text
 [
@@ -733,10 +726,10 @@ carries the element `flm.field` ([`FIELD`](crate::lang::structural::FIELD)), and
 name is the field's name as written ([`field_name`](crate::lang::mint::field_name) returns
 it). A field is declared as data ([`TackOnField`](crate::lang::mint::TackOnField): its
 name, its arguments, whether it may be repeated, and its documentation), in Rust or in
-settings given as data, and chooses no element. A field's
-name means what its declaring construct says it means, and nothing across the document is
-keyed on it: your `\label` field is your construct's own, even though the `refs` feature
-declares a field of that name too.
+settings given as data, and chooses no element. A field's name means what its declaring
+construct says it means, and nothing across the document is keyed on it: your `\label`
+field is your construct's own, even though the `refs` feature declares a field of that
+name too.
 
 Where a field is written in the content makes no difference, since it represents no
 content there. For that reason, a field node that reaches a backend is an error
@@ -778,10 +771,11 @@ says:
 A scoped package ([`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef)) is a set of
 element declarations that can be written only where the package is on the scope stack:
 inside the environment bodies and arguments whose declarations refer to the package by
-name, for instance `\item` inside a list's body or `\caption` inside a float's body, or
-in a parsing state that a program builds with
-[`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package). A body or an argument refers to a
-scoped package with [`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped) or
+name, for instance `\item` inside a list's body or `\caption` inside a float's body, or in
+a parsing state that a program builds with
+[`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package). A body or an
+argument refers to a scoped package with
+[`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped) or
 [`ArgDef::scoped`](crate::lang::mint::ArgDef::scoped), and a feature declares one with
 [`FeatureBuilder::scoped_package`](crate::core::registry::FeatureBuilder::scoped_package)
 ([scoped packages](crate::guide::concepts_overview#scoped-packages)).
@@ -853,28 +847,27 @@ parse](crate::guide::embedding#the-standard-state-of-a-parse)):
   of the state at the command.
 
 Inside such an argument or body, the scope stack is the stack of the standard state: the
-scoped packages added by the enclosing constructs are not on it.
-What the events resolve to is applied first, in the order listed, then the declaration's
-mode and its scoped packages. So one declaration can read a body under the standard
-state, in mathematics, with a scoped package of its own:
-`BodyDef::new().event(FlmEvent::StandardState).mode(Mode::Math).scoped("acme.lines")`.
-A feature's own argument parser or body parser
+scoped packages added by the enclosing constructs are not on it. What the events resolve
+to is applied first, in the order listed, then the declaration's mode and its scoped
+packages. So one declaration can read a body under the standard state, in mathematics,
+with a scoped package of its own:
+`BodyDef::new().event(FlmEvent::StandardState).mode(Mode::Math).scoped("acme.lines")`. A
+feature's own argument parser or body parser
 ([`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser),
 [`FlmBodyParser`](crate::lang::mint::FlmBodyParser)) includes an event in the change of
 state it derives:
 `cx.derive_state(&ParsingStateDelta::new().event(FlmEvent::StandardState))`.
 
-The events are meant for a program that parses a document from a parsing state of its
-own ([parsing from a state of your
+The events are meant for a program that parses a document from a parsing state of its own
+([parsing from a state of your
 own](crate::guide::embedding#parsing-from-a-state-of-your-own)). For instance, a program
 makes only the environment `\begin{field}…\end{field}` available at the top level of a
 document, with comments disabled there. Inside each field, the content is standard FLM,
-with comments, in which `field` itself is not available. In the feature below,
-`field` is declared in a scoped package, `fields.top`, with a body that declares
-`StandardState`. The program
-parses the document from a state whose scope stack holds the entries that every stack
-keeps ([`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope)) and that package
-([`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package)):
+with comments, in which `field` itself is not available. In the feature below, `field` is
+declared in a scoped package, `fields.top`, with a body that declares `StandardState`. The
+program parses the document from a state whose scope stack holds the entries that every
+stack keeps ([`BuiltLang::base_scope`](crate::lang::BuiltLang::base_scope)) and that
+package ([`BuiltLang::scoped_package`](crate::lang::BuiltLang::scoped_package)):
 
 ```rust
 use std::sync::Arc;
@@ -998,17 +991,16 @@ character for character and is not reported, instead of an unknown command repor
 an error.
 
 Where several features define one command name in a parsing mode, the definition of the
-feature placed last in the order of features applies (each mode is decided on its own:
-a definition for text mode never meets one for mathematics mode). This is allowed when
-the chains of the feature order
-([`FeatureChain`](crate::core::registry::FeatureChain); a package's `feature_order`)
-place that feature after every other feature that defines the name in that mode, or
-when that feature declares its definition as an override with
+feature placed last in the order of features applies (each mode is decided on its own: a
+definition for text mode never meets one for mathematics mode). This is allowed when the
+chains of the feature order ([`FeatureChain`](crate::core::registry::FeatureChain); a
+package's `feature_order`) place that feature after every other feature that defines the
+name in that mode, or when that feature declares its definition as an override with
 [`override_callable`](crate::core::registry::FeatureBuilder::override_callable), giving
 the command's callable kind (macro, environment or special character sequence;
 [`CallableKind`](crate::lang::mint::CallableKind)) and its name. Otherwise the registry
-build fails. The error message lists the features that define the name, and for each
-of them the chain of the feature order that would choose its definition (a chain that
+build fails. The error message lists the features that define the name, and for each of
+them the chain of the feature order that would choose its definition (a chain that
 contradicts the chains already in force is left out). Only the override of the feature
 placed last is consulted; the others' are never read.
 
@@ -1127,8 +1119,7 @@ are in [`model::aspects`](crate::model::aspects):
   holding only `~` is empty), except the tests of text read as typed or with its markup,
   such as a citation key or a term, of which the node is part (a term holding only `~` is
   not empty). Everywhere else the node is kept, as a node of its own, which its element's
-  lowering rule lowers. The aspect has no method: attach its
-  implementation
+  lowering rule lowers. The aspect has no method: attach its implementation
   [`IsWhitespace`](crate::model::aspects::IsWhitespace), and read it with
   [`is_whitespace_of`](crate::model::aspects::is_whitespace_of).
 
@@ -1204,10 +1195,9 @@ others, the table of safe labels
 A reference point states **the two things a reference to it may show**:
 
 - a [number source](crate::model::aspects::RefPoint::number), where the construct can be
-  numbered at all. A number source
-  ([`NumberSource`](crate::model::aspects::NumberSource)) is what a reference point says
-  it is numbered by: the counter, the counter style, the scoped instances it counts
-  under, and optionally a number template of its own;
+  numbered at all. A number source ([`NumberSource`](crate::model::aspects::NumberSource))
+  is what a reference point says it is numbered by: the counter, the counter style, the
+  scoped instances it counts under, and optionally a number template of its own;
 - [content](crate::model::aspects::RefPoint::content), where the construct has content
   of its own: an argument of the node, its body, one node of its tree, or, for content
   that no node holds by itself (a label text that the feature's configuration supplies, a
@@ -1217,15 +1207,15 @@ A reference point states **the two things a reference to it may show**:
 A reference shows the first of them that exists: the number, where the document numbered
 the point; else the content; else the label the reference was written with. A construct
 states both, one, or neither. A point that states a number source is numbered by the
-[numbering](crate::stdlib::features::numbering) feature, which has no setting that
-turns numbering off for a point; whether a point states one is therefore the construct's
+[numbering](crate::stdlib::features::numbering) feature, which has no setting that turns
+numbering off for a point; whether a point states one is therefore the construct's
 decision, taken from its node and from its feature's configuration. The headings feature
 states a number source for a heading whose kind its configuration numbers (no kind, by
 default), so a reference to a heading shows the heading's number in a registry that
 numbers that kind, and its title in one that does not. The mathematics feature states one
 for every line that has neither `\nonumber` nor `\tag`, unless its configuration numbers
-no equations; a tagged line states its tag as content instead. A
-construct of your own is numbered in the same way (see [Number a construct of your
+no equations; a tagged line states its tag as content instead. A construct of your own is
+numbered in the same way (see [Number a construct of your
 own](#number-a-construct-of-your-own)).
 
 A reference point also declares **which label types may be written for it**
@@ -1252,24 +1242,23 @@ placeholder is a reference in a template to an argument, the body, or a name who
 content an expansion hook computes ([the template
 language](crate::lang::rewrites::userdefs::template)).
 
-The templates compile as every user definition's do, arguments, default values and
-parsing modes included, through
+The templates compile as every user definition's do, arguments, default values and parsing
+modes included, through
 [`UserDefinition::compile_with`](crate::lang::rewrites::userdefs::UserDefinition::compile_with),
 called from a [`LateInit`](crate::core::registry::LateInit) hook (see [Build
 hooks](#build-hooks)). The feature then attaches its own `Expand` aspect to the element,
-in place of the definition's, and instantiates the definition's template with
-placeholder bindings of its own: they give the content of the extra names and pass every
-other reference to
-[`DefinitionBindings`](crate::lang::rewrites::userdefs::DefinitionBindings), the
-bindings a user definition's own expansion uses. `#1`, a named argument and a default
+in place of the definition's, and instantiates the definition's template with placeholder
+bindings of its own: they give the content of the extra names and pass every other
+reference to [`DefinitionBindings`](crate::lang::rewrites::userdefs::DefinitionBindings),
+the bindings a user definition's own expansion uses. `#1`, a named argument and a default
 value therefore mean the same in the feature's templates as in an author's.
-[`ExtraValues`](crate::lang::rewrites::userdefs::ExtraValues) give such bindings
-without an implementation of
-[`PlaceholderBindings`](crate::lang::rewrites::userdefs::PlaceholderBindings): the
-feature adds a value for each extra placeholder written in the template and in the
-default values of the definition's arguments
-([`ModeVariant::defaults`](crate::lang::rewrites::userdefs::ModeVariant::defaults)),
-under the placeholder's name and the text of its substitution argument
+[`ExtraValues`](crate::lang::rewrites::userdefs::ExtraValues) give such bindings without
+an implementation of
+[`PlaceholderBindings`](crate::lang::rewrites::userdefs::PlaceholderBindings): the feature
+adds a value for each extra placeholder written in the template and in the default values
+of the definition's arguments
+([`ModeVariant::defaults`](crate::lang::rewrites::userdefs::ModeVariant::defaults)), under
+the placeholder's name and the text of its substitution argument
 ([`CompiledTemplate::substitution_text`](crate::lang::rewrites::userdefs::CompiledTemplate::substitution_text)),
 and lays the values over `DefinitionBindings` with
 [`ExtraValues::over`](crate::lang::rewrites::userdefs::ExtraValues::over).
@@ -1304,23 +1293,23 @@ Three more functions let such a feature register its definitions without repeati
 rule of the user definitions:
 
 - [`UserDefinition::element_def_with`](crate::lang::rewrites::userdefs::UserDefinition::element_def_with)
-  builds the element and its declaration as for a user definition, but with the
-  feature's `Expand` aspect: the element still carries the definition as its data, its
-  block role and its parsing modes.
+  builds the element and its declaration as for a user definition, but with the feature's
+  `Expand` aspect: the element still carries the definition as its data, its block role
+  and its parsing modes.
 - [`UserDefinition::variant_for_use`](crate::lang::rewrites::userdefs::UserDefinition::variant_for_use)
   returns the compiled templates for a use site, or the condition to report where the
   definition cannot expand that use (the definition was refused when the registry was
   built, or its text did not parse in the use site's parsing mode).
-- [`element_name_under`](crate::stdlib::features::userdefs::element_name_under)
-  derives the element's type name from the feature's own prefix (for example
-  `mypack.macro.ket`), and
+- [`element_name_under`](crate::stdlib::features::userdefs::element_name_under) derives
+  the element's type name from the feature's own prefix (for example `mypack.macro.ket`),
+  and
   [`expand_in_tree_rule_for`](crate::stdlib::features::userdefs::expand_in_tree_rule_for)
-  builds the element's lowering rule for every backend. That rule requires the trees
-  table that the `userdefs` feature's rewrite stage for the definition's expansion policy
-  writes ([`ALWAYS_EXPANDED`](crate::stdlib::features::userdefs::ALWAYS_EXPANDED) for an
-  `always` definition, [`EXPANDED`](crate::stdlib::features::userdefs::EXPANDED) for a
-  `per-plan` one), so the plan schedules that stage. Only the `userdefs` feature declares that table, so a registry that holds such a rule without the `userdefs`
-  feature does not build.
+  builds the element's lowering rule for every backend. That rule requires the trees table
+  that the `userdefs` feature's rewrite stage for the definition's expansion policy writes
+  ([`ALWAYS_EXPANDED`](crate::stdlib::features::userdefs::ALWAYS_EXPANDED) for an `always`
+  definition, [`EXPANDED`](crate::stdlib::features::userdefs::EXPANDED) for a `per-plan`
+  one), so the plan schedules that stage. Only the `userdefs` feature declares that table,
+  so a registry that holds such a rule without the `userdefs` feature does not build.
 
 The extension `phfpack`, written in Rust, uses these functions through the guest client
 of the extension interface (see [A Rust extension, end to
@@ -1409,17 +1398,16 @@ assert_eq!(element.aspect::<dyn Fillable>().map(|f| f.fill()), Some("solid"));
 ```
 
 A feature gives behavior in this way to elements it does not own, and to the language's
-structural elements, which no feature declares (`flm.text`, `flm.group`;
-[structural elements](crate::lang::structural::StructuralElements)). The
-`lowering` feature uses it to mark elements of the presentation vocabulary: it attaches
+structural elements, which no feature declares (`flm.text`, `flm.group`; [structural
+elements](crate::lang::structural::StructuralElements)). The `lowering` feature uses it to
+mark elements of the presentation vocabulary: it attaches
 [`Decoration`](crate::stdlib::backends::pres::Decoration) to the three decoration
 elements, [`OpaqueContent`](crate::stdlib::backends::pres::OpaqueContent) to the two
 elements whose content is source text, and
 [`ContentInOpaque`](crate::stdlib::backends::pres::ContentInOpaque) to
 `flm.pres.math-text`; the lowering driver (the shared code of
 [`LoweringStage`](crate::stdlib::backends::lowering::LoweringStage) that applies the
-rules) recognizes those elements by their aspects,
-not by their names.
+rules) recognizes those elements by their aspects, not by their names.
 
 Give the aspect as its **trait-object type** (`attach::<dyn Fillable>`): an aspect is
 looked up by the trait it is requested as, and a concrete type fails to compile. Two
@@ -1526,24 +1514,24 @@ traversal with `elements(names)`, so that the other nodes cost it nothing, and i
 the rows of an extension's own table, `cx.get(name).ext.items()`, as a sequence
 ([Traversals and sequences](#traversals-and-sequences)).
 
-A feature written in JavaScript ([Extensions](#extensions)) registers a rewrite stage
-with `b.rewrite_stage(stage)`, where `stage` is an object with three methods: `decl()`
-answers the stage's name and the capability it publishes (`new RewriteDecl(name,
-publishes)`), `needs()` its ordering edges, and `restage(node, cx, rs)` decides what
-becomes of one node. The script does not build the new tree itself: the library walks
-the tree and calls `restage` once for each node it reaches. The handler answers
-`Restage.Descend` to keep the node, whose children the library then visits in turn, or
-`Restage.Emit([...])` with the nodes it created in the node's place through `rs`, the
-*restager*: characters with `rs.stage_chars(text, like)`, a copy of a part of the tree
-with `rs.restage_subtree(node)` (whose nodes go through `restage` again), a copy of a
-macro call with new content in an argument with `rs.restage_argument_with_content` and
-`rs.restage_invocation`. `rs.restage_subtree` and `rs.restage_children` return a
-`StagedNodes` sequence, which the handler places in the array given to `Restage.Emit` as
-it is ([Traversals and sequences](#traversals-and-sequences)). A handler that fails leaves its node as it was, with the Error
-`flm.ext.handler-failed` at the node, and the rest of the tree is rewritten. An
-operation after which the new tree cannot be built (for example the tree's root replaced
-by two nodes) abandons the rewrite of that tree, with an Error at its root, and the tree
-is absent from the output. The test extension `smartdash` (the folder
+A feature written in JavaScript ([Extensions](#extensions)) registers a rewrite stage with
+`b.rewrite_stage(stage)`, where `stage` is an object with three methods: `decl()` answers
+the stage's name and the capability it publishes (`new RewriteDecl(name, publishes)`),
+`needs()` its ordering edges, and `restage(node, cx, rs)` decides what becomes of one
+node. The script does not build the new tree itself: the library walks the tree and calls
+`restage` once for each node it reaches. The handler answers `Restage.Descend` to keep the
+node, whose children the library then visits in turn, or `Restage.Emit([...])` with the
+nodes it created in the node's place through `rs`, the *restager*: characters with
+`rs.stage_chars(text, like)`, a copy of a part of the tree with `rs.restage_subtree(node)`
+(whose nodes go through `restage` again), a copy of a macro call with new content in an
+argument with `rs.restage_argument_with_content` and `rs.restage_invocation`.
+`rs.restage_subtree` and `rs.restage_children` return a `StagedNodes` sequence, which the
+handler places in the array given to `Restage.Emit` as it is ([Traversals and
+sequences](#traversals-and-sequences)). A handler that fails leaves its node as it was,
+with the Error `flm.ext.handler-failed` at the node, and the rest of the tree is
+rewritten. An operation after which the new tree cannot be built (for example the tree's
+root replaced by two nodes) abandons the rewrite of that tree, with an Error at its root,
+and the tree is absent from the output. The test extension `smartdash` (the folder
 `flm-ext/tests/js/smartdash/` of the FLM repository) replaces `--` and `---` by dashes
 outside mathematics and verbatim content, and sets its macro `\sdquote{…}` between
 quotation marks; the documentation of the module `flm_ext::quickjs` describes every method
@@ -1569,12 +1557,12 @@ for a state that no table represents: a marker, the result of a check, or the pa
 refinements.
 
 A capability may **refine** another, which means that it is a stronger form of it
-([refinement](crate::guide::pipeline#refinement)):
-`flm.blocks.structured` and `flm.blocks.raw` are two refinements of `flm.blocks`, so a
-stage providing either satisfies a demand for `flm.blocks`, and a plan that demands both
-is refused. At most one refinement of a capability may be marked
-[`default`](crate::core::registry::CapabilityDef::default); a demand for the parent
-alone selects it when nothing else decides.
+([refinement](crate::guide::pipeline#refinement)): `flm.blocks.structured` and
+`flm.blocks.raw` are two refinements of `flm.blocks`, so a stage providing either
+satisfies a demand for `flm.blocks`, and a plan that demands both is refused. At most one
+refinement of a capability may be marked
+[`default`](crate::core::registry::CapabilityDef::default); a demand for the parent alone
+selects it when nothing else decides.
 
 A capability can carry what a plan error says when a plan needs it and no registered stage
 provides it ([`unprovided`](crate::core::registry::CapabilityDef::unprovided)): the
@@ -1643,8 +1631,8 @@ another profile uses neither the extension `profile-draft` nor `mystyle`. A feat
 scripted extension `profile-NAME` may name what it declares after the profile as well as
 after the extension's stem ([Extensions](#extensions)): its output `NAME`, its tables and
 stages `NAME.SOMETHING`, so that the output, like the workflow, carries the profile's
-name. The guide of the `flm` program describes profiles in full
-([Profiles and workflows](crate::guide::command_line#profiles-and-workflows)).
+name. The guide of the `flm` program describes profiles in full ([Profiles and
+workflows](crate::guide::command_line#profiles-and-workflows)).
 
 ## Lowering rules
 
@@ -1697,13 +1685,13 @@ against what it stages: building an element it did not declare is an error
 
 A rule whose output nothing checks before the program that reads it says so in its
 declaration, per backend, with what it writes and what reads it
-([`unchecked_output`](crate::core::lowering::LoweringDecl::unchecked_output)): a plan
-that selects the rule on that backend keeps one warning per backend and feature, which
-every run of the plan reports at its start as `flm.run.unchecked-output`. The rules of
+([`unchecked_output`](crate::core::lowering::LoweringDecl::unchecked_output)): a plan that
+selects the rule on that backend keeps one warning per backend and feature, which every
+run of the plan reports at its start as `flm.run.unchecked-output`. The rules of
 `math-passthrough` declare it for their formulas on `html`, `latex-rendered` and
 `latex-recomposed`, since nothing reads the formulas before the formula renderer or LaTeX
-does. The declaration is fixed when the rule is registered, so
-the warning depends on the plan alone, not on what a document holds.
+does. The declaration is fixed when the rule is registered, so the warning depends on the
+plan alone, not on what a document holds.
 
 A table read with [`reads_opt`](crate::core::lowering::LoweringDecl::reads_opt) is read
 only if the run holds it, and the rule then works without the feature that owns the
@@ -1729,11 +1717,10 @@ register: the backend it is the default on; presentation elements that belong to
 backend's family (the `headings` feature's rule for the `latex-recomposed` backend stages
 the LaTeX family's macro construct); and sometimes a table another feature computes (the
 same rule reads the table of safe labels
-[`flm.labels.safe`](crate::stdlib::features::refs::SAFE_LABELS) to write the safe label
-of each of the heading's labels). The registry build refuses a reference to anything that
-no feature declares, and the feature must not depend on the backend's feature, or a host
-that renders plain text only
-would have to register the LaTeX features too.
+[`flm.labels.safe`](crate::stdlib::features::refs::SAFE_LABELS) to write the safe label of
+each of the heading's labels). The registry build refuses a reference to anything that no
+feature declares, and the feature must not depend on the backend's feature, or a host that
+renders plain text only would have to register the LaTeX features too.
 
 The feature therefore makes a **peer declaration** of each. A peer declaration is a
 feature's forward declaration of an element, element type, table, service slot, scoped
@@ -1771,16 +1758,16 @@ and it counts only for the feature that makes it. There are six forms:
 When the registry is built, every peer declaration is resolved against what the features
 registered. A name that some feature declares resolves: an element's payload type and a
 table's value type are checked, and a mismatch is
-[`BuildError::PeerElementMismatch`](crate::core::registry::BuildError::PeerElementMismatch)
-or [`BuildError::PeerTableMismatch`](crate::core::registry::BuildError::PeerTableMismatch);
+[`BuildError::PeerElementMismatch`](crate::core::registry::BuildError::PeerElementMismatch) or
+[`BuildError::PeerTableMismatch`](crate::core::registry::BuildError::PeerTableMismatch);
 the rule then takes part like any other. A name that no feature declares leaves the
 declaration unresolved: the build succeeds, and one Note
 ([`UnresolvedPeer`](crate::core::registry::UnresolvedPeer)) joins the registry's build
 diagnostics. A rule that *depends* on the unresolved name is then **set aside**: it is
-excluded from rule selection and from the check that every element can be lowered, in
-that registry; a registry built with the missing feature includes the rule. A rule depends on the backend it is
-the default on, on every element it produces, and on every table it reads with
-[`reads`](crate::core::lowering::LoweringDecl::reads). A table read with
+excluded from rule selection and from the check that every element can be lowered, in that
+registry; a registry built with the missing feature includes the rule. A rule depends on
+the backend it is the default on, on every element it produces, and on every table it
+reads with [`reads`](crate::core::lowering::LoweringDecl::reads). A table read with
 [`reads_opt`](crate::core::lowering::LoweringDecl::reads_opt) is the exception: the rule
 runs and reads the table as absent. A rule uses such a read to write what it can without
 the peer feature: the heading rule reads the anchors table in this way, so in a registry
@@ -1909,9 +1896,9 @@ declared requirement on what a backend's native set must contain, checked agains
 backend when the registry is built
 ([`NativeImplication`](crate::core::registry::NativeImplication)). The lowering driver
 (the shared code of [`LoweringStage`](crate::stdlib::backends::lowering::LoweringStage)
-that applies the rules) stages two elements by itself, without any rule declaring them, so no chain of
-rules leads to them and plan construction cannot see that a backend needs them. The
-`lowering` feature therefore declares two implications
+that applies the rules) stages two elements by itself, without any rule declaring them, so
+no chain of rules leads to them and plan construction cannot see that a backend needs
+them. The `lowering` feature therefore declares two implications
 ([`native_implications`](crate::stdlib::backends::lowering::native_implications)):
 
 - every backend must write `flm.pres.unsupported` natively, the stand-in for an element
@@ -1935,9 +1922,9 @@ format a name that a caller can ask for. It holds the capability a plan must rea
 table that holds the output's artifact set, and the media type and file extension of the
 entry artifact. An artifact is one file's worth of output held as a value (a folder
 artifact holds the files of a folder), identified by its producer and a name and never by
-a path; an artifact set is the artifacts of one
-output, at most one of which is the entry artifact, the one that stands for the output as
-a whole ([`ArtifactSet`](crate::core::artifact::ArtifactSet)). A
+a path; an artifact set is the artifacts of one output, at most one of which is the entry
+artifact, the one that stands for the output as a whole
+([`ArtifactSet`](crate::core::artifact::ArtifactSet)). A
 [`WorkflowDef`](crate::core::registry::WorkflowDef) that lists the output makes it
 available by name. The `text` backend
 ([`TextBackend`](crate::stdlib::backends::text::TextBackend)) does all of this in one
@@ -1957,10 +1944,11 @@ childless `flm.pres.unsupported` node with one Error diagnostic
 
 **An output made of regions.** An output region is one named part of an output's entry
 artifact (the document's content; each piece, a document-level value a backend places
-beside the content ([`Piece`](crate::core::piece::Piece)); and on HTML the stylesheets, the scripts, the title and the language), which the backend writes once into
-the table `flm.output.<backend>.regions` ([`Regions`](crate::core::region::Regions)). A
-backend whose entry artifact a host may want to assemble in another way, through a
-template, splits its final work in two, as the four standard backends do:
+beside the content ([`Piece`](crate::core::piece::Piece)); and on HTML the stylesheets,
+the scripts, the title and the language), which the backend writes once into the table
+`flm.output.<backend>.regions` ([`Regions`](crate::core::region::Regions)). A backend
+whose entry artifact a host may want to assemble in another way, through a template,
+splits its final work in two, as the four standard backends do:
 
 - a stage `flm.<backend>.regions` writes the output's regions into the table
   `flm.output.<backend>.regions`;
@@ -1971,14 +1959,15 @@ template, splits its final work in two, as the four standard backends do:
 The backend then contributes a [`RegionsOutput`](crate::core::region::RegionsOutput) to
 the service slot `flm.output.regions`
 ([`REGIONS_SLOT`](crate::stdlib::backends::lowering::REGIONS_SLOT)): the output's name,
-its tables, and the capability its final stage provides. A host's own assembler reads
-that service slot and serves the output without code of its own for it. The files written
-beside the entry artifact are in the tables that the `RegionsOutput` lists: a table of
-the backend's own for its own files (the recomposed LaTeX's style file), and the output's
+its tables, and the capability its final stage provides. A host's own assembler reads that
+service slot and serves the output without code of its own for it. The files written
+beside the entry artifact are in the tables that the `RegionsOutput` lists: a table of the
+backend's own for its own files (the recomposed LaTeX's style file), and the output's
 artifact table `flm.output.<backend>.artifacts`, which the `graphics` feature's publish
 stage writes, or a publish stage of the program that the plan prefers in its place ([a
 publish stage of your
-own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)). The final stage adds them to the artifact set with
+own](crate::stdlib::features::graphics::publish#a-publish-stage-of-your-own)). The final
+stage adds them to the artifact set with
 [`ArtifactSet::insert_entry_with`](crate::core::artifact::ArtifactSet::insert_entry_with),
 which reports a malformed set.
 
@@ -2050,31 +2039,31 @@ of the set, ordered by identity, each as a map of seven fields: `id`, `media_typ
 `entry`, `data` (each content `{ text }` or `{ base64 }`), `fixed_path`, `refs` and
 `extension` (the class `Artifact` writes five of them, without `fixed_path` and `refs`).
 Each map has one more field, `path`: the path at which the host writes the file, relative
-to the output's folder,
-computed as [`path_of`](crate::core::artifact::path_of) computes it (a folder artifact's
-files go under it, each at `path/FILE`); `null` when the file has no fixed path and the
-host contributes no naming of files. Writing each file at its `path` keeps the links
-between the files intact. `violations` holds the text of each problem recorded in the set
-(two files of one identity, two main files). An artifact read can be pushed into another
-table of files as it is: a push ignores `path`. The output made from these files lists
-the output it reads with `new OutputDef(…).made_from(name)` (see the paragraph on outputs
-made from another output's files above).
+to the output's folder, computed as [`path_of`](crate::core::artifact::path_of) computes
+it (a folder artifact's files go under it, each at `path/FILE`); `null` when the file has
+no fixed path and the host contributes no naming of files. Writing each file at its `path`
+keeps the links between the files intact. `violations` holds the text of each problem
+recorded in the set (two files of one identity, two main files). An artifact read can be
+pushed into another table of files as it is: a push ignores `path`. The output made from
+these files lists the output it reads with `new OutputDef(…).made_from(name)` (see the
+paragraph on outputs made from another output's files above).
 
 The native set lists the elements the emit stage writes: the presentation vocabulary
-(`ALL` of `flm:stdlib/backends/pres`), the structural elements the lowered trees keep
-(six of the names of `flm:lang/structural`, `TEXT`, `GROUP`, `OPAQUE_WRAPPER`, `COMMENT`,
+(`ALL` of `flm:stdlib/backends/pres`), the structural elements the lowered trees keep (six
+of the names of `flm:lang/structural`, `TEXT`, `GROUP`, `OPAQUE_WRAPPER`, `COMMENT`,
 `CONTAINER` and `PARBREAK`: a run of characters, a group, a group holding content kept as
-typed, a comment, a list of nodes, a paragraph break),
-and the extension's own presentation elements. The backend
-covers, by its native set or by its rules, every element the documents it serves can
-hold. The standard features register some of their rules for their own backends only (the
-`graphics` feature's rule for `flm.graphics.image`), so a backend written in JavaScript
-registers a rule of its own for such an element, which may stage the stand-in
-`flm.pres.unsupported`; an element no rule brings into the native set makes plan
-construction fail. A workflow written in the package's `flm` block that lists the output
+typed, a comment, a list of nodes, a paragraph break), and the extension's own
+presentation elements. The backend covers, by its native set or by its rules, every
+element the documents it serves can hold. The standard features register some of their
+rules for their own backends only (the `graphics` feature's rule for
+`flm.graphics.image`), so a backend written in JavaScript registers a rule of its own for
+such an element, which may stage the stand-in `flm.pres.unsupported`; an element no rule
+brings into the native set makes plan construction fail. A workflow written in the
+package's `flm` block that lists the output
 (`flm: { workflows: { typst: { outputs: ["typst"], demands: ["flm.validated"] } } }`)
-makes it available by name, so that the `flm` program renders a document with `-p typst`. The emit stage must escape every character that the output's syntax
-reserves, in link addresses and verbatim content as well as in text.
+makes it available by name, so that the `flm` program renders a document with `-p typst`.
+The emit stage must escape every character that the output's syntax reserves, in link
+addresses and verbatim content as well as in text.
 
 The test extension `typst` (the folder `flm-ext/tests/js/typst/` of the FLM repository)
 writes a document as Typst markup this way: the library's lowering stage, an emit stage
@@ -2116,20 +2105,23 @@ not written into it (the footnote marks are).
 
 ### Templates and template engines
 
-The library's feature [`compose`](crate::stdlib::features::compose) assembles each
-output made of regions through a **compose template**: a text with named places for an
-output's regions, chosen by name (the `flm` program's option `-t`). The feature is not
-among the standard features that [`stdlib::add_features`](crate::stdlib::add_features)
-adds: a host that wants it registers it, as the `flm` program's
-host library `flm-host` does in its package `std`. It declares two service slots, and a
-feature of any package contributes to them as the package `std` does:
+The library's feature [`compose`](crate::stdlib::features::compose) assembles each output
+made of regions through a **compose template**: a text with named places for an output's
+regions, chosen by name (the `flm` program's option `-t`). The feature is not among the
+standard features that [`stdlib::add_features`](crate::stdlib::add_features) adds: a host
+that wants it registers it, as the `flm` program's host library `flm-host` does in its
+package `std`. It declares two service slots, and a feature of any package contributes to
+them as the package `std` does:
 
-- `flm.compose.templates` ([`TEMPLATES_SLOT`](crate::stdlib::features::compose::TEMPLATES_SLOT))
-  takes the templates ([`Template`](crate::stdlib::features::compose::Template)). A template holds its name, the output it
-  serves, its engine, its text, the pieces it accepts (every piece, or a list of names:
-  the pieces the render then builds for that output), the pieces it requires (a plan in
-  which no stage provides one fails), its own settings with their defaults, the files
-  it ships beside the output's main file
+- `flm.compose.templates`
+  ([`TEMPLATES_SLOT`](crate::stdlib::features::compose::TEMPLATES_SLOT)) takes the
+  templates ([`Template`](crate::stdlib::features::compose::Template)). A template holds
+  its name, the output it serves, its engine, its text, the pieces it accepts (every
+  piece, or a list of names: the pieces the render then builds for that output), the
+  pieces it requires (a plan in which no stage provides one fails; a required piece that
+  the template does not accept is not placed, with the Warning
+  `flm.compose.required-piece-not-accepted`), its own settings with their defaults, the
+  files it ships beside the output's main file
   ([`TemplateArtifact`](crate::stdlib::features::compose::TemplateArtifact)), and the
   place of its text, the qualified path of the file the text was read from
   ([`Template::source`](crate::stdlib::features::compose::Template::source); see below).
@@ -2150,14 +2142,13 @@ that its registry still builds where `compose` is switched off. An extension shi
 compose templates as files (see [Extensions](#extensions)).
 
 **The settings of a template.** A template declares its own settings as a JSON Schema of
-an object
-([`Template::settings`](crate::stdlib::features::compose::Template::settings)): each
-property is one setting, with its type, its description, its default and its marks
+an object ([`Template::settings`](crate::stdlib::features::compose::Template::settings)):
+each property is one setting, with its type, its description, its default and its marks
 ([`Mark`](crate::core::settings::Mark), written under `x-flm-marks`; see [Settings given
 as data](#settings-given-as-data)). The defaults are also given as the map
 [`Template::config`](crate::stdlib::features::compose::Template::config). A document
-writes the settings under `compose.template_config.OUTPUT.NAME`, and the feature
-`compose` marks the three levels `template_config`, `OUTPUT` and `NAME` with
+writes the settings under `compose.template_config.OUTPUT.NAME`, and the feature `compose`
+marks the three levels `template_config`, `OUTPUT` and `NAME` with
 `merge-object-key-values`, so that the sources are combined key by key. The schema of a
 setting belongs to the feature that contributes the template, not to `compose`: that
 feature's settings declaration declares the schema as the entry
@@ -2165,12 +2156,12 @@ feature's settings declaration declares the schema as the entry
 [`compose::declare_settings`](crate::stdlib::features::compose::declare_settings) for a
 list of templates, or
 [`compose::declare_template_settings`](crate::stdlib::features::compose::declare_template_settings)
-for a template known by its output and its name before it is made. The cascade then combines
-each written value by the marks of that schema, and leaves out a key that the schema does
-not declare, with a warning
+for a template known by its output and its name before it is made. The cascade then
+combines each written value by the marks of that schema, and leaves out a key that the
+schema does not declare, with a warning
 ([`WarningKind::UndeclaredKey`](crate::core::settings::cascade::WarningKind::UndeclaredKey);
-the `flm` program reports it as `flm.host.unknown-setting`). The marks of a schema given as data are described in
-[Settings given as data](#settings-given-as-data).
+the `flm` program reports it as `flm.host.unknown-setting`). The marks of a schema given
+as data are described in [Settings given as data](#settings-given-as-data).
 
 **Shipped files and folders.** A template ships two kinds of
 [`TemplateArtifact`](crate::stdlib::features::compose::TemplateArtifact):
@@ -2214,16 +2205,16 @@ settings: the composer names and ships the files in the order given, and `render
 receives their paths in `artifacts`. An `Err` fails the template as a failure of
 `render` does (`flm.compose.template-failed`), and the output is not made.
 
-**Files shipped while a template is applied.** A template engine may also ship a file
-that the template's text selects as the template is applied, for instance a font or an
-image whose path is a setting of the template. The composer gives the engine a handle for
-this, a value implementing
+**Files shipped while a template is applied.** A template engine may also ship a file that
+the template's text selects as the template is applied, for instance a font or an image
+whose path is a setting of the template. The composer gives the engine a handle for this,
+a value implementing
 [`TemplateShipper`](crate::stdlib::features::compose::TemplateShipper), as the third
 argument of
 [`TemplateEngine::render`](crate::stdlib::features::compose::TemplateEngine::render) and
-of [`TemplateEngine::render_text`](crate::stdlib::features::compose::TemplateEngine::render_text).
-The engine calls
-[`ship`](crate::stdlib::features::compose::TemplateShipper::ship) with a
+of
+[`TemplateEngine::render_text`](crate::stdlib::features::compose::TemplateEngine::render_text).
+The engine calls [`ship`](crate::stdlib::features::compose::TemplateShipper::ship) with a
 [`ShippedFile`](crate::stdlib::features::compose::ShippedFile) (the stem of the file's
 name, its extension, its media type and its bytes), and writes the path that `ship`
 returns, relative to the folder of the main file, as it writes a path of `artifacts`.
@@ -2246,26 +2237,25 @@ nothing ignores the argument, as `content-only` does. The engine `minijinja` of 
 `flm` program ships a file through it with its function `include_artifact_url` (see [Compose
 templates](crate::guide::command_line#compose-templates) in the command-line guide).
 
-**Files a template includes.** A template's text may be built from other files when it
-is applied. For instance, the engine `minijinja` of the `flm` program offers the
-statement `include`, which applies another file as a template with the same values, and
-the functions `include_raw`, `include` and `include_artifact_url`, which read a file by
-a path with its root (`self:`, `ext+NAME:`, `std:`, `doc:`, `cwd:`, or an address
-`https://…` for `include_raw` and `include_artifact_url`), or by a bare path relative to
-the file that writes it ([Paths with a root](crate::guide::command_line#paths-with-a-root)
-in the command-line guide). Each text carries its *place*, the
-qualified path of the file it was read from:
-[`Template::source`](crate::stdlib::features::compose::Template::source) for the
-template's text, the field `source` of
-[`TemplateArtifact::File`](crate::stdlib::features::compose::TemplateArtifact::File) for
-a shipped file, which
+**Files a template includes.** A template's text may be built from other files when it is
+applied. For instance, the engine `minijinja` of the `flm` program offers the statement
+`include`, which applies another file as a template with the same values, and the
+functions `include_raw`, `include` and `include_artifact_url`, which read a file by a path
+with its root (`self:`, `ext+NAME:`, `std:`, `doc:`, `cwd:`, or an address `https://…` for
+`include_raw` and `include_artifact_url`), or by a bare path relative to the file that
+writes it ([Paths with a root](crate::guide::command_line#paths-with-a-root) in the
+command-line guide). Each text carries its *place*, the qualified path of the file it was
+read from: [`Template::source`](crate::stdlib::features::compose::Template::source) for
+the template's text, the field `source` of
+[`TemplateArtifact::File`](crate::stdlib::features::compose::TemplateArtifact::File) for a
+shipped file, which
 [`TemplateEngine::render_text`](crate::stdlib::features::compose::TemplateEngine::render_text)
 receives with the text it applies. An engine reads a path written without a root beside
-the file of the text that writes it. This library reads no file: the engine reads
-through the program that provides it. The files are read when the template is applied,
-not when it is made, so the path of an included file may be computed; a host that
-records the files a build reads (the `flm` program's live preview does, to build again
-when one changes) records those reads too.
+the file of the text that writes it. This library reads no file: the engine reads through
+the program that provides it. The files are read when the template is applied, not when it
+is made, so the path of an included file may be computed; a host that records the files a
+build reads (the `flm` program's live preview does, to build again when one changes)
+records those reads too.
 
 ### Style and script definitions
 
@@ -2306,9 +2296,8 @@ has no stylesheet, so the text backend records requirements and reads none. A ru
 selected on several backends therefore requires an HTML definition only where
 [`Lowerer::backend`](crate::core::lowering::Lowerer::backend) returns the HTML backend.
 
-A script that **transforms elements of the page** in the browser (it replaces an
-element's content by something it computes, as a script that typesets mathematical
-formulas does)
+A script that **transforms elements of the page** in the browser (it replaces an element's
+content by something it computes, as a script that typesets mathematical formulas does)
 must follow three rules, because a host may bring one output region of the page up to date
 without loading the page again (the `flm` program's live preview does), and a script of
 the page may show a copy of part of it:
@@ -2464,13 +2453,12 @@ be set:
 
 A stage, a rewrite stage or a lowering rule declares the option types it reads (a stage
 and a rewrite stage with [`Needs::option`](crate::core::stage::Needs::option), a lowering
-rule with [`LoweringDecl::option`](crate::core::lowering::LoweringDecl::option)) and
-reads the value from its context
-([`StageCx::option`](crate::core::run::StageCx::option), or `option` on the
-[`Lowerer`](crate::core::lowering::Lowerer)). The lookup order is the same everywhere
-(the render value, else the document value, else the type's `Default`), so no feature
-defines a precedence of its own. Reading an option type that was not declared is an
-error, and so is setting a value in a place the binding does not admit. A stage may not
+rule with [`LoweringDecl::option`](crate::core::lowering::LoweringDecl::option)) and reads
+the value from its context ([`StageCx::option`](crate::core::run::StageCx::option), or
+`option` on the [`Lowerer`](crate::core::lowering::Lowerer)). The lookup order is the same
+everywhere (the render value, else the document value, else the type's `Default`), so no
+feature defines a precedence of its own. Reading an option type that was not declared is
+an error, and so is setting a value in a place the binding does not admit. A stage may not
 declare a read of a [`Bind::Registry`](crate::model::options::Bind::Registry) option type:
 the read could only return the default, since the feature holds the value itself, so
 building the plan fails.
@@ -2685,9 +2673,9 @@ and the stage reports the absence as a diagnostic of its own.
 The registry build assembles the service slots once, between the two registration rounds,
 and they never change afterwards. A value that exists only once some work has been done,
 such as an index over a collection of documents, is therefore not a service but data
-installed when a run is constructed (an [external
-table](crate::core::run::Externals)): a value that is empty at one moment and filled at
-another would make a run's result depend on when a stage read it.
+installed when a run is constructed (an [external table](crate::core::run::Externals)): a
+value that is empty at one moment and filled at another would make a run's result depend
+on when a stage read it.
 
 **In JavaScript.** A feature of an extension written in JavaScript (see
 [Extensions](#extensions)) declares and fills service slots through the same builder
@@ -2702,14 +2690,13 @@ methods, with data as the values:
   it when some feature declares the slot (otherwise the value is dropped with one Note, as
   above); a feature of any package of any extension may contribute;
 - a stage reads the slot by its name: `cx.services(name)` answers every value in the
-  assembled order, the values contributed first, then the others, each group in the
-  order contributed (an empty list when there is none);
-  `cx.services_by_precedence(name)` every value in the order of precedence, the values
-  contributed first, then the others, and within each group the values of the feature
-  placed last in the feature order first, each feature's in the order it contributed
-  them; and `cx.service(name)` the first value in the order of precedence (`null` when
-  the slot is empty or no feature declares it), so that between features the value of
-  the feature placed last wins.
+  assembled order, the values contributed first, then the others, each group in the order
+  contributed (an empty list when there is none); `cx.services_by_precedence(name)` every
+  value in the order of precedence, the values contributed first, then the others, and
+  within each group the values of the feature placed last in the feature order first, each
+  feature's in the order it contributed them; and `cx.service(name)` the first value in
+  the order of precedence (`null` when the slot is empty or no feature declares it), so
+  that between features the value of the feature placed last wins.
 
 The values are data in both directions: a value with functions in it is refused, and a
 slot of a compiled feature whose values are not data, such as the graphics converters,
@@ -2813,10 +2800,9 @@ Follow these rules when you choose the rows:
   is not needed. A row declared in advance and not run moves the estimate of the
   build forward; a row declared late moves it back. A row may still be declared
   at any time while its parent runs, for work that could not be foreseen.
-- **One row for the items of a tree.** A per-tree stage declares, in each call,
-  one row for the items of its tree, labeled with the tree's source where the
-  stage can tell it; that row then stands for the tree in the count of the stage's
-  row. A document stage
+- **One row for the items of a tree.** A per-tree stage declares, in each call, one row
+  for the items of its tree, labeled with the tree's source where the stage can tell it;
+  that row then stands for the tree in the count of the stage's row. A document stage
   declares one row for its items.
 
 A row's [`Kind`](crate::progress::Kind) is a dotted name for the sort of work,
@@ -2892,12 +2878,12 @@ is a diagnostic.
 
 ### Progress in extensions
 
-An extension's handlers report on the same sheet through the module of the
-extension interface for progress: `flm:progress` in JavaScript,
-`flm_ext::guest::progress` in a Rust extension compiled to WebAssembly, and
-`flm_ext::api::progress` in a Rust extension compiled into a program, each with
-the same names. A stage's context and a citation provider's context give the
-scope with `cx.progress()`, a `ProgressScope` with two methods:
+An extension's handlers report on the same sheet through the module of the extension
+interface for progress: `flm:progress` in JavaScript, `flm_ext::guest::progress` in a Rust
+extension compiled to WebAssembly, and `flm_ext::api::progress` in a Rust extension
+compiled into a program, each with the same names. A stage's context and a citation
+provider's context give the scope with `cx.progress()`, a `ProgressScope` with two
+methods:
 
 - `child(kind, title, label)` declares a row and returns it, not started. The kind
   is given as its name and its title as a text (`null` for none);
@@ -3075,23 +3061,22 @@ fixed order for these reasons.
 
 A document may list, in its `use` list, packages that are not compiled into the host: the
 host finds them by name when it processes the document. This library declares the
-interface and reads no file. A
-[`PackageCatalog`](crate::core::registry::PackageCatalog) finds a package's
-[`PackageFactory`](crate::core::registry::PackageFactory) by name: first among the
-factories compiled into the host, then through the
+interface and reads no file. A [`PackageCatalog`](crate::core::registry::PackageCatalog)
+finds a package's [`PackageFactory`](crate::core::registry::PackageFactory) by name: first
+among the factories compiled into the host, then through the
 [`PackageResolver`](crate::core::registry::PackageResolver) implementations the host
-added, which may read files. [`resolve_all`](crate::core::registry::PackageCatalog::resolve_all)
-walks the packages that a list of names uses and returns them in the order in which they
-register: each package after the packages it uses, and each once; a package already found,
-or one whose walk is under way, is skipped, so two packages that use each other cause no
-problem. A resolver's factory is identified by its name, so a resolver that finds one file
-under two spellings gives one factory for both, and the package is used once.
+added, which may read files.
+[`resolve_all`](crate::core::registry::PackageCatalog::resolve_all) walks the packages
+that a list of names uses and returns them in the order in which they register: each
+package after the packages it uses, and each once; a package already found, or one whose
+walk is under way, is skipped, so two packages that use each other cause no problem. A
+resolver's factory is identified by its name, so a resolver that finds one file under two
+spellings gives one factory for both, and the package is used once.
 
 The crate `flm-ext` provides a resolver: its loader of extensions finds a package of an
 extension, written as data, in JavaScript, compiled to WebAssembly or compiled into the
-program, through the sources
-the host gives it (see
-[Extensions](#extensions)). The library itself ships no resolver.
+program, through the sources the host gives it (see [Extensions](#extensions)). The
+library itself ships no resolver.
 
 A package of an extension may write fields for a workflow that a compiled package defines
 under the same name. The host combines the fields that the packages write for the
@@ -3146,7 +3131,8 @@ accordingly: `` `true` ``, not `true` in quotes, and `` `\label` `` between back
 
 The program's own texts are tested to be valid FLM. A text that an extension wrote may not
 be; `flm info` then shows it as written, as plain text, with a warning, and does not fail
-(see [Documentation texts that are not valid FLM](crate::guide::command_line#documentation-texts-that-are-not-valid-flm)).
+(see [Documentation texts that are not valid
+FLM](crate::guide::command_line#documentation-texts-that-are-not-valid-flm)).
 
 ### The text of an element type
 
@@ -3289,30 +3275,29 @@ It offers four things:
 A fact that the page composes from structure is a key–value of the construct of the thing
 it describes, and `flmdoc` writes its label and its words: `declared-by={…}` on an item
 writes “Declared by: the feature …”, `modes={…}` writes “Available in: … mode”,
-`repeatable` on a parameter writes “It may be written more than once.” A value is
-document content (a link, code, an inline list), a few keys take one word or a whole
-number, and a flag takes no value; a value written as one group, `{…}`, is the group's content, so that it
-may hold a comma. The keys concern who declared an item
-and where (`declared-by`, `declarer`, `within`, `switched-off`, `page`), where a command is
-available (`modes`, `places`), a package's origin (`origin`, `extension`), a stage's place
-in a plan (`plan`, `workflow`, `batch`, `by`, `over`), the notes of an entry (`owner`,
-`outputs`, `written`, `unwritten`, `aspects`, `rule`, …), of a parameter (`layout`,
-`mode`, `scoped`, `events`, `kept`, `movable`, `field`, `default`, `reader`, `repeatable`) and of an
-item of an inline list (`package`, `body`, `argument`, `field`, `writer`, `optional`,
-`missing`).
-The extension's README (`extensions/rust/flmdoc/README.md` in the FLM repository) lists
-every key with the values it accepts and the words it writes. A key that a construct does
-not read, and a value that a key does not accept, are errors at the construct; the rest of
-the construct is still written.
+`repeatable` on a parameter writes “It may be written more than once.” A value is document
+content (a link, code, an inline list), a few keys take one word or a whole number, and a
+flag takes no value; a value written as one group, `{…}`, is the group's content, so that
+it may hold a comma. The keys concern who declared an item and where (`declared-by`,
+`declarer`, `within`, `switched-off`, `page`), where a command is available (`modes`,
+`places`), a package's origin (`origin`, `extension`), a stage's place in a plan (`plan`,
+`workflow`, `batch`, `by`, `over`), the notes of an entry (`owner`, `outputs`, `written`,
+`unwritten`, `aspects`, `rule`, …), of a parameter (`layout`, `mode`, `scoped`, `events`,
+`kept`, `movable`, `field`, `default`, `reader`, `repeatable`) and of an item of an inline
+list (`package`, `body`, `argument`, `field`, `writer`, `optional`, `missing`). The
+extension's README (`extensions/rust/flmdoc/README.md` in the FLM repository) lists every
+key with the values it accepts and the words it writes. A key that a construct does not
+read, and a value that a key does not accept, are errors at the construct; the rest of the
+construct is still written.
 
 Each construct becomes ordinary presentation nodes (paragraphs, blocks, headings, spans,
 lists, inline and block code, a link) that carry a role named after the construct
 (`flmdoc.item`, `flmdoc.signature`, `flmdoc.param.role`, `flmdoc.entry.name`, …), the
-words of a fact in a span of a role named after the fact (`flmdoc.fact.declared-by`); the HTML output writes a role
-as a class (`flmdoc-item`), and the extension ships no stylesheet. The constructs are
-written for the profiles `text` and `html`; the profile `latex-rendered` writes the nodes
-they become as it writes every such node, and the profile `latex-recomposed` cannot render
-a document that uses them.
+words of a fact in a span of a role named after the fact (`flmdoc.fact.declared-by`); the
+HTML output writes a role as a class (`flmdoc-item`), and the extension ships no
+stylesheet. The constructs are written for the profiles `text` and `html`; the profile
+`latex-rendered` writes the nodes they become as it writes every such node, and the
+profile `latex-recomposed` cannot render a document that uses them.
 
 ### Dropping the documentation texts: the cargo feature `docs`
 
@@ -3410,24 +3395,24 @@ read as above, a symbolic link leading outside the extension's folder refused.
 An extension of the engine `data` provides one package, named `_`, so a document lists it
 by its locator alone (`use: [mystyle]`). The package's contents are the manifest's `flm`
 block, read by the same rule as the `flm` block of a document's front matter: `use` (the
-packages it uses), `features` (settings of features, with the key `enabled: false`, or its shorthand `false`,
-to switch one off),
-`parsing`, `workflows` and `feature_order` (chains of the order of features, below). Any
-other key is refused, `layout` and `default_profile` included, which a document's front
-matter alone writes. When the extension is a folder whose folder `templates/` holds the
-descriptions of compose templates (under `templates/OUTPUT/`, each either the folder
-`FOLDER/` holding the description `flmtemplate.yaml` and the template's own files, or
-the file `FILE.yaml`, a description alone; every other file is left out, a file of
-`templates/` itself included; the description's keys `name` and `output`
-give the template's name and the output it serves, not the names of its folders and
-files; its key `main` gives the file of the template's text, and its key `artifacts` the
-files and folders the compose template ships, each by its path relative to the
-description's folder, read from the extension's files; the template's includes are read
-from the extension's files too, when it is applied; see [the guide to the command-line
-tool](crate::guide::command_line#extensions)), the package also has one feature, which
-contributes them to the [`compose`](crate::stdlib::features::compose) feature's service
-slot of templates, under the extension's `description` as its title. An extension
-written as data never adds behavior.
+packages it uses), `features` (settings of features, with the key `enabled: false`, or its
+shorthand `false`, to switch one off), `parsing`, `workflows` and `feature_order` (chains
+of the order of features, below). Any other key is refused, `layout` and `default_profile`
+included, which a document's front matter alone writes. When the extension is a folder
+whose folder `templates/` holds the descriptions of compose templates (under
+`templates/OUTPUT/`, each either the folder `FOLDER/` holding the description
+`flmtemplate.yaml` and the template's own files, or the file `FILE.yaml`, a description
+alone; every other file is left out, a file of `templates/` itself included; the
+description's keys `name` and `output` give the template's name and the output it serves,
+not the names of its folders and files; its key `main` gives the file of the template's
+text, and its key `artifacts` the files and folders the compose template ships, each by
+its path relative to the description's folder, read from the extension's files; the
+template's includes are read from the extension's files too, when it is applied; see [the
+guide to the command-line tool](crate::guide::command_line#extensions)), the package also
+has one feature, which contributes them to the
+[`compose`](crate::stdlib::features::compose) feature's service slot of templates, under
+the extension's `description` as its title. An extension written as data never adds
+behavior.
 
 **The order of features.** A package states the order it needs between features with
 `feature_order`: one chain, or a list of chains, each two or more features' names (not
@@ -3447,20 +3432,19 @@ flm:
 ```
 
 The package's chains reach the registry build together with the chains of every other
-package in use and of the document's front matter; a feature that is not in use is
-left out of a chain, and the rest of the chain still applies. The order decides which
+package in use and of the document's front matter; a feature that is not in use is left
+out of a chain, and the rest of the chain still applies. The order decides which
 definition applies where two features define one command ordinarily (a weak declaration
 yields to an ordinary one whatever the order; see [Fallbacks, and replacing another
 feature's definition](#fallbacks-and-replacing-another-features-definition)), and which
-feature's contribution wins where two compete
-([Features and packages](crate::guide::concepts_overview#features-and-packages)).
-Declare a chain only when the extension needs that order: the chain then states that
-the extension does not work with the reverse order, and a document or another package
-that places the features the other way round stops the build with an error naming both
-chains. An extension that works in either order says nothing. A chain orders two whole
-features: every collision between them is settled one way. An extension that needs a
-finer order splits a feature into several (`phfqit-delimiters`, `phfqit-stdmacros`), each
-ordered on its own.
+feature's contribution wins where two compete ([Features and
+packages](crate::guide::concepts_overview#features-and-packages)). Declare a chain only
+when the extension needs that order: the chain then states that the extension does not
+work with the reverse order, and a document or another package that places the features
+the other way round stops the build with an error naming both chains. An extension that
+works in either order says nothing. A chain orders two whole features: every collision
+between them is settled one way. An extension that needs a finer order splits a feature
+into several (`phfqit-delimiters`, `phfqit-stdmacros`), each ordered on its own.
 
 The settings an extension's package writes are a source of settings of their own, below
 the document's front matter: a package wins over the packages it uses, and two packages
@@ -3606,16 +3590,16 @@ with your organization's or your extension's name.
 **What a script can reach.** A script runs in an engine instance that reaches nothing
 outside itself: no files, network, timers or processes, and a clock and a random-number
 generator that give the same answers on every run. What the program offers as *host
-services*, and the package declares, is the one way out ([Host
-services](#host-services)). A handler call has a time budget and
-an engine instance a memory limit; the memory a handler needs depends on the objects it
-keeps, and [Traversals and sequences](#traversals-and-sequences) describes how a handler
-reads a long document without keeping its nodes. When an engine instance other than the one that
-loaded the extension must run a stage or a hook, it first runs the feature's `register`
-again with the same configuration, so a feature's `register` must declare the same
-things under the same names every time it runs. The documentation of the module
-`flm_ext::quickjs` states the sandbox, the limits and this rule in full, together with how
-each item of the extension interface appears in JavaScript.
+services*, and the package declares, is the one way out ([Host services](#host-services)).
+A handler call has a time budget and an engine instance a memory limit; the memory a
+handler needs depends on the objects it keeps, and [Traversals and
+sequences](#traversals-and-sequences) describes how a handler reads a long document
+without keeping its nodes. When an engine instance other than the one that loaded the
+extension must run a stage or a hook, it first runs the feature's `register` again with
+the same configuration, so a feature's `register` must declare the same things under the
+same names every time it runs. The documentation of the module `flm_ext::quickjs` states
+the sandbox, the limits and this rule in full, together with how each item of the
+extension interface appears in JavaScript.
 
 **Editor support.** The file `flm-ext/flm.d.ts` in FLM's repository declares every module
 under `flm:` in TypeScript: its classes with their methods, the objects an extension writes
@@ -3693,12 +3677,12 @@ for (const node of tree.root().descendants().elements([ENVIRONMENT])) { … }
 ```
 
 **Sequences.** A method that returns a list of nodes (`node.children()`, `node.body()`,
-`node.argument_content_nodes_named(name)`, the `content` of a line of a math
-environment, …) returns a `Nodes` object. A method that returns staged nodes
+`node.argument_content_nodes_named(name)`, the `content` of a line of a math environment,
+…) returns a `Nodes` object. A method that returns staged nodes
 (`lw.lower_body(cx, node)`, `lw.lower_arg_named(cx, node, name)`,
 `rs.restage_subtree(node)`, …) returns a `StagedNodes` object, and the rows of an
-extension's own table (`cx.get(name).ext.items()`) are a `Rows` object. Each is a *sequence*, an ordered
-collection with these methods:
+extension's own table (`cx.get(name).ext.items()`) are a `Rows` object. Each is a
+*sequence*, an ordered collection with these methods:
 
 - `len()` and `is_empty()` return its length, with no call into the host;
 - `get(i)` returns the item at the index `i`, or `null` past the last item;
@@ -3781,9 +3765,9 @@ author).
 - **Presentation as data.** `lw.pres_tree(cx, tree)` stages a whole tree of presentation
   nodes in one call. Each node is `{ element, payload, children }`, with the payload
   written as the element's payload type serializes; `{ text }` is a run of text, and
-  `{ build }` places a node staged before, or a sequence of staged nodes. The extension builds the MathML of a formula
-  this way, as HTML construct nodes (`flm.pres.html.tag`) with the lowered text of each
-  `\text{…}` placed inside its `mtext` element.
+  `{ build }` places a node staged before, or a sequence of staged nodes. The extension
+  builds the MathML of a formula this way, as HTML construct nodes (`flm.pres.html.tag`)
+  with the lowered text of each `\text{…}` placed inside its `mtext` element.
 - **Style and script definitions.** `b.style_def(new StyleDef(id, parts, docs))` and
   `b.script_def(new ScriptDef(id, parts, docs))` (from `flm:core/registry`) take the
   parts `DefContent.Inline(text)`, `DefContent.Url(address)` and `DefContent.Table(name)`,
@@ -3819,13 +3803,13 @@ author).
   formula as LaTeX.
 - **Engine limits.** The manifest's `extension.js.limits` sets the limits every engine
   instance of the extension is created with, each in place of the host's: `memory_mib`,
-  `stack_mib` (below 64 MiB, the stack of the worker threads that `flm-core` creates)
-  and `time_s`, per handler call. The stack an instance gets is also limited by the
-  thread it is created on: on a worker thread, at most the reserved share of the
-  stack that the thread declares (16 MiB on the threads that `flm-core` creates, a
-  quarter of their stack; a host that marks its own threads states its share); on
-  another thread, at most the host's setting. MathJax needs a deeper stack and more memory than the defaults, and one
-  call converts every formula of a document, so the extension's manifest writes
+  `stack_mib` (below 64 MiB, the stack of the worker threads that `flm-core` creates) and
+  `time_s`, per handler call. The stack an instance gets is also limited by the thread it
+  is created on: on a worker thread, at most the reserved share of the stack that the
+  thread declares (16 MiB on the threads that `flm-core` creates, a quarter of their
+  stack; a host that marks its own threads states its share); on another thread, at most
+  the host's setting. MathJax needs a deeper stack and more memory than the defaults, and
+  one call converts every formula of a document, so the extension's manifest writes
   `limits: { stack_mib: 16, memory_mib: 64, time_s: 120 }`: a 120 s time budget per call.
   The memory limit bounds what a handler keeps, not the length of the document it reads:
   the extension's stages restrict their traversals to the elements they look for, and its
@@ -3837,27 +3821,28 @@ before they are frozen. Two test extensions of the FLM repository, in the folder
 `flm-ext/tests/js/`, show each item below: `typst` writes a document as Typst markup,
 and `smartdash` replaces `--` and `---` by dashes.
 
-- **A backend and an output.** `b.backend(new BackendDef(name, native, lowering, emit,
-  final_stage))` and `b.output(new OutputDef(name, capability, table, media_type,
-  extension))` (from `flm:core/registry`), with the library's lowering stage
-  `new LoweringStage(backend)` (from `flm:stdlib/backends/lowering`) and an emit stage
-  and a final stage written as stage objects ([Adding an output
-  format](#adding-an-output-format)). An output made from the files of another output
-  lists that output with `.made_from(name)` on its `OutputDef`. The name of a backend or
-  an output is the extension's stem itself or begins with the stem and a dot. `typst` registers the
-  backend and the output `typst`, which the `flm` program renders with the workflow `typst` (`-p typst`).
+- **A backend and an output.**
+  `b.backend(new BackendDef(name, native, lowering, emit, final_stage))` and
+  `b.output(new OutputDef(name, capability, table, media_type, extension))` (from
+  `flm:core/registry`), with the library's lowering stage `new LoweringStage(backend)`
+  (from `flm:stdlib/backends/lowering`) and an emit stage and a final stage written as
+  stage objects ([Adding an output format](#adding-an-output-format)). An output made from
+  the files of another output lists that output with `.made_from(name)` on its
+  `OutputDef`. The name of a backend or an output is the extension's stem itself or begins
+  with the stem and a dot. `typst` registers the backend and the output `typst`, which the
+  `flm` program renders with the workflow `typst` (`-p typst`).
 - **The standard tables by name.** `b.table_named(name, type, docs)` declares a table of
-  one of the library's types, `StandardTable.LoweredTrees`, `LoweredPieces`, `Regions`
-  or `ArtifactSet`; the name `flm.lowered.<backend>` that the library's lowering stage
-  writes is accepted for a backend of the extension. A stage reads a table of lowered
-  trees as an object (`cx.get(name).lowered`: `trees()`, `tree(id)`, `requires(id)`,
-  `rounds(id)`, and `node_at(addr)`, the node at an address of a lowered tree in the form a
-  position mark of `flm.output.text`'s projection writes it, `tree#0/5`, or `null`), pushes artifacts into an artifact set as data (`Artifact` and
-  `ArtifactId`, from `flm:core/artifact`, each file's content a text, `{ text }` or `{
-  base64 }`; `media_type_of(extension)` answers the media type the library knows for a
-  file extension), and reads an artifact set as data, each file with the path the host
-  writes it at (`cx.get(name).projection`; see [Adding an output
-  format](#adding-an-output-format)).
+  one of the library's types, `StandardTable.LoweredTrees`, `LoweredPieces`, `Regions` or
+  `ArtifactSet`; the name `flm.lowered.<backend>` that the library's lowering stage writes
+  is accepted for a backend of the extension. A stage reads a table of lowered trees as an
+  object (`cx.get(name).lowered`: `trees()`, `tree(id)`, `requires(id)`, `rounds(id)`, and
+  `node_at(addr)`, the node at an address of a lowered tree in the form a position mark of
+  `flm.output.text`'s projection writes it, `tree#0/5`, or `null`), pushes artifacts into
+  an artifact set as data (`Artifact` and `ArtifactId`, from `flm:core/artifact`, each
+  file's content a text, `{ text }` or `{ base64 }`; `media_type_of(extension)` answers
+  the media type the library knows for a file extension), and reads an artifact set as
+  data, each file with the path the host writes it at (`cx.get(name).projection`; see
+  [Adding an output format](#adding-an-output-format)).
 - **The nodes of a lowered tree.** Besides the methods of any node, `node.payload()`
   answers a presentation node's payload as data, and `node.slot_count()`,
   `node.slot_name(index)` and `node.slot_content_nodes(index)` read its slots by
@@ -3885,11 +3870,10 @@ A feature in JavaScript also declares numbered and referenceable constructs, the
 standard features declare theorems and headings. The two test extensions `exercises` (a
 numbered environment `\begin{exercise}…\end{exercise}` with references and a command
 `\hint` legal inside it alone) and `myhead` (a numbered heading listed in the table of
-contents, whose number is written through a template) use the items below; their files
-are in the folders `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` of the
-FLM repository, and [Number a construct of your
-own](#number-a-construct-of-your-own) gives the steps of `exercises` in Rust and in
-JavaScript.
+contents, whose number is written through a template) use the items below; their files are
+in the folders `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` of the FLM
+repository, and [Number a construct of your own](#number-a-construct-of-your-own) gives
+the steps of `exercises` in Rust and in JavaScript.
 
 - **Aspects answered by handlers.** The aspects
   [`Referenceable`](crate::model::aspects::Referenceable) (the reference points of an
@@ -3952,20 +3936,19 @@ JavaScript.
   `\newtheorem{exercise}{Exercise}` this way.
 - **Scoped packages.** `b.scoped_package(new ScopedPackageDef(name, elements, docs))`
   (from `flm:lang/mint`) declares commands that are available only inside the bodies or
-  arguments that name the package (`new BodyDef().scoped(name)`,
-  `scoped(name)` on an `ArgDef`); see [Scoped packages](#scoped-packages). The command `\hint` of
-  `exercises` is declared this way.
+  arguments that name the package (`new BodyDef().scoped(name)`, `scoped(name)` on an
+  `ArgDef`); see [Scoped packages](#scoped-packages). The command `\hint` of `exercises`
+  is declared this way.
 - **State events.** `event(event)` on an `ArgDef` or on a `BodyDef` reads the argument or
-  the body under a state event, as
-  [`ArgDef::event`](crate::lang::mint::ArgDef::event) and
+  the body under a state event, as [`ArgDef::event`](crate::lang::mint::ArgDef::event) and
   [`BodyDef::event`](crate::lang::mint::BodyDef::event) do (see [Reading an argument or a
   body in the standard state](#reading-an-argument-or-a-body-in-the-standard-state)). The
   events are the constants of `FlmEvent` (from `flm:lang/mint`): `FlmEvent.StandardState`,
   `FlmEvent.StandardScope` and `FlmEvent.ExitMathContext`, whose values are the written
   names `standard-state`, `standard-scope` and `exit-math-context`. Each call adds one
   event after those declared before it, and the declaration crosses to FLM with the list
-  under the key `events`, as in an [argument's map](#an-arguments-syntax-in-settings). In a
-  feature's `register(b)`, an environment whose title is read in the standard scope and
+  under the key `events`, as in an [argument's map](#an-arguments-syntax-in-settings). In
+  a feature's `register(b)`, an environment whose title is read in the standard scope and
   whose body is read in the standard state:
 
   ```js
@@ -3990,36 +3973,37 @@ JavaScript.
   second round (see [Build hooks](#build-hooks)). The `myhead` extension checks its
   configured title template in a late-initialization hook.
 - **Templates and durable objects.** A feature compiles a template against the built
-  language and fills it with values it computes: `compile_template_with(spec, lang, new
-  TemplateLanguage(lang))` (from `flm:lang/rewrites/userdefs`) compiles a
-  `TemplateSpec`, with the language that `lw.lang()`, `xp.lang()` or a
-  late-initialization hook gives; `instantiate(node, template, new
-  ValueBindings().with(name, tree))` instantiates it as a new tree, giving each extra
-  placeholder a tree (a `Tree`, such as a number segment's `content`), and
-  `lw.splice(cx, tree)` places that new tree in the rule's output (see [Templates with
-  values the feature computes](#templates-with-values-the-feature-computes)). The template language and
-  the compiled template are *durable objects*: FLM keeps them for the feature as long as
-  the registry is in use, and a script may use them on any thread and in any later call.
+  language and fills it with values it computes:
+  `compile_template_with(spec, lang, new TemplateLanguage(lang))` (from
+  `flm:lang/rewrites/userdefs`) compiles a `TemplateSpec`, with the language that
+  `lw.lang()`, `xp.lang()` or a late-initialization hook gives;
+  `instantiate(node, template, new ValueBindings().with(name, tree))` instantiates it as a
+  new tree, giving each extra placeholder a tree (a `Tree`, such as a number segment's
+  `content`), and `lw.splice(cx, tree)` places that new tree in the rule's output (see
+  [Templates with values the feature
+  computes](#templates-with-values-the-feature-computes)). The template language and the
+  compiled template are *durable objects*: FLM keeps them for the feature as long as the
+  registry is in use, and a script may use them on any thread and in any later call.
   Compiling a second time with an equal specification answers the same object without
-  compiling the text again, so a rule may compile its template at every use. The
-  `myhead` extension writes its heading's number this way.
+  compiling the text again, so a rule may compile its template at every use. The `myhead`
+  extension writes its heading's number this way.
 - **Computed placeholders.** An expansion hook gives the extra placeholders of its
   definition (`extra_placeholder(name, substitution)` on a `Definition`) values it
   computes at each use. It lists the placeholders of the templates it instantiates:
   `template.placeholders()` answers one `{ written, target, substitution }` per
   placeholder, the target `{ argument: index }`, `"body"` or `{ extra: name }`, and
-  `substitution` the text written between the brackets of `#[…]{name}`, trimmed, or
-  `null` when there are none; `variant.defaults()` answers the default values of the
-  arguments as `[index, template]` pairs, whose placeholders count too. It then fills
-  `new ExtraValues()` (from `flm:lang/rewrites/userdefs`) under each name and
-  substitution text it found: `template(name, substitution, template)` gives a compiled
-  template (one that `compile_template_with` answered, or the variant's template or one
-  of its default values), `tree(name, substitution, tree)` a tree (a `Tree`), and
-  `no_value(name, substitution)` no value. `values.over(new
-  DefinitionBindings(node, variant))` answers the bindings that
-  `xp.instantiate(cx, node, variant.template(), bindings)` takes: an extra placeholder
-  is given its value from `values`, and the arguments and the body from the use site; a
-  name and a substitution text that `values` does not hold make the use an error (see
+  `substitution` the text written between the brackets of `#[…]{name}`, trimmed, or `null`
+  when there are none; `variant.defaults()` answers the default values of the arguments as
+  `[index, template]` pairs, whose placeholders count too. It then fills
+  `new ExtraValues()` (from `flm:lang/rewrites/userdefs`) under each name and substitution
+  text it found: `template(name, substitution, template)` gives a compiled template (one
+  that `compile_template_with` answered, or the variant's template or one of its default
+  values), `tree(name, substitution, tree)` a tree (a `Tree`), and
+  `no_value(name, substitution)` no value.
+  `values.over(new DefinitionBindings(node, variant))` answers the bindings that
+  `xp.instantiate(cx, node, variant.template(), bindings)` takes: an extra placeholder is
+  given its value from `values`, and the arguments and the body from the use site; a name
+  and a substitution text that `values` does not hold make the use an error (see
   [Templates with values the feature
   computes](#templates-with-values-the-feature-computes)).
 
@@ -4117,21 +4101,22 @@ FLM offers it only when it asks for it. Its two methods:
 - `cx.host("programs").call("run", { program, args, files, stdin, collect, timeout_ms, cache })`
   makes a fresh temporary folder, writes `files` into it (a map from a relative path to
   `{ text }` or `{ base64 }`, the forms of a file's content in an artifact, base64 being
-  written with the standard alphabet and padding), starts `program` (a path, as `find` answers it, or a name
-  looked up in `PATH`) with the list of texts `args` in that folder, writes `stdin` to its
-  standard input when given, and waits for it at most `timeout_ms` milliseconds (60000 when
-  not given). It answers `{ status, timed_out, stdout, stderr, files }`: the exit status
-  (`null` when the program was ended by a signal), `timed_out` `false`, the text the
-  program wrote on its two outputs, and, for each path of `collect` at which there is a
-  file after the run, `{ text }` when the file is UTF-8 text and `{ base64 }` otherwise.
-  The folder is then removed. A status other than 0 is an answer like any other. A program
-  that runs past its time is stopped, and the answer is `{ status: null, timed_out: true,
-  files }`: its output is not waited for, and `files` is read as after any run. A program
-  that cannot be found or started is an error naming the extension and the program. A
-  path of `files` or `collect` is relative to the folder and written with `/` between
-  names; one that is absolute, whose `..` climbs above the folder, or that names the
-  folder itself is refused. The optional `cache` gives the run cache folders that
-  persist from one run to the next (see [Cache folders of a program](#cache-folders-of-a-program)).
+  written with the standard alphabet and padding), starts `program` (a path, as `find`
+  answers it, or a name looked up in `PATH`) with the list of texts `args` in that folder,
+  writes `stdin` to its standard input when given, and waits for it at most `timeout_ms`
+  milliseconds (60000 when not given). It answers
+  `{ status, timed_out, stdout, stderr, files }`: the exit status (`null` when the program
+  was ended by a signal), `timed_out` `false`, the text the program wrote on its two
+  outputs, and, for each path of `collect` at which there is a file after the run,
+  `{ text }` when the file is UTF-8 text and `{ base64 }` otherwise. The folder is then
+  removed. A status other than 0 is an answer like any other. A program that runs past its
+  time is stopped, and the answer is `{ status: null, timed_out: true, files }`: its
+  output is not waited for, and `files` is read as after any run. A program that cannot be
+  found or started is an error naming the extension and the program. A path of `files` or
+  `collect` is relative to the folder and written with `/` between names; one that is
+  absolute, whose `..` climbs above the folder, or that names the folder itself is
+  refused. The optional `cache` gives the run cache folders that persist from one run to
+  the next (see [Cache folders of a program](#cache-folders-of-a-program)).
 
 Every path given to the service `programs`, and the path `find` answers, is written as a
 path in a document is ([the command-line guide](crate::guide::command_line#paths)): `/`
@@ -4140,13 +4125,13 @@ between names on every system, and on Windows an absolute path begins with its d
 system. The arguments `args` are given to the program as they are written.
 
 The service does not keep the result of a run: the program runs at every build, and a
-change to a file it reads outside its folder does not make the preview build again. The program is not
-confined: it runs with the rights of the user running FLM, and the temporary folder only
-gives it a place to work. On Linux, macOS and other Unix systems, a program past its time
-is stopped together with the programs it started (LuaLaTeX, started by `latexmk`, for
-instance), and so it is when Ctrl+C, `Ctrl+\` (the quit signal), the closing of the
-terminal or the signal `SIGTERM` ends the `flm` program; on Windows, only the program that
-the service started is stopped at the end of its time.
+change to a file it reads outside its folder does not make the preview build again. The
+program is not confined: it runs with the rights of the user running FLM, and the
+temporary folder only gives it a place to work. On Linux, macOS and other Unix systems, a
+program past its time is stopped together with the programs it started (LuaLaTeX, started
+by `latexmk`, for instance), and so it is when Ctrl+C, `Ctrl+\` (the quit signal), the
+closing of the terminal or the signal `SIGTERM` ends the `flm` program; on Windows, only
+the program that the service started is stopped at the end of its time.
 
 **The service `download`** downloads the file at an address that begins with
 `https://`. Its one method:
@@ -4158,10 +4143,10 @@ the service started is stopped at the end of its time.
   to read, for instance when the file answered is a kept copy that could not be
   downloaded again.
 
-The program keeps each downloaded file in its cache for seven days, shared by all
-documents (the cache `flm.host.download.files`), and answers a kept file without a
-request. After that time, it downloads the file again; when that download fails, it
-answers the kept copy with a warning once the copy is past its seven days. While the
+The program keeps each downloaded file in its cache, shared by all documents (the cache
+`flm.host.download.files`), and answers a kept file without a request. Once the kept copy
+is old, the program downloads the file again; when that download fails, it answers the
+kept copy, with a warning once the copy is past its lifetime in the cache. While the
 program runs, an address whose download failed is not requested again for five minutes,
 when the program has a clock to measure that time; a program without one, such as a
 program for WebAssembly that gives no clock, requests the address again at each call.
@@ -4337,9 +4322,9 @@ there is written into the cache's folder. Two paths of `cache` may not be one pa
 lie one inside the other. After the run, the service removes the links and the temporary
 folder, and never a file of a cache folder. When the cache's folder is not available (the
 program keeps no folder caches, another build is using the folder, the link cannot be
-made, or it leads to no folder), the path is an empty folder, and the program runs as on a first run. The service
-never gives the extension the path of a cache folder: the program reaches it through the
-relative path alone.
+made, or it leads to no folder), the path is an empty folder, and the program runs as on a
+first run. The service never gives the extension the path of a cache folder: the program
+reaches it through the relative path alone.
 
 ### A citation provider from a script
 
@@ -4427,10 +4412,11 @@ when it is applied, and renders the page.
   default may depend on it.
 - `files(data, cx)`, optional: answers the files the template ships, chosen when it is
   applied, each `{ name, extension, media_type, text }` (a text the module computes) or
-  `{ name, file, media_type }` (a file at a path with a root, as the service `files`
-  reads one, `self:` for a file of the extension's folder and `doc:` for one of the
-  document's folder, read by FLM as bytes; in this form `media_type` may be left out when
-  the file's extension is one the program knows). The program names the files and writes them beside the page.
+  `{ name, file, media_type }` (a file at a path with a root, as the service `files` reads
+  one, `self:` for a file of the extension's folder and `doc:` for one of the document's
+  folder, read by FLM as bytes; in this form `media_type` may be left out when the file's
+  extension is one the program knows). The program names the files and writes them beside
+  the page.
 - `render(data, cx)`: answers the page, a text. `data` is the template's context: `{ html,
   regions: [[name, text], …], pieces: [{ name, place, text, words }, …], metadata,
   config, artifacts: [[name, path], …] }`, `config` holding the template's settings and
@@ -4455,13 +4441,13 @@ A feature contributes the module to the slot `TEMPLATES_SLOT` (`flm.compose.temp
 from `flm:stdlib/features/compose`) with `b.peer_slot(TEMPLATES_SLOT, module)`. FLM then
 contributes the template the description gives, with a template engine of its own whose
 name is made of the package's name and the template's, and which calls `files` and
-`render`. A document sets the template's settings as any template's, under the
-output's name and then the template's: `compose: {template_config: {OUTPUT: {NAME: …}}}`.
-Reading the files a module ships, and reading
-its own files with `cx.host("files")`, needs `host: ["files"]` in the package object. A
-module names a file beside itself with `path(import.meta, "./head.html")` (see [Host
-services](#host-services)). A shipped file at an `https` address is downloaded through the
-service `download`, which the package then declares too.
+`render`. A document sets the template's settings as any template's, under the output's
+name and then the template's: `compose: {template_config: {OUTPUT: {NAME: …}}}`. Reading
+the files a module ships, and reading its own files with `cx.host("files")`, needs
+`host: ["files"]` in the package object. A module names a file beside itself with
+`path(import.meta, "./head.html")` (see [Host services](#host-services)). A shipped file
+at an `https` address is downloaded through the service `download`, which the package then
+declares too.
 
 The extension `tinytpl` of FLM's repository (`flm-ext/tests/js/tinytpl/`) ships the module
 `tiny`: a heading from its feature's configuration, a stylesheet it computes, a partial it
@@ -4694,18 +4680,18 @@ extension:
 ```
 
 `extension.wasm.module` is the module's path, relative to the extension's folder ([Paths
-inside an extension](#paths-inside-an-extension)), and
-`extension.wasm.limits`, optional, sets the limits of the extension's own instances (below).
-The module is the extension's one file of code: it is read once, when the extension is
-loaded, and its package objects, features and handlers are what its entry points answer,
-as a JavaScript extension's are what its main module declares. The module holds code
-alone: the manifest and every other file of the extension (a compose template, a data
-file) stand beside it in the folder. A module that holds the files of several extensions
-is a *collection*, which a program loads itself and which is refused here ([A crate that
-holds several Rust extensions](#a-crate-that-holds-several-rust-extensions)).
+inside an extension](#paths-inside-an-extension)), and `extension.wasm.limits`, optional,
+sets the limits of the extension's own instances (below). The module is the extension's
+one file of code: it is read once, when the extension is loaded, and its package objects,
+features and handlers are what its entry points answer, as a JavaScript extension's are
+what its main module declares. The module holds code alone: the manifest and every other
+file of the extension (a compose template, a data file) stand beside it in the folder. A
+module that holds the files of several extensions is a *collection*, which a program loads
+itself and which is refused here ([A crate that holds several Rust
+extensions](#a-crate-that-holds-several-rust-extensions)).
 
-**The interface between the host and the module.** Every request of the module goes to
-the host through one imported function, `flm.call`, which names the request: a call of a
+**The interface between the host and the module.** Every request of the module goes to the
+host through one imported function, `flm.call`, which names the request: a call of a
 method of the extension API, the lending of an object the host will call back (a stage, an
 expansion hook, a lowering rule's body), a line written to `console`. It exports one entry
 function, `flm_entry`, which the host calls with the name of an entry point (`define`,
@@ -4714,10 +4700,9 @@ call is for, and its arguments, and which routes the call by that name. Both dir
 are JSON text in the module's memory, in the shapes the JavaScript binding's values have
 (an object of the host as its handle, a number, a text, a list, a map). A second import,
 `flm.take`, and the exports `flm_alloc` and `flm_free` move that text in and out of the
-module's memory. A Rust extension never
-writes this interface itself: the guest client of the next section writes it. The
-module documentation of `flm_ext::wasm` states it in full, for a module written in
-another language.
+module's memory. A Rust extension never writes this interface itself: the guest client of
+the next section writes it. The module documentation of `flm_ext::wasm` states it in full,
+for a module written in another language.
 
 **What a module reaches.** Nothing but the host's imports: no file, network, clock,
 random source or program. A module that imports anything else is refused when it is
@@ -4767,9 +4752,9 @@ with the function that declares the packages; the macro writes the module's expo
 routes the entry `define` to that function. The function declares each package with
 `ext.package(name, Package)`, a `Package` holding its `uses`, its `flm` block, its
 `templates`, its `host` services and its features, a `Feature` its `title`, `docs`,
-`version`, `settings`, its template modules (`template`) and `register`. The word count of the example above, written in
-Rust, abridged to `register` and one stage (`flm-ext` is not a dependency of this
-guide's crate, so the example is not compiled):
+`version`, `settings`, its template modules (`template`) and `register`. The word count of
+the example above, written in Rust, abridged to `register` and one stage (`flm-ext` is not
+a dependency of this guide's crate, so the example is not compiled):
 
 ```ignore
 // wordcount/src/lib.rs
@@ -4855,16 +4840,16 @@ beside the manifest, is the extension's module. A handler that returns `Err` fai
 that error, as a compiled feature's handler does; a panic stops the module, and the
 handler fails with the panic's message.
 
-**From a crate written against `flm_ext::api`.** A crate written against the extension
-API moves to the guest client mechanically: the module paths `flm_ext::api::…` become
+**From a crate written against `flm_ext::api`.** A crate written against the extension API
+moves to the guest client mechanically: the module paths `flm_ext::api::…` become
 `flm_ext::guest::…`, a façade type in a signature becomes the struct of the same name
-(`&dyn StageCx` is `&StageCx`, `&dyn Node<'_>` is `&Node`), and a call that crosses to
-the host answers a `Result` where the API's answers its value (a `?` more). A list of
-nodes or of staged nodes of the API is a sequence in the guest client (`Nodes`,
-`StagedNodes`), and an item of a traversal is a `Result` ([Traversals and
-sequences](#traversals-and-sequences)). The module
-documentation of `flm_ext::guest` states how each item of the API appears in the guest,
-and names the few places where the move is not mechanical.
+(`&dyn StageCx` is `&StageCx`, `&dyn Node<'_>` is `&Node`), and a call that crosses to the
+host answers a `Result` where the API's answers its value (a `?` more). A list of nodes or
+of staged nodes of the API is a sequence in the guest client (`Nodes`, `StagedNodes`), and
+an item of a traversal is a `Result` ([Traversals and
+sequences](#traversals-and-sequences)). The module documentation of `flm_ext::guest`
+states how each item of the API appears in the guest, and names the few places where the
+move is not mechanical.
 
 **What shipping a Rust extension this way means:**
 
@@ -4962,7 +4947,8 @@ refused, and the message lists the stems the engine holds. The module documentat
 host library `flm-host` gives the files and the code of its extensions in its request, and
 the host library makes the source and the engine ([The extensions a program
 offers](crate::guide::embedding#the-extensions-a-program-offers)). The `flm` program
-carries the six extensions written in Rust that ship with FLM this way: `flmdoc` ([Writing documentation pages: the extension
+carries the six extensions written in Rust that ship with FLM this way: `flmdoc` ([Writing
+documentation pages: the extension
 `flmdoc`](#writing-documentation-pages-the-extension-flmdoc)), `math-techxt` (the math
 processor `techxt`; see [A feature that processes
 mathematics](#a-feature-that-processes-mathematics)), `phfpack` ([A Rust extension, end to
@@ -5259,20 +5245,19 @@ export default function (ext) {
 
 The package says nothing of `math-passthrough`: the math processors `math-passthrough`,
 `math-mathjax` and `math-techxt` are independent of one another, and a document uses one
-of them. The `flm` program uses `math-mathjax` by default
-([the packages a document
+of them. The `flm` program uses `math-mathjax` by default ([the packages a document
 uses](crate::guide::command_line#the-packages-a-document-uses)).
 
 ### Number a construct of your own
 
-A feature gives its construct a number (shown beside the construct and in every
-reference to it) through the [`numbering`](crate::stdlib::features::numbering) feature,
-which numbers every reference point that states a number source. A counter
-([`CounterDecl`](crate::stdlib::features::numbering::CounterDecl)) is a dotted name under which things are counted in document order, declared by a feature together
-with the counter it is numbered within; a counter style
+A feature gives its construct a number (shown beside the construct and in every reference
+to it) through the [`numbering`](crate::stdlib::features::numbering) feature, which
+numbers every reference point that states a number source. A counter
+([`CounterDecl`](crate::stdlib::features::numbering::CounterDecl)) is a dotted name under
+which things are counted in document order, declared by a feature together with the
+counter it is numbered within; a counter style
 ([`CounterStyleDecl`](crate::stdlib::features::numbering::CounterStyleDecl)) says how a
-counter value is shown
-([counters and counter
+counter value is shown ([counters and counter
 styles](crate::guide::concepts_overview#counters-and-counter-styles)). The numbering
 feature declares no command and no lowering rule: the feature that owns the construct
 declares the counter, states the number source and shows the number. It takes four steps:
@@ -5635,25 +5620,24 @@ Solve it. Hint: Think of the first case.
 See \flmRef{ref1} and \flmRef[noprefix]{ref2}.
 ```
 
-The [numbering guide](crate::guide::numbering) describes each part in full: what a
-counter declaration holds and the checks the registry build makes on it ([declaring a
+The [numbering guide](crate::guide::numbering) describes each part in full: what a counter
+declaration holds and the checks the registry build makes on it ([declaring a
 counter](crate::guide::numbering#declaring-a-counter)), what a counter style is made of,
-how a counter is numbered within another
-([numbering within another counter](crate::guide::numbering#numbering-within-another-counter)),
-the levels a point advances and the errors of a point that cannot be numbered ([numbering
-a construct: the number
-source](crate::guide::numbering#numbering-a-construct-the-number-source)), the numbering
-options of a document, a construct numbered afresh inside each occurrence of an enclosing
-construct ([scoped instances](crate::guide::numbering#scoped-instances)), and the other
-ways a rule writes a number ([showing a number from a lowering
+how a counter is numbered within another ([numbering within another
+counter](crate::guide::numbering#numbering-within-another-counter)), the levels a point
+advances and the errors of a point that cannot be numbered ([numbering a construct: the
+number source](crate::guide::numbering#numbering-a-construct-the-number-source)), the
+numbering options of a document, a construct numbered afresh inside each occurrence of an
+enclosing construct ([scoped instances](crate::guide::numbering#scoped-instances)), and
+the other ways a rule writes a number ([showing a number from a lowering
 rule](crate::guide::numbering#showing-a-number-from-a-lowering-rule)). A feature that
 needs a form the declarations cannot express contributes a within-joiner of its own
 ([numbering within another
 counter](crate::guide::numbering#numbering-within-another-counter)) or a number writer of
-its own ([the number writer](crate::guide::numbering#the-number-writer)). The [`headings`](crate::stdlib::features::headings) feature is a
-complete example inside the library: it declares a counter and a counter style per
-numbered heading kind as peer contributions, and its rule reads the counter table
-optionally.
+its own ([the number writer](crate::guide::numbering#the-number-writer)). The
+[`headings`](crate::stdlib::features::headings) feature is a complete example inside the
+library: it declares a counter and a counter style per numbered heading kind as peer
+contributions, and its rule reads the counter table optionally.
 
 ### Heading kinds and commands of your own
 
@@ -5663,10 +5647,9 @@ configuration, so a host adds its own without writing a feature. A **heading kin
 (section, subsection, …) with a name, a level and its numbering. A **heading command**
 ([`HeadingCommand`](crate::stdlib::features::headings::HeadingCommand)) is a macro that
 writes a heading of one kind, with default key-values of its own. Both go in a
-[`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig), which a host
-gives in [`StdlibConfig::headings`](crate::stdlib::StdlibConfig::headings); the
-configuration is fixed when the registry is built and
-is an input of the registry digest.
+[`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig), which a host gives
+in [`StdlibConfig::headings`](crate::stdlib::StdlibConfig::headings); the configuration is
+fixed when the registry is built and is an input of the registry digest.
 
 ```rust
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
@@ -6119,19 +6102,18 @@ assert_eq!(
 ### Building a kind's list your own way
 
 The list of an xnote kind is what its piece table holds
-([`piece_table`](crate::stdlib::features::xnotes::piece_table),
-`flm.xnotes.list.<kind>`), and the kind's standard builder is one stage that writes it.
-The list is a piece ([`Piece`](crate::core::piece::Piece)), built once by its builder
-stage into that table and rendered by each backend with its own rules.
+([`piece_table`](crate::stdlib::features::xnotes::piece_table), `flm.xnotes.list.<kind>`),
+and the kind's standard builder is one stage that writes it. The list is a piece
+([`Piece`](crate::core::piece::Piece)), built once by its builder stage into that table
+and rendered by each backend with its own rules.
 
 To build one kind's list differently (a list with only the labeled footnotes, a list of
-the lists feature's elements, a sentence), a feature registers a stage of `Document`
-scope that writes that table from what it declares that it reads (the table of xnotes
-[`flm.xnotes`](crate::stdlib::features::xnotes::XNOTES), the frozen trees, or more), and
-a request prefers that stage:
-[`Overrides::prefer`](crate::core::plan::Overrides::prefer), or
-[`WorkflowDef::prefer`](crate::core::registry::WorkflowDef::prefer) in a workflow of the
-feature's own. Without a preference, the plan refuses to choose between the two stages
+the lists feature's elements, a sentence), a feature registers a stage of `Document` scope
+that writes that table from what it declares that it reads (the table of xnotes
+[`flm.xnotes`](crate::stdlib::features::xnotes::XNOTES), the frozen trees, or more), and a
+request prefers that stage: [`Overrides::prefer`](crate::core::plan::Overrides::prefer),
+or [`WorkflowDef::prefer`](crate::core::registry::WorkflowDef::prefer) in a workflow of
+the feature's own. Without a preference, the plan refuses to choose between the two stages
 ([`PlanError::Contested`](crate::core::plan::PlanError::Contested), which lists both): a
 replacement is used only when it is asked for. The lists of the other kinds are not
 affected. The replacement's piece may hold any elements that the plan's rules lower; the
@@ -6139,26 +6121,25 @@ kind's list element and entry element keep their rules, which find each entry's 
 among its kind's records by the node's address and the node region its content pointer
 designates.
 
-To show the xnotes' content, a replacement points at it, as the standard builder does,
-and never copies it. A copy is a synthesized value: a labeled point in it is refused, and
-a numbered node in it shows the number of the node it copies and writes no anchor ([the
-number of a copied node](crate::guide::numbering#the-number-of-a-copied-node)). Each
-entry of the kind's list element
-([`ENTRY`](crate::stdlib::features::xnotes::ENTRY)) holds one node of the content
-pointer element [`CONTENT_POINTER`](crate::stdlib::features::xnotes::CONTENT_POINTER),
-whose payload [`ContentPointer`](crate::stdlib::backends::lowering::ContentPointer)
-designates the xnote's node (the address of its record's point in
+To show the xnotes' content, a replacement points at it, as the standard builder does, and
+never copies it. A copy is a synthesized value: a labeled point in it is refused, and a
+numbered node in it shows the number of the node it copies and writes no anchor ([the
+number of a copied node](crate::guide::numbering#the-number-of-a-copied-node)). Each entry
+of the kind's list element ([`ENTRY`](crate::stdlib::features::xnotes::ENTRY)) holds one
+node of the content pointer element
+[`CONTENT_POINTER`](crate::stdlib::features::xnotes::CONTENT_POINTER), whose payload
+[`ContentPointer`](crate::stdlib::backends::lowering::ContentPointer) designates the
+xnote's node (the address of its record's point in
 [`flm.xnotes`](crate::stdlib::features::xnotes::XNOTES)) and the region its
 [`XnoteSource`](crate::stdlib::features::xnotes::XnoteSource) aspect gives. A
 [`SynthesizedPiece`](crate::lang::copy::SynthesizedPiece) carrying that payload, built
-into the value by
-[`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value), is such a node.
-The list rule lowers the region where the entry is placed, through
-[`Lowerer::lower_region`](crate::core::lowering::Lowerer::lower_region), as the
-document's own content, and gives the entry the xnote's mark as its label and the xnote's
-identifier. **Point at each xnote once**: the region is lowered wherever a pointer
-designates it, and nothing checks that it is lowered only once. An entry that holds no
-pointer has no mark and no identifier.
+into the value by [`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value),
+is such a node. The list rule lowers the region where the entry is placed, through
+[`Lowerer::lower_region`](crate::core::lowering::Lowerer::lower_region), as the document's
+own content, and gives the entry the xnote's mark as its label and the xnote's identifier.
+**Point at each xnote once**: the region is lowered wherever a pointer designates it, and
+nothing checks that it is lowered only once. An entry that holds no pointer has no mark
+and no identifier.
 
 ```rust
 use std::sync::Arc;
@@ -6262,8 +6243,12 @@ the xnote's position and its labels. The function writes
 `\flmXN<kind>[<labels>]{<content>}`, a LaTeX hook (a macro the recomposed LaTeX writes
 and the style file defines with a plain default, which a user redefines in the document's
 preamble; [`preamble`](crate::stdlib::backends::latex::preamble)), and requires the
-kind's definition in the style file, which `contribute_kind` contributes. The rule
-declares that it produces the LaTeX family's macro and raw construct elements, that it
+kind's definition in the style file, which `contribute_kind` contributes. With the
+render option
+[`xnote_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::xnote_hooks)
+off, it writes the kind's LaTeX command, with the labels first in its argument, followed
+by the content, and requires nothing. The rule declares that it produces the LaTeX
+family's macro and raw construct elements, that it
 reads the table of safe labels optionally, and that it reads the backend's render
 options. `contribute_kind` also registers, per kind, the rule of the kind's list element
 on that backend, which writes nothing, and makes peer declarations of the backend, the
@@ -6314,7 +6299,7 @@ use flm_core::core::registry::{
 use flm_core::model::names::Name;
 use flm_core::stdlib::backends::latex::{LatexPreambleDef, preamble};
 use flm_core::stdlib::backends::{html, latex_recomposed};
-use flm_core::stdlib::features::cells::{CellStyle, LATEX_PIECE, STYLES_SLOT};
+use flm_core::stdlib::features::cells::{CellStyle, LATEX_STYLES_PIECE, STYLES_SLOT};
 use flm_core::stdlib::{self, StdlibConfig};
 
 struct HostStyles;
@@ -6327,8 +6312,8 @@ impl FlmFeature for HostStyles {
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         // The host's definitions: a style definition for HTML, and a
         // definition piece for the recomposed LaTeX registering each style's
-        // `tabularray` cell keys, written after the `cells` feature's piece,
-        // which defines `\flmCellsStyleKeys`.
+        // `tabularray` cell keys, written after the `cells` feature's piece of
+        // the cell styles, which defines `\flmCellsStyleKeys`.
         b.style_def(StyleDef {
             id: Name::from("host.cells.style"),
             // The host's stylesheet rules, which select `.flm-pres-cells
@@ -6341,7 +6326,7 @@ impl FlmFeature for HostStyles {
             "\\flmCellsStyleKeys{total}{cmd=\\bfseries}\n\\flmCellsStyleKeys{pending}{bg=lightgray}\n",
             "the `tabularray` keys of the host's cell styles",
         )
-        .requires([LATEX_PIECE]);
+        .requires([LATEX_STYLES_PIECE]);
         // A peer contribution, as the styles below: the feature builds
         // without the LaTeX backend too.
         b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(piece))?;
@@ -6398,12 +6383,13 @@ style requires that piece for the backend `latex-rendered`
 
 A cell style carries no code, so it cannot change a cell's content or the table's model
 (an alignment on a decimal point, for instance, cannot be expressed). It cannot redeclare
-a shipped token either: that is a registry build error. To give `green` another color,
-set the custom property `--flm-cells-green` (defined by the `cells` feature's style
-definition) in a stylesheet of your own on HTML, or, in LaTeX, define `\flmCellsKeysgreen` (the keys registered for `green`) or the color
-`flmCellsColorgreen` before the style file is loaded. A token takes a value in braces only
-where its cell style is of the structural form, as the `cells` feature's own three
-(`align`, `head`, `rule`) are; a value on a custom style is an error.
+a shipped token either: that is a registry build error. To give `green` another color, set
+the custom property `--flm-cells-green` (defined by the `cells` feature's style
+definition) in a stylesheet of your own on HTML, or, in LaTeX, define `\flmCellsKeysgreen`
+(the keys registered for `green`) or the color `flmCellsColorgreen` before the style file
+is loaded. A token takes a value in braces only where its cell style is of the structural
+form, as the `cells` feature's own three (`align`, `head`, `rule`) are; a value on a
+custom style is an error.
 
 ## A Rust extension, end to end
 
@@ -6432,13 +6418,12 @@ every macro an author can write, and the items of the guest client that each ste
 **The package and the feature.** The module declares the static `FLM_EXTENSION`, the
 extension's row of code ([A crate that holds several Rust
 extensions](#a-crate-that-holds-several-rust-extensions)), with the function `define`,
-which declares the package `_`. The package uses no other
-package and states no feature order: the math processors `math-mathjax` and
-`math-techxt` declare the commands of their notation weakly, so the macros that a
-processor also defines (`\ket`, `\Re`, `\Im`) take the definitions of `phfqit` under
-either processor. The package holds the feature `phfqit`, with its
-title, its documentation (abridged here), its settings, its configuration reader and its
-`register` function:
+which declares the package `_`. The package uses no other package and states no feature
+order: the math processors `math-mathjax` and `math-techxt` declare the commands of their
+notation weakly, so the macros that a processor also defines (`\ket`, `\Re`, `\Im`) take
+the definitions of `phfqit` under either processor. The package holds the feature
+`phfqit`, with its title, its documentation (abridged here), its settings, its
+configuration reader and its `register` function:
 
 ```ignore
 pub static FLM_EXTENSION: flm_ext::guest::CompiledExtension =
@@ -6491,20 +6476,19 @@ the settings (here the spacing around the bar of `\braket`).
 A macro that a document declares in the feature's settings, under the key
 `macro_definitions`, becomes the same kind of value. Its arguments are written under
 `args` in the forms of a user definition's arguments ([Arguments](#arguments)): one text
-whose characters are argument codes, or a list whose entries are each an argument code,
-an argument's map, or the name of a size slot (`SizeArgBacktick`, `SizeArgStar` or
+whose characters are argument codes, or a list whose entries are each an argument code, an
+argument's map, or the name of a size slot (`SizeArgBacktick`, `SizeArgStar` or
 `SizeArgOptArg`). An argument's map gives the argument's syntax either as a code
 (`code: "r()"`) or as a structured syntax
-(`syntax: delimited-group, delimiters: ["(", ")"]`), beside the argument's other keys.
-A delimited macro writes its arguments under `delimited_args`, as one text or as a list
-of codes and maps: the three size slots come first without being written, and the
-numbered placeholders count from the first argument after them, as in a row built by
-`delimited`. The crate's settings types hold each argument as the guest's
-`lang::mint::ArgDef`, the mirror of [`ArgDef`](crate::lang::mint::ArgDef): `serde` reads
-it in the data form of [`ArgData`](crate::lang::mint::ArgData), with the library's own
-reading, and its JSON schema is that form's, which lists the argument codes and the
-standard kinds. They hold the list of `delimited_args` as the guest's
-`lang::mint::ArgListData`, the mirror of
+(`syntax: delimited-group, delimiters: ["(", ")"]`), beside the argument's other keys. A
+delimited macro writes its arguments under `delimited_args`, as one text or as a list of
+codes and maps: the three size slots come first without being written, and the numbered
+placeholders count from the first argument after them, as in a row built by `delimited`.
+The crate's settings types hold each argument as the guest's `lang::mint::ArgDef`, the
+mirror of [`ArgDef`](crate::lang::mint::ArgDef): `serde` reads it in the data form of
+[`ArgData`](crate::lang::mint::ArgData), with the library's own reading, and its JSON
+schema is that form's, which lists the argument codes and the standard kinds. They hold
+the list of `delimited_args` as the guest's `lang::mint::ArgListData`, the mirror of
 [`ArgListData`](crate::lang::mint::ArgListData), read in that list's shapes and described
 with its schema. A size slot is declared as a row's is, and the hook reads it as it reads
 the slots of a row. A declaration whose `content` gives one template for running text and

@@ -602,7 +602,7 @@ pub struct InspectedResolutionNotPositive {
 /// declarations of the stage. Reported at no position in the document. The
 /// stage then stops, and the tables that it has not written yet are absent.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.graphics.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.graphics.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage.
     pub stage: String,

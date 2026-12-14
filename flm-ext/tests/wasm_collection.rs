@@ -22,7 +22,6 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
-use flm_ext::adapter::values::diagnostic_value_to_json;
 use flm_ext::wasm::{Collection, WasmEngine, WasmHost, WasmSettings};
 use flm_ext::{ExtensionLoader, Manifest, MemoryFiles, MemorySource};
 use serde_json::{json, Value};
@@ -85,16 +84,6 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demand: &str) -> Run {
     run
 }
 
-/// The data of the diagnostic of `run` whose identifier is `id`, as JSON (`null` when
-/// it has none).
-fn data_of(run: &Run, id: &str) -> Value {
-    run.diagnostics()
-        .iter()
-        .find(|d| d.identifier() == id)
-        .map(|d| diagnostic_value_to_json(&d.data().serializable_data()))
-        .unwrap_or(Value::Null)
-}
-
 /// The note of the stage `show.read` after `run`.
 fn shown(run: &Run) -> Option<String> {
     common::diagnostics(run).into_iter().find(|line| line.starts_with("show.value: "))
@@ -126,7 +115,7 @@ fn after_a_handler_of_one_extension_traps_the_other_answers_on_its_next_call() {
         run_demanding(&registry, "keep.kept");
         assert!(shown(&run_demanding(&registry, "show.shown")).is_some());
         let trapped = run_demanding(&registry, "keep.trapped");
-        let trap = data_of(&trapped, "flm.ext.handler-failed");
+        let trap = common::data_json(&trapped, "flm.ext.handler-failed").remove(0);
         let instances = host.instances_on_this_thread();
         let run = run_demanding(&registry, "show.shown");
         (trap, instances, shown(&run))
@@ -143,7 +132,7 @@ fn the_memory_limit_of_a_collection_s_instance_is_the_sum_of_the_limits_of_its_e
     // `show` counts although only `keep` is loaded.
     let settings = WasmSettings { memory_limit: Some(16 << 20), ..WasmSettings::default() };
     let Some((_host, registry)) = loaded(settings, &["keep"]) else { return };
-    let data = on_worker(|| data_of(&run_demanding(&registry, "keep.grown"), "flm.ext.handler-failed"));
+    let data = on_worker(|| common::data_json(&run_demanding(&registry, "keep.grown"), "flm.ext.handler-failed").remove(0));
     assert_eq!(data["data"], json!({ "limit": "memory", "limit_bytes": 24 << 20 }));
 }
 

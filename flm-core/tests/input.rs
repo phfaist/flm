@@ -12,9 +12,11 @@ use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, Regis
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::techy::source::LineIndexCache;
 use flm_core::lang::{
-    FlmOrigin, FlmSpan, FlmParsing, FlmSource, IncludedFile, IncludedFileProblem, InputError,
-    InputHeading, InputResolver, ParseOptions,
+    FlmOrigin, FlmSpan, FlmParsing, FlmSource, GuardPolicy, IncludedFile, IncludedFileProblem, InputError,
+    InputHeading, InputResolver, NestingTooDeep, ParseOptions,
 };
+use flm_core::lang::rewrites::input::{SpliceFailure, splice};
+use flm_core::techy::error::{DiagnosticInfo, Severity};
 use flm_core::model::assemble::assemble;
 use flm_core::model::doc::{Doc, FragmentLayout};
 use flm_core::model::options::OptionValues;
@@ -406,6 +408,26 @@ fn a_file_that_includes_itself_is_reported() {
 fn a_chain_deeper_than_the_limit_is_reported_once() {
     let (found, _) = conditions("\\input{f}", Some(Arc::new(Endless)));
     assert_eq!(found, ["flm.input.too-deep"]);
+}
+
+#[test]
+fn content_nested_too_deeply_two_inputs_down_stops_the_splicing_as_nested_too_deeply() {
+    // The deep content is in a file included by an included file, so the
+    // recursion guard refuses it two levels of `\input` down.
+    let deep = format!("{}x{}", "{".repeat(30), "}".repeat(30));
+    let files = Memory::default().with("a.flm", "\\input{b.flm}").with("b.flm", &deep);
+    let source = Arc::new(FlmSource::new("\\input{a.flm}").with_origin(FlmOrigin::new("main.flm")));
+    let options = ParseOptions { input_resolver: Some(Arc::new(files)), ..ParseOptions::default() };
+    let registry = std();
+    let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &options).expect("a tree");
+    match splice(fragment.tree(), GuardPolicy::DepthLimit(12)) {
+        Err(SpliceFailure::NestingTooDeep(diagnostic)) => {
+            assert_eq!(diagnostic.identifier(), NestingTooDeep::IDENTIFIER);
+            assert_eq!(diagnostic.severity(), Severity::Error);
+        }
+        Err(other) => panic!("another failure: {}", other.diagnostic().identifier()),
+        Ok(_) => panic!("the splicing succeeded"),
+    }
 }
 
 #[test]

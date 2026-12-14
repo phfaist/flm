@@ -9,20 +9,24 @@
 #    docs/_release-notes.md (scripts/release-notes.sh, shown in the job's summary); fails
 #    when the notes are missing or the tag `vX.Y.Z` already exists;
 # 2. runs the checks of the workflow `CI` (ci.yml: the tests, clippy, the API documentation,
-#    the minimum supported Rust versions) and, at the same time, builds the program `flm`
-#    for Linux, macOS and Windows;
+#    the minimum supported Rust versions) and, at the same time, collects the licenses of the
+#    third-party code (scripts/third-party-licenses.py), then builds the program `flm` and the
+#    desktop app (flm-app/) for Linux, macOS and Windows; the run fails when the license of a
+#    Rust library is not among the accepted ones (scripts/licenses/about.toml);
 # 3. runs `cargo publish --workspace`, with `--dry-run` when the option "Dry run only" is
-#    set (the default); a dry run ends there, and keeps the program's archives as the run's
-#    artifacts;
+#    set (the default); a dry run ends there, and keeps the program's archives and the
+#    desktop app's files as the run's artifacts;
 # 4. otherwise, creates the tag `vX.Y.Z` on the run's commit and its GitHub release, with
-#    the release notes, the program's archives and their SHA-256 checksums. A version with
-#    a pre-release part (`0.7.0-beta.1`) is marked as a pre-release.
+#    the release notes, the program's archives, the desktop app's files and the SHA-256
+#    checksums of all of them. A version with a pre-release part (`0.7.0-beta.1`) is marked
+#    as a pre-release.
 #
 # Steps 3 and 4 are separate jobs: when step 4 fails, "Re-run failed jobs" runs it again
 # without publishing the crates a second time.
 #
 # The program's archives, `flm-X.Y.Z-TARGET.tar.gz` (`.zip` for Windows), each hold the
-# program, README.md and the two license files:
+# program, README.md, the two license files of FLM and the licenses of the third-party code
+# (THIRD-PARTY-LICENSES.html and RUST-LIBRARY-LICENSES.html):
 #
 # - Linux, x86_64 and ARM64: linked statically (musl), with no dependency on the system's
 #   libraries; it runs on any distribution;
@@ -30,6 +34,29 @@
 #   10.12 and later);
 # - Windows, x86_64: with the C runtime linked statically, needing no Visual C++
 #   redistributable.
+#
+# The desktop app's files, `flm-app-X.Y.Z-SYSTEM.EXTENSION`, are made by Tauri's command-line
+# tool with the settings of flm-app/tauri.conf.json, and those of
+# flm-app/tauri.licenses.conf.json, which add the license files:
+#
+# - macOS (`macos-universal.dmg`): a disk image with one universal application, for Apple
+#   silicon and Intel;
+# - Windows, x86_64 (`windows-x86_64-setup.exe`): an installer for the current user, which
+#   asks for no administrator rights and installs Microsoft's WebView2 when the system has
+#   none;
+# - Linux, x86_64 and ARM64 (`linux-x86_64`, `linux-arm64`; `.deb` and `.rpm`): packages that
+#   take WebKitGTK and GTK from the distribution. They need the C library of Ubuntu 24.04,
+#   where they are built, or a later one (glibc 2.39). There is no AppImage: it sets the
+#   search paths of its own libraries in the environment, which the programs that the app
+#   starts (latexmk, the editor, the browser) would inherit;
+# - Linux, the same two architectures (`.tar.gz`): an archive with the files of the `.deb`
+#   package, to unpack in any folder and run from there (`bin/flm-app`), with no package
+#   manager. It needs the same libraries on the system as the packages.
+#
+# None of these files is signed with a certificate, so macOS and Windows warn before they
+# open them the first time (flm-app/README.md says what to do). The macOS application has an
+# ad-hoc signature, without which macOS reports a downloaded application as damaged instead
+# of offering to open it.
 #
 # The crates are published with crates.io's trusted publishing: the job `publish` exchanges
 # the run's GitHub OIDC token for a short-lived crates.io token
@@ -112,9 +139,31 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/ci.yml
 
+  # The license files of the program (the folder `flm` of the artifact) and of the desktop app
+  # (the folder `flm-app`).
+  licenses:
+    name: third-party licenses
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo-about
+        run: cargo install --locked --features cli cargo-about@0.9.3
+      - name: Collect the licenses
+        run: |
+          scripts/third-party-licenses.py flm licenses/flm
+          scripts/third-party-licenses.py flm-app licenses/flm-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licenses
+          path: licenses/
+          if-no-files-found: error
+
   binaries:
     name: program (${{ matrix.target }})
-    needs: prepare
+    needs: [prepare, licenses]
     strategy:
       fail-fast: false
       matrix:
@@ -170,9 +219,13 @@ jobs:
           cp target/${{ matrix.target }}/release/flm.exe "$ARCHIVE/"
       - name: Run the program
         run: '"$ARCHIVE/flm" --version'
+      - uses: actions/download-artifact@v4
+        with:
+          name: licenses
+          path: target/licenses
       - name: Archive
         run: |
-          cp README.md LICENSE-APACHE LICENSE-MIT "$ARCHIVE/"
+          cp README.md target/licenses/flm/* "$ARCHIVE/"
           mkdir dist
           if [ "$RUNNER_OS" = Windows ]; then
             7z a "dist/$ARCHIVE.zip" "$ARCHIVE"
@@ -185,9 +238,89 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  app:
+    name: desktop app (${{ matrix.system }})
+    needs: [prepare, licenses]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            system: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            system: linux-arm64
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            system: macos-universal
+            target: universal-apple-darwin
+          - os: windows-latest
+            system: windows-x86_64
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      NAME: flm-app-${{ needs.prepare.outputs.version }}-${{ matrix.system }}
+      BUNDLES: flm-app/target/${{ matrix.target }}/release/bundle
+      # Tauri's command-line tool, from its npm package, which holds the tool already built.
+      TAURI: npx --yes @tauri-apps/cli@2.13.1
+      CONFIG: --config tauri.licenses.conf.json
+    steps:
+      # The app embeds the same files as the program (see the job `binaries`).
+      - name: Keep line endings as they are
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      # The place where flm-app/tauri.licenses.conf.json takes the license files.
+      - uses: actions/download-artifact@v4
+        with:
+          name: licenses
+          path: target/licenses
+      - name: License files
+        run: |
+          mkdir -p flm-app/target
+          cp -R target/licenses/flm-app flm-app/target/licenses
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+          (cd flm-app && $TAURI build --ci $CONFIG --target ${{ matrix.target }} --bundles deb,rpm -- --locked)
+          mkdir dist
+          cp "$BUNDLES"/deb/*.deb "dist/$NAME.deb"
+          cp "$BUNDLES"/rpm/*.rpm "dist/$NAME.rpm"
+          # The archive to run without installing: the package's folder `/usr`, under the
+          # archive's name. The app finds its license files from the place of its program
+          # (`../lib/FLM`), so the folders `bin` and `lib` stay side by side.
+          dpkg-deb -x "dist/$NAME.deb" target/unpacked
+          mv target/unpacked/usr "$NAME"
+          tar -czf "dist/$NAME.tar.gz" --owner=0 --group=0 "$NAME"
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          (cd flm-app && $TAURI build --ci $CONFIG --target ${{ matrix.target }} --bundles app,dmg -- --locked)
+          codesign --verify --deep --strict --verbose=2 "$BUNDLES/macos/FLM.app"
+          mkdir dist
+          cp "$BUNDLES"/dmg/*.dmg "dist/$NAME.dmg"
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          (cd flm-app && $TAURI build --ci $CONFIG --target ${{ matrix.target }} --bundles nsis -- --locked)
+          mkdir dist
+          cp "$BUNDLES"/nsis/*-setup.exe "dist/$NAME-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: ${{ inputs.dry_run && 'cargo publish --dry-run' || 'cargo publish' }}
-    needs: [prepare, checks, binaries]
+    needs: [prepare, checks, binaries, app]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

@@ -353,7 +353,7 @@ impl Stage for SafeLabelsStage {
                 out.diags.push(Diagnostic::error(
                     StageFailed {
                         stage: String::from(STAGE),
-                        detail: format!("missing table ‘{}’", REFPOINTS.name()),
+                        detail: format!("Missing table ‘{}’", REFPOINTS.name()),
                     },
                     nowhere(FlmOrigin::none()),
                 ));

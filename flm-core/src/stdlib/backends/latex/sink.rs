@@ -117,15 +117,25 @@ impl LatexRaw {
     }
 }
 
-/// The error [`LatexSink::raw`] returns for raw LaTeX text, assembled by a
-/// lowering rule, that holds a `%` starting a LaTeX comment, which would
-/// comment out anything the emitter wrote after it. See [the module
-/// documentation](self).
+/// The error that [`LatexSink::raw`] returns when raw LaTeX text built by a
+/// lowering rule contains a `%` that starts a LaTeX comment.
 ///
-/// This is an internal structure error, a mistake in the lowering rule that
-/// built the text and never anything an author can write. The
-/// `latex-recomposed` emitter reports it as the Error
-/// `flm.latex-recomposed.stage-failed` and writes nothing for the text.
+/// Raw LaTeX text built by a lowering rule is text created with
+/// [`LatexRaw::from_raw_payload`], such as the text of a raw construct node. A
+/// `%` that starts a comment in this text would turn everything after it on
+/// the same output line into a comment, including what the emitter writes
+/// after the text. A percent sign in this text must therefore be escaped, as
+/// in `50\%`. The [module documentation](self) describes how the sink writes
+/// LaTeX comments.
+///
+/// A document cannot cause this error: it is caused by the lowering rule that
+/// built the text. Nothing is written for the text. The `latex-recomposed`
+/// emitter reports this error as
+/// [`flm.latex-recomposed.stage-failed`](crate::stdlib::backends::latex_recomposed::StageFailed),
+/// and the `latex-rendered` emitter as
+/// [`flm.latex-rendered.stage-failed`](crate::stdlib::backends::latex_rendered::StageFailed).
+/// Both emitters report it at the position of the node that the text comes
+/// from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawCommentRefused {
     /// The text, as the rule built it.
@@ -138,8 +148,8 @@ impl fmt::Display for RawCommentRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "raw LaTeX text built by a lowering rule must not contain a LaTeX comment, but \
-             the `%` at byte {} of {:?} starts one",
+            "Raw LaTeX text built by a lowering rule may not contain a LaTeX comment \
+             (‘%’ at byte {} of {:?})",
             self.at, self.text
         )
     }

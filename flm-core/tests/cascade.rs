@@ -854,7 +854,7 @@ fn peers_that_disagree_on_a_setting_of_a_compose_template_are_a_problem_for_that
     settings.set("compose", "template_config", serde_json::json!({ "html": { "base": { "accent": "red" } } }), Package("b.yaml", 3));
     let problems = settings.read(&[&factory]).unwrap_err().errors;
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].detail.contains("`accent` of `compose.template_config.html.base`"), "{}", problems[0].detail);
+    assert!(problems[0].detail.contains("‘compose.template_config.html.base.accent’"), "{}", problems[0].detail);
     let in_effect = settings.in_effect(&[&factory]);
     let base = &in_effect["compose"].keys["template_config"].value["html"]["base"];
     assert_eq!(base["logo"], Value::from("a.svg"));

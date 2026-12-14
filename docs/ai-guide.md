@@ -36,10 +36,14 @@ and for the everyday embedding flow. For deeper work, load at most one more page
   (`graphics`), fetches and formats citation entries (`citations`) and serves the live
   preview (`watch`).
 - **`flm`** is the `flm` program over the host library: `flm render`, `flm check`,
-  `flm watch` (also `flm INPUT`: the live preview), `flm schema`, `flm info`,
-  `flm dump` and `flm cache` (`list`; `clean NAME…` or `clean --all`; each takes
-  `--cache-dir DIR`). `flm render`, `flm check` and `flm watch` keep the results of
-  costly work in the program's cache, a folder shared by all documents, and take the
+  `flm watch` (the live preview; `--no-server`, `-o OUTPUT` to write each build,
+  `--final`), `flm app` (opens documents in the desktop application; `FLM_APP` gives its
+  program), `flm schema`, `flm info`, `flm dump` and `flm cache` (`list`; `clean NAME…`
+  or `clean --all`; each takes `--cache-dir DIR`). The short form `flm INPUT [-p] [-O]
+  [-o]` renders with `-o`, else opens the app or `flm watch` per the key `open_in`
+  (`"app"`, `"watch"`) of `~/.flm/settings.json`. `flm render`, `flm check` and `flm
+  watch` keep the results of costly work in the program's cache, a folder shared by all
+  documents, and take the
   options `--cache-dir DIR`, `--no-cache` and `--cache-max-size SIZE` ([the
   cache](crate::guide::command_line#the-cache)). See [The flm command-line
   tool](crate::guide::command_line).
@@ -166,7 +170,7 @@ canonical one; the link leads to where the term is documented in full.
 | style and script definition | a stylesheet or a script that a feature's output depends on, recorded in the registry under an identifier; a lowering rule or an emitter requires it by identifier, and the backend decides its delivery | [`StyleDef`](crate::core::registry::StyleDef) |
 | recomposed LaTeX, style file | the recomposed LaTeX is the output of the `latex-recomposed` backend: the document written back as LaTeX source that stays as close as possible to what the author wrote; a style file is the `.sty` file written beside the recomposed LaTeX document, holding exactly the definitions that document needs | [`latex_recomposed`](crate::stdlib::backends::latex_recomposed), [`style`](crate::stdlib::backends::latex::style) |
 | rendered LaTeX, contract | the rendered LaTeX is the output of the `latex-rendered` backend: resolved content (numbers, references, table of contents, notes computed by FLM) for LuaLaTeX alone, one `\flmx…` command or environment per presentation element, every payload field a key of its key-value argument; the contract is that set of commands, keys, roles and kind tokens, stated as data, which a LaTeX template redefines by registering code under a role or kind (`\flmxDefineBlock{<role>}{…}{…}`); a style file `<stem>.<hash>.sty` (stem `flmx`) is always written. A product independent of the recomposed LaTeX | [`latex_rendered`](crate::stdlib::backends::latex_rendered), [`contract`](crate::stdlib::backends::latex_rendered::contract) |
-| package request, definition piece, LaTeX hook | on the LaTeX outputs, a lowering rule requires LaTeX packages (`flm.latex.pkg.<name>`) and units of LaTeX definitions (`flm.latex.def.<name>`) by identifier; the style file holds what the document required; a LaTeX hook is a macro or environment the recomposed LaTeX writes and the style file defines with a plain default, which a user redefines in the preamble | [`packages`](crate::stdlib::backends::latex::packages), [`LatexPreambleDef`](crate::stdlib::backends::latex::LatexPreambleDef), [`preamble`](crate::stdlib::backends::latex::preamble), [LaTeX package requests, definition pieces and hooks](crate::guide::concepts_overview#latex-package-requests-definition-pieces-and-hooks) |
+| package request, definition piece, LaTeX hook | on the LaTeX outputs, a lowering rule requires LaTeX packages (`flm.latex.pkg.<name>`) and units of LaTeX definitions (`flm.latex.def.<name>`) by identifier; the style file holds what the document required; a LaTeX hook is a macro or environment the recomposed LaTeX writes and the style file defines with a plain default, which a user redefines in the preamble; most constructs' hooks have a switch, a render option that writes the construct in ordinary LaTeX instead | [`packages`](crate::stdlib::backends::latex::packages), [`LatexPreambleDef`](crate::stdlib::backends::latex::LatexPreambleDef), [`preamble`](crate::stdlib::backends::latex::preamble), [LaTeX package requests, definition pieces and hooks](crate::guide::concepts_overview#latex-package-requests-definition-pieces-and-hooks) |
 
 ### References and numbering
 
@@ -433,7 +437,9 @@ $ flm dump --help                             # inspect trees, tables and output
   that stopped the command, or the program's own error or warning, such as `flm info`'s
   warning about a documentation text shown as plain text), `summary` (`errors`,
   `warnings`), `build` (the preview; a `build` with no `log` `build N done` before the
-  next `build` was cancelled), `log` (`level`, `source`, `text`), `progress`
+  next `build` was cancelled), `written` (`flm watch -o`: `number`, `folder`, `files`
+  relative to `folder`, once a build's files are written), `log` (`level`, `source`,
+  `text`), `progress`
   (`fraction`, `text`, `row`; every 500 ms while a build runs, when it changed; also
   for `flm watch`).
 - `render` and `check` draw a progress line on standard error when it is a terminal and
@@ -447,6 +453,9 @@ $ flm dump --help                             # inspect trees, tables and output
   `offset` (bytes from the top of the file) and `end`; none in a front matter or manifest
   ([records](crate::guide::command_line#messages-as-json-records---json-messages)).
 - A document with errors writes no output unless `--continue-with-errors` is given.
+  `flm watch` continues through errors by default (`--no-continue-with-errors`, or
+  `--final`, stops each build at them); its pages carry source spans by default
+  (`--no-source-spans`; `flm render --source-spans` writes them too).
 - A plain `flm check` does not report what is found only while an output is made: a
   missing image file, a failed conversion, a list's or a float's or a table of cells'
   mistakes (reported at lowering). Use `flm check -p html` to see them.
@@ -915,7 +924,7 @@ value, otherwise the type's default.
 | [`TextRenderOptions`](crate::stdlib::backends::text::TextRenderOptions) | render | `width` (80; `None` never wraps), `tab_width` (4), `run_in_stop` (`.`), `link_addresses` (on), `link_addresses_when_shown` (off), `root_heading_level` (1), `table_frame` (`none`; or `box`), `heading_rules` (`ascii`; or `unicode`; also the character of the rule lines around the document's title) |
 | [`HtmlRenderOptions`](crate::stdlib::backends::html::HtmlRenderOptions) | render | `title` (`FLM document` where the document states none), `lang`, `source_spans` (off), `run_in_stop`, `definitions` (deliveries a host gives in place of declared content), `required_definitions`, `heading_tags` (a tag per heading kind), `root_heading_level` |
 | [`HtmlAllowedUrlSchemes`](crate::stdlib::backends::html::HtmlAllowedUrlSchemes) | render, by Rust code only (not a settings key) | the URL schemes a page's links and images may have: `Listed` (default `http`, `https`, `mailto`, `ftp`, `tel`) or `All` |
-| [`LatexRecomposedRenderOptions`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions) | render | `unicode` (`Declare` or `Replace`), `unicode_overrides`, `drop_comments`, `skip_packages`, `extra_packages`, `extra_preamble`, `bare_names`, `robust_names`, `style_stem` (`flmrecomposed`; the naming service may prefix it), `style_file` (`WhenNeeded` or `Always`), `heading_hook` (on), `label_hooks` (on), `drop_math_labels_without_refs` (off), `resolved_proof_refs` (off) |
+| [`LatexRecomposedRenderOptions`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions) | render | `unicode` (`Declare` or `Replace`), `unicode_overrides`, `drop_comments`, `skip_packages`, `extra_packages`, `extra_preamble`, `bare_names`, `robust_names`, `style_stem` (`flmrecomposed`; the naming service may prefix it), `style_file` (`WhenNeeded` or `Always`), `heading_hook` (on), `label_hooks` (on), `ref_nohook_command` and `ref_nohook_command_capitalized` (LaTeX text, unset: `\zcref` and `\zcref[S]`), `drop_math_labels_without_refs` (off), `resolved_proof_refs` (off), `image_hook` (on), `float_hook` (on), `float_placement` (`tbph`), `float_preamble` (LaTeX text, `\centering`), `float_starred_past_width` (a physical length, unset), `xnote_hooks` (on), `href_hooks` (on), `code_block_hook` (on), `code_block_nohook_environment` (`verbatim` or `lstlisting`), `cells_hook` (on), `citation_hooks` (on), `citation_pre_space` (LaTeX text, `\unskip~`), `term_hooks` (on), `proof_title_hook` (on); a switch `<construct>_hook` or `_hooks` turns off a construct's LaTeX hooks, a plain name acts in both forms, `<construct>_nohook_<what>` only without the hook ([the switches of the LaTeX hooks](crate::guide::rendering#the-switches-of-the-latex-hooks)) |
 | [`LatexRenderedRenderOptions`](crate::stdlib::backends::latex_rendered::LatexRenderedRenderOptions) | render | `style_stem` (`flmx`), `run_in_stop` (`.`), `skip_packages` (`hyperref` there drops its loading line), `extra_packages`, `extra_preamble`; set from the command line as `-O latex-rendered.KEY=VALUE` |
 | [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions) | render | `include`, `exclude` (pieces by name; an unknown name is the Warning `flm.pieces.unknown-piece`), `backends` (set by a host from what its compose template places; not a setting) |
 | [`RefsRenderOptions`](crate::stdlib::features::refs::RefsRenderOptions) | render | `unresolved`: an unresolved reference is an Error (default) or a Warning |
@@ -1316,7 +1325,7 @@ output and the exit status are unchanged:
 $ flm check --json-messages paper.flm 2> problems.jsonl; echo $?
 1
 $ head -2 problems.jsonl
-{"kind":"messages","flm":"0.7.1","format":1}
+{"kind":"messages","flm":"0.8.0","format":1}
 {"kind":"diagnostic","severity":"error","id":"core.specs.unresolvable-command","data":{"name":"nosuchmacro","escape_char":"\\","detail":null},"message":"cannot resolve command ‘\\nosuchmacro’","place":{"file":"paper.flm","offset":47,"line":4,"column":27,"end":{"offset":59,"line":4,"column":39}},"frames":[…]}
 ```
 

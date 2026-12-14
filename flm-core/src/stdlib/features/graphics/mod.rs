@@ -138,7 +138,10 @@
 //!   as an `<img>` element.
 //! - On the backend `latex-recomposed`, the rule
 //!   [`LATEX_RULE`](latex::LATEX_RULE) writes the LaTeX hook
-//!   `\flmIncludeGraphics[<keys>]{<path>}` ([`latex`](mod@latex)).
+//!   `\flmIncludeGraphics[<keys>]{<path>}`, or `\includegraphics[<keys>]{<path>}`
+//!   with the render option
+//!   [`image_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::image_hook)
+//!   off ([`latex`](mod@latex)).
 //!
 //! The stages and the rules of each backend are registered with a peer
 //! declaration of the backend ([`PeerName`](crate::core::registry::PeerName)).
@@ -573,7 +576,8 @@ impl FlmFeature for Graphics {
              files. The render options select how each output refers to its images, for \
              instance by the path of the file or with a copy of the file. On the plain-text, \
              HTML and rendered LaTeX outputs, an image is lowered to `flm.pres.image`; on the \
-             recomposed LaTeX, it is written as the LaTeX hook `\\flmIncludeGraphics`.",
+             recomposed LaTeX, it is written as the LaTeX hook `\\flmIncludeGraphics`, or as \
+             `\\includegraphics` with the render option `image_hook` off.",
         )
     }
 

@@ -554,9 +554,13 @@ pub struct ProgramInfo {
 pub struct ProgramCommand {
     /// The command's name, as typed after the program's name.
     pub name: String,
-    /// What the command does, as plain text.
+    /// What the command does, in short, as plain text.
     #[serde(skip_serializing_if = "is_empty")]
     pub help: String,
+    /// The rest of what the program says of the command, after what `help` says, as plain
+    /// text; empty when `help` says it all.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub details: String,
     /// Its options and positional arguments, in the order the program lists them.
     pub options: Vec<ProgramOption>,
 }

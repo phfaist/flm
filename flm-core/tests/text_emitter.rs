@@ -577,6 +577,21 @@ fn the_text_of_content_nested_in_a_superscript_span_is_converted_too() {
     let raised = styled(&mut site, SpanStyle::Superscript, vec![formula]);
     assert_eq!(printed(site, vec![raised]), "\\(n+1\\)\n");
 
+    // The argument of a text command inside that mathematics is part of its
+    // source too.
+    let mut site = PresSite::new(&vocabulary());
+    let head = site.text("x");
+    let word = site.text("ab");
+    let content = site.pres(
+        pres::MATH_TEXT,
+        MathTextPayload { command: Some(String::from("text")), anchor: None, at_tag: false },
+        vec![word],
+    );
+    let payload = MathPassthroughPayload { display: MathDisplay::Inline, env: None, role: None };
+    let formula = site.pres(pres::MATH_PASSTHROUGH, payload, vec![head, content]);
+    let raised = styled(&mut site, SpanStyle::Superscript, vec![formula]);
+    assert_eq!(printed(site, vec![raised]), "\\(x\\text{ab}\\)\n");
+
     // Verbatim content inside the span is its source too.
     let mut site = PresSite::new(&vocabulary());
     let code = verbatim(&mut site, VerbatimDisplay::Inline, "x1");

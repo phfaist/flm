@@ -279,29 +279,38 @@ pub fn heading_depth(level: u8, root: u8) -> Result<u8, HeadingAboveRoot> {
     level.checked_sub(root).ok_or(HeadingAboveRoot { level, root })
 }
 
-/// Condition `flm.pres.heading-above-root`: a heading's level is less than
-/// the render's root heading level (the `root_heading_level` render option),
-/// so the heading is above the first-level heading the render writes and has
-/// no depth below it ([`heading_depth`]).
+/// The error that is reported when the level of a heading is less than the
+/// root heading level of the render (id `flm.pres.heading-above-root`).
 ///
-/// Both the HTML backend and the text backend report this one condition, for
-/// every block heading they write; on HTML it is reported regardless of the
-/// tag the render options map the heading's kind to
-/// ([`HtmlRenderOptions::heading_tags`](crate::stdlib::backends::html::HtmlRenderOptions::heading_tags)).
+/// Each heading has a level, a number that is smaller for an outer heading.
+/// By default, a section has level 1 and a subsection level 2. The level of
+/// each heading kind is set in the configuration of the
+/// [`headings`](crate::stdlib::features::headings) feature
+/// ([`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig)).
+/// The root heading level is the level that a backend writes as a first-level
+/// heading, e.g. as `<h1>` on an HTML page. It is set with the render option
+/// `root_heading_level` of the backend
+/// ([`HtmlRenderOptions::root_heading_level`](crate::stdlib::backends::html::HtmlRenderOptions::root_heading_level),
+/// [`TextRenderOptions::root_heading_level`](crate::stdlib::backends::text::TextRenderOptions::root_heading_level)),
+/// and is 1 by default ([`DEFAULT_ROOT_HEADING_LEVEL`]).
 ///
-/// Recovery: the heading is written at the root's level, as a first-level
-/// heading — on the page, a heading whose kind is mapped keeps its mapped tag
-/// — and on the page its attribute `data-flm-level` still says its own level.
+/// This error is reported for a heading whose level is less than the root
+/// heading level, for instance a section when the root heading level is 2.
+/// [`heading_depth`] returns this error for such a heading. The HTML backend
+/// and the text backend report it for each such block heading, at the
+/// position of the heading. The heading is then written as a heading at the
+/// root heading level.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.pres.heading-above-root",
-    message = "a heading's level must be at least the root heading level {root} (the render \
-               option `root_heading_level`); this heading's level is {level}"
+    message = "Heading level {level} must be at least the root heading level {root} (render \
+               option ‘root_heading_level’)"
 )]
 pub struct HeadingAboveRoot {
-    /// The heading's level.
+    /// The level of the heading, e.g. 1 for a section.
     pub level: u8,
-    /// The render's root heading level.
+    /// The root heading level, the value of the render option
+    /// `root_heading_level`.
     pub root: u8,
 }
 

@@ -68,7 +68,9 @@ pub mod register;
 pub use aspects::{
     ContentInOpaque, Decoration, IsContentInOpaque, IsDecoration, IsOpaque, OpaqueContent,
 };
-pub use length::{I48F16, Length, LengthConversionError, LengthError, LengthUnit};
+pub use length::{
+    I48F16, Length, LengthConversionError, LengthError, LengthUnit, PhysicalLength, PhysicalLengthError,
+};
 pub use names::{
     ALL, ALTERNATE_SLOT, BLOCK, BLOCK_HEADING, BODY_SLOT, CELL_SLOT, CELLS, CONTENT_IN_OPAQUE, DROPPED, DECO_FINAL, DECO_MARGIN, DECO_MARK,
     DECO_RUNIN, DECORATIONS, IMAGE, ITEM_SLOT, LABEL_SLOT, LINE, LINES, LINK, LIST, LIST_LABELED,

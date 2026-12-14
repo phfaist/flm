@@ -2,7 +2,8 @@
 //! this executable carries ([`Carried`]): the compiled packages it carries in addition to
 //! the host's own, and the tables of the extensions shipped with FLM
 //! ([`flm::shipped_extensions`]: cargo feature `bundled-extensions`, empty tables
-//! without it).
+//! without it). The program works with the desktop app ([`Carried::works_with_app`]),
+//! which carries the same packages and extensions.
 //!
 //! The compiled packages are listed in the function `compiled_packages`. When one of them
 //! cannot be made, the program prints `flm: ` and the error on standard error and exits
@@ -16,7 +17,7 @@ use flm_core::core::registry::{PackageError, PackageFactory};
 fn main() -> ExitCode {
     match compiled_packages() {
         Ok(packages) => {
-            let carried = Carried { packages, bundled: flm::shipped_extensions() };
+            let carried = Carried { packages, bundled: flm::shipped_extensions(), works_with_app: true };
             flm::run(std::env::args_os().skip(1), carried)
         }
         Err(error) => {

@@ -311,8 +311,14 @@ impl Doc<'_> {
     fn docs(&mut self, docs: &str, source: &TextSource) {
         let (summary, rest) = self.parts(docs, source);
         self.summary(&summary);
-        if !rest.trim().is_empty() {
-            self.block(&format!("\\begin{{docdetails}}\n{}\n\\end{{docdetails}}", rest.trim()));
+        self.details(&rest);
+    }
+
+    /// The details `details` (in FLM) of a page or of a text, the paragraphs after its
+    /// summary, in `docdetails`; nothing for empty details.
+    fn details(&mut self, details: &str) {
+        if !details.trim().is_empty() {
+            self.block(&format!("\\begin{{docdetails}}\n{}\n\\end{{docdetails}}", details.trim()));
         }
     }
 
@@ -1259,6 +1265,7 @@ fn program(doc: &mut Doc, page: &Page, view: &ProgramView) {
         for command in &view.commands {
             doc.begin_item("command", &command.name, Keys::new());
             doc.summary(&esc(&command.help));
+            doc.details(&esc(&command.details));
             let options: Vec<Param> = command
                 .options
                 .iter()

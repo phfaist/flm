@@ -7,11 +7,11 @@
 //! server through one trait, [`Services`], each service of which a program may give or
 //! leave out. A program that gives none passes [`NoServices`].
 //!
-//! **The preparation the services answer for.** Each service is asked about the
-//! environment of one preparation of the document
-//! ([`Prepared`]): the last one that succeeded, which the watch loop handed the server in
-//! [`Preparation::Prepared`](super::Preparation::Prepared). The server keeps it, and
-//! passes it to each call; a service keeps what it computes from it by the digest of its registry
+//! **The preparation the services answer for.** Each service is asked about the environment
+//! of one preparation of the document ([`Prepared`]): the last one that succeeded, which
+//! the watch loop handed the server in
+//! [`Preparation::Prepared`](super::Preparation::Prepared). The server keeps it, and passes
+//! it to each call; a service keeps what it computes from it by the digest of its registry
 //! ([`FlmRegistry::digest`](flm_core::core::registry::FlmRegistry::digest)), which changes
 //! when the packages, the features or their settings change.
 //!
@@ -33,15 +33,22 @@
 //! it, as `flm render --view` opens the file it wrote: the server asks it for the main file
 //! of the last export saved.
 //!
-//! **The home folder** ([`Services::home_folder`]), in which the server keeps the viewer
-//! settings ([`super::viewer`]): where the program finds the user's own folders.
+//! **The place of an export** ([`PlaceChooser`]) is chosen by the author in a dialog that
+//! the program shows, such as the system's dialog for saving a file. The server calls the
+//! place chooser while it carries out an export of the action *Export as…*, with the
+//! document's folder and the export's name as the suggested place. The place chooser
+//! returns the path of the export's main file, and the export is placed and named as `flm
+//! render -o PATH` places and names it. The server takes this path from the program alone,
+//! never from the browser. It calls the place chooser on the thread of the request, which
+//! waits as long as the author takes.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use super::export::ExportPlace;
 use super::snapshot::Construct;
 use crate::session::Prepared;
 
@@ -51,6 +58,13 @@ pub trait Services: Send + Sync {
     /// The help pages, when the program gives them; `None` otherwise (the default), and the
     /// server then answers the requests of the help pages with `501`.
     fn help(&self) -> Option<&dyn Help> {
+        None
+    }
+
+    /// The place chooser of an export, when the program gives one; `None` otherwise (the
+    /// default), and the server then answers a request for an export at a place chosen
+    /// with `501`.
+    fn place_chooser(&self) -> Option<&dyn PlaceChooser> {
         None
     }
 
@@ -74,13 +88,6 @@ pub trait Services: Send + Sync {
         let _ = path;
         Err(OpenFileError::NotOffered)
     }
-
-    /// The user's home folder, as the system writes paths, in whose folder `.flm` the server
-    /// reads and writes the viewer settings ([`super::viewer`]); `None` (the default) when
-    /// there is none, and the viewer settings then live in memory.
-    fn home_folder(&self) -> Option<PathBuf> {
-        None
-    }
 }
 
 /// Why a file was not opened ([`Services::open_file`]).
@@ -102,6 +109,17 @@ impl fmt::Display for OpenFileError {
 }
 
 impl std::error::Error for OpenFileError {}
+
+/// The place chooser of an export: see the [module documentation](self).
+pub trait PlaceChooser: Send + Sync {
+    /// Asks the author where to save an export, suggesting the place `suggested` (the
+    /// document's folder and the export's name, `STEM.EXT`). Returns the path of the
+    /// export's main file that the author chose, as `flm render -o` takes it, written as the
+    /// host writes paths: absolute, or relative to the process's current folder
+    /// ([`from_system`](crate::files::system::from_system) gives it from the system's form);
+    /// `None` when the author cancelled.
+    fn choose(&self, suggested: &ExportPlace) -> Option<String>;
+}
 
 /// The program's services when it gives none.
 #[derive(Debug, Clone, Copy, Default)]

@@ -157,8 +157,12 @@
       problems: readProblems(message.problems),
       references: readReferences(message.references),
       help: message.help === true,
+      exportAs: message.export_as === true,
       ...readOutput(message)
     };
+  }
+  function names(list) {
+    return Array.isArray(list) ? list.filter((name) => typeof name === "string" && name !== "") : [];
   }
   function readOutput(message) {
     const duration = numberOrNull(message.duration_ms);
@@ -173,7 +177,8 @@
       durationMs: duration !== null && duration >= 0 ? duration : null,
       profile: profile !== "" ? profile : null,
       defaultProfile: defaultProfile !== "" ? defaultProfile : null,
-      profiles: Array.isArray(message.profiles) ? message.profiles.filter((name) => typeof name === "string" && name !== "") : [],
+      profiles: names(message.profiles),
+      extensionProfiles: names(message.extension_profiles),
       environment: environment !== "" ? environment : null,
       settings: numberOrNull(message.settings) ?? 0
     };
@@ -1258,9 +1263,12 @@
   }
 
   // src/page/index.ts
-  if (document.body === null) {
-    document.addEventListener("DOMContentLoaded", start);
-  } else {
-    start();
+  var served = window.location.protocol === "http:" || window.location.protocol === "https:";
+  if (served) {
+    if (document.body === null) {
+      document.addEventListener("DOMContentLoaded", start);
+    } else {
+      start();
+    }
   }
 })();

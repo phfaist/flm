@@ -222,7 +222,10 @@ pub struct XnoteKind {
     /// The LaTeX command to which the style file's default definition of
     /// `\flmXN<name>` passes the xnote, without the backslash (`footnote`): a
     /// command of the author's LaTeX, which the author's own preamble may
-    /// redefine. ASCII letters only.
+    /// redefine. With the render option
+    /// [`xnote_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::xnote_hooks)
+    /// off, the recomposed LaTeX writes this command itself where it would
+    /// write `\flmXN<name>`. ASCII letters only.
     pub latex_command: String,
 }
 

@@ -28,12 +28,12 @@
 
 use std::fmt;
 
-use flm_ext::paths::{ExtensionsByName, PathError, PathErrorKind, QualifiedPath, Root, SharedFiles};
-use flm_ext::source::FilesError;
+use flm_ext::paths::{ExtensionsByName, PathError, PathErrorKind, QualifiedPath, Root};
+use flm_ext::source::{FilesError, FilesErrorKind, SharedFiles};
 
 use crate::cache::ServiceCaches;
 use crate::download::{DownloadError, Downloads};
-use crate::files::{FileError, ServiceFiles};
+use crate::files::{FileError, FileErrorKind, ServiceFiles};
 use crate::host_files::read_document_file;
 
 /// The reader of qualified paths of one preparation. See the [module documentation](self).
@@ -176,8 +176,24 @@ impl fmt::Display for RootsError {
         let path = &self.path;
         match &self.kind {
             RootsErrorKind::Path(error) => write!(f, "{error}"),
-            RootsErrorKind::Extension(error) => write!(f, "Failed to read ‘{path}’: {error}"),
-            RootsErrorKind::File(error) => write!(f, "Failed to read ‘{path}’: {error}"),
+            // The path is named once, as written: the errors of the readers name it as resolved.
+            RootsErrorKind::Extension(error) => match &error.kind {
+                FilesErrorKind::Absolute => write!(f, "Invalid path ‘{path}’: the path must be relative"),
+                FilesErrorKind::Above => write!(f, "Invalid path ‘{path}’: the path leaves the extension's folder"),
+                FilesErrorKind::Link => write!(
+                    f,
+                    "Invalid path ‘{path}’: the path leads outside the extension's folder through a symbolic link"
+                ),
+                FilesErrorKind::NoSystemForm(reason) => write!(f, "Invalid path ‘{path}’: {reason}"),
+                FilesErrorKind::Unreadable(detail) => write!(f, "Failed to read ‘{path}’: {detail}"),
+            },
+            RootsErrorKind::File(error) => match (&error.kind, &error.invalid) {
+                (FileErrorKind::NotFound, Some(reason)) => write!(f, "Invalid path ‘{path}’: {reason}"),
+                (FileErrorKind::NotFound, None) => write!(f, "Missing file ‘{path}’"),
+                (FileErrorKind::Unreadable, _) => write!(f, "Failed to read ‘{path}’: {}", error.detail),
+                (FileErrorKind::NotText, _) => write!(f, "Invalid file ‘{path}’: the file must be text encoded as UTF-8"),
+                (FileErrorKind::NotAFolder, _) => write!(f, "Invalid path ‘{path}’: the path must name a folder"),
+            },
             RootsErrorKind::Download(error) => write!(f, "{error}"),
         }
     }

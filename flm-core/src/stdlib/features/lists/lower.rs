@@ -21,6 +21,7 @@ use techy::error::Diagnostic;
 
 use crate::core::lowering::{Lower, LowerCx, LowerError, Lowerer, Lowering};
 use crate::core::run::MissingEntry;
+use crate::lang::movable::written_name;
 use crate::lang::{Flm, FlmSpan};
 use crate::model::aspects::PointId;
 use crate::model::element::element_value;
@@ -114,7 +115,8 @@ pub(super) fn report_reading(
     }
     let writes_no_label = body.kind_label.is_none() && body.own_label.is_none();
     for item in &body.items {
-        report_problems(&item_options(&item.node).problems, ITEM_COMMAND, item.node.span(), lw);
+        let command = written_name(&item.node).unwrap_or_else(|| format!("\\{ITEM_COMMAND}"));
+        report_problems(&item_options(&item.node).problems, &command, item.node.span(), lw);
         if writes_no_label && item.tag.is_none() {
             lw.diagnose(Diagnostic::error(
                 MissingTag { environment: environment.to_string() },

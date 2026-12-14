@@ -1,5 +1,6 @@
 //! The program's services to the live preview ([`flm_host::watch::services`]): what only
-//! the program knows, which `flm watch` gives the preview's server when it starts it.
+//! the program knows, which the preview ([`crate::preview`]) gives its server when it
+//! starts it.
 //!
 //! **The help pages** ([`HelpPages`]) are the pages of `flm info -d DOCUMENT` for the
 //! environment of the document's last preparation, made by [`flm_info::pages`] with the
@@ -27,10 +28,15 @@
 //! **Opening a file** is [`opener::open_file`](crate::opener::open_file), as `flm render
 //! -V` opens the file it wrote.
 //!
-//! **The home folder**, in which the preview keeps the viewer settings, is the one in
-//! which the user's extensions are looked for: the environment variable `HOME`, or
-//! `USERPROFILE` where `HOME` is not set or empty
-//! ([`home_folder`](flm_host::files::system::home_folder)).
+//! **The place of an export** is chosen by the place chooser that the preview's caller
+//! gives ([`PreviewOptions::place_chooser`](crate::preview::PreviewOptions::place_chooser));
+//! `flm watch` gives none.
+//!
+//! **The viewer settings** of the process ([`viewer_settings`]) are read from the author's
+//! settings file, `.flm/settings.json` of the home folder in which the user's extensions are
+//! looked for: the environment variable `HOME`, or `USERPROFILE` where `HOME` is not set or
+//! empty ([`home_folder`](flm_host::files::system::home_folder)). Without a home folder, they
+//! live in memory.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,12 +47,14 @@ use flm_core::lang::{BuiltLang, FlmOrigin, FlmSource, ParseOptions, parse_fragme
 use flm_core::model::doc::FragmentLayout;
 use flm_info::Environment;
 use flm_info::pages::{Node, Page, PageKind, SourceOptions, Tree};
-use flm_host::files::system::{home_folder, to_system};
+use flm_host::files::system::{self, to_system};
 use flm_host::files::{DiskFiles, Files};
 use flm_host::session::{Input, Prepared};
 use flm_host::settings::CommandLineSetting;
-use flm_host::watch::services::{Help, HelpEntry, HelpError, HelpPage, HelpSegment, OpenFileError, Services};
+use flm_host::watch::services::{Help, HelpEntry, HelpError, HelpPage, HelpSegment, OpenFileError, PlaceChooser, Services};
 use flm_host::watch::snapshot::Construct;
+use flm_host::author_settings::path_in;
+use flm_host::watch::viewer::{SharedViewer, ViewerFile};
 
 use crate::Carried;
 use crate::args::BuildArgs;
@@ -61,17 +69,24 @@ const PROFILE: &str = "html";
 const SETTINGS: [&str; 2] = ["compose.template=none", "flmdoc.link_style=path"];
 
 /// The services the `flm` program gives the preview: the help pages, the command line of
-/// an export, the opening of a file, and the home folder.
+/// an export, the opening of a file, and the place chooser of an export that the preview's
+/// caller gives.
 pub(crate) struct ProgramServices {
     help: HelpPages,
     render: RenderLine,
-    home: Option<PathBuf>,
+    place_chooser: Option<Box<dyn PlaceChooser>>,
 }
 
 impl ProgramServices {
     /// The services for the preview of the document `input`, read with what the executable
-    /// carries (`carried`), and built as the arguments `build` of `flm watch` ask.
-    pub(crate) fn new(carried: &Carried, build: &BuildArgs, input: &Input) -> ProgramServices {
+    /// carries (`carried`), and built as the arguments `build` of `flm watch` ask, with the
+    /// place chooser `place_chooser` of the preview's caller.
+    pub(crate) fn new(
+        carried: &Carried,
+        build: &BuildArgs,
+        input: &Input,
+        place_chooser: Option<Box<dyn PlaceChooser>>,
+    ) -> ProgramServices {
         ProgramServices {
             help: HelpPages {
                 carried: carried.clone(),
@@ -80,7 +95,7 @@ impl ProgramServices {
                 current: Mutex::new(None),
             },
             render: RenderLine::of(build),
-            home: home_folder().ok().flatten().and_then(|home| to_system(&home).ok()),
+            place_chooser,
         }
     }
 }
@@ -88,6 +103,10 @@ impl ProgramServices {
 impl Services for ProgramServices {
     fn help(&self) -> Option<&dyn Help> {
         Some(&self.help)
+    }
+
+    fn place_chooser(&self) -> Option<&dyn PlaceChooser> {
+        self.place_chooser.as_deref()
     }
 
     fn export_command(&self, profile: &str, name: &str, continue_with_errors: bool) -> Option<String> {
@@ -99,10 +118,31 @@ impl Services for ProgramServices {
             OpenFileError::Failed(format!("Failed to open ‘{}’ with the system's default application: {error}", path.display()))
         })
     }
+}
 
-    fn home_folder(&self) -> Option<PathBuf> {
-        self.home.clone()
-    }
+/// Returns the viewer settings of the process, read from the author's settings file,
+/// `.flm/settings.json` of the home folder, or kept in memory when there is no home folder. A
+/// program calls it once and gives the value to each of its previews
+/// ([`PreviewOptions::viewer`](crate::preview::PreviewOptions::viewer)).
+///
+/// The home folder is the one of [`home_folder`]. When the file cannot be read, the viewer
+/// settings start from their defaults, and
+/// [`Preview::viewer_unreadable`](crate::preview::Preview::viewer_unreadable) gives the
+/// reason.
+pub fn viewer_settings() -> SharedViewer {
+    SharedViewer::new(ViewerFile::read(home_folder().map(|home| path_in(&home))))
+}
+
+/// Returns the user's home folder, as the system writes paths: the value of the environment
+/// variable `HOME`, or `USERPROFILE` where `HOME` is not set or empty
+/// ([`home_folder`](flm_host::files::system::home_folder)). Returns `None` when neither
+/// variable is set, or when the value is not a path of this system.
+///
+/// [`viewer_settings`] reads the viewer settings from the author's settings file,
+/// `.flm/settings.json` of this folder. A program that keeps files of its own beside the
+/// settings file, in the folder `.flm`, finds the home folder with this function.
+pub fn home_folder() -> Option<PathBuf> {
+    system::home_folder().ok().flatten().and_then(|home| to_system(&home).ok())
 }
 
 /// What the command line of an export takes from `flm watch`'s arguments: see the [module

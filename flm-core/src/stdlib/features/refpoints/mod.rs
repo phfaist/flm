@@ -96,6 +96,7 @@ use crate::core::plan::PlanCx;
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::run::StageCx;
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
+use crate::lang::movable::written_name;
 use crate::lang::text::plain_text;
 use crate::lang::{nowhere, FlmOrigin, FlmSpan};
 use crate::model::addr::{NodeAddr, TreeId};
@@ -131,6 +132,11 @@ pub struct RefPointRecord {
     /// The span of the node that has the reference point. The stages that
     /// report a diagnostic about the reference point report it at this span.
     pub span: FlmSpan,
+    /// The construct that has the reference point, as the author wrote it,
+    /// for messages: an environment's name (`proof`), or a command with its
+    /// escape character (`\section`). `None` when the node has no name, such
+    /// as the node of a synthesized element.
+    pub construct: Option<String>,
 }
 
 impl RefPointRecord {
@@ -456,7 +462,7 @@ pub(crate) fn content_text(cx: &dyn ProjectCx, tree: TreeId, content: &ContentRe
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.refpoints.stage-failed",
-    message = "Stage ‘flm.refpoints.scan’ failed: {detail}"
+    message = "{detail} [in stage ‘flm.refpoints.scan’]"
 )]
 pub struct StageFailed {
     /// The error that the stage received when it accessed the table, as text.
@@ -509,6 +515,7 @@ impl Stage for Scan {
                     id: PointId { addr, index: point_index(index) },
                     point,
                     span: node.span().clone(),
+                    construct: written_name(&node),
                 });
             }
         }
@@ -599,6 +606,7 @@ mod tests {
                 accepts: AcceptedRefTypes::Any,
             },
             span: span(),
+            construct: None,
         }
     }
 

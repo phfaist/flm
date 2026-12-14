@@ -1,10 +1,13 @@
 //! The `citations` feature on the recomposed LaTeX: a `\cite` chunk written
-//! as one space hook and one `\flmCite` per call, the keys raw as typed and
-//! the note in the optional argument; an `\R` chunk as `\flmRefCite` over the
-//! style's word, with no space hook; the definition piece's three hooks and
+//! as one `\flmCitePreSpace` and one `\flmCite` per call, the keys raw as
+//! typed and the note in the optional argument; an `\R` chunk as
+//! `\flmRefCite` over the style's word, with no `\flmCitePreSpace`; the
+//! definition piece's three hooks and
 //! the case-change exclusion line; the configuration's placement and form
 //! changing nothing; a placeholder among the keys of a user definition
-//! expanding its use sites; the mistakes reported. The goldens this file
+//! expanding its use sites; the mistakes reported; the citations written
+//! without the hooks (render option `citation_hooks` off), and the render
+//! option `citation_pre_space` in both forms. The goldens this file
 //! writes (`citations-*.tex`) are compiled by `tests/latex_compile.rs`, each
 //! by a test of its own that appends a `thebibliography` environment.
 
@@ -15,11 +18,14 @@ use std::sync::Arc;
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::FlmRegistry;
 use flm_core::core::run::Run;
+use flm_core::model::options::OptionValues;
 use flm_core::lang::mint::ArgDef;
 use flm_core::lang::rewrites::userdefs::Definition;
 use flm_core::stdlib::backends::latex_recomposed;
+use flm_core::stdlib::backends::latex_recomposed::{LatexRecomposedRenderOptions, LatexText};
 use flm_core::stdlib::features::citations::latex::{
-    definition_piece, CITE_COMMAND, PIECE, PRE_SPACE_COMMAND, REF_CITE_COMMAND,
+    definition_piece, CITE_COMMAND, DEFAULTS_GUARD, NOHOOK_CITE_COMMAND, PIECE, PRE_SPACE_COMMAND,
+    REF_CITE_COMMAND,
 };
 use flm_core::stdlib::features::citations::{CitationPlacement, CitationsConfig, MarkForm};
 use flm_core::stdlib::features::userdefs::UserdefsConfig;
@@ -161,14 +167,19 @@ fn the_style_file_holds_the_three_hooks_and_the_exclusion_line_and_requests_no_p
     assert!(!style.contains("\\RequirePackage"), "{style}");
     for line in [
         "\\ProvideDocumentCommand\\flmCite{o m}{\\IfValueTF{#1}{\\cite[{#1}]{#2}}{\\cite{#2}}}\n",
-        "\\ProvideDocumentCommand\\flmCitePreSpace{}{\\unskip~}\n",
+        // The default of the space hook: the render option, declared by the
+        // rule, once.
+        "\\ifcsname flm@cite@defaults\\endcsname\\else\
+         \\ProvideDocumentCommand\\flmCitePreSpace{}{\\unskip~}\\def\\flm@cite@defaults{}\\fi\n",
         "\\ProvideDocumentCommand\\flmRefCite{m m}{#1#2}\n",
         "\\tl_if_in:NnF \\l_text_case_exclude_arg_tl { \\flmCite } \
          { \\tl_put_right:Nn \\l_text_case_exclude_arg_tl { \\flmCite } }\n",
     ] {
         assert!(style.contains(line), "{line}\n{style}");
     }
+    assert_eq!(style.matches("\\ProvideDocumentCommand\\flmCitePreSpace").count(), 1, "{style}");
     assert_eq!(PIECE, "flm.latex.def.citations");
+    assert_eq!(DEFAULTS_GUARD, "flm@cite@defaults");
     assert_eq!([CITE_COMMAND, PRE_SPACE_COMMAND, REF_CITE_COMMAND], ["flmCite", "flmCitePreSpace", "flmRefCite"]);
 }
 
@@ -225,6 +236,80 @@ fn a_cited_key_with_no_entry_is_an_error_here_too() {
     assert!(common::latex::output(&run).starts_with("text\\flmCitePreSpace\\flmCite{a}"));
 }
 
+// --- the render options ------------------------------------------------------------------------
+
+/// The recomposition of `document` under the default configuration with the
+/// render options `render`; the run must report nothing but the Warnings of
+/// its plan's unchecked output.
+fn recompose_with(render: LatexRecomposedRenderOptions, document: &str) -> Run {
+    let overrides = Overrides { render_options: OptionValues::new().with(render), ..Overrides::none() };
+    let run = run_workflow(&registry_of(CitationsConfig::new()), latex_recomposed::WORKFLOW, &[document], &overrides);
+    assert_only_unchecked_output(&run);
+    run
+}
+
+/// The render options with `citation_hooks` off.
+fn without_hooks() -> LatexRecomposedRenderOptions {
+    LatexRecomposedRenderOptions { citation_hooks: false, ..LatexRecomposedRenderOptions::default() }
+}
+
+/// The render options with `citation_pre_space` set to `text`.
+fn pre_space(render: LatexRecomposedRenderOptions, text: &str) -> LatexRecomposedRenderOptions {
+    LatexRecomposedRenderOptions { citation_pre_space: LatexText::new(text).unwrap(), ..render }
+}
+
+#[test]
+fn without_the_hooks_a_chunk_is_the_pre_space_then_one_cite_per_call() {
+    let run = recompose_with(without_hooks(), "A\\cite[Thm 4]{a,b}\\cite{c}, B \\cite{arxiv:1234_5, knuth_84}.");
+    let output = common::latex::output(&run);
+    assert!(
+        output.starts_with("A\\unskip~\\cite[Thm 4]{a,b}\\cite{c}, B \\unskip~\\cite{arxiv:1234_5,knuth_84}."),
+        "{output}"
+    );
+    assert!(!output.contains("\\flm"), "{output}");
+    assert_eq!(NOHOOK_CITE_COMMAND, "cite");
+    // Nothing of a citation needs the style file.
+    assert!(common::latex::style_if_any(&run).is_none());
+}
+
+#[test]
+fn without_the_hooks_an_r_chunk_is_its_word_then_its_calls() {
+    let run = recompose_with(without_hooks(), "See \\R\\cite{a,b}, \\R[S]\\cite{a}\\cite[Thm 4]{b} and \\R[I]\\cite{c}.");
+    let output = common::latex::output(&run);
+    assert!(output.starts_with("See refs.~\\cite{a,b}, Refs.~\\cite{a}\\cite[Thm 4]{b} and \\cite{c}."), "{output}");
+    assert!(!output.contains("\\unskip"), "{output}");
+}
+
+#[test]
+fn without_the_hooks_an_empty_pre_space_writes_nothing_and_another_is_written_as_given() {
+    let output = common::latex::output(&recompose_with(pre_space(without_hooks(), ""), "A \\cite{a}\\cite{b}."));
+    assert!(output.starts_with("A \\cite{a}\\cite{b}."), "{output}");
+    let output = common::latex::output(&recompose_with(pre_space(without_hooks(), "\\unskip"), "A \\cite{a}."));
+    assert!(output.starts_with("A \\unskip\\cite{a}."), "{output}");
+}
+
+#[test]
+fn with_the_hooks_the_pre_space_is_the_default_of_the_space_hook_and_the_body_is_unchanged() {
+    let document = "A \\cite{a}\\cite{b}, \\R\\cite{c}.";
+    let default = common::latex::output(&recompose(document));
+    for text in ["\\unskip", ""] {
+        let run = recompose_with(pre_space(LatexRecomposedRenderOptions::default(), text), document);
+        assert_eq!(common::latex::output(&run), default, "{text}");
+        let (style, _) = common::latex::style(&run);
+        let declaration = format!(
+            "\\ifcsname {DEFAULTS_GUARD}\\endcsname\\else\\ProvideDocumentCommand\\{PRE_SPACE_COMMAND}{{}}{{{text}}}\\def\\{DEFAULTS_GUARD}{{}}\\fi\n"
+        );
+        assert!(style.contains(&declaration), "{declaration}\n{style}");
+    }
+}
+
+#[test]
+fn an_r_chunk_alone_declares_no_default_of_the_space_hook() {
+    let (style, _) = common::latex::style(&recompose("See \\R\\cite{a}."));
+    assert!(style.contains(definition_piece().content.as_str()), "{style}");
+    assert!(!style.contains(DEFAULTS_GUARD), "{style}");
+}
+
 // --- the goldens compiled by `tests/latex_compile.rs` -------------------------------------------
 
 /// The chunk golden: notes on several keys, a chunk of calls, keys holding
@@ -249,6 +334,26 @@ const HEADING: &str = "\
 
 Text.
 ";
+
+/// The golden of the citations written without the hooks: a chunk with
+/// notes, a `\cite` written with and without a space before it, keys holding
+/// `_` and `:`, a kept definition citing a fixed key, the `\R` forms, and a
+/// citation in a heading's title.
+const NO_HOOKS: &str = "\\section{Results\\cite[Thm 4]{knuth_84}}
+
+A chunk with notes\\cite[Thm 4]{a,b}\\cite{c}.
+
+Written with no space: text\\cite{a}. Written with one: text \\cite{a}.
+
+Keys as typed\\cite{arxiv:1234_5, knuth_84}; through a definition\\knuth.
+
+See \\R\\cite{a,b,c}, \\R[S]\\cite{a}\\cite{b}, \\R\\cite{a}, (\\R[I]\\cite{a,b}) and \\R[S]\\cite[Thm 4]{a}.
+";
+
+#[test]
+fn the_golden_of_the_citations_without_the_hooks() {
+    common::latex::assert_golden("citations-no-hook.tex", &recompose_with(without_hooks(), NO_HOOKS));
+}
 
 #[test]
 fn the_golden_of_a_chunk() {

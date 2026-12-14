@@ -1,97 +1,121 @@
-//! The conditions that user-definition expansion reports. Their identifiers have
-//! the form `flm.userdefs.<condition>`; a
-//! [condition](crate::guide::concepts_overview#diagnostics) is the typed body of
-//! a diagnostic.
+//! This module defines the conditions that the template compiler reports when it
+//! compiles the templates of a user definition, and that the [expand
+//! pass](super::expand) reports when it expands the use sites of user
+//! definitions. (A [condition](crate::guide::concepts_overview#diagnostics) is
+//! the typed body of a diagnostic.)
 //!
-//! The module declares four conditions. Each arises when the **registry is
-//! built**, while a definition's templates are compiled, at a **use site**,
-//! while the [expand pass](super::expand) runs, or in both cases:
+//! - [`BadPlaceholder`] (`flm.userdefs.bad-placeholder`): a placeholder of a
+//!   template is invalid, or it has no value at a use site.
+//! - [`BadDefinition`] (`flm.userdefs.bad-definition`): a user definition is
+//!   invalid, or the expand pass cannot expand a use site of a definition.
+//! - [`RecursionLimit`] (`flm.userdefs.recursion-limit`): an expansion would
+//!   exceed the limit on nested expansions.
+//! - [`ExpansionFailed`] (`flm.userdefs.expansion-failed`): the expand pass
+//!   fails and returns no tree.
 //!
-//! - [`RecursionLimit`], at a use site while the expand pass runs: expanding the
-//!   use site would exceed the expansion depth limit.
-//! - [`BadPlaceholder`], when the registry is built, for a placeholder that
-//!   refers to something the definition does not have or that is misused (the
-//!   definition is then refused); at a use site, with the problem
-//!   [`Unresolvable`](PlaceholderProblem::Unresolvable), for a placeholder that
-//!   has no value there.
-//! - [`BadDefinition`], when the registry is built, for a problem with the
-//!   definition as a whole (the definition is then refused); at a use site, with
-//!   the problem [`NotCompiled`](DefinitionProblem::NotCompiled), for a
-//!   definition whose template was not compiled, or with the problem
-//!   [`NotInForceInMode`](DefinitionProblem::NotInForceInMode), for a use in a
-//!   parsing mode where the definition's one template text did not parse.
-//! - [`ExpansionFailed`], for a failure of the expand pass itself: an internal
-//!   error while building the expanded tree, or a failing expansion hook. The
-//!   pass then returns no tree, and this diagnostic says why.
+//! When the template compiler ([`compile`](super::compile)) finds a problem in
+//! the templates of a definition, it refuses the definition and returns the
+//! diagnostics as its error. The expand pass then reports each use site of this
+//! definition with `flm.userdefs.bad-definition`. When the expand pass finds a
+//! problem at a use site, it replaces the use site by its literal source text
+//! and expands the rest of the tree.
 //!
-//! For each condition reported at a use site, the use site is replaced by a text
-//! node holding its literal source text, and one Error diagnostic at the use
-//! site says why. No problem in a document makes the pass panic.
-//!
-//! Diagnostic data never carries the displayed text, so that a test that checks
-//! the data does not depend on the wording. A problem type
-//! ([`PlaceholderProblem`], [`DefinitionProblem`]) appears in the data as a map
-//! with a stable `kind` token and the problem's fields. A problem type has no
-//! text of its own: the condition that carries it ([`BadPlaceholder`],
-//! [`BadDefinition`]) writes the whole message, one wording for each problem,
-//! from the problem and the condition's other fields.
+//! [`BadPlaceholder`] and [`BadDefinition`] contain a *problem* value
+//! ([`PlaceholderProblem`], [`DefinitionProblem`]), which describes what is
+//! wrong. Each problem has a message of its own. In the diagnostic data, a
+//! problem is a map that contains a stable `kind` token, such as `out-of-range`,
+//! and the fields of the problem. The data does not contain the text of the
+//! message, so a program or a test that checks the data does not depend on the
+//! wording.
 
 use std::fmt;
 
 use techy::error::{DiagnosticInfo, DiagnosticValue, ToDiagnosticValue};
 use techy::latexlike::Mode;
 
-/// Condition `flm.userdefs.recursion-limit`: expanding a use site would exceed
-/// the expansion depth limit, the number of expansions that one chain may nest
-/// inside one another ([`ExpandOptions::recursion_limit`](super::ExpandOptions::recursion_limit)).
-/// This limit is separate from the [recursion guard](crate::lang::guard), which
-/// limits how deeply a tree may nest.
+/// The error that is reported when an expansion of a user definition would
+/// exceed the limit on nested expansions (`flm.userdefs.recursion-limit`).
 ///
-/// Recovery: the use site is replaced by its literal source text.
+/// The expansion of a use site can contain further use sites, from the template
+/// or from an argument, and the [expand pass](super::expand) expands these in
+/// turn, one level deeper. The maximum number of levels is the value of
+/// [`ExpandOptions::recursion_limit`](super::ExpandOptions::recursion_limit),
+/// which is [`DEFAULT_RECURSION_LIMIT`](super::DEFAULT_RECURSION_LIMIT) (32) by
+/// default. Typically, an expansion exceeds the limit when the template of a
+/// definition contains a use of the same definition, directly or through other
+/// definitions.
+///
+/// The expand pass reports this error at the use site whose expansion would
+/// exceed the limit. The pass replaces this use site by its literal source text
+/// and expands the rest of the tree.
+///
+/// This limit is separate from the [recursion guard](crate::lang::guard), which
+/// limits the nesting depth of the nodes of a tree.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.userdefs.recursion-limit",
     message = "Recursion limit reached ({limit} levels) while expanding ‘{name}’"
 )]
 pub struct RecursionLimit {
-    /// The definition whose use site could not be expanded, as an author
-    /// writes it (`\foo`).
+    /// The definition whose use site the expand pass did not expand, as an
+    /// author writes it (`\foo`).
     pub name: String,
-    /// The depth limit that applies.
+    /// The limit on nested expansions that applies.
     pub limit: usize,
 }
 
-/// What is wrong with a placeholder of a template: the detail of
-/// [`BadPlaceholder`].
+/// The problem with a placeholder of a template, as reported by a
+/// [`BadPlaceholder`] diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaceholderProblem {
-    /// A numbered placeholder beyond the definition's arguments.
+    /// A numbered placeholder whose number designates no argument: the number is
+    /// zero or larger than `arity`.
     OutOfRange {
-        /// How many arguments a numbered placeholder may refer to: the number of
-        /// declared arguments minus the definition's argument number offset.
+        /// The number of arguments that a numbered placeholder can refer to: the
+        /// number of declared arguments minus the
+        /// [argument number offset](super::Definition::argument_number_offset) of
+        /// the definition.
         arity: usize,
     },
-    /// A named placeholder that matches no argument name and no placeholder name
-    /// that an expansion hook of the definition computes.
+    /// A named placeholder, such as `#{title}`, whose name is neither the name of
+    /// an argument nor a placeholder name that an expansion hook of the
+    /// definition computes
+    /// ([`Definition::extra_placeholders`](super::Definition::extra_placeholders)).
     UnknownName,
-    /// A `#{body}` placeholder in the template of a definition that has no body: a
-    /// macro or a special character sequence.
+    /// A `#{body}` placeholder in a template whose definition has no body. Only an
+    /// environment has a body.
     NoBody,
-    /// A substitution argument (`#[…]{…}`) on a placeholder that takes none: a
-    /// numbered or named argument, the body, or a computed placeholder name declared
-    /// without one.
+    /// A substitution argument (the bracketed part of `#[…]{name}`) on a
+    /// placeholder that does not accept one. Only a placeholder name that an
+    /// expansion hook computes accepts a substitution argument, and only if you
+    /// declare the name with `substitution` set to `true`
+    /// ([`Definition::extra_placeholder`](super::Definition::extra_placeholder)).
     SubstitutionNotAccepted,
-    /// A placeholder that has no value at expansion time: the placeholder bindings
-    /// of the use site give it none (no expansion hook computes it), or it is a
-    /// placeholder left in content that an expansion hook built.
+    /// A placeholder that cannot be given a value at a use site. This happens in
+    /// two cases:
+    ///
+    /// - The [placeholder bindings](super::PlaceholderBindings) of the use site
+    ///   return [`PlaceholderValue::Unresolvable`](super::PlaceholderValue::Unresolvable)
+    ///   for the placeholder. For instance, the template refers to a name of
+    ///   [`Definition::extra_placeholders`](super::Definition::extra_placeholders),
+    ///   and the expansion hook of the definition does not compute this name.
+    /// - The placeholder is part of content that an expansion hook built. The
+    ///   expand pass gives values only to the placeholders of a compiled
+    ///   template.
+    ///
+    /// An argument that the author leaves out at a use site does not cause this
+    /// problem: the expand pass replaces its placeholder by the default value of
+    /// the argument, or by nothing.
     Unresolvable,
-    /// A default argument value that refers to itself through other default values.
+    /// A default value of an argument that refers to itself, directly or through
+    /// the default values of other arguments.
     DefaultCycle,
 }
 
 impl PlaceholderProblem {
-    /// The stable token for the problem in diagnostic data, which a test or a
-    /// tool matches on; the wording belongs to the message alone.
+    /// Returns the token that identifies the problem in diagnostic data, such as
+    /// `out-of-range`. The token is stable, so a program or a test can match on
+    /// it.
     pub fn kind(&self) -> &'static str {
         match self {
             PlaceholderProblem::OutOfRange { .. } => "out-of-range",
@@ -104,10 +128,9 @@ impl PlaceholderProblem {
     }
 }
 
-/// Diagnostic data: a map holding the [`kind`](PlaceholderProblem::kind) token
-/// and the fields (`arity` for an out-of-range placeholder), never the
-/// displayed text, so that a test that checks the data does not depend on the
-/// wording.
+/// In diagnostic data, a problem is a map that contains the
+/// [`kind`](PlaceholderProblem::kind) token and, for
+/// [`OutOfRange`](PlaceholderProblem::OutOfRange), the field `arity`.
 impl ToDiagnosticValue for PlaceholderProblem {
     fn to_diagnostic_value(&self) -> DiagnosticValue {
         let mut fields = vec![(String::from("kind"), self.kind().to_diagnostic_value())];
@@ -118,21 +141,29 @@ impl ToDiagnosticValue for PlaceholderProblem {
     }
 }
 
-/// Condition `flm.userdefs.bad-placeholder`: a placeholder of a template that is
-/// invalid (found when the registry is built) or that has no value at a use site
-/// (found at expansion); [`PlaceholderProblem`] says which.
+/// The error that is reported when a placeholder of a template is invalid or has
+/// no value (`flm.userdefs.bad-placeholder`).
 ///
-/// Recovery: when the registry is built, where templates are compiled, the
-/// definition is refused; at expansion, the use site is replaced by its literal
-/// source text.
+/// The field [`reason`](BadPlaceholder::reason) contains the problem with the
+/// placeholder. The template compiler reports every problem except
+/// [`Unresolvable`](PlaceholderProblem::Unresolvable) when it compiles the
+/// template ([`compile_template`](super::compile_template), or
+/// [`compile`](super::compile) for the templates of a user definition). For a
+/// user definition, the compilation takes place when the registry is built. The
+/// compiler then refuses the definition, and the [expand pass](super::expand)
+/// reports each use site of the definition with `flm.userdefs.bad-definition`.
+///
+/// The expand pass reports the problem
+/// [`Unresolvable`](PlaceholderProblem::Unresolvable) at a use site, and
+/// replaces this use site by its literal source text.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.userdefs.bad-placeholder")]
 pub struct BadPlaceholder {
-    /// The definition whose template holds the placeholder, as an author
+    /// The definition whose template contains the placeholder, as an author
     /// writes it (`\foo`).
     pub name: String,
-    /// The placeholder as written between the `#` and the end of the
-    /// placeholder (`1`, `body`, `title`).
+    /// The placeholder as written in the template, without the `#`, the braces
+    /// and any substitution argument (`1`, `body`, `title`).
     pub reference: String,
     /// What is wrong with the placeholder.
     pub reason: PlaceholderProblem,
@@ -180,66 +211,72 @@ impl fmt::Display for BadPlaceholder {
     }
 }
 
-/// What is wrong with a definition as a whole: the detail of [`BadDefinition`].
+/// The problem with a user definition, as reported by a [`BadDefinition`]
+/// diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefinitionProblem {
-    /// The definition declares no template at all (its `content` is `None`).
+    /// The definition has no template (its field `content` is `None`).
     NoTemplate,
-    /// The definition was refused when the registry was built, so a use site has
-    /// nothing to expand into; the reason was reported then, among the registry's
-    /// build diagnostics. A use site that the expand pass reaches before the
-    /// templates are compiled has this problem too.
+    /// A use site of a definition that has no compiled templates. This is the
+    /// case when the template compiler refused the definition during the build
+    /// of the registry; the compiler reported the problems of the definition
+    /// then, with the diagnostics of the registry build. This is also the case
+    /// when the expand pass runs before the compilation of the templates.
     NotCompiled,
-    /// The use site is in a parsing mode where the definition does not apply. The
-    /// definition was declared for both modes with one template text, and that
-    /// text parses only in the other mode, which is then the only mode where the
-    /// definition applies (running text, or a formula).
+    /// A use site in a parsing mode in which the template of the definition did
+    /// not parse. A definition whose modes are
+    /// [`DefinitionModes::Both`](super::DefinitionModes::Both) applies in each
+    /// mode in which its template parses. If the template parses in one mode
+    /// only, a use site in the other mode has this problem.
     NotInForceInMode {
         /// The parsing mode of the use site.
         mode: Mode,
     },
-    /// A default value is declared for an argument the definition does not have.
+    /// A default value for an argument that the definition does not have. The
+    /// key of a default value must be the name of an argument, or the number
+    /// with which a template refers to the argument, as in `"1"` for `#1`.
     UnknownDefault {
-        /// The key the default was declared under.
+        /// The key of the default value.
         key: String,
     },
-    /// The template language could not be built: [minting](crate::lang::mint) its
-    /// declarations, which turns them into the techy packages a parse looks
-    /// commands up in, failed. Those declarations are constants of the
-    /// [`template`](super::template) module, so this is not expected to happen.
+    /// [`TemplateLanguage::new`](super::TemplateLanguage::new) failed to build
+    /// the template language: [minting](crate::lang::mint) the declarations of
+    /// the conditionals failed.
+    /// These declarations are constants of the [`template`](super::template)
+    /// module, so this problem is not expected to occur.
     Minting {
         /// The minting error, as text.
         detail: String,
     },
-    /// The template parse returned no tree: the template's parsing state could not
-    /// be prepared, the [recursion guard](crate::lang::guard) refused deeply nested
-    /// content, or the parse was aborted.
+    /// The parse of a template returned no tree. For instance, the template is
+    /// nested more deeply than the [recursion guard](crate::lang::guard) allows.
+    /// A syntax error in a template does not cause this problem: the parse
+    /// reports it with a diagnostic of its own and returns a tree.
     ParseFailed {
         /// The parse failure, as text.
         detail: String,
     },
-    /// The template refers to a *tack-on argument*: the argument that absorbs
-    /// the field macros written at its position in a call, after the arguments
-    /// declared before it, such as the `\label{…}` of
+    /// A placeholder that refers to a *tack-on argument* of the definition. A
+    /// tack-on argument absorbs the field macros that the author writes at its
+    /// position in a call, such as the `\label{…}` in
     /// `\thm{Euclid}\label{thm:euclid}` (see
     /// [fields](crate::guide::concepts_overview#fields-data-a-construct-reads)).
     ///
-    /// A template cannot use what a tack-on argument absorbs, on any backend: what
-    /// was absorbed is a run of whole macros, and those macros have no meaning as
-    /// the content of a placeholder (a `\label` has no meaning on its own in the
-    /// content a template produces). A definition may declare a tack-on argument and
-    /// leave it unused; referring to it is this problem. Reading the absorbed
-    /// information through a placeholder that queries it is intended and not
-    /// implemented.
+    /// The arguments of a definition may include a tack-on argument, but the
+    /// template and the default values of the definition may not refer to it.
+    /// The absorbed macros are whole commands, and they have no meaning as the
+    /// content of a placeholder.
     TackOnPlaceholder {
-        /// The placeholder as written between the `#` and the end of the
-        /// placeholder (`2`, `fields`).
+        /// The placeholder as written in the template, without the `#` and the
+        /// braces (`2`, `fields`).
         reference: String,
     },
 }
 
 impl DefinitionProblem {
-    /// The stable token for the problem in diagnostic data.
+    /// Returns the token that identifies the problem in diagnostic data, such as
+    /// `unknown-default`. The token is stable, so a program or a test can match
+    /// on it.
     pub fn kind(&self) -> &'static str {
         match self {
             DefinitionProblem::NoTemplate => "no-template",
@@ -253,12 +290,10 @@ impl DefinitionProblem {
     }
 }
 
-/// Diagnostic data: a map holding the [`kind`](DefinitionProblem::kind) token
-/// and the fields: the `mode` of a use site where the definition does not
-/// apply (`text` or `math`), the `key` of an unknown default value, the
-/// `detail` of a minting or parse failure (the failure's own text, not this
-/// module's wording), or the `reference` of a placeholder that refers to a
-/// tack-on argument.
+/// In diagnostic data, a problem is a map that contains the
+/// [`kind`](DefinitionProblem::kind) token and the field of the problem, if it
+/// has one, under the name of the field: `mode`, `key`, `detail` or
+/// `reference`. The data contains the parsing mode `mode` as `text` or `math`.
 impl ToDiagnosticValue for DefinitionProblem {
     fn to_diagnostic_value(&self) -> DiagnosticValue {
         let mut fields = vec![(String::from("kind"), self.kind().to_diagnostic_value())];
@@ -281,9 +316,9 @@ impl ToDiagnosticValue for DefinitionProblem {
     }
 }
 
-/// The stable token for a parsing mode in diagnostic data: `text` or `math`, the
-/// tokens with which a definition's modes are written
-/// ([`DefinitionModes::token`](super::DefinitionModes::token)).
+/// Returns the token for a parsing mode in diagnostic data: `math` for math mode,
+/// and `text` otherwise. These are the tokens of
+/// [`DefinitionModes::token`](super::DefinitionModes::token).
 fn mode_token(mode: Mode) -> &'static str {
     match mode {
         Mode::Math => "math",
@@ -291,7 +326,8 @@ fn mode_token(mode: Mode) -> &'static str {
     }
 }
 
-/// How a message refers to a parsing mode
+/// Returns the phrase with which a message refers to a parsing mode: `math mode`
+/// or `text mode`.
 fn mode_phrase(mode: Mode) -> &'static str {
     match mode {
         Mode::Math => "math mode",
@@ -300,16 +336,24 @@ fn mode_phrase(mode: Mode) -> &'static str {
 }
 
 
-/// Condition `flm.userdefs.bad-definition`: a definition cannot be compiled as
-/// declared, found when the registry is built. With the problem
-/// [`NotCompiled`](DefinitionProblem::NotCompiled), the condition is reported at
-/// a use site of a definition that was refused then; with the problem
-/// [`NotInForceInMode`](DefinitionProblem::NotInForceInMode), at a use site in a
-/// parsing mode where the definition's template did not parse.
+/// The error that is reported when a user definition is invalid, or when the
+/// expand pass cannot expand a use site of a definition (id
+/// `flm.userdefs.bad-definition`).
 ///
-/// Recovery: when the registry is built, the definition is refused and the rest
-/// of the registry is built; at a use site, the use site is replaced by its
-/// literal source text.
+/// The field [`problem`](BadDefinition::problem) contains the problem with the
+/// definition. The template compiler ([`compile`](super::compile)) reports most
+/// problems when it compiles the templates of the definition. For a user
+/// definition, the compilation takes place when the registry is built. The
+/// compiler then refuses the definition: the definition remains in the registry
+/// without compiled templates, and the build of the registry continues.
+///
+/// [`UserDefinition`](super::UserDefinition) reports two problems at a use site,
+/// during the [expand pass](super::expand):
+/// [`NotCompiled`](DefinitionProblem::NotCompiled), for a use of a refused
+/// definition, and [`NotInForceInMode`](DefinitionProblem::NotInForceInMode),
+/// for a use in a parsing mode in which the template of the definition did not
+/// parse. The expand pass then replaces the use site by its literal source
+/// text.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.userdefs.bad-definition")]
 pub struct BadDefinition {
@@ -341,37 +385,39 @@ impl fmt::Display for BadDefinition {
             ),
             DefinitionProblem::Minting { detail } => write!(
                 f,
-                "Parsing the definition of ‘{name}’ failed (minting failed): {detail}"
+                "Failed to build the template language for the definition of ‘{name}’: {detail}"
             ),
             DefinitionProblem::ParseFailed { detail } => write!(
                 f,
-                "Parsing the definition of ‘{name}’ failed: {detail}"
+                "{detail} [in the definition of ‘{name}’]"
             ),
             DefinitionProblem::TackOnPlaceholder { reference } => write!(
                 f,
 // ### Problem: this should not be a diagnostic. TackOnPlaceholder is a specific argument type. The BadDefinition diagnostic should know nothing about specific argument types.
-                "the definition of ‘{name}’ cannot be used: a template cannot refer to \
-                 ‘#{reference}’: that argument collects the commands written after a call, such \
-                 as ‘\\label’"
+                "Invalid placeholder ‘#{reference}’ in the definition of ‘{name}’: \
+                 a template may not refer to a tack-on argument"
             ),
         }
     }
 }
 
-/// Condition `flm.userdefs.expansion-failed`: the expand pass failed for a reason
-/// that no recovery covers. Either an internal error occurred while building the
-/// expanded tree (an invariant of a tree transformation was broken, or a region
-/// of a node could not be attached to its new nodes), or an expansion hook
-/// failed.
+/// The error that is reported when the expand pass fails and returns no tree
+/// (`flm.userdefs.expansion-failed`).
 ///
-/// Recovery: none; the pass returns no tree, and this diagnostic says why.
+/// A document cannot cause this error. It is caused by a failing expansion hook
+/// (an [`Expand`](super::Expand) implementation that returns
+/// [`ExpandError::Hook`](super::ExpandError::Hook)), or by an internal error
+/// while the expand pass builds the expanded tree. [`expand`](super::expand)
+/// returns this error at the root of the tree, as the diagnostic of
+/// [`ExpandFailure::Failed`](super::ExpandFailure::Failed).
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.userdefs.expansion-failed",
-    message = "Definition expansion pass failed: {detail}"
+    message = "{detail}"
 )]
 pub struct ExpansionFailed {
-    /// The failure, as text.
+    /// The message of the diagnostic: the [`Display`](fmt::Display) text of the
+    /// [`ExpandError`](super::ExpandError) that ended the expand pass.
     pub detail: String,
 }
 

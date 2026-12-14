@@ -214,6 +214,13 @@
 //! A requirement identifier for which no feature contributed a definition is
 //! reported as [`UnknownRequirement`], an Error, and is left out of the file.
 //!
+//! Where the file holds the definition of the LaTeX hook `\flmHeading`, which
+//! assumes that references are `zref-clever`'s, and the render options write
+//! references with a command of the user's
+//! ([`references_are_zref_clever`](super::LatexRecomposedRenderOptions::references_are_zref_clever)
+//! is false), the stage reports [`DefaultHookUnsupportedOption`], a Warning,
+//! once per document.
+//!
 //! # Checking the render options that list user definitions
 //!
 //! The regions stage also checks the *content* of the two render options that
@@ -460,7 +467,7 @@ impl Table for LatexPreamble {
     /// `{pieces: [id], definitions: [{name, source?, feature?, text}]}`.
     /// `source` is the name the document declared, present only when it
     /// differs from `name`; `feature` is the feature that wrote the definition
-    /// from its configuration, present only for such a definition.
+    /// from the settings, present only for such a definition.
     fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::Map(vec![
             (String::from("pieces"), names(self.pieces.iter())),
@@ -514,47 +521,73 @@ fn names<'n>(names: impl Iterator<Item = &'n Name>) -> SerialValue {
 
 // --- conditions -----------------------------------------------------------------------------
 
-/// Condition `flm.latex-recomposed.stage-failed`, an Error: a stage of this
-/// backend could not complete its work.
+/// The error that is reported when a stage of the `latex-recomposed` backend
+/// fails (id `flm.latex-recomposed.stage-failed`).
 ///
-/// The emit, regions or final stage reports it when it cannot read or write a
-/// table it declared (the plan does not match the stage's declarations) or
-/// read its render options, and the regions or final stage when the artifact
-/// set refuses an artifact that the stage adds to it. The emitter reports it
-/// when it finds a node that breaks an invariant of the lowering rules (an
-/// element that the backend neither writes natively nor expects, a construct
-/// node without its payload, a packed call with an argument that is not a
-/// group), or when raw text that a lowering rule assembled holds a `%`.
-/// Recovery: the stage's output is absent (for the emit stage, for that
-/// tree), or the emitter leaves out what it cannot write (see the
-/// [`emit`](super::emit) module documentation).
+/// A document cannot cause this error; it indicates a fault in the library or
+/// in an extension. The error is reported in the following cases:
+///
+/// - The emit stage [`LatexRecomposedEmitStage`], the regions stage
+///   [`LatexRecomposedRegionsStage`] or the final stage
+///   [`LatexRecomposedFinalStage`] cannot read or write one of the tables
+///   that it declared, or cannot read the render options.
+/// - The regions stage or the final stage cannot add a file to its set of
+///   output files ([`ArtifactSet`]).
+/// - The emitter ([`emit_tree`]) finds a node that it cannot write: a node of
+///   an element that it does not write, a node without its payload, or a
+///   packed call with an argument that is not mandatory. A *packed call* is a
+///   call whose arguments are written in one brace group, as for a user
+///   definition with more than nine arguments.
+/// - The emitter finds raw LaTeX text, assembled by a lowering rule, that
+///   contains a `%` that would start a comment.
+///
+/// The emitter reports the error at the position of the node, and the stages
+/// report it at no position in the document. The consequences depend on the
+/// case:
+///
+/// - If the emit stage fails for a tree, the tree is absent from the output.
+/// - If the regions stage or the final stage fails, no output document is
+///   produced.
+/// - If the emitter cannot write a node, nothing is written for the node. For
+///   a packed call, only the arguments are left out.
+/// - Raw text that contains such a `%` is not written.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.stage-failed",
-    message = "the stage `{stage}` failed: {detail}"
+    message = "{detail} [in stage ‘{stage}’]"
 )]
 pub struct StageFailed {
-    /// The registered name of the stage.
+    /// The name of the stage: `flm.latex-recomposed.emit`,
+    /// `flm.latex-recomposed.regions` or `flm.latex-recomposed.final`. For a
+    /// node that the emitter cannot write, the name is
+    /// `flm.latex-recomposed.emit`, also when the emitter writes a piece.
     pub stage: String,
-    /// What failed, as text.
+    /// The description of the failure.
     pub detail: String,
 }
 
-/// Condition `flm.latex-recomposed.style-path`, an Error: the host's naming
-/// service ([`ArtifactNamer`]) placed the style file at a path that LaTeX
-/// cannot load by its name from the document's folder, one that is not a bare
-/// file name ending in `.sty` (see the [module
-/// documentation](self#the-style-files-path)). The regions stage reports it.
-/// Recovery: the style file is named as without a naming service,
+/// The error that is reported when the naming service of the host gives the
+/// style file a path that LaTeX cannot load (id
+/// `flm.latex-recomposed.style-path`).
+///
+/// The LaTeX document loads the style file by its name from the folder of the
+/// document. The path of the style file must therefore be a file name ending
+/// in `.sty`, with no folder. The regions stage [`LatexRecomposedRegionsStage`]
+/// obtains this path from the naming service of the host ([`ArtifactNamer`]),
+/// if the registry has one (see [the style file's
+/// path](self#the-style-files-path)).
+///
+/// Reported by the regions stage at no position in the document. The style
+/// file then gets the path that it has without a naming service,
 /// `<stem>.<hash>.sty`.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.style-path",
-    message = "the style file must be a file beside the LaTeX document, named `NAME.sty`, and the \
-               program's naming of files places it at `{path}`"
+    message = "Invalid path ‘{path}’ for the LaTeX style file: the path must be a \
+               file name ending in ‘.sty’, with no folder"
 )]
 pub struct StylePathRefused {
-    /// The path the naming service gave.
+    /// The path that the naming service gave.
     pub path: String,
 }
 
@@ -563,6 +596,49 @@ pub struct StylePathRefused {
 /// `None` when the set holds no style file.
 pub fn style_artifact(set: &ArtifactSet) -> Option<&Artifact> {
     set.iter().find(|artifact| artifact.id.owner.as_str() == ARTIFACT_OWNER && !artifact.entry)
+}
+
+/// The warning that is reported when the style file holds the default
+/// definition of a LaTeX hook, and a render option is set that this default
+/// definition does not expect (id `flm.latex-recomposed.default-hook-option`).
+///
+/// A LaTeX hook is a macro that the recomposed LaTeX writes and that the style
+/// file defines with a default, which a user may redefine
+/// ([`preamble`]). One default
+/// definition assumes the state of another render option: the default
+/// `\flmHeading` makes a reference to an unnumbered heading print the
+/// heading's title through a reference type of the `zref-clever` package, so
+/// it assumes that references are `zref-clever`'s
+/// ([`references_are_zref_clever`](super::LatexRecomposedRenderOptions::references_are_zref_clever)).
+/// With [`heading_hook`](super::LatexRecomposedRenderOptions::heading_hook)
+/// on, [`label_hooks`](super::LatexRecomposedRenderOptions::label_hooks) off
+/// and [`ref_nohook_command`](super::LatexRecomposedRenderOptions::ref_nohook_command)
+/// set, references are written with the user's command, and a reference to an
+/// unnumbered heading may not print its title.
+///
+/// Reported by the regions stage [`LatexRecomposedRegionsStage`] once per
+/// document whose recomposed LaTeX requires the definition of `\flmHeading`
+/// (a document that writes a heading), at no position in the document. It is
+/// reported whether or not the user defines the hook in the document's LaTeX
+/// preamble, which the library cannot see. The recomposed LaTeX is written as
+/// for any other document. The two fixes are a definition of the hook by the
+/// user that suits the reference command, or the switch
+/// ([`switch`](Self::switch)) off.
+#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
+#[diagnostic(
+    id = "flm.latex-recomposed.default-hook-option",
+    message = "Unsupported render option ‘{option}’ for the default definition of \
+               ‘{hook}’; define ‘{hook}’ in the LaTeX preamble, or set ‘{switch}’ to false"
+)]
+pub struct DefaultHookUnsupportedOption {
+    /// The LaTeX hook, with its backslash: `\flmHeading`.
+    pub hook: String,
+    /// The render option that the hook's default definition does not expect:
+    /// `ref_nohook_command`.
+    pub option: String,
+    /// The render option that writes the hook, which the user may turn off:
+    /// `heading_hook`.
+    pub switch: String,
 }
 
 /// Returns the path of the style file whose identity is `id` and whose name
@@ -598,51 +674,70 @@ fn style_path(cx: &StageCx<'_>, id: &ArtifactId, default: &str, out: &mut StageO
     fallback
 }
 
-/// Condition `flm.latex-recomposed.unknown-requirement`, an Error: a lowering
-/// rule, the emitter or a definition piece required an identifier for which no
-/// feature contributed a package definition
-/// ([`LatexPackageDef`]) or a definition piece ([`LatexPreambleDef`]).
+/// The error that is reported when an identifier required for the LaTeX
+/// output has no definition in the registry (id
+/// `flm.latex-recomposed.unknown-requirement`).
 ///
-/// It usually means that the feature that defines the identifier is not
-/// registered. Recovery: the style file leaves the identifier out, and the
-/// recomposed LaTeX may then not compile.
+/// The lowering rules, the emitter and the definition pieces require
+/// identifiers for the content of the style file. An identifier that begins
+/// with `flm.latex.def.` must be the identifier of a definition piece
+/// ([`LatexPreambleDef`]), a block of LaTeX definitions. Any other identifier
+/// must be the identifier of a package definition ([`LatexPackageDef`]), a
+/// LaTeX package with its options. Definition pieces and package definitions
+/// are declared in features.
+///
+/// A document cannot cause this error. It is caused by a lowering rule or a
+/// definition piece that requires an identifier that is not declared in the
+/// registry, for instance because the feature in which it is declared is not
+/// in the registry.
+///
+/// Reported by the regions stage [`LatexRecomposedRegionsStage`] once for each
+/// such identifier, at no position in the document. The style file contains
+/// nothing for the identifier, so the LaTeX output may fail to compile.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.unknown-requirement",
-    message = "the LaTeX output requires `{id}`, but no registered feature defines a LaTeX \
-               package or LaTeX definitions under that identifier"
+    message = "Missing definition for requirement ‘{id}’ of the LaTeX output"
 )]
 pub struct UnknownRequirement {
-    /// The requirement identifier.
+    /// The required identifier, e.g. `flm.latex.pkg.amsmath`.
     pub id: String,
 }
 
-/// Condition `flm.latex-recomposed.package-options-conflict`, an Error: two
-/// requests for one LaTeX package give the same option key different values,
-/// so the single `\RequirePackage` line that the style file writes for the
-/// package cannot hold both.
+/// The error that is reported when two requests for one LaTeX package give
+/// one option two different values (id
+/// `flm.latex-recomposed.package-options-conflict`).
 ///
-/// A *flag* (an option written without a value, such as `draft`) and a
-/// `key=value` option with that same key count as different values, because
-/// the library cannot know what the package's own default for the key is.
-/// Recovery: the style file does not request that package at all (under the
-/// engines to which both requests apply), so the recomposed LaTeX may not
-/// compile until one of the two requests is removed.
+/// The style file contains one `\RequirePackage` line for each package. The
+/// options in this line are the options of all requests for the package, each
+/// option once (see
+/// [`merge_requests`](crate::stdlib::backends::latex::packages::merge_requests)).
+/// The requests come from the package definitions required for the document
+/// and from the render option
+/// [`extra_packages`](super::LatexRecomposedRenderOptions::extra_packages).
+/// Two requests conflict when they give one option key different values. An
+/// option written without a value and an option with a value for the same key
+/// also count as different values, because the default value of the key is
+/// not known.
+///
+/// Reported by the regions stage [`LatexRecomposedRegionsStage`] once for each
+/// conflict, at no position in the document. The style file then contains no
+/// request for the package, except under a LaTeX engine to which only one of
+/// the two requests applies. The LaTeX output may therefore fail to compile.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.package-options-conflict",
-    message = "the LaTeX package `{package}` is requested both with `{first}` and with \
-               `{second}`, which give its option `{key}` two different values"
+    message = "Conflicting values for option ‘{key}’ of LaTeX package \
+               ‘{package}’: ‘{first}’ and ‘{second}’"
 )]
 pub struct ConflictingPackageOptions {
-    /// The package's name, as `\RequirePackage` takes it (`geometry`).
+    /// The name of the package, e.g. `geometry`.
     pub package: String,
-    /// The option key the two requests disagree on (`papersize`).
+    /// The option key that has two different values, e.g. `papersize`.
     pub key: String,
-    /// The option as written by the request seen first (`papersize=a4`).
+    /// The option as written in the earlier request.
     pub first: String,
-    /// The option as written by the request that disagrees with the first
-    /// (`papersize=letter`).
+    /// The option as written in the later request.
     pub second: String,
 }
 
@@ -753,75 +848,79 @@ impl ToDiagnosticValue for DefinitionNameRefusal {
     }
 }
 
-/// Condition `flm.latex-recomposed.definition-name-refused`, an Error: an
-/// entry of a render option that lists user definitions,
+/// The error that is reported when an entry of the render option
 /// [`bare_names`](super::LatexRecomposedRenderOptions::bare_names) or
-/// [`robust_names`](super::LatexRecomposedRenderOptions::robust_names),
-/// cannot be honored, for the reason that [`reason`](Self::reason) gives.
+/// [`robust_names`](super::LatexRecomposedRenderOptions::robust_names) cannot
+/// be applied (id `flm.latex-recomposed.definition-name-refused`).
 ///
-/// The regions stage reports it once per entry per document. Recovery depends
-/// on the reason. An entry that begins with `flm` is ignored, and the
-/// definition is recomposed as it would have been without the entry: under its
-/// prefix for `bare_names`, as an expandable macro for `robust_names`. An entry
-/// of `bare_names` under which two of the document's own definitions would
-/// become one LaTeX command is found only once the whole document is
-/// recomposed, so the definitions are written as the option asked, and LaTeX
-/// keeps only the later one. An entry of `bare_names` for a name with two
-/// per-mode definitions is ignored, and both definitions are written under
-/// their prefixed names.
+/// Both render options list user definitions by the name that the document
+/// declares, without a backslash. A definition listed in `bare_names` is
+/// written into the style file under this name, without the prefix that
+/// recomposed definitions otherwise get. A macro listed in `robust_names` is
+/// written as a robust command. The field [`reason`](Self::reason) gives the
+/// reason why an entry cannot be applied:
 ///
-/// One condition reports an entry of either option, so that the rule about
-/// reserved names is stated once; [`option`](Self::option) says which option
-/// the entry belongs to, and the message gives the option's name.
+/// - [`FamilyPrefix`](DefinitionNameRefusal::FamilyPrefix): the entry begins
+///   with `flm`, the prefix of the LaTeX names that the library writes
+///   itself. The entry is ignored, so the definition keeps its prefixed name
+///   (`bare_names`) or remains an expandable macro (`robust_names`). This is
+///   the only reason that applies to `robust_names`.
+/// - [`MacroAndEnvironment`](DefinitionNameRefusal::MacroAndEnvironment) and
+///   [`EndOfEnvironment`](DefinitionNameRefusal::EndOfEnvironment): two
+///   definitions listed in `bare_names` would define the same LaTeX command,
+///   because `\DeclareDocumentEnvironment{<name>}` defines the commands
+///   `\<name>` and `\end<name>`. Both definitions are still written under the
+///   names of the document, and the definition that comes later in the style
+///   file replaces the other one.
+/// - [`ModeTwins`](DefinitionNameRefusal::ModeTwins): the document declares
+///   the name once for text mode and once for math mode. The two definitions
+///   need two different LaTeX names, so the entry is ignored, and both
+///   definitions are written under their prefixed names.
+///
+/// Reported by the regions stage [`LatexRecomposedRegionsStage`] once for each
+/// such entry, at no position in the document. An entry that begins with
+/// `flm` is reported even if the document does not declare this name.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.latex-recomposed.definition-name-refused")]
 pub struct DefinitionNameRefused {
-    /// The option that lists the refused entry.
+    /// The render option that contains the entry.
     pub option: DefinitionNameOption,
-    /// The refused entry, as written in the option.
+    /// The entry, as written in the render option.
     pub name: String,
-    /// The reason the entry is refused.
+    /// The reason why the entry cannot be applied.
     pub reason: DefinitionNameRefusal,
 }
 
-/// The message gives the option and the entry, states the reason, and, where
-/// two definitions would become one command, how to resolve it. The wording
-/// differs by reason and uses the entry's name, so it is written here rather
-/// than as one format string.
+/// Writes the message of the error. The message states the rule that the
+/// entry breaks, which depends on the reason.
 impl std::fmt::Display for DefinitionNameRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = &self.name;
         let option = self.option.as_str();
-        write!(f, "the render option `{option}` lists `{name}`, but ")?;
+        write!(f, "Invalid entry ‘{name}’ in the render option ‘{option}’: ")?;
         match self.reason {
-            DefinitionNameRefusal::FamilyPrefix => write!(
-                f,
-                "a name listed there must not begin with `flm`, the prefix reserved for the \
-                 LaTeX names that this library writes itself"
-            ),
+            DefinitionNameRefusal::FamilyPrefix => {
+                write!(f, "entries may not begin with ‘flm’")
+            }
             DefinitionNameRefusal::MacroAndEnvironment => write!(
                 f,
-                "the document declares `{name}` both as a macro and as an environment, and \
-                 `\\DeclareDocumentEnvironment{{{name}}}` defines `\\{name}` itself, so the \
-                 two cannot both be written under the name `{name}`; remove the entry, or \
-                 rename one of the two definitions"
+                "the macro ‘\\{name}’ and the environment ‘{name}’ \
+                 would both define the LaTeX command ‘\\{name}’; remove the entry, \
+                 or rename one of the two definitions"
             ),
             DefinitionNameRefusal::EndOfEnvironment => {
                 let environment = name.strip_prefix("end").unwrap_or(name);
                 write!(
                     f,
-                    "the document declares the macro `{name}` and the environment \
-                     `{environment}`, both listed here, and \
-                     `\\DeclareDocumentEnvironment{{{environment}}}` defines `\\{name}` \
-                     itself, so the two cannot both be written under their own names; remove \
-                     the entry, or rename one of the two definitions"
+                    "the macro ‘\\{name}’ and the environment \
+                     ‘{environment}’ would both define the LaTeX command \
+                     ‘\\{name}’; remove the entry, or rename one of the two \
+                     definitions"
                 )
             }
             DefinitionNameRefusal::ModeTwins => write!(
                 f,
-                "the document declares `{name}` twice, once for text mode and once for \
-                 mathematics mode, and the two definitions need two different LaTeX names, so \
-                 they cannot be written under the one name `{name}`"
+                "names with separate definitions for text mode and math mode may not be listed"
             ),
         }
     }
@@ -983,8 +1082,10 @@ impl Stage for LatexRecomposedEmitStage {
 /// It also checks the entries of the render options `bare_names` and
 /// `robust_names` and reports [`DefinitionNameRefused`]; it reports
 /// [`UnknownRequirement`] and [`ConflictingPackageOptions`] while assembling
-/// the style file, and [`StylePathRefused`] when the naming service places
-/// the style file where LaTeX cannot load it (see [the style file's
+/// the style file, [`DefaultHookUnsupportedOption`] where the style file holds
+/// the default `\flmHeading` and references are not `zref-clever`'s, and
+/// [`StylePathRefused`] when the naming service places the style file where
+/// LaTeX cannot load it (see [the style file's
 /// path](self#the-style-files-path)).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LatexRecomposedRegionsStage;
@@ -1143,6 +1244,23 @@ impl Stage for LatexRecomposedRegionsStage {
                     }
                 }
             }
+        }
+        // The default `\flmHeading` prints the title of an unnumbered heading
+        // through a `zref-clever` reference type: where its definition is
+        // required and references are written with the user's own command,
+        // the default may not suit them, whether or not the user redefines it.
+        if options.heading_hook
+            && !options.references_are_zref_clever()
+            && wanted.contains(&Name::from(preamble::HEADING))
+        {
+            out.diags.push(Diagnostic::warning(
+                DefaultHookUnsupportedOption {
+                    hook: format!("\\{}", preamble::HEADING_COMMAND),
+                    option: String::from("ref_nohook_command"),
+                    switch: String::from("heading_hook"),
+                },
+                nowhere(FlmOrigin::synthetic(NOWHERE_LABEL)),
+            ));
         }
         let pieces: Vec<&LatexPreambleDef> =
             defining.into_iter().filter(|piece| wanted.contains(&piece.id)).collect();

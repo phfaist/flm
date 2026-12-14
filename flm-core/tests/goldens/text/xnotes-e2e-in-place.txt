@@ -27,8 +27,8 @@ A note holding a list.
 • An item with a note.[⁶The item’s note.]
 
   \begin{equation}
-  x = y \text{where a note stands[7The formula’s note.]}
-  \tag*{(1)}\end{equation}
+  x = y \text{ where a note stands[⁷The formula’s note.]}\tag*{(1)}
+  \end{equation}
 
 A definition writes one: a definition’s text[⁸The definition’s note.]
 Nested.[⁹Outer[¹⁰inner] note.]

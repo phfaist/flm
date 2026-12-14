@@ -397,7 +397,8 @@ fn content_value(bytes: &[u8]) -> SerialValue {
 /// publish stage of the backend writes the content of each image file into
 /// this table; a stage that the plan prefers in its place writes the table
 /// only if it declares so ([a publish stage of your
-/// own](self#a-publish-stage-of-your-own)). A stage of an output that renders images itself reads the table.
+/// own](self#a-publish-stage-of-your-own)). A stage of an output that renders
+/// images itself reads the table.
 pub fn content_table(backend: &str) -> TableHandle<GraphicsContent> {
     TableHandle::new(format!("flm.graphics.content.{backend}"))
 }
@@ -982,17 +983,16 @@ impl Stage for PublishStage {
         let decl = StageDecl::new(publish_stage_name(&self.backend), Effect::Compute, Scope::PerTree)
             .writes(published_table(&self.backend))
             .writes(content_table(&self.backend));
-        let decl = match output_images(&self.backend).artifacts {
-            Some(table) => decl.writes(table),
-            None => decl,
-        };
         let backend = &self.backend;
-        let copies = match output_images(backend).artifacts {
-            Some(table) => format!(
-                " Under the strategy `copy`, writes the copies of the image files into `{}`.",
-                table.name()
-            ),
-            None => String::new(),
+        let (decl, copies) = match output_images(backend).artifacts {
+            Some(table) => {
+                let copies = format!(
+                    " Under the strategy `copy`, writes the copies of the image files into `{}`.",
+                    table.name()
+                );
+                (decl.writes(table), copies)
+            }
+            None => (decl, String::new()),
         };
         decl.docs(format!(
             "Writes the address at which the `{backend}` output refers to each image into \

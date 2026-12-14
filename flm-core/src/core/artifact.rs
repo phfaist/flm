@@ -1,98 +1,83 @@
-//! Artifacts: one file's worth of output held as a value, the artifact set
-//! that makes up one output, and the naming service a host supplies to turn
-//! an artifact's identity into a path.
+//! This module defines artifacts, which are the output files that a run produces,
+//! along with the artifact namer, which computes the path at which a host writes
+//! each file.
 //!
-//! An artifact is one file's worth of output held as a value, identified by
-//! its producer and a name and never by a path: the bytes of a page, a
-//! stylesheet, a copied image; a *folder artifact* holds the files of a whole
-//! folder instead (see [A folder artifact](#a-folder-artifact) below). An
-//! artifact set is the artifacts of one output, at most one of which is the
-//! entry artifact, the one that represents the output as a whole (the HTML
-//! page, the text, the LaTeX document). An output is a name a caller asks
-//! for, such as `text` or `html`
-//! ([`OutputDef`]); the output's table holds
-//! its artifact set. A backend's final stage puts the set into that table,
-//! and the caller reads it from there. For the place of outputs in the
-//! processing of a document, see [backends, lowering, and
+//! An *artifact* ([`Artifact`]) is one output file held as a value, such as an
+//! HTML page, a stylesheet or a copy of an image. An *artifact set*
+//! ([`ArtifactSet`]) contains the artifacts of one *output*, that is, of a result
+//! that a caller requests by name, such as `text` or `html` ([`OutputDef`]). At
+//! most one artifact of a set is the *entry artifact*: the artifact that
+//! represents the output as a whole, such as the HTML page, the text or the LaTeX
+//! document. The other artifacts of the set are files that the entry artifact
+//! uses, such as images or a LaTeX style file.
+//!
+//! Each output has a table that contains its artifact set
+//! ([`OutputDef::table`]). The stage that finishes the output, usually the final
+//! stage of a backend, writes the artifact set into this table, and the caller
+//! reads it from there. For the place of outputs in the processing of a document,
+//! see [backends, lowering, and
 //! outputs](crate::guide::concepts_overview#backends-lowering-and-outputs).
 //!
-//! The items of this module:
+//! # Identities and paths
 //!
-//! - [`Artifact`], one artifact, and [`ArtifactData`], its content: the bytes,
-//!   a [`FileRef`] to a file that holds them, or the files of a folder;
-//! - [`ArtifactId`], an artifact's identity, and [`RelPath`], a relative path;
-//! - [`ArtifactSet`], the artifacts of one output, with
-//!   [`ArtifactSetViolation`] for the two ways a set can be malformed, and the
-//!   two conditions reported for them, [`DuplicateArtifact`] and
-//!   [`SecondEntryArtifact`];
-//! - [`ArtifactNamer`], the naming service that turns an identity into a
-//!   path, with its two inputs: [`ArtifactRef`], what is named, and
-//!   [`NamingScope`] ([`ScopedOutput`]), the outputs of the command;
-//! - [`path_of`], the path at which a host writes an artifact: its fixed path,
-//!   else the naming service's answer;
-//! - [`media_type_of`], the media type of a file by its extension.
+//! An artifact is identified by an [`ArtifactId`], which consists of the name of
+//! the feature or backend that produced the artifact and the name of the artifact.
+//! This library writes no files. A host that writes the artifacts to files obtains
+//! the path of each artifact from an *artifact namer* ([`ArtifactNamer`]), which
+//! implements the naming scheme of the host. The function [`path_of`] returns the
+//! path of an artifact: its [fixed path](Artifact::fixed_path) if it has one,
+//! otherwise the path that the artifact namer returns.
 //!
-//! # Identity, not paths
+//! An artifact namer computes the path from the identity of the artifact and from
+//! facts known before the artifact is made: whether it is an entry artifact, its
+//! media type and file extension, and the outputs that the run produces.
+//! Therefore a stage can obtain the path of an artifact, and write a link to it,
+//! before this artifact exists.
 //!
-//! An artifact is identified by an [`ArtifactId`]: the feature or backend that
-//! contributed it, and a name that this producer chose. This library writes
-//! no file, so an artifact has no path of its own. A host that writes the
-//! artifacts out asks its [`ArtifactNamer`] for the path of each identity.
-//! Because the naming service computes the path from the identity and a few
-//! facts known in advance (the entry role, the media type, the extension, the
-//! outputs of the command), a producer can write a link to another artifact
-//! before that artifact's bytes exist. [`path_of`] states the whole rule: an
-//! artifact's [fixed path](Artifact::fixed_path) when it has one, else the
-//! naming service's answer.
+//! # Folder artifacts
 //!
-//! # A folder artifact
+//! A *folder artifact* contains the files of a folder under one identity, for
+//! instance a folder of icons that a compose template uses. Its content is
+//! [`ArtifactData::Files`]: each file with its path relative to the folder. The
+//! artifact namer returns the path of the folder ([`ArtifactRef::folder`]), and a
+//! host writes each file at its own path inside this folder. A folder artifact has
+//! no file extension and no media type ([`Artifact::folder`]). A host derives the
+//! media type of each file from the extension of the file, for instance with
+//! [`media_type_of`].
 //!
-//! An artifact whose data is [`ArtifactData::Files`] is a *folder artifact*:
-//! the files of one folder, each by its path relative to the folder, shipped
-//! together under one identity (a compose template's folder of icons, for
-//! instance). The naming service names the folder ([`ArtifactRef::folder`]);
-//! a host that writes it writes each file under that folder with its own
-//! path. A folder artifact has no extension and no media type of its own
-//! ([`Artifact::folder`]); each of its files takes the media type its own
-//! extension gives.
+//! # The rules of an artifact set
 //!
-//! # The entry artifact
+//! An artifact set contains at most one entry artifact, and no two artifacts of a
+//! set have the same identity. An output that consists of one file is a set with
+//! one artifact, which is the entry artifact. The media type and the file
+//! extension of the entry artifact of each output are declared in the registry
+//! ([`OutputEntry`](crate::core::registry::OutputEntry)), so that a caller can
+//! read them from the registry before anything is rendered.
 //!
-//! At most one artifact of a set is its **entry artifact**: the one that
-//! represents the output as a whole, such as the page a reader opens or the
-//! file a build system is given. A one-file output is a set of one artifact,
-//! which is the entry artifact. The registry records what is known about an
-//! output's entry artifact before anything is rendered, its media type and
-//! file extension, in [`OutputEntry`](crate::core::registry::OutputEntry).
+//! Artifacts are added to a set in two ways, which handle an artifact that breaks
+//! these rules differently:
 //!
-//! Artifacts enter a set in two ways, which treat a violation of the
-//! one-entry rule differently because only one of them can refuse.
-//! [`ArtifactSet::insert`] is what a producer calls; it returns a [`Result`]
-//! and refuses a second entry artifact or a repeated identity.
-//! [`Table::absorb`], which combines the table pieces that several stage
-//! invocations wrote, cannot fail (no table's `absorb` can), so it keeps the
-//! first artifact, turns a second entry artifact into an ordinary artifact,
-//! and records each violation in [`ArtifactSet::violations`].
+//! - [`ArtifactSet::insert`] adds one artifact. It returns an error
+//!   ([`ArtifactSetViolation`]) for an artifact that breaks a rule, and leaves the
+//!   set unchanged.
+//! - [`Table::absorb`] adds the artifacts of another set. The runner calls it to
+//!   combine the table pieces that a stage writes when it runs once for each
+//!   document tree. This method cannot fail, so it repairs the set: it drops an
+//!   artifact whose identity is already in the set, adds a second entry artifact
+//!   as an ordinary artifact, and records each violation in
+//!   [`ArtifactSet::violations`].
 //!
-//! # The same artifact twice
+//! [`Table::absorb`] accepts the same artifact twice. An artifact that is equal in
+//! every field to an artifact of the set is dropped, and no violation is
+//! recorded. For instance, when two document trees show the same image file, the
+//! `graphics` feature makes the same copy of the file for each tree, and the set
+//! contains this copy once.
 //!
-//! When table pieces are combined, an artifact equal in every field to one
-//! the set already holds (the same identity, content, media type, entry role,
-//! fixed path and links) is the same artifact contributed twice. It is
-//! dropped and nothing is recorded: when two trees of a document show one
-//! image, both contribute its copy, and the document is not at fault. Two
-//! artifacts that differ under one identity are a violation, as above.
-//!
-//! # Making an output's set, and reporting a malformed one
-//!
-//! The stage that finishes an output (the backend's [final
-//! stage](crate::guide::concepts_overview#output-regions-and-the-final-stage)
-//! or a host's template stage) makes its set with
-//! [`ArtifactSet::insert_entry_with`]: the entry artifact first, then the
-//! artifacts of the tables of files written beside it. That function returns
-//! one Error diagnostic for every violation the finished set holds
-//! ([`DuplicateArtifact`], [`SecondEntryArtifact`]), whichever of those stages
-//! calls it.
+//! The stage that finishes an output makes the artifact set of the output with
+//! [`ArtifactSet::insert_entry_with`]. This method adds the entry artifact and the
+//! artifacts that other stages wrote for the output, and returns an error
+//! diagnostic for each violation recorded in the set ([`DuplicateArtifact`],
+//! [`SecondEntryArtifact`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -107,20 +92,18 @@ use crate::lang::{FlmDiagnostic, FlmOrigin};
 use crate::model::digest::Fnv1a64;
 use crate::model::names::{CapName, Name, OutputName};
 
-/// A relative path, written with forward slashes and no leading slash.
+/// A relative path, written with forward slashes and without a leading slash.
 ///
-/// An [`ArtifactNamer`] returns one for each artifact, and a producer may set
-/// one as an artifact's [`fixed_path`](Artifact::fixed_path). The path is
-/// relative to the place where the host writes the output; this library
-/// writes no file and gives the text no meaning beyond that form. The
-/// `graphics` feature, for example, writes the path the naming service
-/// returns for a copied image as the image's address, and the recomposed LaTeX
-/// sets the fixed path of its style file.
+/// An [`ArtifactNamer`] returns a `RelPath` for each artifact, and a producer can
+/// give an artifact a `RelPath` as its [fixed path](Artifact::fixed_path). Such a
+/// path is relative to the location where the host writes the output, for
+/// instance the output folder. The files of a folder artifact
+/// ([`ArtifactData::Files`]) also have paths of this type, relative to the folder.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RelPath(String);
 
 impl RelPath {
-    /// Returns a relative path holding `path` as written, unchecked.
+    /// Returns a relative path with the text `path`. The text is not checked.
     pub fn new(path: impl Into<String>) -> RelPath {
         RelPath(path.into())
     }
@@ -137,17 +120,24 @@ impl fmt::Display for RelPath {
     }
 }
 
-/// An artifact's identity: the feature or backend that contributed it, and a
-/// name that this producer chose.
+/// The identity of an artifact: the name of the feature or backend that produced
+/// the artifact, and the name of the artifact.
 ///
-/// The name is the producer's own (`document`, `style`, `fig-3`); this library
-/// never interprets it. A producer must choose the same name for the same
-/// artifact in every run, so that a link written in one artifact still points
-/// at the right one. Everything else refers to an artifact by its identity:
-/// an [`ArtifactSet`] is keyed by it, one artifact links to another through
-/// it ([`Artifact::refs`]), and an [`ArtifactNamer`] turns it into a path.
+/// The developer of the feature or backend chooses the names of its artifacts, for
+/// instance `document`, `style` or `fig-3`; this library does not interpret them.
+/// Two different artifacts of one output must have different identities. The
+/// identity is used wherever an artifact is referred to: [`ArtifactSet::get`]
+/// returns an artifact by its identity, an artifact refers to other artifacts by
+/// their identities ([`Artifact::refs`]), and an [`ArtifactNamer`] computes the
+/// path of an artifact from its identity.
 ///
-/// Its [`Display`](fmt::Display) form is `owner:name`.
+/// If a stage can produce the same artifact several times, for instance once for
+/// each document tree, derive the name from the content of the artifact, not from
+/// a counter. The artifacts that the stage produces are then equal, and the
+/// artifact set contains the artifact once (see the [module
+/// documentation](self#the-rules-of-an-artifact-set)).
+///
+/// The [`Display`](fmt::Display) form of an identity is `owner:name`.
 ///
 /// # Examples
 ///
@@ -159,15 +149,14 @@ impl fmt::Display for RelPath {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ArtifactId {
-    /// The name of the feature or backend that contributed the artifact.
+    /// The name of the feature or backend that produced the artifact.
     pub owner: Name,
-    /// The name the producer chose, which no other artifact of that owner
-    /// has.
+    /// The name of the artifact, such as `document` or `style`.
     pub name: String,
 }
 
 impl ArtifactId {
-    /// Returns the identity of the artifact `name` contributed by `owner`.
+    /// Returns the identity with the owner `owner` and the name `name`.
     pub fn new(owner: impl Into<Name>, name: impl Into<String>) -> ArtifactId {
         ArtifactId { owner: owner.into(), name: name.into() }
     }
@@ -179,54 +168,54 @@ impl fmt::Display for ArtifactId {
     }
 }
 
-/// Returns `text` with every character other than an ASCII letter, a digit, `-` and `_`
-/// written `_`, so that it can begin the name of an artifact, which the naming service
-/// writes into a path.
+/// Returns `text` with `_` in place of each character that is not an ASCII letter, an
+/// ASCII digit, `-` or `_`. The result can be used in the name of an artifact, which an
+/// artifact namer may write into a path.
 pub(crate) fn name_safe(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
 }
 
-/// Returns the name of an artifact that its content names, `<stem>-<digest>`: `stem` as
-/// given, a hyphen, and eight hexadecimal digits of `digest`. The name has no counter, so
-/// that one content given twice is one artifact.
+/// Returns an artifact name derived from the content of the artifact: `stem`, a hyphen,
+/// and the upper 32 bits of `digest` as eight hexadecimal digits. The name contains no
+/// counter, so that the same content produced twice gives two equal artifacts, which an
+/// artifact set contains once.
 pub(crate) fn digest_name(stem: &str, digest: &Fnv1a64) -> String {
     format!("{stem}-{:08x}", digest.value() >> 32)
 }
 
-/// The location of a file holding an artifact's bytes, written the way the
-/// host that produced the file writes paths.
+/// A file reference: the location of a file that contains the content of an
+/// artifact ([`ArtifactData::FileRef`]).
 ///
-/// A file reference keeps a large artifact out of memory: a host that ran an
-/// external converter, or that keeps intermediate files in a working folder,
-/// passes on the location instead of the bytes. This library treats the text
-/// as opaque: it is not a [`RelPath`], and nothing in this library opens it.
+/// A host can use a file reference to keep a large artifact out of memory, for
+/// instance the result of an external converter. The location is not a
+/// [`RelPath`]: this library does not interpret it and never opens the file.
 ///
-/// No feature of this library produces a file reference: every artifact the
-/// standard backends make holds its bytes.
+/// No feature of this library creates file references. The `flm-host` crate does
+/// not accept them either: it reports an error for an artifact with a file
+/// reference when it writes the files of an output.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileRef {
-    /// Where the file is, as the host that produced it spells it.
+    /// The location of the file, written in the form that the host that created
+    /// the file reference uses for paths.
     pub location: String,
 }
 
-/// An artifact's content: the bytes themselves, a reference to a file
-/// holding them, or the files of a folder.
+/// The content of an artifact: the bytes of a file, a reference to a file, or the
+/// files of a folder.
 ///
-/// [`Artifact::as_bytes`] returns the bytes in the first case and `None` in
-/// the other two.
+/// [`Artifact::as_bytes`] returns the bytes of the variant [`ArtifactData::Bytes`],
+/// and `None` for the other variants.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum ArtifactData {
-    /// The bytes, in memory.
+    /// The bytes of the file, in memory.
     Bytes(Vec<u8>),
-    /// A [`FileRef`] to a file holding the bytes, for an artifact too large to
-    /// hold in memory.
+    /// A reference to a file that contains the bytes.
     FileRef(FileRef),
     /// The files of a folder artifact (see the [module
-    /// documentation](self#a-folder-artifact)), each by its path relative to
-    /// the folder and its bytes, in the order the producer gives. Each path is
-    /// relative, written with forward slashes, and no two are equal; the host
-    /// places each file at its path with `.` and `..` resolved as text, and
-    /// refuses a path that leaves the output folder.
+    /// documentation](self#folder-artifacts)), in the order in which they were
+    /// given to [`Artifact::folder`]. Each file is given with its path relative
+    /// to the folder, written with forward slashes, and with its bytes. No two
+    /// files may have the same path.
     Files(Vec<(RelPath, Vec<u8>)>),
 }
 
@@ -243,14 +232,17 @@ impl fmt::Debug for ArtifactData {
     }
 }
 
-/// One file's worth of output held as a value: an identity, a media type, the
-/// content, and whether it is the entry artifact of its set. A folder artifact
-/// ([`Artifact::folder`]) holds the files of a folder as its content.
+/// An artifact is one output file held as a value, such as an HTML page or a
+/// copy of an image.
 ///
-/// A stage builds an artifact with [`Artifact::bytes`] and puts it into an
-/// [`ArtifactSet`]. This library writes nothing to disk; the host decides
-/// whether and where the bytes become a file (see the [module
-/// documentation](self)).
+/// An artifact has an identity, a media type and a content, and it can be the
+/// entry artifact of its artifact set (see the [module documentation](self)). A
+/// folder artifact ([`Artifact::folder`]) contains the files of a folder in place
+/// of the bytes of one file.
+///
+/// A stage creates an artifact with [`Artifact::bytes`] or [`Artifact::folder`],
+/// and adds it to an [`ArtifactSet`]. A host program that writes the artifact to a
+/// file obtains its path with [`path_of`].
 ///
 /// # Examples
 ///
@@ -269,41 +261,43 @@ impl fmt::Debug for ArtifactData {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artifact {
-    /// The artifact's identity.
+    /// The identity of the artifact.
     pub id: ArtifactId,
-    /// Whether this artifact is the entry artifact of the set it belongs to
-    /// (see the [module documentation](self#the-entry-artifact)).
+    /// Whether the artifact is the entry artifact of its artifact set (see the
+    /// [module documentation](self)).
     pub entry: bool,
-    /// The media type, such as `text/plain` or `text/html`; the empty text for
-    /// a folder artifact, whose files each take the media type of their own
-    /// extension.
+    /// The media type of the artifact, such as `text/plain` or `text/html`. It
+    /// is empty for a folder artifact.
     pub media_type: String,
-    /// The bytes, a reference to the file holding them, or the files of a
-    /// folder artifact.
+    /// The content of the artifact.
     pub data: ArtifactData,
-    /// A path the producer requires for this artifact. A host that writes the
-    /// artifact uses this path as given instead of asking its
-    /// [`ArtifactNamer`]. The recomposed LaTeX sets it on its style file,
-    /// whose file name the LaTeX document refers to.
+    /// The path at which the artifact must be written, or `None` if the
+    /// artifact namer computes the path. [`path_of`] returns a fixed path
+    /// without calling the artifact namer.
+    /// For instance, the LaTeX backends give their style file a fixed path,
+    /// because the LaTeX document loads the style file by its file name.
     pub fixed_path: Option<RelPath>,
-    /// The other artifacts this artifact's bytes link to. The HTML and
-    /// recomposed LaTeX final stages set it on the entry artifact from the
-    /// [`Regions::refs`](crate::core::region::Regions::refs) of their output.
+    /// The identities of the other artifacts that the content of this artifact
+    /// refers to. For instance, the final stages of the standard backends set
+    /// this field on the entry artifact, from the
+    /// [`Regions::refs`](crate::core::region::Regions::refs) of the output.
     pub refs: Vec<ArtifactId>,
-    /// The file extension the producer gives, without the dot (`sty`, `png`);
-    /// `None` leaves it to the host's table over media types. A host that
-    /// writes the artifact passes it to its [`ArtifactNamer`]
-    /// ([`ArtifactRef::extension`]). Set it with [`Artifact::with_extension`].
-    /// It is `None` for a folder artifact, whose path has no extension.
+    /// The file extension of the artifact, without the dot, such as `sty` or
+    /// `png`. If it is `None`, the artifact namer computes the extension,
+    /// usually from the media type. For the entry artifact of an output,
+    /// [`path_of`] uses the extension declared for the output in place of this
+    /// one. Set it with [`Artifact::with_extension`]. It is `None` for a folder
+    /// artifact.
     pub extension: Option<String>,
 }
 
 impl Artifact {
-    /// Returns an artifact of identity `id` and media type `media_type`
-    /// holding `bytes`: not the entry artifact, with no fixed path, no links
-    /// and no extension of its own.
+    /// Returns an artifact with the identity `id`, the media type `media_type`
+    /// and the content `bytes`.
     ///
-    /// Mark it as the entry artifact with [`Artifact::as_entry`].
+    /// The artifact is not the entry artifact, and it has no fixed path, no
+    /// references to other artifacts and no file extension. Use
+    /// [`Artifact::as_entry`] to make it the entry artifact.
     pub fn bytes(id: ArtifactId, media_type: impl Into<String>, bytes: Vec<u8>) -> Artifact {
         Artifact {
             id,
@@ -316,11 +310,13 @@ impl Artifact {
         }
     }
 
-    /// Returns the folder artifact of identity `id` holding `files`, each by
-    /// its path relative to the folder ([`ArtifactData::Files`]): not the
-    /// entry artifact, with no fixed path, no links, no extension and the
-    /// empty text as its media type (see the [module
-    /// documentation](self#a-folder-artifact)).
+    /// Returns a folder artifact with the identity `id` that contains `files`
+    /// (see the [module documentation](self#folder-artifacts)). Each file is
+    /// given with its path relative to the folder ([`ArtifactData::Files`]).
+    ///
+    /// The artifact is not the entry artifact, and it has no fixed path, no
+    /// references to other artifacts, no file extension and an empty media
+    /// type.
     ///
     /// # Examples
     ///
@@ -353,11 +349,12 @@ impl Artifact {
         self
     }
 
-    /// Marks the artifact as the entry artifact of its set, and returns it.
+    /// Marks the artifact as the entry artifact of its artifact set, and returns
+    /// the artifact.
     ///
-    /// A set holds at most one entry artifact; see the [module
-    /// documentation](self#the-entry-artifact) for what happens to a second
-    /// one.
+    /// An artifact set contains at most one entry artifact. The [module
+    /// documentation](self#the-rules-of-an-artifact-set) describes how a second
+    /// entry artifact is handled.
     pub fn as_entry(mut self) -> Artifact {
         self.entry = true;
         self
@@ -373,25 +370,29 @@ impl Artifact {
     }
 }
 
-/// One of the two ways an [`ArtifactSet`] can be malformed: two artifacts with
-/// one identity, or two entry artifacts.
+/// An error that represents an artifact that breaks a rule of an
+/// [`ArtifactSet`]: an artifact with the identity of another artifact of the set,
+/// or a second entry artifact.
 ///
-/// [`ArtifactSet::insert`] returns this error instead of adding the artifact.
-/// [`Table::absorb`] cannot refuse anything, so it repairs the set as
-/// described on each variant and records the violation in
-/// [`ArtifactSet::violations`]; [`ArtifactSet::insert_entry_with`] then reports
-/// each recorded violation as an Error diagnostic.
+/// [`ArtifactSet::insert`] returns this error and leaves the set unchanged.
+/// [`Table::absorb`] cannot fail: it repairs the set as described for each
+/// variant, and records the violation in [`ArtifactSet::violations`].
+/// [`ArtifactSet::insert_entry_with`] reports each recorded violation as an error
+/// diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactSetViolation {
-    /// Two artifacts have the same identity. The artifact already in the set
-    /// is kept and the later one is dropped.
+    /// The artifact has the identity of an artifact of the set.
+    /// [`Table::absorb`] records this violation only if the two artifacts
+    /// differ. It keeps the artifact that is already in the set, and drops the
+    /// other one.
     DuplicateId(ArtifactId),
-    /// A second artifact is marked as the entry artifact. The first keeps that
-    /// role, and the second is kept as an ordinary artifact.
+    /// The artifact is marked as the entry artifact, and the set already has an
+    /// entry artifact. [`Table::absorb`] keeps the first entry artifact, and
+    /// adds the second one as an ordinary artifact.
     SecondEntry {
-        /// The artifact that stays the entry artifact.
+        /// The identity of the entry artifact of the set.
         first: ArtifactId,
-        /// The artifact refused the role of entry artifact.
+        /// The identity of the other artifact marked as the entry artifact.
         second: ArtifactId,
     },
 }
@@ -400,12 +401,12 @@ impl fmt::Display for ArtifactSetViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ArtifactSetViolation::DuplicateId(id) => {
-                write!(f, "two different files of an output must not share the identity `{id}`")
+                write!(f, "Duplicate artifact identity ‘{id}’")
             }
             ArtifactSetViolation::SecondEntry { first, second } => write!(
                 f,
-                "an output has only one main file, `{first}`, so `{second}` must not also be \
-                 marked as the main file"
+                "Multiple entry artifacts ‘{first}’ and ‘{second}’: an artifact set may contain \
+                 only one entry artifact"
             ),
         }
     }
@@ -414,17 +415,21 @@ impl fmt::Display for ArtifactSetViolation {
 impl std::error::Error for ArtifactSetViolation {}
 
 /// An artifact set: the artifacts of one output, at most one of which is the
-/// entry artifact, the one that represents the output as a whole.
+/// entry artifact.
 ///
-/// This is the value an output's table holds
-/// ([`OutputDef`]), so producing an output
-/// means writing one of these; see the [module documentation](self). The set
-/// keeps its artifacts in identity order, the order of [`ArtifactSet::iter`].
+/// The table of an output ([`OutputDef::table`]) contains the artifact set of the
+/// output; see the [module documentation](self). Other tables of this type contain
+/// artifacts that stages write beside the entry artifact of an output, such as
+/// the copies of images that the `graphics` feature makes. The stage that
+/// finishes the output adds them to the artifact set of the output with
+/// [`ArtifactSet::insert_entry_with`].
 ///
-/// It is a [`Table`]: a stage that runs once per tree may write one table
-/// piece per tree, and the runner combines them ([`Table::absorb`]). The
-/// standard backends' final stages run once for the whole document and make
-/// the finished set with [`ArtifactSet::insert_entry_with`].
+/// An artifact set contains at most one artifact for each identity.
+/// [`ArtifactSet::iter`] returns the artifacts in the order of their identities.
+///
+/// `ArtifactSet` implements [`Table`]. A stage that runs once for each document
+/// tree can write one table piece for each tree, and the runner combines the
+/// pieces with [`Table::absorb`].
 ///
 /// # Examples
 ///
@@ -442,7 +447,7 @@ impl std::error::Error for ArtifactSetViolation {}
 /// assert_eq!(set.len(), 2);
 /// assert_eq!(set.entry().map(|a| a.id.name.as_str()), Some("index"));
 ///
-/// // A second entry is refused, and the set is left as it was.
+/// // A second entry artifact is refused, and the set is unchanged.
 /// let refused = set.insert(page("chapter-2").as_entry()).unwrap_err();
 /// assert!(matches!(refused, ArtifactSetViolation::SecondEntry { .. }));
 /// assert_eq!(set.len(), 2);
@@ -455,7 +460,7 @@ pub struct ArtifactSet {
 }
 
 impl ArtifactSet {
-    /// Returns an empty set: no artifact and no entry artifact.
+    /// Returns an empty artifact set.
     pub fn new() -> ArtifactSet {
         ArtifactSet::default()
     }
@@ -464,11 +469,14 @@ impl ArtifactSet {
     ///
     /// # Errors
     ///
-    /// Returns [`ArtifactSetViolation::DuplicateId`] when the set already
-    /// holds an artifact of that identity, even an equal one, and
-    /// [`ArtifactSetViolation::SecondEntry`] when the artifact is marked as
-    /// the entry artifact and the set already has one. In both cases the set
-    /// is left unchanged.
+    /// Returns [`ArtifactSetViolation::DuplicateId`] if the set already contains
+    /// an artifact with the identity of `artifact`, even an artifact equal to
+    /// `artifact`. Returns [`ArtifactSetViolation::SecondEntry`] if `artifact` is
+    /// marked as the entry artifact and the set already has an entry artifact.
+    /// In both cases, the set is unchanged.
+    ///
+    /// [`Table::absorb`] adds the artifacts of another set, and records each
+    /// violation in [`ArtifactSet::violations`] in place of returning an error.
     pub fn insert(&mut self, artifact: Artifact) -> Result<(), ArtifactSetViolation> {
         if self.artifacts.contains_key(&artifact.id) {
             return Err(ArtifactSetViolation::DuplicateId(artifact.id));
@@ -486,28 +494,31 @@ impl ArtifactSet {
         Ok(())
     }
 
-    /// Adds an output's entry artifact `entry`, then every artifact of each
-    /// set in `beside`, in order (the files the output's stages write for the
-    /// entry artifact to link to), and returns one Error diagnostic for every
-    /// violation the set then holds.
+    /// Adds the entry artifact `entry` of an output and the artifacts of the sets
+    /// in `beside` to this set, and returns an error diagnostic for each
+    /// violation recorded in the set.
     ///
-    /// The stage that finishes an output (the backend's final stage or a
-    /// host's template stage) makes its set with this function. The artifacts of `beside` are combined as [`Table::absorb`]
-    /// combines table pieces: an artifact equal to one already in the set is
-    /// dropped, and a repeated identity or a second entry artifact is recorded
-    /// among the set's [violations](ArtifactSet::violations). Every recorded
-    /// violation, including those the sets of `beside` already held, is then
-    /// returned as one Error diagnostic ([`DuplicateArtifact`],
-    /// [`SecondEntryArtifact`]), which the caller adds to its stage's
-    /// diagnostics. See the [module
-    /// documentation](self#making-an-outputs-set-and-reporting-a-malformed-one).
+    /// The stage that finishes an output, usually the final stage of a backend,
+    /// makes the artifact set of the output with this method. The sets in
+    /// `beside` contain the other artifacts of the output, such as the copies of
+    /// the images that a page shows. They are added in order, with
+    /// [`Table::absorb`]: an artifact equal to an artifact of the set is dropped,
+    /// and an artifact that breaks a rule of the set is recorded in
+    /// [`ArtifactSet::violations`] (see the [module
+    /// documentation](self#the-rules-of-an-artifact-set)).
+    ///
+    /// The returned diagnostics are [`DuplicateArtifact`] and
+    /// [`SecondEntryArtifact`] errors, one for each violation in
+    /// [`ArtifactSet::violations`]. This includes the violations that were
+    /// recorded in the sets of `beside`. The caller must report the diagnostics,
+    /// usually by adding them to the diagnostics of its stage.
     ///
     /// # Errors
     ///
-    /// Returns the violation of [`ArtifactSet::insert`] when `entry` itself
-    /// cannot be added; nothing of `beside` is added then.
-    #[must_use = "the returned Error diagnostics report the violations of the artifact set; \
-                  the caller must add them to its diagnostics"]
+    /// If `entry` cannot be added ([`ArtifactSet::insert`]), returns the
+    /// violation and adds none of the artifacts of `beside`.
+    #[must_use = "the returned diagnostics describe the violations of the artifact set \
+                  and must be reported"]
     pub fn insert_entry_with(
         &mut self,
         entry: Artifact,
@@ -539,13 +550,14 @@ impl ArtifactSet {
         self.entry.as_ref().and_then(|id| self.artifacts.get(id))
     }
 
-    /// Returns the artifact of identity `id`, or `None` when the set holds
-    /// none.
+    /// Returns the artifact with the identity `id`, or `None` if the set
+    /// contains no such artifact.
     pub fn get(&self, id: &ArtifactId) -> Option<&Artifact> {
         self.artifacts.get(id)
     }
 
-    /// Returns every artifact of the set, in identity order.
+    /// Returns an iterator over the artifacts of the set, in the order of their
+    /// identities.
     pub fn iter(&self) -> impl Iterator<Item = &Artifact> + '_ {
         self.artifacts.values()
     }
@@ -555,33 +567,36 @@ impl ArtifactSet {
         self.artifacts.len()
     }
 
-    /// Returns whether the set holds no artifact.
+    /// Returns `true` if the set contains no artifact.
     pub fn is_empty(&self) -> bool {
         self.artifacts.is_empty()
     }
 
-    /// Returns the violations recorded while table pieces of this set were
-    /// combined, in the order they were found.
+    /// Returns the violations that were recorded when artifacts were added with
+    /// [`Table::absorb`], in the order in which they were found.
     ///
-    /// [`ArtifactSet::insert_entry_with`] reports each one as an Error
-    /// diagnostic; see [`ArtifactSetViolation`]. An artifact refused by
-    /// [`ArtifactSet::insert`] is not recorded here, since that call returned
-    /// the violation to its caller.
+    /// [`ArtifactSet::insert`] records no violation; it returns the violation to
+    /// its caller. [`ArtifactSet::insert_entry_with`] reports each recorded
+    /// violation as an error diagnostic.
     pub fn violations(&self) -> &[ArtifactSetViolation] {
         &self.violations
     }
 }
 
 impl Table for ArtifactSet {
-    /// Combines the table piece `piece` into this set, keeping the violations
-    /// the table piece had already recorded.
+    /// Adds the artifacts of the table piece `piece` to this set, and appends the
+    /// violations recorded in `piece` to the violations of this set.
     ///
-    /// An artifact equal in every field to one the set holds is dropped, and
-    /// nothing is recorded: it is the same artifact contributed twice.
-    /// Otherwise a second entry artifact becomes an ordinary artifact, and an
-    /// artifact with a repeated identity is dropped; either way the violation
-    /// is recorded in [`ArtifactSet::violations`], because this operation
-    /// cannot fail.
+    /// An artifact that is equal in every field to an artifact of the set is
+    /// dropped, and no violation is recorded: it is the same artifact,
+    /// contributed twice. This method cannot fail, so it repairs the set for an
+    /// artifact that breaks a rule of the set, and records the violation in
+    /// [`ArtifactSet::violations`]:
+    ///
+    /// - An artifact with the identity of a different artifact of the set is
+    ///   dropped ([`ArtifactSetViolation::DuplicateId`]).
+    /// - A second entry artifact is added as an ordinary artifact
+    ///   ([`ArtifactSetViolation::SecondEntry`]).
     fn absorb(&mut self, piece: ArtifactSet) {
         self.violations.extend(piece.violations);
         for (_, mut artifact) in piece.artifacts {
@@ -644,74 +659,93 @@ impl Table for ArtifactSet {
     }
 }
 
-/// The label of the source at which the reports of a malformed set are
-/// located: they concern the files of an output, which have no place in the
-/// document.
+/// The source label of the diagnostics that [`ArtifactSet::insert_entry_with`]
+/// returns. These diagnostics concern the files of an output and have no
+/// position in a document.
 const REPORT_LABEL: &str = "the files of the output";
 
-/// Condition `flm.artifacts.duplicate`, an Error: two different files of an
-/// output were given one identity, so one of them is missing from the output
-/// ([`ArtifactSetViolation::DuplicateId`]).
+/// The error that is reported when two different artifacts of an output have
+/// the same identity (`flm.artifacts.duplicate`).
 ///
-/// [`ArtifactSet::insert_entry_with`] reports it. Recovery: the first file is
-/// kept.
+/// Two artifacts that are equal in every field count as one artifact, which the
+/// output contains once.
+///
+/// A document cannot cause this error: it is caused by a feature or an extension
+/// that gives the same identity to two different artifacts of an output.
+///
+/// Reported by the stage that finishes the output, usually the final stage of a
+/// backend, through [`ArtifactSet::insert_entry_with`]. The error has no position
+/// in the document. The output contains the artifact with this identity that was
+/// added first. Each other artifact with this identity is dropped, and the error
+/// is reported once for each dropped artifact.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.artifacts.duplicate",
-    message = "two different files of the output must not share the identity `{id}`"
+    message = "Duplicate identity ‘{id}’ for two different artifacts of the output"
 )]
 pub struct DuplicateArtifact {
-    /// The shared identity, `owner:name`.
+    /// The identity of the two artifacts, written `owner:name` ([`ArtifactId`]).
     pub id: String,
 }
 
-/// Condition `flm.artifacts.second-entry`, an Error: two files of an output
-/// are both marked as the entry artifact, the file that represents the whole
-/// output ([`ArtifactSetViolation::SecondEntry`]).
+/// The error that is reported when two artifacts of an output are marked as the
+/// entry artifact (`flm.artifacts.second-entry`).
 ///
-/// [`ArtifactSet::insert_entry_with`] reports it. Recovery: the first file
-/// keeps that role, and the second is kept as an ordinary file.
+/// The entry artifact of an output is the artifact that represents the output as
+/// a whole, such as the HTML page. An output has at most one entry artifact.
+///
+/// A document cannot cause this error: it is caused by a feature or an extension
+/// that marks a second artifact of the output as the entry artifact.
+///
+/// Reported by the stage that finishes the output, usually the final stage of a
+/// backend, through [`ArtifactSet::insert_entry_with`]. The error has no position
+/// in the document. The artifact that was added first remains the entry artifact.
+/// Each other artifact marked as the entry artifact is added to the output as an
+/// ordinary artifact, and the error is reported once for each of these artifacts.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.artifacts.second-entry",
-    message = "an output has only one main file, `{first}`, so `{second}` must not also be \
-               marked as the main file"
+    message = "Multiple entry artifacts ‘{first}’ and ‘{second}’: an output may have \
+               only one entry artifact"
 )]
 pub struct SecondEntryArtifact {
-    /// The identity of the file that stays the main file, `owner:name`.
+    /// The identity of the entry artifact of the output, written `owner:name`.
     pub first: String,
-    /// The identity of the file refused that role, `owner:name`.
+    /// The identity of the other artifact marked as the entry artifact, written
+    /// `owner:name`.
     pub second: String,
 }
 
-/// What an [`ArtifactNamer`] is asked to name: an artifact's identity and the
-/// facts about it that are known before its bytes are made.
+/// The description of an artifact that an [`ArtifactNamer`] receives: the
+/// identity of the artifact and the facts about it that are known before the
+/// artifact is made.
 ///
-/// A host's write stage builds one from each [`Artifact`] it places; a
-/// producer that needs the path of its own artifact during the run (the
-/// `graphics` feature's copy of an image, the recomposed LaTeX's style file, a
-/// compose template's own files) builds one from what it is about to make.
+/// [`path_of`] creates an `ArtifactRef` from an [`Artifact`]. A stage that needs
+/// the path of an artifact before it makes the artifact creates the `ArtifactRef`
+/// itself. For instance, the `graphics` feature does this for the copy of an
+/// image, and the LaTeX backends for their style file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactRef<'a> {
-    /// The artifact's identity.
+    /// The identity of the artifact.
     pub id: &'a ArtifactId,
-    /// Whether the artifact is its output's entry artifact.
+    /// Whether the artifact is the entry artifact of its output.
     pub entry: bool,
-    /// The artifact's media type, such as `text/html`.
+    /// The media type of the artifact, such as `text/html`. It is empty for a
+    /// folder artifact.
     pub media_type: &'a str,
-    /// The file extension the producer gives (without the dot), when it gives
-    /// one; the namer derives one from the media type otherwise.
+    /// The file extension of the artifact, without the dot, if the producer
+    /// gives one. If it is `None`, the artifact namer computes the extension,
+    /// usually from the media type. It is `None` for a folder artifact.
     pub extension: Option<&'a str>,
-    /// The output the artifact is placed under, when the caller knows it: the
-    /// host's write stage does; a producer naming its own artifact during the
-    /// run gives `None`.
+    /// The name of the output whose artifact set contains the artifact, or
+    /// `None` if the output is unknown. A stage that creates an `ArtifactRef`
+    /// for an artifact that it is about to make usually gives `None`.
     pub output: Option<&'a str>,
-    /// Whether the artifact is a folder artifact ([`ArtifactData::Files`]; see
-    /// the [module documentation](self#a-folder-artifact)). The namer then
-    /// names a folder: a path with no extension (and no trailing slash), under
-    /// which the host writes each of the folder's files with its own path.
-    /// [`extension`](ArtifactRef::extension) is `None` and
-    /// [`media_type`](ArtifactRef::media_type) the empty text for a folder.
+    /// Whether the artifact is a folder artifact (see the [module
+    /// documentation](self#folder-artifacts)). For a folder artifact, the
+    /// artifact namer returns the path of the folder, without an extension and
+    /// without a trailing slash. The host writes each file of the folder at its
+    /// own path inside this folder.
     pub folder: bool,
 }
 
@@ -721,21 +755,24 @@ pub struct ArtifactRef<'a> {
 pub struct ScopedOutput {
     /// The output's name, such as `html`.
     pub name: OutputName,
-    /// The file extension of the output's entry artifact, without the dot, as
-    /// the registry declares it
+    /// The file extension of the entry artifact of the output, without the dot,
+    /// as declared in the registry
     /// ([`OutputEntry::extension`](crate::core::registry::OutputEntry::extension)).
     pub extension: String,
 }
 
-/// The outputs a command produces: what the paths of its files may depend on.
+/// A naming scope: the outputs that a run produces, which an [`ArtifactNamer`]
+/// receives at every call.
 ///
-/// An [`ArtifactNamer`] receives it at every call, so that a path can depend on
-/// the outputs of the command (for instance on their extensions) while the
-/// namer stays a function of its arguments: the namer is contributed when the
-/// registry is built, and the outputs of a command are known only once a plan
-/// is made. Every caller of one run builds it the same way,
-/// [`NamingScope::of`] over the registry and the plan's demands, so it is the
-/// same for every call of the run.
+/// With the naming scope, a naming scheme can make the path of an artifact depend
+/// on the outputs of the run, for instance on the file extensions of their entry
+/// artifacts. The artifact namer is contributed when the registry is built, and
+/// the outputs of a run are known only when the plan is made. Therefore the
+/// artifact namer receives the outputs as an argument.
+///
+/// Build the naming scope of a run with [`NamingScope::of`], from the registry and
+/// the demands of the plan. Then all calls of the artifact namer in one run
+/// receive the same naming scope, and return the same path for the same artifact.
 ///
 /// # Examples
 ///
@@ -749,16 +786,18 @@ pub struct ScopedOutput {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NamingScope {
-    /// Each output's name and the file extension of its entry artifact, in the
-    /// registry's order.
+    /// The outputs, each with the file extension of its entry artifact, in the
+    /// order of the registry.
     pub outputs: Vec<ScopedOutput>,
 }
 
 impl NamingScope {
-    /// Returns the outputs of `registry` whose capability is among `demands`
-    /// (a plan's demands, [`Plan::demands`](crate::core::plan::Plan::demands)),
-    /// each with the extension of its entry artifact, in the registry's order.
-    /// Nothing demanded gives an empty scope.
+    /// Returns the naming scope of a run: the outputs declared in `registry`
+    /// whose capability is in `demands`, in the order of the registry.
+    ///
+    /// Pass the demands of the plan of the run
+    /// ([`Plan::demands`](crate::core::plan::Plan::demands)) in `demands`. If no
+    /// output is demanded, the naming scope is empty.
     pub fn of(registry: &FlmRegistry, demands: &BTreeSet<CapName>) -> NamingScope {
         NamingScope {
             outputs: registry
@@ -773,58 +812,65 @@ impl NamingScope {
     }
 }
 
-/// The naming service: the service a host supplies to decide where each
-/// artifact is written, as a function from what an artifact is
-/// ([`ArtifactRef`]) and the outputs of the command ([`NamingScope`]) to a
-/// relative path.
+/// An artifact namer: the naming scheme of a host program, which computes the
+/// path of each artifact.
 ///
-/// The path must depend only on the arguments and on the namer's own
-/// configuration, never on which artifacts exist or on how far a run has
-/// progressed, so that a producer can write a link to an artifact before that
-/// artifact's bytes are made. The scope is the same for every call of one run
-/// ([`NamingScope::of`] over the registry and the plan's demands), so a
-/// producer and the host's write stage get the same path for one artifact. A
-/// host that writes files uses the namer to turn the artifacts of an
-/// [`ArtifactSet`] into paths, except for an artifact that has a
-/// [`fixed_path`](Artifact::fixed_path). A stage may also call it while a run
-/// is under way: the `graphics` feature's publish stage computes the address
-/// of a copied image this way, the recomposed LaTeX names its style file, and
-/// a compose template's composer names the files the template ships.
+/// An artifact namer returns a relative path ([`RelPath`]) for the description
+/// of an artifact ([`ArtifactRef`]) and the naming scope of the run
+/// ([`NamingScope`]). A host that writes files uses it, through [`path_of`], to
+/// obtain the path of each artifact of an [`ArtifactSet`] that has no [fixed
+/// path](Artifact::fixed_path). Stages also call the artifact namer during the
+/// run, to write the path of one artifact into another artifact. For instance,
+/// the `graphics` feature obtains the address of the copy of an image file in
+/// this way, and the page refers to the image by this address.
 ///
-/// This library ships no implementation. A host contributes its naming scheme
-/// to the service slot `flm.artifacts.namer`
-/// ([`NAMER_SLOT`](crate::stdlib::backends::lowering::NAMER_SLOT)), which the
-/// standard `lowering` feature declares; see [`crate::core::services`] for
-/// service slots. When no host contributes a namer, the slot is empty, and a
-/// stage that needs the path of an artifact cannot obtain one.
+/// The path must depend only on the arguments and on the configuration of the
+/// artifact namer. It must not depend on which artifacts exist or on the
+/// progress of the run. Then a stage can obtain the path of an artifact before
+/// the artifact is made, and the stage and the host obtain the same path for the
+/// same artifact.
+///
+/// This library contains no implementation of this trait; the `flm-host` crate
+/// provides one. A host contributes its artifact namer to the service slot
+/// `flm.artifacts.namer`
+/// ([`NAMER_SLOT`](crate::stdlib::backends::lowering::NAMER_SLOT)), which is
+/// declared in the standard `lowering` feature (see [`crate::core::services`]
+/// for service slots). If no artifact namer is contributed, a stage that needs
+/// the path of an artifact cannot obtain it. For instance, the `graphics`
+/// feature then cannot copy image files, and reports
+/// [`NeedsNamer`](crate::stdlib::features::graphics::publish::NeedsNamer).
 pub trait ArtifactNamer: Send + Sync {
-    /// Returns the relative path at which the artifact `artifact` is written,
-    /// for a command producing the outputs of `scope`. For a folder artifact
-    /// ([`ArtifactRef::folder`]), it is the path of the folder, with no
-    /// extension and no trailing slash.
+    /// Returns the path at which the artifact `artifact` is written, relative to
+    /// the location of the output, for a run that produces the outputs in
+    /// `scope`.
+    ///
+    /// For a folder artifact ([`ArtifactRef::folder`]), returns the path of the
+    /// folder, without an extension and without a trailing slash.
     fn url_of(&self, artifact: &ArtifactRef<'_>, scope: &NamingScope) -> RelPath;
 }
 
-/// Returns the path at which a host writes the artifact `artifact`, relative to the place
-/// where it writes the output: the artifact's [`fixed_path`](Artifact::fixed_path) when it
-/// has one, else the path that the naming service `namer` gives it for a command producing
-/// the outputs of `scope`.
+/// Returns the path at which a host writes the artifact `artifact`, relative to the
+/// location of the output.
 ///
-/// `output` is the declaration of the output whose artifact set holds the artifact, when
-/// the caller knows it. The namer then receives the output's name
-/// ([`ArtifactRef::output`]), and an entry artifact is named with the file extension that
-/// the output declares for its entry artifact
+/// If the artifact has a [fixed path](Artifact::fixed_path), returns this path. Otherwise,
+/// returns the path that the artifact namer `namer` gives the artifact, for a run that
+/// produces the outputs in the naming scope `scope`.
+///
+/// Pass in `output` the declaration of the output whose artifact set contains the
+/// artifact, or `None` if the output is unknown. If `output` is given, the artifact namer
+/// receives the name of the output ([`ArtifactRef::output`]). In addition, for the entry
+/// artifact, the artifact namer receives the file extension declared for the entry artifact
+/// of the output
 /// ([`OutputEntry::extension`](crate::core::registry::OutputEntry::extension)), whatever
-/// extension the artifact gives itself. Every other artifact, and an entry artifact when
-/// `output` is `None`, is named with the extension it gives ([`Artifact::extension`]). A
-/// folder artifact is named as a folder ([`ArtifactRef::folder`]); each of its files is
-/// written under that path with its own path within the folder.
+/// the extension of the artifact itself. For every other artifact, and for the
+/// entry artifact if `output` is `None`, the artifact namer receives the extension of the
+/// artifact ([`Artifact::extension`]). For a folder artifact, the artifact namer returns
+/// the path of a folder ([`ArtifactRef::folder`]).
 ///
-/// This is the one statement of where a file of an output is written: a host's write stage
-/// places each artifact with it, and a stage that hands the files of an output to another
-/// program asks it for the path each file must have so that the links between the files
-/// hold. Both build `scope` with [`NamingScope::of`] over the registry and the plan's
-/// demands, so they obtain the same path.
+/// A host uses this function to obtain the path of each artifact that it writes. A stage
+/// that passes the files of an output to another program uses it to obtain the paths that
+/// the links between the files expect. Both build `scope` with [`NamingScope::of`] from
+/// the registry and the demands of the plan, so that they obtain the same path.
 ///
 /// # Examples
 ///
@@ -878,14 +924,14 @@ pub fn path_of(
     namer.url_of(&named, scope)
 }
 
-/// Returns the media type of a file by its extension `extension`, written
-/// without the dot, or `None` for an extension this table does not list.
+/// Returns the media type of a file with the extension `extension`, written
+/// without the dot, or `None` for an extension that is not listed below.
 ///
-/// The table lists `html`, `css`, `js`, `txt`, `json`, `svg`, `png`, `jpg` and
-/// `jpeg`, `gif`, `webp`, `pdf`, `tex`, `sty`, `bib`, `woff`, `woff2` and
-/// `ico`; the extension is compared without regard to case. A compose
-/// template's file whose description gives no media type takes the one this
-/// table gives.
+/// This function returns a media type for the extensions `html`, `css`, `js`,
+/// `txt`, `json`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `pdf`, `tex`,
+/// `sty`, `bib`, `woff`, `woff2` and `ico`. The letter case of `extension` is
+/// ignored. For instance, the `compose` feature uses this function for a file of
+/// a compose template whose description gives no media type.
 ///
 /// # Examples
 ///

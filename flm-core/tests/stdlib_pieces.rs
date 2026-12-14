@@ -17,7 +17,7 @@ use techy::error::Severity;
 
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::FlmRegistry;
-use flm_core::core::run::{Externals, Run, RunOptions};
+use flm_core::core::run::{Externals, MissingEntry, Run, RunOptions};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::pieces::{self, PiecesRenderOptions};
 use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
@@ -195,13 +195,11 @@ fn print_list_piece(source: &'static str) -> (String, Vec<(String, Severity, Str
         .diagnostics()
         .iter()
         .map(|d| {
-            let message = d.to_string();
-            let table = message
-                .split("in table `")
-                .nth(1)
-                .and_then(|rest| rest.split('`').next())
-                .unwrap_or_default()
-                .to_string();
+            let table = d
+                .data()
+                .downcast_ref::<MissingEntry>()
+                .map(|condition| condition.table.clone())
+                .unwrap_or_default();
             (d.identifier().to_string(), d.severity(), table)
         })
         .collect();

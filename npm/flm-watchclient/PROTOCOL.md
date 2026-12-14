@@ -113,7 +113,10 @@ no output when `media_type` is `null` and `build` is not (it names the build typ
 `earlier_output` is `false`); and the document's name while both are `null`. Its status
 bar lists the `profiles` in a selector, which shows the `profile` as the server reports
 it and marks the `default_profile`; a choice there sends the request [`POST
-/.flm-preview/profile`](#changing-the-build-type). It shows the state of the builds in its
+/.flm-preview/profile`](#changing-the-build-type). This selector, and that of the *Export*
+tab, list the build types in three groups: first `html`, `pdf-latex` and `text`, in this
+order, those of them that `profiles` lists; then the other `extension_profiles`; then the
+others, each group in name order but the first. It shows the state of the builds in its
 status bar: how long the last build took (`duration_ms`), that a build runs once it has
 lasted longer than 0.3 s (from `building` to `update`), with the text of the last
 [`progress`](#progress) message of that build when there is one, that the output is from an earlier
@@ -131,8 +134,8 @@ problem whose `place` has a `file`, a `line` and a `column` but neither an `offs
 sends `POST open` with its `file`, `line` and `column`; a problem of the title,
 which has `bytes` without an `offset`, is not opened. When the server answers the place
 instead of opening an editor, the part of the browser that received the gesture copies the
-place to the clipboard (the tools page for *Open in editor*, the page script for a click in
-the document), and the tools page says so in its status bar with the server's reason: as a
+place to the clipboard (the tools page for *Open in editor* and *Edit*, the page script for
+a click in the document), and the tools page says so in its status bar with the server's reason: as a
 notice when the place was copied, as a failure with the place when it was not.
 
 Its *Metadata* tab shows the root keys of the front matter other than `flm`, from the
@@ -216,6 +219,13 @@ the link to the page of its `feature` (the page of the index of the kind `featur
 `names` hold the feature's name), or, when its `help` is `null`, a search of the help for
 its name.
 
+Its status bar's *Edit*, with an `editor` in the viewer settings, sends [`POST
+open`](#opening-a-position-in-an-editor) with the `document` of `hello` as the `file`, at
+`line` 1 and `column` 1, and the outcome is reported as that of *Open in editor*; with
+`editor` `null`, it opens the *Viewer* tab, where the editor is chosen, and says in the
+status bar that no editor is set. Its title names the editor by its `label`, but for the
+editor command (`custom`).
+
 Its status bar's *Inspect*, offered while the frame shows a page (`media_type` `text/html`),
 turns [Inspect](#inspect) on and off in the page, and again on in each page that its frame
 loads while it is on. When the page reports a selection (`inspected` with a `place`), the
@@ -240,8 +250,10 @@ again, so that no element stays selected.
 
 Its *Export* tab [exports the document](#exporting-the-document). It shows a selector of
 the build type, on the one shown until the author chooses another, and asks for the
-export's name and command lines when the build type or `environment` changes. A yellow
-box above its two buttons states the problems: after an export of the build type chosen
+export's name and command lines when the build type or `environment` changes. Its two
+buttons are *Save as sibling* (the action `"save"`) and, when `export_as` of
+[`hello`](#hello) is `true`, *Export as…* (`"save_as"`), else *Download* (`"download"`). A
+yellow box above the buttons states the problems: after an export of the build type chosen
 that the server refused with the status `428`, the first line of that answer, the checkbox
 *Export despite the errors* and the link *Show log*, which shows the answer's log, whatever
 the preview's own `problems`, since the build type exported may have errors that the
@@ -249,16 +261,17 @@ preview's has not; otherwise, from the `problems` of the last `hello` or `update
 counts with the checkbox and the link *Show problems* when there are errors, the count and
 the link when there are warnings alone, and no box when there are neither. The box is
 decided by the status of the answer alone, never by its text. While the box holds the
-checkbox, *Save as sibling* and *Download* are disabled until it is checked, the request
-sends `continue_with_errors` as the checkbox says, and the command line shown is
+checkbox, both buttons are disabled until it is checked, the request sends
+`continue_with_errors` as the checkbox says, and the command line shown is
 `command_continuing`; otherwise `command`. A refusal for errors clears the checkbox, and its
 box holds until the next `hello` or `update`; from then on, the box is again from the
 `problems` of that message. While an export runs, the selector is disabled, and the button
 that started it says so. Below the buttons, the tab shows the result of the last export:
-the name written, with *Open in default app*
+the folder and the name written, with *Open in default app*
 ([`POST export/open`](#exporting-the-document)), or the first line of the answer that
 refused it, with *Show log* when the answer has a log; a download shows nothing there, and
-a refusal for errors shows in the box. A result shows only while the build type it
+a refusal for errors shows in the box. A cancelled choice of a place (the answer `204` to
+`"save_as"`) leaves the tab as it was. A result shows only while the build type it
 exported is the one the tab exports, which follows the preview's until the author chooses
 one; a choice of another build type in the tab clears the result.
 
@@ -296,8 +309,12 @@ line of text of the server's answer.
 The page must contain the page script and its stylesheet, either inline or by address. The
 `flm` server writes both inline into the page.
 
-If the page's `body` exists when the script runs, the page script starts at once.
-Otherwise, it starts when the browser has parsed the page (the event `DOMContentLoaded`).
+The page script starts only in a page served over HTTP or HTTPS. In a page opened in
+another way, such as a file that `flm watch -o` wrote, opened from disk, there is no
+server to connect to: the page script does nothing, and the page shows the document
+alone. In a served page, if the page's `body` exists when the script runs, the page script
+starts at once. Otherwise, it starts when the browser has parsed the page (the event
+`DOMContentLoaded`).
 
 The page script defines no global name and changes no built-in object of the browser. It
 adds no element to the page. It sets the following attributes on the page's elements,
@@ -305,7 +322,7 @@ which its stylesheet styles:
 
 | Attribute | On | Style |
 |---|---|---|
-| `data-flm-preview-problem` | an element in which an error or a warning lies ([the problems](#the-problems)); its value is `"error"` or `"warning"`, the worse of the problems that lie in it | a dashed outline, in the color of the severity |
+| `data-flm-preview-problem` | an element in which an error or a warning lies ([the problems](#the-problems)); its value is `"error"` or `"warning"`, the worse of the problems that lie in it | a dashed outline when the value is `"error"`; none when it is `"warning"` |
 | `data-flm-preview-flash` | an element that the page script shows to the reader, while it flashes once | an animation of the background, at the end of which the page script removes the attribute |
 | `data-flm-preview-inspected` | the element that Inspect selected ([Inspect](#inspect)) | a solid outline |
 
@@ -505,12 +522,14 @@ The message `hello` describes the state of the server when the client connects:
 | `editors` | every editor the server knows, as an array of objects `{"name": NAME, "label": LABEL, "available": AVAILABLE}`: the editors `code`, `cursor`, `codium`, `zed`, `emacsclient`, `subl`, `gvim`, `mvim`, `vim` and `nvim`, in this order, each available (`true`) when it was found on the author's machine, then `{"name": "custom", "label": "Custom command", "available": true}`, always available. A client chooses only an available editor |
 | `viewer` | the [viewer settings](#the-viewer-settings), as an object |
 | `help` | `true` when the program that runs the server gives [the help pages](#the-help-pages), `false` otherwise; a client that shows the help pages shows them only when it is `true` |
+| `export_as` | `true` when the program that runs the server gives a place chooser for [an export](#exporting-the-document) (the action `"save_as"`, *Export as…*), `false` otherwise |
 | `media_type` | the media type of the file that the server serves at `/` (the page, or the main file of an output that is not an HTML page), such as `"text/html"` or `"text/plain"`; `null` while no build has produced an output, and for an output that has no main file, such as the output without files of a build type that writes no file (`build` is then not `null`) |
-| `earlier_output` | `true` when the output that the server has was produced by an earlier build than the last build that finished, because the last build did not hand over its output (it stopped at the preparation, failed as a program, or its output could not be produced); `false` otherwise, also after a build of a build type that writes no file |
+| `earlier_output` | `true` when the output that the server has was produced by an earlier build than the last build that finished, because the last build did not hand over its output (it stopped at the preparation or at the document's errors, failed as a program, or its output could not be produced); `false` otherwise, also after a build of a build type that writes no file |
 | `duration_ms` | how long the last build that finished took, in whole milliseconds, or `null` before the first build has finished |
 | `profile` | the build type in use: the name of the profile that the last build that finished ran, or `null` before the first build has finished. It is the profile asked for, when one was (`flm watch -p NAME`, or the last [`POST /.flm-preview/profile`](#changing-the-build-type) before that build); otherwise the profile of the last successful preparation of the document (the front matter's `default_profile`, else `html`); `null` when neither exists. When the preparation of the profile asked for fails, `profile` stays that name: it can then be absent from `profiles` (`flm watch -p nosuch` gives `"profile": "nosuch"` and `"profiles": []`), and the output served can be that of another profile, with `earlier_output` `true`. A client that shows the build type shows this name as reported, whether `profiles` lists it or not |
 | `default_profile` | the default build type: the name of the profile that the builds run when no client has chosen one with [`POST /.flm-preview/profile`](#changing-the-build-type). It is the profile asked for when the server started (`flm watch -p NAME`); otherwise the front matter's `default_profile`, else `html`, as the last successful preparation of the document found them, so that it follows the front matter when the front matter changes. `null` before the first build has finished, and while no profile was asked for at start and no preparation has succeeded. Like `profile`, it can be absent from `profiles` |
 | `profiles` | the build types available: the names of the profiles that the document can run, in name order, as the last successful preparation of the document lists them; an empty array before it |
+| `extension_profiles` | the build types among `profiles` that extensions provide, in name order, as the same preparation lists them: every profile of `profiles` except those that the program running the server provides itself (a package compiled into the program declares the profile's workflow, or is the profile's package `profile-NAME`). They are the profiles whose workflow a package of an extension in use declares, and those of the extensions `profile-NAME` that the document can use, loaded or not. An empty array before that preparation |
 | `environment` | the digest of the document's environment (the packages, the features and their settings, as the last successful preparation of the document assembled them), as 16 hexadecimal digits, or `null` before that preparation. It changes when the packages or the settings that the document uses change |
 | `settings` | a counter of the [settings state](#reading-the-settings-state): a number that changes whenever the settings state may have changed (the server increases it at each build that finishes; it is `0` before the first). A page that shows the settings state reads it again when the number differs from the one it read it at |
 
@@ -554,12 +573,15 @@ an identifier gives no `id`.
 ### The viewer settings
 
 The *viewer settings* say how the author wants the preview shown, whatever the document.
-The `flm` server keeps them in the author's file `.flm/watch.json` of the home folder,
-which it reads when it starts, and which [`POST
-/.flm-preview/viewer`](#changing-the-viewer-settings) changes; a program that runs the
-server without a home folder keeps them in memory. The field `viewer` of `hello`, and the
-same field of the message `viewer`, which the server sends to every client after each
-change, give them as one object; the message `viewer` also gives the `editors` of `hello`
+The `flm` server keeps them in the author's settings file, `.flm/settings.json` in the
+home folder, as keys at the top level of its JSON object. The program reads the file when
+it starts, and [`POST /.flm-preview/viewer`](#changing-the-viewer-settings) changes it; a
+change keeps every key of the file that it does not name. A program that runs the server
+without a home folder keeps the viewer settings in memory. A program that runs several servers
+gives them all the same viewer settings: a change made through one server reaches the
+clients of every server. The field `viewer` of `hello`, and the same field of the message
+`viewer`, which each server sends to every client after each change, in the order of the
+changes, give them as one object; the message `viewer` also gives the `editors` of `hello`
 again, since a change reads the file again and its editor command can have changed:
 
 | Field | Value |
@@ -634,6 +656,7 @@ The message `update` reports that a build has finished, and what changed in the 
   "profile": "html",
   "default_profile": "html",
   "profiles": ["html", "pdf-latex", "text"],
+  "extension_profiles": ["pdf-latex"],
   "environment": "5f0c2a9e41d7b3c8",
   "settings": 3
 }
@@ -655,6 +678,7 @@ The message `update` reports that a build has finished, and what changed in the 
 | `profile` | the build type in use, as in [`hello`](#hello) |
 | `default_profile` | the default build type, as in [`hello`](#hello) |
 | `profiles` | the build types available, as in [`hello`](#hello) |
+| `extension_profiles` | the build types that extensions provide, as in [`hello`](#hello) |
 | `environment` | the digest of the document's environment, as in [`hello`](#hello) |
 | `settings` | the counter of the settings state, as in [`hello`](#hello) |
 
@@ -666,8 +690,9 @@ The values of `page` have the following meanings:
 - `"reload"`: the page must be reloaded. The file served at `/` of an output that has no
   output regions, such as a plain text, is reloaded whenever it changed; it is then also
   listed in `files`.
-- `"absent"`: the build did not hand over its output (it stopped at the preparation,
-  failed as a program, or its output could not be produced), and the page stays as it is.
+- `"absent"`: the build did not hand over its output (it stopped at the preparation
+  or at the document's errors, failed as a program, or its output could not be produced),
+  and the page stays as it is.
   A build of a build type that writes no file hands over an output without files: its
   `page` is `"same"` when the output before it was also an output without files,
   `"reload"` otherwise.
@@ -813,7 +838,7 @@ the [viewer settings](#the-viewer-settings), on a file that the last build read,
   `{"place": "PATH:LINE:COLUMN", "reason": TEXT}`: the place, with the file's absolute
   path on the author's machine and the column in characters, and one line that says why no
   editor opened. Each part of the browser copies `place` to the clipboard for its own
-  gesture: the tools page for *Open in editor*; the page script for a click in the
+  gesture: the tools page for *Open in editor* and *Edit*; the page script for a click in the
   document, in the tools page's frame and at `/` alone, and it writes the place and the
   reason to the browser's console and tells the tools page whether it copied the place,
   with the message [`unopened`](#messages-to-the-tools-page). The tools page says so with
@@ -835,12 +860,13 @@ of the request is a JSON object of the settings to change, each with its new val
 ```
 
 The fields are those of `viewer` but `unreadable`; `editor` is the `name` of one of the
-available `editors` that the client last received. The server writes the fields into the file of the
-viewer settings as it is at that moment, keeping every other key of the file, answers
-`204`, and sends the message `viewer`, with all the settings and the editors, to every
-client. A body that names `editor_command`, a field that is not a viewer setting, a value
-of the wrong kind or an editor that is not one of the available `editors`, a body that is not a JSON
-object, or a body longer than 4 KiB gets the status `400`; while the file cannot be read
+available `editors` that the client last received. The server writes the fields into the
+file of the viewer settings as it is at that moment, keeping every other key of the file,
+answers `204`, and sends the message `viewer`, with all the settings and the editors, to
+every client, including the clients of the other servers of the same program. A body that
+names `editor_command`, a field that is not a viewer setting, a value of the wrong kind or
+an editor that is not one of the available `editors`, a body that is not a JSON object, or
+a body longer than 4 KiB gets the status `400`; while the file cannot be read
 (`unreadable`), a change gets `409` with the reason, and the file is left as it is; a file
 that cannot be written gets `500`; each with one line of plain text. Nothing is changed in
 any of these cases.
@@ -1233,7 +1259,9 @@ main file, with the names `flm render` gives them (`paper.tex` and
 
 A request about an export waits for its answer while a build of the preview is under way,
 and an export can take long (a LaTeX run). The server takes no path from the browser: an
-export is always named and placed as above.
+export is named and placed as above, or at the place that the program running the server
+asks the author for (*Export as…*, below). A script of the document's page, which shares
+the tools page's origin, can start an export and cannot choose where it is written.
 
 **The name and the command lines.** `GET /.flm-preview/export?profile=NAME`, where `NAME`
 is a build type, percent-encoded, answers a JSON object:
@@ -1267,17 +1295,28 @@ is a JSON object, sent with the media type `application/json`:
 - `profile` is the build type, a name that is not empty.
 - `action` is `"save"`, *Save as sibling*: the server writes the files into the document's
   folder, as `flm render -o` writes them, replacing the files of an earlier export of the
-  same name; or `"download"`: the server writes nothing and answers the files, for the
-  browser to save.
+  same name; `"save_as"`, *Export as…*: the server writes the files at a place that the
+  author chooses in a dialog of the program running the server, which gives the path of
+  the main file, named and placed as `flm render -o PATH` names and places them; or
+  `"download"`: the server writes nothing and answers the files, for the browser to save.
 - `continue_with_errors` is `true` to write the export even when the document has errors,
   as `flm render --continue-with-errors` does, and `false` otherwise.
 
-A save answers `200` with a JSON object: `name`, the export's name, and `files`, the path
-of each file written, relative to the document's folder (`{"name": "paper.html", "files":
-["paper.html"]}`). A download answers `200` with the export's one file as it is, with its
-media type, or, when the export has several files, a zip archive of them named `STEM.zip`,
-each file at its path, with the media type `application/zip`. Either carries the header
-`Content-Disposition: attachment`, with the file's name as `filename*` (UTF-8,
+For `"save_as"`, the server first prepares the build type for the export's name, as `GET
+/.flm-preview/export` does, then asks the program for a place, suggesting the document's
+folder and the export's name; the request waits while the author chooses. It answers `204`,
+with nothing written, when the author cancelled the choice, and `501` when the program
+gives no place chooser (`export_as` is `false` in [`hello`](#hello)), with one line of text.
+Once a place is chosen, the export is carried out there, and is answered as a save.
+
+A save, by either action, answers `200` with a JSON object: `name`, the main file written,
+its path relative to the folder written into (the export's name, for `"save"`); `files`, the
+path of each file written, relative to that folder; and `folder`, that folder, as the system
+writes paths, for the author to read (`{"name": "paper.html", "files": ["paper.html"],
+"folder": "/home/me/notes"}`). A download answers `200` with the export's one file as it is,
+with its media type, or, when the export has several files, a zip archive of them named
+`STEM.zip`, each file at its path, with the media type `application/zip`. Either carries the
+header `Content-Disposition: attachment`, with the file's name as `filename*` (UTF-8,
 percent-encoded).
 
 **When nothing is written**, the first line of the answer is the reason. The answer is
@@ -1287,8 +1326,9 @@ one refusal that the same request with `continue_with_errors: true` lifts. The a
 `409` when:
 
 - the build type declares no output;
-- a file of a save has the name of a file that the document's build reads (the document's
-  own file, for a document named like its export);
+- a file of a save, by either action, is a file that the document's build reads (the
+  same file on disk, whatever path reaches it), such as the document's own file when the
+  document is named like its export;
 - the build fails: the build type cannot be prepared, the build stops, it does not
   produce the leading output's main file, or, when `continue_with_errors` is `false`, a
   stage that writes files or runs an external program reports an error (such as a failed
@@ -1305,12 +1345,12 @@ written or the archive of a download could not be made; and `503` once the previ
 ended. Each of these has one line of text.
 
 **Opening the exported file.** `POST /.flm-preview/export/open`, with no body, asks the
-server to open the main file of the last export saved (the main file of its leading
-output) with the system's default application, as `flm render --view` does: outside the
-browser. The request names no file. The server answers `204` once the application has
-started; `404` when no export has been saved since the server started, `501` when the
-program running the preview opens no file, and `500` when the file could not be opened,
-each with one line of text.
+server to open the main file of the last export saved, by `"save"` or `"save_as"` (the main
+file of its leading output), with the system's default application, as `flm render --view`
+does: outside the browser. The request names no file. The server answers `204` once the
+application has started; `404` when no export has been saved since the server started, `501`
+when the program running the preview opens no file, and `500` when the file could not be
+opened, each with one line of text.
 
 ## The messages between the tools page and the page script
 

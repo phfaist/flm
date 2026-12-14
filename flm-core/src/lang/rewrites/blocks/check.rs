@@ -1,172 +1,176 @@
-//! The tree-contract checker: the rules every tree satisfies after parsing,
-//! and the further rules a structured tree satisfies after the
-//! [block-structure pass](super::pass).
+//! This module provides the checker of the *tree contract*, the set of rules
+//! that every FLM document tree satisfies.
 //!
-//! The **tree contract** is that set of rules. The checker is two plain
-//! functions over a tree, which return every violation they find as a typed
-//! [`ContractViolation`], in the tree's storage order. They never panic and
-//! never return a message string to match: [`ContractViolation::diagnostic`]
-//! turns a violation into the Error diagnostic [`ContractViolated`]
-//! (`flm.blocks.contract-violated`). The two parts are:
+//! The tree contract has two parts:
 //!
-//! - [`check_parse_contract`]: what the parser establishes and every rewrite
-//!   keeps;
-//! - [`check_block_contract`]: what the block-structure pass adds, assuming the
-//!   parse part holds.
+//! - The *parse part* contains the rules that every tree satisfies after
+//!   parsing and after each rewrite. [`check_parse_contract`] checks a tree
+//!   against these rules.
+//! - The *block-structure part* contains the further rules that a tree
+//!   satisfies after the [block-structure pass](super) has divided its content
+//!   into paragraphs and blocks and has resolved its text.
+//!   [`check_block_contract`] checks a tree against these rules.
 //!
-//! A violation is a fault in the program (the parser, a rewrite pass, or an
-//! element's aspect), not in the document. The check stage
-//! `flm.blocks.check-contract` of the `blocks` feature
-//! ([`crate::stdlib::features::blocks::check`]) runs the parse part over every
-//! frozen tree, and the block-structure part over every tree the plan
-//! structured, and records the violations; a test can call the functions
-//! directly.
+//! Each of the two functions returns every violation that it finds as a
+//! [`ContractViolation`], which contains the node concerned and a
+//! [`ContractViolationKind`]. The `ContractViolationKind` identifies the
+//! broken rule and contains the values that describe the violation.
+//! [`ContractViolation::diagnostic`] returns the Error diagnostic
+//! [`ContractViolated`] (`flm.blocks.contract-violated`) that reports a
+//! violation. The two functions do not panic.
 //!
-//! Both functions begin with techy's [`validate_tree`], the rules every node
-//! tree obeys: about the order of nodes, the child nodes each argument and
-//! each node slot covers, and spans. (A node slot, techy's `ParsedSlot`, is a
-//! part of a node's content outside its arguments, such as an environment's
-//! body.) Both stop there when it fails, because every further check reads
-//! the tree through accessors that assume those rules. Both take time linear in the
-//! tree's size. The block-structure part first computes facts about each node in
-//! one walk in storage order (where a parent comes before its children), each
-//! from its parent's facts, and its rules read those facts.
+//! A violation is caused by a faulty program, never by the document: for
+//! instance by a rewrite stage, or by the [block-structure
+//! hook](super::hook::BlockStructure) of an element. The check stage
+//! `flm.blocks.check-contract` of the [`blocks`
+//! feature](crate::stdlib::features::blocks) checks each [frozen
+//! tree](crate::guide::concepts_overview#frozen-trees-and-computed-data) of a
+//! run against the parse part, and each structured tree against the
+//! block-structure part as well. This stage reports each violation as a
+//! diagnostic. You can also call the two functions directly, for instance in
+//! the tests of a feature.
+//!
+//! Both functions first check the tree with techy's [`validate_tree`], which
+//! tests the rules that every techy node tree satisfies, for instance that each
+//! node has exactly one parent. When the tree fails this test, the result
+//! contains only this violation ([`ContractViolationKind::Tree`]), and no other
+//! rule is checked: the other checks rely on these rules.
 //!
 //! # The parse part
 //!
-//! - **Every node has the right element.** Every node carries the
-//!   [element](crate::model::element::ElementSpec) that
-//!   [`resolve_element`] gives for its node kind (text, comment, group of each
-//!   group class, macro, environment, ...) under the [structural elements](crate::lang::structural::StructuralElements)
-//!   that its parsing state carries. The test compares element values, never
-//!   names; two different elements may even have the same name.
-//! - **Every callable's specification was built by FLM.** A callable's
-//!   specification is one of the wrapper types that FLM builds from the
-//!   features' element declarations ([`crate::lang::mint`]), techy's paragraph-break specification, or a
-//!   template placeholder. The two forms the parser gives a command no feature
-//!   defines are checked: `flm.unknown.macro` occurs only on a node written as
-//!   a macro, and `flm.unknown.environment` only on a node written as an
-//!   environment whose specification FLM built.
-//! - **A macro read by a fallback has nothing inside.** A macro that no
-//!   declaration defines is read by a fallback: a feature's (the mathematics
-//!   feature's, in mathematics mode) or the language's own. Such a node has no
-//!   arguments and no children.
-//! - **The text of a verbatim group was read with the markup rules off.** The
-//!   text children of a verbatim group, read from the group's own source, carry
-//!   a parsing state in which commands, comments, special character sequences
-//!   and paragraph breaks are disabled, which shows independently that the
-//!   parser read them as verbatim content (see [verbatim
-//!   regions](crate::guide::concepts_overview#verbatim-regions)). Only the
-//!   children from the group's own source are checked, because content that an
-//!   expansion put into a template's verbatim content comes from another source
-//!   and carries the state it was parsed with. Where text read with the rules
-//!   off ends up is not checked: an expansion places a verbatim argument's
-//!   characters wherever its template uses the argument. An empty verbatim group
-//!   satisfies the rule.
-//! - **An opaque wrapper has no delimiters.** A group of the opaque-wrapper
-//!   class ([`FlmGroupType::OpaqueWrapper`]), which minting places around the
-//!   content of an argument or a body to keep that content as written, has
-//!   empty opening and closing delimiters: it stands for no source text of its
-//!   own.
+//! In the following rules, a *callable node* is the node of a macro, an
+//! environment or a special character sequence.
+//!
+//! - **Elements.** The element of each node is the element that
+//!   [`resolve_element`] returns for the node. This element depends on the kind
+//!   of the node (text, comment, group of each group class, callable) and on
+//!   the parsing state of the node
+//!   ([`ElementMismatch`](ContractViolationKind::ElementMismatch)).
+//! - **Specifications.** The specification of each callable node is of one of
+//!   FLM's specification types, which contain the element of the node
+//!   ([`SpecNotMinted`](ContractViolationKind::SpecNotMinted)).
+//! - **Undefined commands.** A macro without a declaration is parsed with a
+//!   *fallback specification*: a fallback declared in a feature for the
+//!   parsing mode ([`FallbackDef`](crate::lang::mint::FallbackDef)), or else
+//!   the fallback of the language. A node parsed with the fallback of the
+//!   language has the element
+//!   [`flm.unknown.macro`](crate::lang::structural::UNKNOWN_MACRO). The node of
+//!   a macro parsed with a fallback specification has no arguments and no
+//!   children ([`FallbackShape`](ContractViolationKind::FallbackShape)). An
+//!   environment without a declaration is parsed in the same way, and with the
+//!   fallback of the language its node has the element
+//!   [`flm.unknown.environment`](crate::lang::structural::UNKNOWN_ENVIRONMENT).
+//!   Only a macro node may have the element `flm.unknown.macro`, and only an
+//!   environment node may have the element `flm.unknown.environment`
+//!   ([`UnknownCallableShape`](ContractViolationKind::UnknownCallableShape)).
+//! - **Verbatim text.** The text of a verbatim group is parsed with commands,
+//!   comments, special character sequences and paragraph breaks disabled
+//!   ([`VerbatimInteriorRulesOn`](ContractViolationKind::VerbatimInteriorRulesOn)).
+//!   See [verbatim regions](crate::guide::concepts_overview#verbatim-regions).
+//! - **Opaque wrappers.** A group of the opaque-wrapper class
+//!   ([`FlmGroupType::OpaqueWrapper`]) has empty delimiters
+//!   ([`OpaqueWrapperDelimiters`](ContractViolationKind::OpaqueWrapperDelimiters)).
 //!
 //! # The block-structure part
 //!
-//! - **Expansion is complete.** No template placeholder remains
-//!   (`PlaceholderSurvived`), and no node of an element carrying the [`Expand`]
-//!   aspect (a use of a user definition) remains (`UseSiteSurvived`). The two
-//!   are separate kinds because a plan may be asked to keep the uses of the
-//!   definitions expanded only when the plan asks for it
-//!   ([`ExpandPolicy::PerPlan`](crate::lang::rewrites::userdefs::ExpandPolicy::PerPlan);
-//!   the `flm.userdefs.kept` alternative). The
-//!   checker, a plain function of the tree, reports them anyway; the check
-//!   stage applies this rule only where the plan expanded the definitions.
-//! - **Paragraphs and content regions.** No paragraph-break marker remains
-//!   outside an opaque region. A paragraph has empty delimiters and holds
-//!   content (something other than comments and whitespace). No block-level
-//!   node is inside a paragraph. A displayed item, a node of block role
-//!   [`Displayed`](crate::model::aspects::BlockRole::Displayed), is inline
-//!   content: it may stand in a paragraph and wherever content is laid out
-//!   inline. What it holds is checked as for any callable, by the layouts of
-//!   its own arguments and body. A [content region](super) (a run of sibling
-//!   nodes laid out together) laid out as blocks holds nothing inline, a
-//!   displayed item included, only paragraphs, block-level nodes and
-//!   comments. A content region is laid out as blocks when it holds a
-//!   paragraph; when it is a body that its declaration lays out as blocks
-//!   (declared so, or following the block role `Block` of its element under
-//!   the default [`FromRole`](crate::lang::mint::BodyLayout::FromRole)), even
-//!   when it holds no paragraph; when it is an argument declared
-//!   [`Blocks`](crate::lang::mint::ArgLayout::Blocks); and when it is an
-//!   argument declared
-//!   [`InlineOrBlocks`](crate::lang::mint::ArgLayout::InlineOrBlocks) that holds
-//!   a block-level node, a paragraph included. No paragraph is inside content
-//!   laid out inline: not in a `{…}` group, not in an argument declared inline
-//!   (the default), and not in a body that its declaration lays out inline.
-//! - **Decorators are placed.** A
-//!   [`Leads`](crate::model::aspects::Placement::Leads) decorator is preceded in
-//!   its paragraph only by comments, a
-//!   [`Trails`](crate::model::aspects::Placement::Trails) decorator is followed
-//!   only by comments.
-//! - **Text is resolved.** Text outside opaque regions holds no tab, carriage
-//!   return or line feed and no two consecutive spaces; a paragraph (looking
-//!   through comments and edge decorators) neither starts nor ends with
-//!   whitespace: the text at its edges neither starts nor ends with whitespace,
-//!   and no node at its edges is a node whose element carries the
-//!   [`Whitespace`](crate::model::aspects::Whitespace) aspect (such as `~`);
-//!   no whitespace stands beside a displayed item, wherever the item stands:
-//!   looking past comments, the text before it does not end with whitespace,
-//!   the text after it does not start with whitespace, and the node on either
-//!   side is not a whitespace node; and no two text nodes are adjacent
-//!   siblings. The typographic substitutions are not checked, because the
-//!   options that decide them are not recorded in the tree.
-//! - **Source maps are consistent.** A source map is attached to a text node
-//!   only, and its pieces cover exactly that node's text.
+//! - **Expansion.** No template placeholder remains in the tree
+//!   ([`PlaceholderSurvived`](ContractViolationKind::PlaceholderSurvived)), and
+//!   no use of a user definition remains in the tree
+//!   ([`UseSiteSurvived`](ContractViolationKind::UseSiteSurvived)). A use of a
+//!   user definition is a node of an element with the [`Expand`] aspect. The
+//!   check stage does not report a remaining use of a user definition in a plan
+//!   in which these uses are kept for the lowering rules.
+//! - **Paragraph-break markers.** No paragraph-break marker remains outside
+//!   opaque regions
+//!   ([`ParbreakSurvived`](ContractViolationKind::ParbreakSurvived)). A
+//!   paragraph-break marker is the node that the parser creates for a blank
+//!   line.
+//! - **Paragraphs.** A paragraph has empty delimiters
+//!   ([`ParagraphDelimiters`](ContractViolationKind::ParagraphDelimiters)), and
+//!   contains something other than comments and whitespace
+//!   ([`EmptyParagraph`](ContractViolationKind::EmptyParagraph)). No child of a
+//!   paragraph has the block role [`Block`](BlockRole::Block)
+//!   ([`BlockInParagraph`](ContractViolationKind::BlockInParagraph)).
+//! - **Content laid out as blocks.** A [content region](super) laid out as
+//!   blocks contains only paragraphs, nodes of block role `Block`, and comments
+//!   ([`InlineInBlocksRegion`](ContractViolationKind::InlineInBlocksRegion)). A
+//!   displayed item, which is a node of block role
+//!   [`Displayed`](BlockRole::Displayed) such as `\[…\]`, is inline content:
+//!   it is placed inside a paragraph.
+//! - **Content laid out inline.** A content region laid out inline contains no
+//!   paragraph
+//!   ([`ParagraphInInlineContainer`](ContractViolationKind::ParagraphInInlineContainer)).
+//! - **Decorators.** A decorator of placement [`Leads`](Placement::Leads) is
+//!   preceded in its paragraph only by comments
+//!   ([`LeadsNotFirst`](ContractViolationKind::LeadsNotFirst)). A decorator of
+//!   placement [`Trails`](Placement::Trails) is followed in its paragraph only
+//!   by comments ([`TrailsNotLast`](ContractViolationKind::TrailsNotLast)).
+//! - **Text.** Text outside opaque regions contains no tab, carriage return,
+//!   line feed or two consecutive spaces
+//!   ([`WhitespaceNotCollapsed`](ContractViolationKind::WhitespaceNotCollapsed)),
+//!   and no two text nodes are adjacent siblings
+//!   ([`AdjacentText`](ContractViolationKind::AdjacentText)). A paragraph does
+//!   not begin or end with whitespace
+//!   ([`ParagraphEdgeNotTrimmed`](ContractViolationKind::ParagraphEdgeNotTrimmed)),
+//!   and no whitespace is placed directly before or after a displayed item
+//!   ([`WhitespaceBesideDisplayed`](ContractViolationKind::WhitespaceBesideDisplayed)).
+//!   In these two rules, whitespace includes the nodes of elements that have
+//!   the [`Whitespace`](crate::model::aspects::Whitespace) aspect, such as `~`.
+//! - **Source maps.** A source map
+//!   ([`TextSourceMap`](crate::lang::TextSourceMap)) is attached only to a text
+//!   node ([`SourceMapOnNonText`](ContractViolationKind::SourceMapOnNonText)),
+//!   and its pieces cover exactly the text of the node
+//!   ([`SourceMapDoesNotTile`](ContractViolationKind::SourceMapDoesNotTile)).
+//!
+//! The typographic substitutions of text resolution, such as `--` to an en
+//! dash, are not checked: the options with which they are enabled are not
+//! stored in the tree.
+//!
+//! # The layout of content regions
+//!
+//! The rules on content laid out as blocks and on content laid out inline
+//! depend on the layout of each content region. The checker determines this
+//! layout as follows:
+//!
+//! - The children of a `{…}` group are laid out inline.
+//! - The content of an argument is laid out as blocks when
+//!   [`argument_holds_blocks`] returns `true`, and inline otherwise. The
+//!   block-structure pass lays out arguments with the same function.
+//! - The content of the body of an environment, or of another node slot, is
+//!   laid out with the layout of its body declaration
+//!   ([`BodyLayout`](crate::lang::mint::BodyLayout)). A *node slot* (techy's
+//!   `ParsedSlot`) is a part of the content of a node outside its arguments.
+//! - The layout of the root of the tree is not stored in the tree, and neither
+//!   is the layout of a container node that a block-structure hook builds.
+//!   Such a node is checked as laid out as blocks when one of its children is a
+//!   paragraph, and as laid out inline otherwise.
+//!
+//! The content that a [block-structure hook](super::hook::BlockStructure) lays
+//! out is checked in the same way: the layout of a body or an argument is
+//! still determined from its declaration. Therefore, a container that a hook
+//! builds to hold paragraphs and blocks in a body laid out as blocks must be a
+//! node of an element of block role `Block`. In the same way, a hook must not
+//! place a paragraph in an argument whose declared layout is inline.
 //!
 //! # Opaque regions
 //!
-//! The pass copies an [opaque
-//! region](crate::guide::concepts_overview#opaque-regions) exactly as it was
-//! parsed or created: everything under a verbatim group or an opaque wrapper,
-//! and every node parsed in math mode (the content of a mathematics group, a
-//! math-mode environment body, a mathematics snippet). The rules about content
-//! (the remaining paragraph-break marker, the text rules) do not apply inside
-//! them; what a blank line inside mathematics means is checked by the
-//! mathematics feature.
+//! The rules on paragraph-break markers, on content regions and on text do not
+//! apply inside an [opaque
+//! region](crate::guide::concepts_overview#opaque-regions): the content of a
+//! verbatim group or of an opaque wrapper, and every node parsed in math mode.
+//! The block-structure pass copies these regions unchanged.
 //!
-//! An argument or a body that a construct of mathematics reads in **text** mode
-//! (the argument of a text command such as `\text{…}`) is not opaque: it is
-//! document content, the pass lays it out, and every rule above applies inside
-//! it. A paragraph there is reported as a paragraph inside content laid out
-//! inline, and its text is checked like any other text. Everything under a
-//! verbatim group or an opaque wrapper is opaque in every parsing mode
-//! ([`FlmGroupType::is_opaque_in_any_mode`]): reading verbatim content changes
-//! no mode, and an opaque wrapper keeps everything under it as written, a
-//! formula's text command included.
+//! Inside mathematics, an argument or a body that is parsed in text mode, such
+//! as the argument of `\text{…}`, is not opaque, and all rules apply inside it.
+//! The content of a verbatim group or of an opaque wrapper is opaque in every
+//! parsing mode.
 //!
-//! # What the checker does not check
+//! # Source text around arguments
 //!
-//! - Anything the tree alone cannot show: that a block-level node in inline
-//!   content came with a diagnostic, that the typographic substitutions
-//!   followed the options, or the layout of the root container or of a
-//!   container a block-structure hook built (a fragment's layout is not
-//!   recorded in the tree). The checker does not guess: such a container is
-//!   checked as content laid out as blocks only when it holds a paragraph.
-//! - **The source text around an argument or a body** that is part of how the
-//!   command was written rather than of its content: the whitespace before an
-//!   argument, the whitespace between two arguments, the line break that techy
-//!   skips after `\begin{verbatim}`. The pass copies that text unchanged and no
-//!   backend writes it, so the text rules apply only to the content of
-//!   arguments and bodies.
-//!
-//! Two rules bind an element's [block-structure hook](super::hook::BlockStructure)
-//! as much as the pass:
-//!
-//! - A body that its declaration lays out as blocks is checked as such even
-//!   when a hook laid it out. A hook must leave such a body holding only
-//!   paragraphs, block-level nodes and comments, so a container it builds to
-//!   hold blocks must itself be a node of an element whose block role is
-//!   `Block`.
-//! - An argument is checked against its declared layout in the same way: a
-//!   hook that lays out an argument declared inline as blocks is reported.
+//! The text rules do not apply to the source text that belongs to the syntax
+//! of a command, such as the whitespace before an argument or between two
+//! arguments. The block-structure pass copies this text unchanged, and backends
+//! do not write it.
 
 use std::any::Any;
 use std::fmt;
@@ -190,142 +194,216 @@ use crate::lang::text::is_space_byte;
 
 use super::predicates::{Region, argument_holds_blocks, is_content, is_opaque_group, slot_layout};
 
-/// The rule of the [tree contract](self) that a [`ContractViolation`] breaks,
-/// with the facts that describe the violation.
+/// A `ContractViolationKind` identifies the rule of the [tree contract](self)
+/// that a [`ContractViolation`] breaks, and contains the values that describe
+/// the violation, such as the name of the element concerned.
 ///
-/// [`as_str`](ContractViolationKind::as_str) returns the variant's name, which
-/// does not change when the message text changes; the [`Display`](fmt::Display)
-/// text describes the violation for a person.
+/// Each variant corresponds to one rule; the [module documentation](self)
+/// lists the rules. [`as_str`](ContractViolationKind::as_str) returns the name
+/// of the variant. Use this name, and not the [`Display`](fmt::Display) text,
+/// to test which rule a violation breaks: the `Display` text is a message for
+/// a person, and its wording can change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContractViolationKind {
-    /// techy's [`validate_tree`] failed: the tree breaks a rule every node tree
-    /// obeys. Nothing else was checked.
+    /// The tree fails techy's [`validate_tree`], which checks the rules that
+    /// every techy node tree satisfies. A result that contains this violation
+    /// contains no other violation, because no other rule is checked.
     Tree(TreeViolation),
-    /// The node's element is not the element value that
-    /// [`resolve_element`] gives for its node kind (text, comment, group of
-    /// each group class, macro, environment, ...) under the structural
-    /// elements of its parsing state. Element values are compared, never
-    /// names, so the two names may be the same.
+    /// The element of a node is not the element that [`resolve_element`]
+    /// returns for the node. This element depends on the kind of the node
+    /// (text, comment, group of each group class, callable) and on the parsing
+    /// state of the node. The two elements are compared as values: they can be
+    /// two different elements with the same name.
     ElementMismatch {
-        /// The name of the element that `resolve_element` gives.
+        /// The name of the element that [`resolve_element`] returns for the
+        /// node.
         expected: ElementName,
-        /// The name of the element the node carries.
+        /// The name of the element of the node.
         found: ElementName,
     },
-    /// A callable's specification is none of the wrapper types that FLM builds
-    /// from the features' element declarations ([`crate::lang::mint`]).
+    /// The specification of a callable node is not of one of FLM's
+    /// specification types, which contain the element of the node
+    /// ([`element_of_spec`]). The specifications of template placeholders and
+    /// of paragraph-break markers are accepted as well.
+    ///
+    /// The specifications that the parser resolves are always of these types.
+    /// This violation is caused by a program that builds a node with a
+    /// specification of its own.
     SpecNotMinted {
-        /// The callable's name as written.
+        /// The name of the callable, for instance `emph` for `\emph`.
         name: String,
     },
-    /// A node carries `flm.unknown.macro` but is not written as a macro, or
-    /// carries `flm.unknown.environment` but is not written as an environment
-    /// with a specification FLM built. These are the two forms the parser
-    /// gives a command that no feature defines.
+    /// The element of a node is the element of an undefined macro or of an
+    /// undefined environment, but the node does not have the matching form.
+    /// When no fallback declared in a feature applies, a macro or an
+    /// environment without a declaration is parsed into a node with one of
+    /// these two elements.
+    ///
+    /// Only a macro node may have the element
+    /// [`flm.unknown.macro`](crate::lang::structural::UNKNOWN_MACRO). Only an
+    /// environment node with an FLM environment specification
+    /// ([`FlmEnvironment`](crate::lang::mint::FlmEnvironment)) may have the
+    /// element
+    /// [`flm.unknown.environment`](crate::lang::structural::UNKNOWN_ENVIRONMENT).
     UnknownCallableShape {
-        /// The element the node carries.
+        /// The name of the element of the node.
         element: ElementName,
     },
-    /// A macro read by a fallback (a macro no declaration defines) has
-    /// arguments or children.
+    /// A macro node that is parsed with a fallback specification has arguments
+    /// or children.
+    ///
+    /// A *fallback specification* is the specification that the parser uses for
+    /// a macro without a declaration. You can declare a fallback for some
+    /// parsing modes in a feature, with
+    /// [`FallbackDef`](crate::lang::mint::FallbackDef). The language has a
+    /// fallback of its own, and a node parsed with it has the element
+    /// `flm.unknown.macro`. A macro that is parsed with a fallback specification
+    /// takes no arguments, so its node has no arguments and no children.
     FallbackShape {
-        /// The callable's name as written.
+        /// The name of the macro, without the backslash.
         name: String,
     },
-    /// A text child of a verbatim group, from the group's own source, was not
-    /// read with the markup rules off: commands, comments, special character
-    /// sequences and paragraph breaks disabled, except the rules that the
-    /// parse of a template keeps on for its placeholders.
+    /// A text node of a verbatim group was parsed with some markup rules
+    /// enabled. The text of a verbatim group must be parsed with commands,
+    /// comments, special character sequences and paragraph breaks disabled.
+    ///
+    /// In the parse of a template, the rules for placeholders remain enabled
+    /// under the [`RestrictedInterior::Template`] policy, and text parsed with
+    /// these rules is accepted. Only the text nodes that come from the source of
+    /// the group are checked, because text from another source can be placed in
+    /// the verbatim content of a template when a user definition is expanded.
     VerbatimInteriorRulesOn,
-    /// A group of the opaque-wrapper class
-    /// ([`FlmGroupType::OpaqueWrapper`]) has delimiters; an opaque wrapper's
-    /// delimiters must be empty.
+    /// A group of the opaque-wrapper class ([`FlmGroupType::OpaqueWrapper`])
+    /// has delimiters that are not empty. An opaque wrapper is not written in
+    /// the source: the parser places it around the content of an argument or a
+    /// body. Its delimiters must therefore be empty.
     OpaqueWrapperDelimiters {
-        /// The opening delimiter.
+        /// The opening delimiter of the group.
         open: String,
-        /// The closing delimiter.
+        /// The closing delimiter of the group.
         close: String,
     },
-    /// A template placeholder (a placeholder callable, or a node of the
-    /// placeholder element) remains after expansion.
+    /// A template placeholder remains in the tree: a callable node of the
+    /// placeholder type ([`FlmCallableType::Placeholder`]), or a node of the
+    /// placeholder element. Every placeholder is replaced when the user
+    /// definitions are expanded.
     PlaceholderSurvived,
-    /// A node of an element carrying the [`Expand`] aspect (a use of a user
-    /// definition) remains after expansion.
+    /// A use of a user definition remains in the tree. A use of a user
+    /// definition is a node of an element that has the [`Expand`] aspect. When
+    /// the user definitions are expanded, each use is replaced with the
+    /// expanded content of its definition.
+    ///
+    /// When the alternative `flm.userdefs.kept` is chosen for a plan, the uses
+    /// of the user definitions whose expansion policy is
+    /// [`ExpandPolicy::PerPlan`](crate::lang::rewrites::userdefs::ExpandPolicy::PerPlan)
+    /// are kept in the tree for the lowering rules. In such a plan, the check
+    /// stage `flm.blocks.check-contract` does not report this violation.
+    /// [`check_block_contract`] reports it in every tree.
     UseSiteSurvived {
-        /// The name of the remaining node's element.
+        /// The name of the element of the node.
         element: ElementName,
     },
-    /// A paragraph-break marker remains outside an opaque region after the
-    /// block-structure pass.
+    /// A paragraph-break marker remains outside an opaque region. A
+    /// paragraph-break marker is the node that the parser creates for a blank
+    /// line. The block-structure pass removes every marker outside opaque
+    /// regions.
     ParbreakSurvived,
-    /// A paragraph has delimiters; a paragraph's delimiters must be empty.
+    /// A paragraph has delimiters that are not empty. A paragraph is a group of
+    /// the paragraph class ([`FlmGroupType::Paragraph`]) that the
+    /// block-structure pass creates. A paragraph is not written in the source,
+    /// so its delimiters must be empty.
     ParagraphDelimiters {
-        /// The opening delimiter.
+        /// The opening delimiter of the paragraph.
         open: String,
-        /// The closing delimiter.
+        /// The closing delimiter of the paragraph.
         close: String,
     },
-    /// A paragraph holds nothing but comments and whitespace.
+    /// A paragraph contains nothing but comments and whitespace. Whitespace
+    /// includes text that consists only of whitespace, and the nodes of
+    /// elements that have the [`Whitespace`](crate::model::aspects::Whitespace)
+    /// aspect, such as `~`.
     EmptyParagraph,
-    /// A node of block role `Block` (a paragraph included) is a direct child of
-    /// a paragraph.
+    /// A child of a paragraph has the block role [`Block`](BlockRole::Block).
+    /// A paragraph has this block role too, so a paragraph inside a paragraph
+    /// is reported as well.
     BlockInParagraph {
-        /// The name of the node's element.
+        /// The name of the element of the child.
         element: ElementName,
     },
-    /// A [content region](super) laid out as blocks (one holding a paragraph, or a body
-    /// or an argument that its declaration lays out as blocks) also holds
-    /// something inline: a text node, a node of inline, displayed or decorator
-    /// role, a `{…}` group.
+    /// A [content region](super) laid out as blocks contains a node of the
+    /// wrong kind. In a content region laid out as blocks, each node must be a
+    /// paragraph, a node of block role [`Block`](BlockRole::Block), or a
+    /// comment. Any other node, for instance a text node or a displayed item,
+    /// must be placed inside a paragraph.
+    ///
+    /// The [module documentation](self#the-layout-of-content-regions) states
+    /// which content regions are laid out as blocks.
     InlineInBlocksRegion {
-        /// The name of the node's element.
+        /// The name of the element of the node.
         element: ElementName,
     },
-    /// A paragraph is inside content laid out inline: a `{…}` group, the
-    /// content of an argument laid out inline, or the content of a body that
-    /// its declaration lays out inline.
+    /// A paragraph is placed in content laid out inline: among the children of
+    /// a `{…}` group, or in the content of an argument or a body laid out
+    /// inline.
     ParagraphInInlineContainer {
-        /// The name of the container's element: the group's, or that of the
-        /// callable whose argument or body holds the paragraph.
+        /// The name of the element of the group, or of the callable node whose
+        /// argument or body contains the paragraph.
         element: ElementName,
     },
-    /// A [`Leads`](crate::model::aspects::Placement::Leads) decorator is
-    /// preceded in its paragraph by something other than a comment.
+    /// A decorator of placement [`Leads`](Placement::Leads) is preceded in its
+    /// paragraph by a node that is not a comment. Such a decorator must be the
+    /// first child of its paragraph, apart from comments.
     LeadsNotFirst {
-        /// The name of the decorator's element.
+        /// The name of the element of the decorator.
         element: ElementName,
     },
-    /// A [`Trails`](crate::model::aspects::Placement::Trails) decorator is
-    /// followed in its paragraph by something other than a comment.
+    /// A decorator of placement [`Trails`](Placement::Trails) is followed in
+    /// its paragraph by a node that is not a comment. Such a decorator must be
+    /// the last child of its paragraph, apart from comments.
     TrailsNotLast {
-        /// The name of the decorator's element.
+        /// The name of the element of the decorator.
         element: ElementName,
     },
-    /// Resolved text still holds a tab, a carriage return, a line feed, or two
-    /// consecutive spaces.
+    /// Text outside opaque regions contains a tab, a carriage return, a line
+    /// feed, or two consecutive spaces. During text resolution, each run of
+    /// whitespace is replaced with one space.
     WhitespaceNotCollapsed,
-    /// The text at the start of a paragraph starts with whitespace, the text
-    /// at its end ends with whitespace, or the node at its start or at its end
-    /// is a node whose element carries the
-    /// [`Whitespace`](crate::model::aspects::Whitespace) aspect.
+    /// A paragraph begins or ends with whitespace.
+    ///
+    /// The first child of the paragraph that is neither a comment nor a
+    /// [`Leads`](Placement::Leads) decorator must not be text that begins with
+    /// whitespace. The last child that is neither a comment nor a
+    /// [`Trails`](Placement::Trails) decorator must not be text that ends with
+    /// whitespace. Neither of these two children may be a node of an element
+    /// that has the [`Whitespace`](crate::model::aspects::Whitespace) aspect,
+    /// such as `~`.
     ParagraphEdgeNotTrimmed,
-    /// Whitespace stands beside a node of block role
-    /// [`Displayed`](BlockRole::Displayed), looking past comments: the text
-    /// before the node ends with whitespace, the text after it starts with
-    /// whitespace, or the node before or after it is a node whose element
-    /// carries the [`Whitespace`](crate::model::aspects::Whitespace) aspect.
-    /// The violation concerns that text or whitespace node.
+    /// Whitespace is placed directly before or after a displayed item, a node
+    /// of block role [`Displayed`](BlockRole::Displayed).
+    ///
+    /// On each side of the displayed item, the nearest node that is not a
+    /// comment is checked. The node before the item must not be text that ends
+    /// with whitespace, and the node after the item must not be text that
+    /// begins with whitespace. Neither node may be a node of an element that
+    /// has the [`Whitespace`](crate::model::aspects::Whitespace) aspect. The
+    /// violation concerns the node that breaks this rule, not the displayed
+    /// item.
     WhitespaceBesideDisplayed {
-        /// The name of the displayed node's element.
+        /// The name of the element of the displayed item.
         element: ElementName,
     },
-    /// Two text nodes outside an opaque region are adjacent siblings.
+    /// Two text nodes outside opaque regions are adjacent siblings. During text
+    /// resolution, adjacent text nodes are merged into one. The violation
+    /// concerns the first of the two text nodes.
     AdjacentText,
-    /// The pieces of a text node's source map do not cover its text exactly.
+    /// The source map of a text node does not cover the text of the node
+    /// exactly: the total length of its pieces differs from the length of the
+    /// text. A source map ([`TextSourceMap`](crate::lang::TextSourceMap))
+    /// stores the source range of each part of the text of a text node.
     SourceMapDoesNotTile {
-        /// The number of bytes the pieces cover.
+        /// The total length of the pieces of the source map, in bytes.
         mapped: u32,
-        /// The text's length in bytes.
+        /// The length of the text, in bytes.
         text_len: usize,
     },
     /// A source map is attached to a node that is not a text node.
@@ -333,9 +411,9 @@ pub enum ContractViolationKind {
 }
 
 impl ContractViolationKind {
-    /// Returns the variant's name (`"ElementMismatch"`, …), which identifies
-    /// the broken rule in the diagnostic and does not change when the message
-    /// text changes.
+    /// Returns the name of the variant, for instance `"ElementMismatch"`. The
+    /// name identifies the broken rule. The diagnostic [`ContractViolated`]
+    /// contains it in its field `rule`.
     pub const fn as_str(&self) -> &'static str {
         match self {
             ContractViolationKind::Tree(_) => "Tree",
@@ -374,130 +452,163 @@ impl fmt::Display for ContractViolationKind {
             ContractViolationKind::ElementMismatch { expected, found } if expected == found => {
                 write!(
                     f,
-                    "the node carries an element named ‘{found}’ that is not the element its \
-                     parser settings give to a node of this form (text, group, macro, environment, ...)"
+                    "Invalid element ‘{found}’: the element of this node must be \
+                     another element named ‘{found}’"
                 )
             }
             ContractViolationKind::ElementMismatch { expected, found } => {
                 write!(
                     f,
-                    "the node carries the element ‘{found}’, but the parser settings it was read with \
-                     give the element ‘{expected}’ to a node of this form"
+                    "Invalid element ‘{found}’: the element of this node must be \
+                     ‘{expected}’"
                 )
             }
             ContractViolationKind::SpecNotMinted { name } => {
-                write!(f, "the command ‘{name}’ has a specification that FLM did not build")
+                write!(
+                    f,
+                    "Invalid specification for the command ‘{name}’: the \
+                     specification must be of one of the FLM specification types"
+                )
             }
             ContractViolationKind::UnknownCallableShape { element } => {
                 write!(
                     f,
-                    "a node carries ‘{element}’ but is not written as the command form \
-                     that this element requires"
+                    "Element ‘{element}’ on a node of the wrong kind \
+                     (‘flm.unknown.macro’ requires a macro node, \
+                     ‘flm.unknown.environment’ an environment node)"
                 )
             }
             ContractViolationKind::FallbackShape { name } => {
                 write!(
                     f,
-                    "the macro ‘{name}’, which no declaration defines, must have no arguments and no content"
+                    "Unexpected arguments or children on the undeclared macro \
+                     ‘\\{name}’"
                 )
             }
             ContractViolationKind::VerbatimInteriorRulesOn => {
                 write!(
                     f,
-                    "the text of a verbatim group was not read with the markup rules switched off"
+                    "Invalid parsing state for the text of a verbatim group: commands, comments, \
+                     special character sequences and paragraph breaks must be disabled"
                 )
             }
             ContractViolationKind::OpaqueWrapperDelimiters { open, close } => {
                 write!(
                     f,
-                    "a group that keeps its content as written has the delimiters {open:?} and \
-                     {close:?}, and must have none"
+                    "Invalid delimiters ‘{open}’ and ‘{close}’ of an \
+                     opaque wrapper: opaque wrappers must have empty delimiters"
                 )
             }
             ContractViolationKind::PlaceholderSurvived => {
-                write!(f, "a template placeholder remains after expansion")
+                write!(f, "Template placeholder left in the tree after expansion")
             }
             ContractViolationKind::UseSiteSurvived { element } => {
                 write!(
                     f,
-                    "a use of the user definition ‘{element}’ remains after expansion"
+                    "Use of the user definition ‘{element}’ left in the tree after \
+                     expansion"
                 )
             }
             ContractViolationKind::ParbreakSurvived => {
                 write!(
                     f,
-                    "a paragraph break remains outside mathematics, verbatim content and content \
-                     kept as written"
+                    "Paragraph-break marker left outside an opaque region after the \
+                     block-structure pass"
                 )
             }
             ContractViolationKind::ParagraphDelimiters { open, close } => {
                 write!(
                     f,
-                    "a paragraph has the delimiters {open:?} and {close:?}, and must have none"
+                    "Invalid delimiters ‘{open}’ and ‘{close}’ of a \
+                     paragraph: paragraphs must have empty delimiters"
                 )
             }
-            ContractViolationKind::EmptyParagraph => write!(f, "a paragraph holds nothing but comments and whitespace"),
+            ContractViolationKind::EmptyParagraph => {
+                write!(
+                    f,
+                    "Empty paragraph: a paragraph must contain something other than whitespace \
+                     and comments"
+                )
+            }
             ContractViolationKind::BlockInParagraph { element } => {
-                write!(f, "the block-level node ‘{element}’ is inside a paragraph")
+                write!(
+                    f,
+                    "Block-level element ‘{element}’ may not be placed inside a \
+                     paragraph"
+                )
             }
             ContractViolationKind::InlineInBlocksRegion { element } => {
-                write!(f, "the inline node ‘{element}’ is placed between blocks, outside any paragraph")
+                write!(
+                    f,
+                    "Element ‘{element}’ may not be placed outside a paragraph in \
+                     content laid out as blocks"
+                )
             }
             ContractViolationKind::ParagraphInInlineContainer { element } => {
                 write!(
                     f,
-                    "a paragraph is inside ‘{element}’, whose content is laid out inline"
+                    "Paragraphs may not be placed inside the inline content of \
+                     ‘{element}’"
                 )
             }
             ContractViolationKind::LeadsNotFirst { element } => {
                 write!(
                     f,
-                    "the decorator ‘{element}’ must come first in its paragraph"
+                    "The decorator ‘{element}’ must come first in its paragraph"
                 )
             }
             ContractViolationKind::TrailsNotLast { element } => {
                 write!(
                     f,
-                    "the decorator ‘{element}’ must come last in its paragraph"
+                    "The decorator ‘{element}’ must come last in its paragraph"
                 )
             }
             ContractViolationKind::WhitespaceNotCollapsed => {
-                write!(f, "a text node holds a tab, a line break or two consecutive spaces")
+                write!(
+                    f,
+                    "Tabs, line breaks and consecutive spaces may not remain in text after the \
+                     block-structure pass"
+                )
             }
             ContractViolationKind::ParagraphEdgeNotTrimmed => {
-                write!(f, "a paragraph begins or ends with whitespace")
+                write!(f, "Paragraphs may not begin or end with whitespace")
             }
             ContractViolationKind::WhitespaceBesideDisplayed { element } => {
                 write!(
                     f,
-                    "the displayed item ‘{element}’ must have no whitespace beside it"
+                    "The displayed item ‘{element}’ must have no whitespace beside it"
                 )
             }
-            ContractViolationKind::AdjacentText => write!(f, "two text nodes follow each other without a node between them"),
+            ContractViolationKind::AdjacentText => {
+                write!(f, "Adjacent text nodes must be merged into one text node")
+            }
             ContractViolationKind::SourceMapDoesNotTile { mapped, text_len } => {
                 write!(
                     f,
-                    "the source map of a text node covers {mapped} bytes, and its text has {text_len} bytes"
+                    "Invalid source map of a text node: the map covers {mapped} bytes and the \
+                     text has {text_len} bytes"
                 )
             }
             ContractViolationKind::SourceMapOnNonText => {
-                write!(f, "a source map is attached to a node that is not text")
+                write!(f, "Source maps may only be attached to text nodes")
             }
         }
     }
 }
 
-/// One violation of the [tree contract](self): the node it concerns and the
-/// rule it breaks.
+/// A `ContractViolation` is one violation of the [tree contract](self): the
+/// node that it concerns and the rule that it breaks.
 ///
-/// [`check_parse_contract`] and [`check_block_contract`] return these;
-/// [`diagnostic`](ContractViolation::diagnostic) turns one into a diagnostic.
+/// [`check_parse_contract`] and [`check_block_contract`] return the violations
+/// that they find. [`diagnostic`](ContractViolation::diagnostic) returns the
+/// diagnostic that reports a violation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContractViolation {
-    /// The node the violation concerns, or `None` when no single node can be
-    /// given (a violation of techy's [`validate_tree`] may concern none).
+    /// The node that the violation concerns, or `None` when the violation
+    /// concerns no single node. Only a violation of techy's [`validate_tree`]
+    /// ([`ContractViolationKind::Tree`]) can concern no node.
     pub node: Option<NodeId>,
-    /// The rule broken, with the facts that describe the violation.
+    /// The broken rule, with the values that describe the violation.
     pub kind: ContractViolationKind,
 }
 
@@ -509,9 +620,12 @@ impl ContractViolation {
         }
     }
 
-    /// Returns the violation as an Error diagnostic ([`ContractViolated`]) at
-    /// the span of the node in `tree` (the root's span when the violation
-    /// concerns no node), for a check stage to record.
+    /// Returns the Error diagnostic [`ContractViolated`] that reports this
+    /// violation.
+    ///
+    /// `tree` is the tree that was checked. The diagnostic is placed at the
+    /// span of the node that the violation concerns, or at the span of the root
+    /// of `tree` when the violation concerns no node.
     pub fn diagnostic(&self, tree: &NodeTree<Flm>) -> FlmDiagnostic {
         let span = self
             .node
@@ -525,49 +639,59 @@ impl ContractViolation {
 impl fmt::Display for ContractViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.node {
-            Some(node) => write!(f, "node {node:?}: {}", self.kind),
+            Some(node) => write!(f, "{} (node {})", self.kind, node.index()),
             None => write!(f, "{}", self.kind),
         }
     }
 }
 
-/// Condition `flm.blocks.contract-violated`: a tree breaks a rule of the
-/// [tree contract](self). This is a fault in the program that built the tree,
-/// not in the document.
+/// The error that is reported when a document tree breaks a rule of the
+/// [tree contract](self) (`flm.blocks.contract-violated`).
 ///
-/// [`ContractViolation::diagnostic`] builds it; the check stage of the
-/// `blocks` feature records one for each violation it finds.
+/// A document cannot cause this error: it is caused by a faulty program, for
+/// instance a rewrite stage or the [block-structure
+/// hook](super::hook::BlockStructure) of an element.
 ///
-/// Recovery: none; the tree is not changed, and the diagnostic is placed at
-/// the node the violation concerns.
+/// Reported by the check stage `flm.blocks.check-contract` of the [`blocks`
+/// feature](crate::stdlib::features::blocks), once for each violation, at the
+/// position of the node that the violation concerns.
+/// [`ContractViolation::diagnostic`] creates this diagnostic. The check stage
+/// does not change the tree.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.contract-violated",
-    message = "the document tree breaks the structural rule {rule}: {detail}"
+    message = "{detail} (tree contract rule ‘{rule}’)"
 )]
 pub struct ContractViolated {
-    /// The name of the broken rule ([`ContractViolationKind::as_str`]).
+    /// The name of the broken rule, as returned by
+    /// [`ContractViolationKind::as_str`], for instance
+    /// `ParagraphInInlineContainer`.
     pub rule: String,
-    /// The violation described for a person: the [`Display`](fmt::Display)
-    /// text of the [`ContractViolationKind`].
+    /// The description of the violation: the [`Display`](fmt::Display) text of
+    /// the [`ContractViolationKind`].
     pub detail: String,
 }
 
 // --- per-node facts ---------------------------------------------------------------------
 
-/// The facts about each node that the rules read, indexed by storage index and
-/// computed in one walk in storage order: a node's facts follow from its
-/// parent's, which come first (techy's tree rules place children after their
-/// parent).
+/// Facts about each node of a tree, which are used by the checks of the
+/// block-structure part. Each vector is indexed by the storage index of the
+/// node.
+///
+/// [`Facts::of`] computes the facts in one walk in storage order. The facts of
+/// a node are derived from the facts of its parent. In a techy tree, each node
+/// is stored after its parent, so the facts of the parent are known when the
+/// walk reaches the node.
 struct Facts {
-    /// The node is inside an opaque region: under a verbatim group or an
-    /// opaque wrapper, or parsed in math mode.
+    /// Whether the node is inside an opaque region: under a verbatim group or
+    /// an opaque wrapper, or parsed in math mode.
     opaque: Vec<bool>,
-    /// The node holds the content of an argument of a callable (the node is
-    /// the argument's group) or of one of the callable's node slots (the node
-    /// is the slot's container; a node slot, techy's `ParsedSlot`, is a part of
-    /// a node's content outside its arguments), so its children are that
-    /// content and are checked through the callable.
+    /// Whether the node is the content parent of an argument or a node slot of
+    /// a callable, that is, the node whose children are the content of the
+    /// argument or the slot (techy's `ChildRegion::content_parent`). The
+    /// children of such a node are checked with the layout of the argument or
+    /// the slot ([`check_callable_regions`]), not as the children of a group or
+    /// of a container.
     content_parent: Vec<bool>,
 }
 
@@ -624,15 +748,16 @@ impl Facts {
 // --- the parse-level part ---------------------------------------------------------------
 
 /// Checks `tree` against the parse part of the [tree contract](self), and
-/// returns every violation: every node has the right element, every
-/// callable's specification was built by FLM, a macro read by a fallback has
-/// nothing inside, the text of a verbatim group was read with the markup
-/// rules off, and an opaque wrapper has no delimiters.
+/// returns every violation found.
 ///
-/// The violations come in the tree's storage order; the result is empty when
-/// the tree satisfies the rules. When techy's [`validate_tree`] fails, that one
-/// violation is the whole result and nothing else is checked. Every tree
-/// satisfies these rules after parsing and after every rewrite.
+/// The parse part contains the rules that every tree satisfies after parsing
+/// and after each rewrite; the [module documentation](self#the-parse-part)
+/// lists them. The result is empty when `tree` satisfies all of these rules.
+/// When `tree` fails techy's [`validate_tree`], the result contains only this
+/// violation, and no other rule is checked.
+///
+/// To check a tree after the block-structure pass, call
+/// [`check_block_contract`] as well.
 ///
 /// # Examples
 ///
@@ -652,8 +777,6 @@ impl Facts {
 ///
 /// assert!(check_parse_contract(fragment.tree()).is_empty());
 /// ```
-///
-/// See also [`check_block_contract`], for what a structured tree adds.
 pub fn check_parse_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
     let mut out = Vec::new();
     if let Err(violation) = validate_tree(tree) {
@@ -760,15 +883,19 @@ pub fn check_parse_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
     out
 }
 
-/// Whether `node`'s parsing state is the state of verbatim content as the
-/// policy for restricted interiors builds it: comments and paragraph breaks
-/// disabled, and commands and special character sequences disabled too, except
-/// where the state carries the [`Template`](RestrictedInterior::Template)
-/// policy of a template parse and that policy keeps them (commands when it
-/// lists a command syntax, the placeholder escape; special character
-/// sequences when it keeps them on). A verbatim group copied from a template
-/// keeps the text its template was parsed with, so its own text carries that
-/// policy.
+/// Returns whether `node` was parsed with the markup rules of verbatim content
+/// disabled.
+///
+/// Comments and paragraph breaks must be disabled. Commands and special
+/// character sequences must be disabled as well, except in the parse of a
+/// template. In the parse of a template, the field `restricted_interior` of
+/// the parsing state is [`Template`](RestrictedInterior::Template). The fields
+/// of its [`TemplateInteriorRules`](crate::lang::ext::TemplateInteriorRules)
+/// determine which rules remain enabled: commands when the list `commands` is
+/// not empty, and special character sequences when `specials` is `true`. The text nodes of
+/// a verbatim group in a template are parsed in this state. When the template
+/// is expanded, the copies of the group in the document contain these text
+/// nodes with their parsing state.
 fn interior_rules_off(node: &NodeRef<'_, Flm>) -> bool {
     let state = node.parsing_state();
     let rules = state.rules();
@@ -782,8 +909,10 @@ fn interior_rules_off(node: &NodeRef<'_, Flm>) -> bool {
         && (specials_listed || !rules.specials.enabled)
 }
 
-/// The regions of a callable's arguments and node slots (techy's `ParsedSlot`,
-/// the parts of its content outside the arguments), in record order.
+/// Returns the regions of the arguments and the node slots of `callable`, in
+/// the order in which they are stored in `callable`: the arguments first, then
+/// the node slots. An argument that is not written in the source has no region and
+/// is skipped.
 fn regions(callable: &CallableData<Flm>) -> impl Iterator<Item = &ChildRegion> {
     callable
         .arguments
@@ -792,13 +921,19 @@ fn regions(callable: &CallableData<Flm>) -> impl Iterator<Item = &ChildRegion> {
         .chain(callable.slots.iter().map(|slot| &slot.region))
 }
 
-/// Whether a node is source text around an argument or a body rather than
-/// content (see the module documentation): a direct child of a callable that
-/// lies in no content range anchored on the callable itself, neither an
-/// argument's nor a node slot's (a node slot, techy's `ParsedSlot`, is a part
-/// of the callable's content outside its arguments), or a child of the node
-/// holding an argument's or slot's content that lies outside that content
-/// range.
+/// Returns whether `node` is source text around an argument or a body, such as
+/// the whitespace between two arguments, and not content (see [the module
+/// documentation](self#source-text-around-arguments)).
+///
+/// The *content parent* of an argument or a node slot is the node whose
+/// children are its content (techy's `ChildRegion::content_parent`). `node` is
+/// source text around an argument or a body in two cases:
+///
+/// - `node` is a child of a callable node, and is in no content range whose
+///   content parent is this callable node;
+/// - `node` is a child of the content parent of an argument or a node slot of
+///   a callable node, and is outside the content range of this argument or
+///   slot.
 fn is_region_noise(node: &NodeRef<'_, Flm>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
@@ -822,15 +957,20 @@ fn is_region_noise(node: &NodeRef<'_, Flm>) -> bool {
 // --- the block-structure part -----------------------------------------------------------
 
 /// Checks `tree` against the block-structure part of the [tree
-/// contract](self), and returns every violation: expansion is complete,
-/// paragraphs and content regions are laid out, decorators are placed, text is
-/// resolved, and source maps are consistent. It assumes that the tree satisfies
-/// the parse part ([`check_parse_contract`]); a tree returned by
-/// [`structure`](super::structure) satisfies both.
+/// contract](self), and returns every violation found.
 ///
-/// The violations come in the tree's storage order; the result is empty when
-/// the tree satisfies the rules. When techy's [`validate_tree`] fails, that one
-/// violation is the whole result and nothing else is checked.
+/// The block-structure part contains the rules that a tree satisfies after the
+/// [block-structure pass](super::structure); the [module
+/// documentation](self#the-block-structure-part) lists them. This function
+/// checks only these rules, and assumes that `tree` satisfies the parse part.
+/// Call [`check_parse_contract`] to check the parse part.
+///
+/// The result is empty when `tree` satisfies all of these rules. When `tree`
+/// fails techy's [`validate_tree`], the result contains only this violation,
+/// and no other rule is checked. A remaining use of a user definition is
+/// reported in every tree
+/// ([`UseSiteSurvived`](ContractViolationKind::UseSiteSurvived)), also in a
+/// tree in which these uses are kept for the lowering rules.
 ///
 /// # Examples
 ///
@@ -853,11 +993,9 @@ fn is_region_noise(node: &NodeRef<'_, Flm>) -> bool {
 ///     fragment.tree(), FragmentLayout::Blocks, &BlocksConfig::new(), &mut diags,
 /// ).expect("the input is shallow enough to structure");
 ///
-/// // What the pass produces satisfies the tree contract.
+/// // The tree that the pass returns satisfies the block-structure part.
 /// assert!(check_block_contract(&tree).is_empty());
 /// ```
-///
-/// See also [`check_parse_contract`], the part this one assumes.
 pub fn check_block_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
     let mut out = Vec::new();
     if let Err(violation) = validate_tree(tree) {
@@ -952,8 +1090,9 @@ pub fn check_block_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
     out
 }
 
-/// The checks on one paragraph: delimiters, content, block roles, the
-/// whitespace beside its displayed items, edges.
+/// Checks one paragraph and adds each violation to `out`: its delimiters, its
+/// content, the block role of each child, the position of its decorators, the
+/// whitespace beside its displayed items, and the whitespace at its edges.
 fn check_paragraph(
     paragraph: &NodeRef<'_, Flm>,
     facts: &Facts,
@@ -1023,10 +1162,7 @@ fn check_paragraph(
     // A whitespace node at an edge is edge whitespace too: the pass removes it
     // with the whitespace-only text there.
     if let Some(head) = children.iter().find(|child| !leads(child)) {
-        let blank = head
-            .chars()
-            .is_some_and(|text| text.bytes().next().is_some_and(is_space_byte));
-        if blank || is_whitespace_of(head) {
+        if whitespace_at(head, Edge::Start) {
             out.push(ContractViolation::at(
                 head,
                 ContractViolationKind::ParagraphEdgeNotTrimmed,
@@ -1034,10 +1170,7 @@ fn check_paragraph(
         }
     }
     if let Some(tail) = children.iter().rev().find(|child| !trails(child)) {
-        let blank = tail
-            .chars()
-            .is_some_and(|text| text.bytes().next_back().is_some_and(is_space_byte));
-        if blank || is_whitespace_of(tail) {
+        if whitespace_at(tail, Edge::End) {
             out.push(ContractViolation::at(
                 tail,
                 ContractViolationKind::ParagraphEdgeNotTrimmed,
@@ -1046,17 +1179,15 @@ fn check_paragraph(
     }
 }
 
-/// The checks on a callable's arguments and node slots (techy's `ParsedSlot`,
-/// the parts of its content outside the arguments, such as an environment's
-/// body). An argument's content is checked
-/// as blocks exactly when [`argument_holds_blocks`] returns `true`
-/// (declared blocks, or declared `InlineOrBlocks` and holding a block-level
-/// node, a paragraph included), and as inline content otherwise. A slot's
-/// content follows the body declaration's layout: checked as blocks, as inline
-/// content, or not at all when it is opaque (a verbatim body, a body under an
-/// opaque wrapper, a body read in math mode). Content inside an opaque region
-/// is skipped in every case (an argument or a body that takes math mode from
-/// around it, the content of an argument under an opaque wrapper).
+/// Checks the content of each argument and each node slot of the callable node
+/// `node` against the layout of the argument or the slot, and adds each
+/// violation to `out`.
+///
+/// The content of an argument is checked as laid out as blocks when
+/// [`argument_holds_blocks`] returns `true`, and as laid out inline otherwise.
+/// The content of a node slot is checked with the layout that [`slot_layout`]
+/// returns; the content of an opaque slot, such as a verbatim body, is not
+/// checked. [`check_region`] skips the nodes inside an opaque region.
 fn check_callable_regions(
     node: &NodeRef<'_, Flm>,
     facts: &Facts,
@@ -1080,12 +1211,17 @@ fn check_callable_regions(
     }
 }
 
-/// Checks the content of one of `node`'s arguments or node slots (techy's
-/// `ParsedSlot`, the parts of its content outside the arguments) against the rule of
-/// `layout`: nothing inline when laid out as blocks; no paragraph, and no
-/// whitespace beside a displayed item, when laid out inline; nothing checked
-/// when opaque. Children inside an opaque region are skipped regardless of
-/// the layout.
+/// Checks the nodes `content` of one argument or node slot of the callable node
+/// `node` against `layout`, and adds each violation to `out`.
+///
+/// - [`Region::Blocks`]: each node must be a paragraph, a node of block role
+///   `Block`, or a comment.
+/// - [`Region::Inline`]: no node may be a paragraph, and no whitespace may be
+///   placed beside a displayed item. A paragraph is reported with the element
+///   of `node`.
+/// - [`Region::Raw`]: the content is opaque, and nothing is checked.
+///
+/// The nodes inside an opaque region are skipped in every layout.
 fn check_region<'t>(
     node: &NodeRef<'t, Flm>,
     content: impl Iterator<Item = NodeRef<'t, Flm>>,
@@ -1119,8 +1255,14 @@ fn check_region<'t>(
     }
 }
 
-/// The checks on a `{…}` group, whose content is inline: no paragraph among
-/// its children, and no whitespace beside a displayed item.
+/// Checks the children of the `{…}` group `group`, whose content is always laid
+/// out inline, and adds each violation to `out`. No child may be a paragraph,
+/// and no whitespace may be placed beside a displayed item. `element` is the
+/// element of `group`.
+///
+/// [`check_block_contract`] does not call this function for a group that is
+/// the content parent of an argument: [`check_callable_regions`] checks the
+/// children of such a group.
 fn check_inline_container(
     group: &NodeRef<'_, Flm>,
     element: &ElementSpec,
@@ -1140,10 +1282,18 @@ fn check_inline_container(
     }
 }
 
-/// The checks on a container whose layout the tree does not record (the root,
-/// a container a hook built): when it holds a paragraph, it is laid out as
-/// blocks, and then it must hold nothing inline; otherwise no whitespace
-/// stands beside a displayed item among its children.
+/// Checks the children of the container node `list`, whose layout is not
+/// stored in the tree, and adds each violation to `out`. Such a container is
+/// the root of the tree, or a container that a block-structure hook builds.
+///
+/// When a child of `list` is a paragraph, `list` is checked as laid out as
+/// blocks: each child must be a paragraph, a node of block role `Block`, or a
+/// comment. Otherwise, no whitespace may be placed beside a displayed item
+/// among the children.
+///
+/// [`check_block_contract`] does not call this function for a container that
+/// is the content parent of an argument or a node slot:
+/// [`check_callable_regions`] checks the children of such a container.
 fn check_list(list: &NodeRef<'_, Flm>, facts: &Facts, out: &mut Vec<ContractViolation>) {
     let children: Vec<NodeRef<'_, Flm>> = list.children().iter().collect();
     let blocks = children.iter().any(is_paragraph);
@@ -1159,12 +1309,16 @@ fn check_list(list: &NodeRef<'_, Flm>, facts: &Facts, out: &mut Vec<ContractViol
     }
 }
 
-/// The check beside the displayed item `run[index]`, a node of block role
-/// [`Displayed`](BlockRole::Displayed) among the sibling content nodes `run`:
-/// the nearest node on each side, looking past comments, is neither text
-/// with whitespace on the side facing the item nor a whitespace node. A
-/// violation is placed at that text or whitespace node. A neighbor inside an
-/// opaque region is exempt, as it is from every text rule.
+/// Checks the whitespace beside the displayed item `run[index]`, a node of
+/// block role [`Displayed`](BlockRole::Displayed) among the sibling nodes
+/// `run`, and adds each violation to `out`.
+///
+/// On each side of the item, the nearest node that is not a comment is
+/// checked. This neighbor must not be text with whitespace on the side of the
+/// item, and must not be a node of an element that has the
+/// [`Whitespace`](crate::model::aspects::Whitespace) aspect. A violation is
+/// reported at the neighbor. A neighbor inside an opaque region is not
+/// checked.
 fn check_beside_displayed(
     run: &[NodeRef<'_, Flm>],
     index: usize,
@@ -1175,21 +1329,11 @@ fn check_beside_displayed(
         .iter()
         .rev()
         .find(|node| !node.is_comment())
-        .filter(|node| {
-            is_whitespace_of(node)
-                || node
-                    .chars()
-                    .is_some_and(|text| text.bytes().next_back().is_some_and(is_space_byte))
-        });
+        .filter(|node| whitespace_at(node, Edge::End));
     let after = run[index + 1..]
         .iter()
         .find(|node| !node.is_comment())
-        .filter(|node| {
-            is_whitespace_of(node)
-                || node
-                    .chars()
-                    .is_some_and(|text| text.bytes().next().is_some_and(is_space_byte))
-        });
+        .filter(|node| whitespace_at(node, Edge::Start));
     for neighbor in before.into_iter().chain(after) {
         if !facts.opaque(neighbor) {
             let kind = ContractViolationKind::WhitespaceBesideDisplayed {
@@ -1198,6 +1342,27 @@ fn check_beside_displayed(
             out.push(ContractViolation::at(neighbor, kind));
         }
     }
+}
+
+/// One edge of a node.
+#[derive(Clone, Copy)]
+enum Edge {
+    Start,
+    End,
+}
+
+/// Returns whether `node` has whitespace at its edge `edge`: whether it is
+/// text whose first or last character is whitespace, or a node of an element
+/// that has the [`Whitespace`](crate::model::aspects::Whitespace) aspect.
+fn whitespace_at(node: &NodeRef<'_, Flm>, edge: Edge) -> bool {
+    is_whitespace_of(node)
+        || node.chars().is_some_and(|text| {
+            let byte = match edge {
+                Edge::Start => text.bytes().next(),
+                Edge::End => text.bytes().next_back(),
+            };
+            byte.is_some_and(is_space_byte)
+        })
 }
 
 fn is_paragraph(node: &NodeRef<'_, Flm>) -> bool {
@@ -1210,16 +1375,15 @@ fn is_displayed(node: &NodeRef<'_, Flm>) -> bool {
     block_role_of(node) == BlockRole::Displayed
 }
 
-/// Whether a node may be a child of a content region laid out as blocks: a
-/// paragraph, a node of block role `Block`, or a comment.
+/// Returns whether `node` may be placed in a content region laid out as
+/// blocks: a paragraph, a node of block role `Block`, or a comment.
 fn is_block_child(node: &NodeRef<'_, Flm>) -> bool {
     is_paragraph(node) || node.is_comment() || matches!(block_role_of(node), BlockRole::Block)
 }
 
-/// Whether a node is text that text resolution has resolved: content text
-/// outside every opaque region (math-mode text, and the content of mathematics
-/// groups, verbatim groups and opaque wrappers and everything inside them, are
-/// not resolved), excluding the source text around an argument or a body.
+/// Returns whether `node` is a text node that the block-structure pass
+/// resolves: a text node outside every opaque region that is not source text
+/// around an argument or a body ([`is_region_noise`]).
 fn is_resolved_text(node: &NodeRef<'_, Flm>, facts: &Facts) -> bool {
     node.is_chars() && !facts.opaque(node) && !is_region_noise(node)
 }

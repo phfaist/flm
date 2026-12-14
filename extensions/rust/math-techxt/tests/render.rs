@@ -110,7 +110,13 @@ fn a_private_use_character_of_a_formula_is_an_error_and_the_formula_gets_no_row(
 
 #[test]
 fn an_equation_line_without_mathematics_is_an_error() {
-    let (rows, diagnostics) = rendered("\\begin{gather}\n  a \\\\ \\label{eq:x}\n\\end{gather}\n");
+    let source = "\\begin{gather}\n  a \\\\ \\label{eq:x}\n\\end{gather}\n";
+    let (rows, diagnostics) = rendered(source);
     assert_eq!(diagnostics, [at("math-techxt.empty-line", "Error", " ")]);
     assert_eq!(rows.len(), 1);
+    // The line is counted from 1: the empty line is the second.
+    let run = run(&registry(), text::WORKFLOW, source);
+    flm_core::dump::diag::expect(run.diagnostics().iter(), "math-techxt.empty-line")
+        .data(json!({ "environment": "gather", "line": 2 }))
+        .once();
 }

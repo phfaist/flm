@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 /// A fresh folder for one test, under the build folder.
 fn folder(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flm-extensions-{name}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extensions-data-{name}"));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
     path

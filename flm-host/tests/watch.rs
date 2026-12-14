@@ -21,7 +21,7 @@ use flm_host::session::{Input, Request};
 use flm_core::stdlib::features::compose::region_id;
 use flm_host::watch::update::{BuildOutput, PageChange};
 use flm_host::watch::watcher::{Seen, Watcher};
-use flm_host::watch::{Built, Event, Handle, Preparation, Watch};
+use flm_host::watch::{Built, Event, Handle, Preparation, Watch, build_settings};
 
 #[path = "support/diagnostics.rs"]
 mod diagnostics;
@@ -118,7 +118,8 @@ fn in_memory(files: &Shared) -> Watch {
     let mut request = Request::new(Input::File(String::from("doc/paper.flm")));
     request.default_math = flm_host::seed::MathChoice::processor("passthrough");
     request.naming = Naming::File { name: String::from("paper.html") };
-    Watch::new(request, Arc::new(files.clone()), Vec::new())
+    request.continue_with_errors = true;
+    Watch::new(request, Arc::new(files.clone()), Vec::new()).preview_settings(build_settings())
 }
 
 const DOC: &str = "---\ntitle: Notes\n---\nHello\\footnote{A first note.}.\n\nA second paragraph.\n";

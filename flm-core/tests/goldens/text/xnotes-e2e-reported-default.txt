@@ -3,8 +3,8 @@ A heading holds blocks¹
 
 A formula holds blocks:
   \begin{equation}
-  x \text{where a note stands2}
-  \tag*{(1)}\end{equation}
+  x \text{ where a note stands²}\tag*{(1)}
+  \end{equation}
 
 A note refers nowhere.³
 

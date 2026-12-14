@@ -103,8 +103,9 @@
 //!   cell style once the slot is assembled;
 //! - the general lowering rules ([`lower`]) and the recomposition rule of the
 //!   `latex-recomposed` backend ([`latex`]);
-//! - the style definition [`STYLE`] for HTML ([`html`]) and the definition
-//!   piece [`LATEX_PIECE`] for the recomposed LaTeX ([`latex`]); the
+//! - the style definition [`STYLE`] for HTML ([`html`]) and the three
+//!   definition pieces for the recomposed LaTeX, [`LATEX_PIECE`],
+//!   [`LATEX_STYLES_PIECE`] and [`LATEX_TABLE_PIECE`] ([`latex`]); the
 //!   definition piece of the rendered LaTeX, which delivers [`STYLE`]
 //!   ([`latex_rendered`]);
 //! - its settings: the fields of [`CellsConfig`] as data
@@ -186,7 +187,8 @@
 //!   [`DATA_PACKAGE`]; the arguments [`STYLES_ARG`], [`PLACEMENT_ARG`],
 //!   [`CONTENT_ARG`], [`MAPPING_ARG`], [`DATA_ARG`], [`RANGE_ARG`],
 //!   [`NAMES_ARG`]; the service slot [`STYLES_SLOT`]; the definitions
-//!   [`STYLE`] and [`LATEX_PIECE`].
+//!   [`STYLE`], [`LATEX_PIECE`], [`LATEX_STYLES_PIECE`] and
+//!   [`LATEX_TABLE_PIECE`].
 //! - Reading a table: [`read_grid`], [`Grid`], [`CellContent`], [`Problem`]
 //!   ([`reader`]); the block role by position: [`stands_in_body`],
 //!   [`InBody`]; the styles argument's parser: [`CellStylesParser`]
@@ -322,10 +324,26 @@ pub const STYLES_SLOT: &str = "flm.cells.styles";
 pub const STYLE: &str = "flm.cells.style";
 
 /// The identifier of the feature's definition piece for the recomposed
-/// LaTeX, `flm.latex.def.cells` ([`latex::definition_piece`]), which the
-/// recomposition rule of a table requires, and which the shipped custom
-/// styles require on that backend.
+/// LaTeX that every table requires, `flm.latex.def.cells`
+/// ([`latex::definition_piece`]): the `tabularray` package and its libraries
+/// `booktabs` and `counter`.
 pub const LATEX_PIECE: &str = "flm.latex.def.cells";
+
+/// The identifier of the definition piece of the cell styles on the
+/// recomposed LaTeX, `flm.latex.def.cells.styles`
+/// ([`latex::styles_piece`]): the table command `\flmCellsSet`, the
+/// registration of a style's cell keys `\flmCellsStyleKeys` and the shipped
+/// colors. The shipped custom styles require it on that backend, and the
+/// definition piece of a feature that registers the keys of its own custom
+/// styles requires it too.
+pub const LATEX_STYLES_PIECE: &str = "flm.latex.def.cells.styles";
+
+/// The identifier of the definition piece of the LaTeX hook `\flmCellsTable`
+/// on the recomposed LaTeX, `flm.latex.def.cells.table`
+/// ([`latex::table_piece`]), which a table requires where it is written
+/// through the hook (the render option
+/// [`cells_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::cells_hook)).
+pub const LATEX_TABLE_PIECE: &str = "flm.latex.def.cells.table";
 
 /// The configuration of the `cells` feature: whether the `cells` environment
 /// is also an ordinary environment of the document.

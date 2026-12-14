@@ -1,8 +1,9 @@
 //! The `cells` feature on the recomposed LaTeX
 //! (`flm_core::stdlib::features::cells::latex`): one call of the hook
 //! `\flmCellsTable` over the two column specifications, the `tabularray`
-//! options and the rows, the definition piece and the two packages it
-//! requests (test 11); a table in a `table` float with its caption and a
+//! options and the rows, the definition pieces and the packages they
+//! request (test 11); the table written without the hook (the render
+//! option `cells_hook` off); a table in a `table` float with its caption and a
 //! reference to it (test 12, the LaTeX part); a user definition writing a
 //! table (test 17, the LaTeX part); the marks of what the reader left out as
 //! comment lines (test 6, the LaTeX part); a host's custom styles as table
@@ -22,10 +23,14 @@ use flm_core::lang::rewrites::userdefs::Definition;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::latex::{LatexPreambleDef, packages, preamble};
 use flm_core::stdlib::backends::latex_recomposed;
-use flm_core::stdlib::features::cells::latex::definition_piece;
-use flm_core::stdlib::features::cells::{CellStyle, CellsConfig, LATEX_PIECE, STYLES_SLOT};
+use flm_core::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions;
+use flm_core::stdlib::features::cells::latex::{definition_piece, styles_piece, table_piece};
+use flm_core::stdlib::features::cells::{
+    CellStyle, CellsConfig, LATEX_PIECE, LATEX_STYLES_PIECE, LATEX_TABLE_PIECE, STYLES_SLOT,
+};
 use flm_core::stdlib::features::userdefs::UserdefsConfig;
 use flm_core::model::names::Name;
+use flm_core::model::options::OptionValues;
 
 use common::latex::{assert_golden, output, style, style_if_any};
 use common::stdlib::{assert_only_unchecked_output, identifiers};
@@ -73,12 +78,13 @@ fn a_simple_table_is_one_call_of_the_hook() {
          C&D\\\\\n\
          \\bottomrule\n}\n%%\n"
     );
-    // The piece, and the two packages it requests.
+    // The piece every table requires and the hook's, and the package they
+    // request; without a custom style, neither the cell styles nor `xcolor`.
     assert!(style.contains(&format!("% {LATEX_PIECE}\n")), "{style}");
-    for package in [packages::TABULARRAY, packages::XCOLOR] {
-        assert!(style.contains(&format!("% {package}\n")), "{package}: {style}");
-    }
-    assert!(style.contains("\\RequirePackage{tabularray}") && style.contains("\\RequirePackage{xcolor}"), "{style}");
+    assert!(style.contains(&format!("% {LATEX_TABLE_PIECE}\n")), "{style}");
+    assert!(style.contains(&format!("% {}\n", packages::TABULARRAY)), "{style}");
+    assert!(style.contains("\\RequirePackage{tabularray}"), "{style}");
+    assert!(!style.contains(LATEX_STYLES_PIECE) && !style.contains("xcolor"), "{style}");
     assert_golden("cells-simple.tex", &run);
 }
 
@@ -127,6 +133,11 @@ fn every_token_reaches_its_entry_its_rule_or_its_table_command() {
     // A row header draws no rule under it.
     assert!(!written.contains("hline{3}"), "{written}");
     assert!(style.contains("\\flmCellsStyleKeys{green}{bg=flmCellsColorgreen}"), "{style}");
+    // The three pieces, in the order the style file writes them.
+    let at = |id: &str| style.find(&format!("% {id}\n"));
+    let (base, styles, table) = (at(LATEX_PIECE), at(LATEX_STYLES_PIECE), at(LATEX_TABLE_PIECE));
+    assert!(base.is_some() && base < styles && styles < table, "{style}");
+    assert!(style.contains("\\RequirePackage{xcolor}"), "{style}");
     assert_golden("cells-tokens.tex", &run);
 }
 
@@ -247,7 +258,7 @@ impl FlmFeature for HostStyles {
             "\\flmCellsStyleKeys{orange}{bg=orange}\n\\flmCellsStyleKeys{bold}{cmd=\\bfseries}\n",
             "the keys of the host's cell styles",
         )
-        .requires([LATEX_PIECE]);
+        .requires([LATEX_STYLES_PIECE]);
         b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(piece))
     }
 }
@@ -265,8 +276,8 @@ fn a_hosts_custom_styles_are_table_commands_in_token_order_requiring_the_hosts_p
     );
     assert!(out.contains("cell{1}{1}={}{r}"), "{out}");
     assert!(style.contains(&format!("% {HOST_PIECE}\n")), "{style}");
-    // The feature's piece stands before the host's, which calls it.
-    let (cells, host) = (style.find(&format!("% {LATEX_PIECE}\n")), style.find(&format!("% {HOST_PIECE}\n")));
+    // The piece of the cell styles stands before the host's, which calls it.
+    let (cells, host) = (style.find(&format!("% {LATEX_STYLES_PIECE}\n")), style.find(&format!("% {HOST_PIECE}\n")));
     assert!(cells.is_some() && cells < host, "{style}");
     assert_golden("cells-host-styles.tex", &run);
     // A table without the host's styles does not hold its piece.
@@ -275,7 +286,102 @@ fn a_hosts_custom_styles_are_table_commands_in_token_order_requiring_the_hosts_p
 }
 
 #[test]
-fn the_piece_requests_both_packages() {
-    let piece = definition_piece();
-    assert_eq!(piece.requires, [Name::from(packages::TABULARRAY), Name::from(packages::XCOLOR)]);
+fn the_pieces_request_the_packages_their_text_uses() {
+    assert_eq!(definition_piece().requires, [Name::from(packages::TABULARRAY)]);
+    assert_eq!(styles_piece().requires, [Name::from(packages::TABULARRAY), Name::from(packages::XCOLOR)]);
+    assert_eq!(table_piece().requires, [Name::from(packages::TABULARRAY)]);
+}
+
+// --- without the hook --------------------------------------------------------------------------
+
+/// A run of `document` under `registry` with the render option `cells_hook`
+/// off.
+fn run_without_hook(registry: &Arc<FlmRegistry>, document: &str) -> Run {
+    let render = LatexRecomposedRenderOptions { cells_hook: false, ..LatexRecomposedRenderOptions::default() };
+    let overrides = Overrides { render_options: OptionValues::new().with(render), ..Overrides::none() };
+    common::stdlib::run_workflow(registry, latex_recomposed::WORKFLOW, &[document], &overrides)
+}
+
+/// The document of the golden of a table written without the hook: a header
+/// row, a custom style, a span, a rule, a row whose first cell begins with
+/// `[`, one whose first cell begins with `*`, a table in a cell, and a table
+/// in a `table` float.
+const NO_HOOK: &str = "\\begin{cells}\n  \
+                       \\celldata<H>{Name & City}\n  \
+                       \\cell<rH>{John}\\cell<green>{Berlin}\\\\\n  \
+                       \\cell<rH lvert>{[Anna]}\\cell<r>{Rome}\\\\\n  \
+                       \\celldata{* & note}\n  \
+                       \\cell[\\merge{1-2}]{\\begin{cells}\\celldata{a & b}\\end{cells}}\n\
+                       \\end{cells}\n\n\
+                       \\begin{table}\\begin{cells}\\celldata<H>{A & B}\\celldata{[1] & 2}\\end{cells}\
+                       \\caption{Numbers}\\label{table:x}\\end{table}\n\n\
+                       See \\ref{table:x}.\n";
+
+#[test]
+fn without_the_hook_a_table_is_a_tblr_environment_at_its_natural_width() {
+    let registry = common::stdlib::registry(StdlibConfig::new().cells(CellsConfig::new().global(true)));
+    let run = run_without_hook(&registry, NO_HOOK);
+    assert_only_unchecked_output(&run);
+    let written = output(&run);
+    for expected in [
+        // The natural column specification, the same options with the header
+        // font as the default hook sets it, and the same rows.
+        "\\begin{tblr}{colspec={cc},hspan=minimal,\n  \
+         cell{1}{1}={}{m, font=\\bfseries},\n  \
+         cell{1}{2}={}{m, font=\\bfseries},\n  \
+         cell{2}{1}={}{m, font=\\bfseries},\n  \
+         cell{3}{1}={}{m, font=\\bfseries},\n  \
+         cell{3}{2}={}{r},\n  \
+         cell{5}{1}={c=2}{m},\n  \
+         hline{2}={1}{.4pt,solid},\n  \
+         hline{2}={2}{.4pt,solid},\n  \
+         vline{1}={3}{.4pt,solid}}\\toprule\n\
+         Name&City\\\\\n\
+         John&\\flmCellsSet{green}Berlin\\\\\n\
+         \\relax[Anna]&Rome\\\\\n\
+         \\relax*&note\\\\\n",
+        // A table in a cell.
+        "\\begin{tblr}{colspec={cc},hspan=minimal}\\toprule\na&b\\\\\n\\bottomrule\n\\end{tblr}&\\\\\n\
+         \\bottomrule\n\\end{tblr}",
+        // A table in a float, whose preamble centers it.
+        "\\relax[1]&2\\\\\n\\bottomrule\n\\end{tblr}\\caption{Numbers}",
+    ] {
+        assert!(written.contains(expected), "{expected}\n{written}");
+    }
+    assert!(!written.contains("flmCellsTable") && !written.contains("flmCellsHeaderFont"), "{written}");
+    let style = style(&run).0;
+    // What every table requires and the cell styles, not the hook's piece.
+    for id in [LATEX_PIECE, LATEX_STYLES_PIECE] {
+        assert!(style.contains(&format!("% {id}\n")), "{id}: {style}");
+    }
+    assert!(!style.contains(LATEX_TABLE_PIECE) && !style.contains("flmCellsTable"), "{style}");
+    assert_golden("cells-no-hook.tex", &run);
+}
+
+#[test]
+fn without_the_hook_a_table_without_a_custom_style_requires_only_tabularray_and_its_libraries() {
+    let run = run_without_hook(&registry(), SIMPLE);
+    assert_only_unchecked_output(&run);
+    let style = style(&run).0;
+    assert!(style.contains(&format!("% {LATEX_PIECE}\n")), "{style}");
+    assert!(style.contains("\\RequirePackage{tabularray}"), "{style}");
+    for absent in [LATEX_STYLES_PIECE, LATEX_TABLE_PIECE, "xcolor", "flmCellsSet"] {
+        assert!(!style.contains(absent), "{absent}: {style}");
+    }
+}
+
+#[test]
+fn a_row_whose_first_cell_begins_with_a_bracket_or_a_star_is_guarded_in_the_hook_form_too() {
+    let (written, _, _) = written(
+        &registry(),
+        "\\begin{cells}\\celldata{[a] & [b] \\\\ x & y \\\\ * & *}\\cell<green>{[c]}\\end{cells}\n",
+    );
+    // After `&` and after a table command, nothing reads an optional argument
+    // or a star.
+    assert!(
+        written.contains(
+            "\\toprule\n\\relax[a]&[b]\\\\\nx&y\\\\\n\\relax*&*\\\\\n\\flmCellsSet{green}[c]&\\\\\n"
+        ),
+        "{written}"
+    );
 }

@@ -19,6 +19,7 @@
 //! | `\verbtext{…}`, `\verbcode[lang]{…}`, `\verba[lang]{…}` | [`MACRO_LATEX_RULE`] | `\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{<kind>}]{<content>}` |
 //! | `{verbatimtext}` (inline) | [`ENVIRONMENT_LATEX_RULE`] | the same, with `<kind>` = `verbtext` |
 //! | `{verbatimcode}[lang]` (a block) | [`ENVIRONMENT_LATEX_RULE`] | `\begin{flmVerbatimCode}[<lang>]`, the content on lines of its own, `\end{flmVerbatimCode}` |
+//! | the same, with the render option `code_block_hook` off | [`ENVIRONMENT_LATEX_RULE`] | `\begin{verbatim}` or `\begin{lstlisting}[language=<lang>]`, the content on lines of its own, the matching `\end` |
 //!
 //! `<kind>` is `verbtext`, `verbcode` or `verba`, after the macro of the verbatim
 //! kind. `\flmFmtVRB{<kind>}` runs that kind's formatting hook,
@@ -32,6 +33,18 @@
 //! which hands it to the LaTeX hook `\flmVerbatimCodeSetup{<lang>}`. The language
 //! of `\verbcode[lang]` and `\verba[lang]` is not written.
 //!
+//! **A block without the LaTeX hook.** The render options
+//! [`code_block_hook`](LatexRecomposedRenderOptions::code_block_hook) and
+//! [`code_block_nohook_environment`](LatexRecomposedRenderOptions::code_block_nohook_environment)
+//! select the environment of a block, through
+//! [`code_block_form`](LatexRecomposedRenderOptions::code_block_form), which
+//! the backend's emitter follows too. With the hook off, a block is written in
+//! LaTeX's own `verbatim`, without its language, or in `lstlisting` of the
+//! `listings` package, `[language=<lang>]`, the brackets empty where the block
+//! has no language. Where a block stands inside an argument of a command, the
+//! emitter writes it through `\flmVerbatimBlock` with that environment.
+//! Inline verbatim content is written through `\EscVerb` whatever the options.
+//!
 //! The formatting hooks, `\flmVRBFamily`, the environment `flmVerbatimCode` and
 //! `\flmVerbatimCodeSetup` are defined by the definition piece
 //! [`VERBATIM`](crate::stdlib::backends::latex::preamble::VERBATIM)
@@ -39,7 +52,10 @@
 //! written to the style file when a rule requires it, see
 //! [`LatexPreambleDef`](crate::stdlib::backends::latex::LatexPreambleDef)). Both
 //! rules require that piece and request the LaTeX package `fvextra`
-//! ([`FVEXTRA`](packages::FVEXTRA); a package request, see [`packages`]).
+//! ([`FVEXTRA`](packages::FVEXTRA); a package request, see [`packages`]),
+//! except for a block written without the hook, which requires what its
+//! environment needs: nothing for `verbatim`, the package `listings`
+//! ([`LISTINGS`](packages::LISTINGS)) for `lstlisting`.
 //!
 //! The options `fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{<kind>}` are staged
 //! as one raw node, a construct element whose text the emitter writes byte for
@@ -72,7 +88,7 @@ use crate::stdlib::backends::latex::{
     LatexArgShape, LatexEnvironmentPayload, LatexMacroPayload, LatexRawPayload, packages,
     preamble,
 };
-use crate::stdlib::backends::latex_recomposed::BACKEND;
+use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
 use crate::stdlib::backends::lowering::{copy_subtree_verbatim, stage_verbatim_content};
 use crate::stdlib::backends::pres::{BODY_SLOT, VerbatimKind};
 
@@ -146,8 +162,10 @@ impl Lower for MacroLatexRule {
 }
 
 /// The body of [`ENVIRONMENT_LATEX_RULE`]: `\EscVerb` over the body of an
-/// inline environment (`{verbatimtext}`), the environment `flmVerbatimCode`
-/// over the body of a block (`{verbatimcode}`).
+/// inline environment (`{verbatimtext}`), the environment of
+/// [`code_block_form`](LatexRecomposedRenderOptions::code_block_form)
+/// (`flmVerbatimCode` by default) over the body of a block
+/// (`{verbatimcode}`).
 ///
 /// The body of a verbatim environment holds the group node of the verbatim
 /// class that the parse puts around every verbatim run; the rule copies that
@@ -176,37 +194,57 @@ impl Lower for EnvironmentLatexRule {
                 }
             }
         }
-        require_verbatim(lw);
         if !value.block {
+            require_verbatim(lw);
             return Ok(Lowering::Emit(vec![escverb(cx, lw, value.kind, content)?]));
         }
-        // The optional argument is always written, `[<lang>]` or `[]`.
-        // LaTeX looks for an absent optional argument by reading ahead past
-        // spaces, and the line end after `\begin{flmVerbatimCode}` is one:
-        // without the brackets that lookahead swallows it, and `fancyvrb`,
-        // which needs the verbatim content to begin on the next line, stops
-        // with "Extraneous input ... between \begin{flmVerbatimCode}[<key=value>]
-        // and line end". One shape for every block also makes a user's own
-        // `flmVerbatimCode`, defined the natural way with an optional
-        // argument, work.
-        let shapes = vec![LatexArgShape::Optional];
+        let form = lw.option::<LatexRecomposedRenderOptions>()?.code_block_form();
+        for id in form.requires {
+            lw.require(&Name::from(*id));
+        }
+        let mut shapes = Vec::new();
         let mut slots = Vec::new();
-        let lang = language_slot(&node, cx, lw)?;
-        slots.push((String::from(ARG_SLOT), lang));
+        if form.language.takes_optional_argument() {
+            // The optional argument is always written, `[<lang>]` or `[]`.
+            // LaTeX looks for an absent optional argument by reading ahead
+            // past spaces, and the line end after `\begin{flmVerbatimCode}` is
+            // one: without the brackets that lookahead swallows it, and
+            // `fancyvrb`, which needs the verbatim content to begin on the
+            // next line, stops with "Extraneous input ... between
+            // \begin{flmVerbatimCode}[<key=value>] and line end". One shape
+            // for every block also makes a user's own `flmVerbatimCode`,
+            // defined the natural way with an optional argument, work.
+            let mut lang = language_slot(&node, cx, lw)?;
+            if let Some(key) = form.language.key() {
+                if !lang.is_empty() {
+                    let prefix = lw.pres_with(
+                        cx,
+                        &ElementName::from(RAW),
+                        LatexRawPayload::new(format!("{key}=")),
+                        Vec::new(),
+                    )?;
+                    lang.insert(0, prefix);
+                }
+            }
+            shapes.push(LatexArgShape::Optional);
+            slots.push((String::from(ARG_SLOT), lang));
+        }
         slots.push((String::from(BODY_SLOT), content));
         let block = lw.pres_slots_with(
             cx,
             &ElementName::from(LATEX_ENVIRONMENT),
-            LatexEnvironmentPayload::new(preamble::VERBATIM_CODE_ENVIRONMENT, shapes).verbatim(),
+            LatexEnvironmentPayload::new(form.environment, shapes).verbatim(),
             slots,
         )?;
         Ok(Lowering::Emit(vec![block]))
     }
 }
 
-/// The content of the optional argument of `flmVerbatimCode`: the language
-/// the document wrote, trimmed, or the content a user definition's template
-/// wrote there.
+/// The content of the optional argument of a block's environment, before the
+/// key that
+/// [`CodeBlockLanguage::key`](crate::stdlib::backends::latex_recomposed::CodeBlockLanguage::key)
+/// names: the language the document wrote, trimmed, or the content a user
+/// definition's template wrote there.
 ///
 /// A language the document writes is plain text. It is written as
 /// [`language_of`](super::language_of) reads it, trimmed of the whitespace
@@ -223,8 +261,10 @@ impl Lower for EnvironmentLatexRule {
 /// nothing and the language would be lost. The rest of what the template
 /// wrote in the argument is written as the template wrote it.
 ///
-/// An absent argument gives an empty argument. The caller writes the brackets
-/// in every case.
+/// An absent argument gives an empty argument. The caller asks for it only
+/// where the environment takes the language in an optional argument
+/// ([`CodeBlockLanguage::takes_optional_argument`](crate::stdlib::backends::latex_recomposed::CodeBlockLanguage::takes_optional_argument)),
+/// and then writes the brackets in every case.
 fn language_slot(
     node: &NodeRef<'_, Flm>,
     cx: &mut LowerCx<'_>,
@@ -246,7 +286,13 @@ fn language_slot(
 /// macro, environment and raw constructs and is the default on the
 /// `latex-recomposed` backend only.
 pub fn latex_rules() -> Vec<LoweringRule> {
-    let decl = || LoweringDecl::new().produces(MACRO).produces(LATEX_ENVIRONMENT).produces(RAW);
+    let decl = || {
+        LoweringDecl::new()
+            .option::<LatexRecomposedRenderOptions>()
+            .produces(MACRO)
+            .produces(LATEX_ENVIRONMENT)
+            .produces(RAW)
+    };
     let on_this_backend = || DefaultMark::OnBackends(vec![BACKEND.into()]);
     vec![
         LoweringRule::new(
@@ -269,7 +315,8 @@ pub fn latex_rules() -> Vec<LoweringRule> {
         )
         .docs(
             "an inline verbatim environment lowers to `\\EscVerb` over its content; a block \
-             lowers to the `flmVerbatimCode` environment over its content",
+             lowers to the `flmVerbatimCode` environment over its content, or without the \
+             LaTeX hook to `verbatim` or `lstlisting`",
         ),
     ]
 }

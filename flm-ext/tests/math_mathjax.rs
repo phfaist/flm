@@ -799,8 +799,14 @@ fn the_mathml_carries_tex_s_spacing_around_a_relation_and_a_bar() {
 
 #[test]
 fn an_empty_equation_line_is_reported() {
-    let (_, diagnostics) = text_of(&registry(json!({})), "\\begin{align} a \\\\ \\label{eq:x} \\\\ b \\end{align}");
+    let document = "\\begin{align} a \\\\ \\label{eq:x} \\\\ b \\end{align}";
+    let (_, diagnostics) = text_of(&registry(json!({})), document);
     assert_eq!(common::ids(&diagnostics), ["math-mathjax.empty-line"]);
+    // The line is counted from 1: the empty line is the second.
+    let run = common::run(&registry(json!({})), flm_core::stdlib::backends::text::WORKFLOW, document);
+    flm_core::dump::diag::expect(run.diagnostics().iter(), "math-mathjax.empty-line")
+        .data(json!({ "environment": "align", "line": 2 }))
+        .once();
 }
 
 /// The empty line's report is placed at the line's first node (here the

@@ -45,12 +45,14 @@
 //! construct read, which is reported as `flm.lowering.field-not-read`
 //! ([`FieldNotRead`](crate::stdlib::backends::lowering::error::FieldNotRead)).
 
-use techy::core::node::NodeRef;
+use std::sync::Arc;
+
+use techy::core::node::{NodeRef, NodeTree};
 use techy::extract::parse_keyval_drop_annotations;
 
 use crate::core::lowering::{LowerError, Lowerer};
 use crate::lang::copy::{
-    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, key_value_pieces,
+    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value, key_value_pieces,
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
 use crate::lang::mint::field_name;
@@ -192,6 +194,40 @@ impl<'t> Caption<'t> {
             .flatten()
             .map(|nodes| nodes.iter().collect())
             .unwrap_or_default()
+    }
+
+    /// Returns whether the caption's full content is [movable
+    /// content](crate::lang::movable): whether none of its nodes is tied to
+    /// its place ([`tied_nodes`]). A caption that holds a footnote is not
+    /// movable.
+    pub fn is_movable(&self) -> bool {
+        tied_nodes(self.content()).is_empty()
+    }
+
+    /// Returns the caption as shown again: a copy of the caption's full
+    /// content made to be shown again ([`ValueContent::Shown`]), in a
+    /// synthesized value, in which each element stands as what it says stands
+    /// in its place in a copy (a footnote, for instance, as its mark). The
+    /// recomposed LaTeX writes it where the caption is not movable
+    /// ([`Caption::is_movable`]), for the places where LaTeX sets the caption
+    /// a second time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LowerError`] if no thread can be started for the copy, or if
+    /// the copy fails ([`CopyError`](crate::lang::copy::CopyError)): for
+    /// content nested deeper than the [recursion guard](crate::lang::guard)
+    /// allows (the parse refuses such content first), or for a fault in the
+    /// program. A caption holding an element whose copy still states a label,
+    /// such as a `defterm` environment, is copied without error; the caller's
+    /// [`Lowerer::splice`] of the copy then refuses it.
+    pub fn shown_again(&self) -> Result<Arc<NodeTree<Flm>>, LowerError> {
+        let content = self.content();
+        on_worker_thread(|| {
+            copy_run_into_value(&content, &self.node, ValueContent::Shown, GuardPolicy::StackBudget)
+        })
+        .map_err(|error| LowerError::other(format!("no thread for the copy of the float's caption: {error}")))?
+        .map_err(|error| LowerError::other(format!("the float's caption could not be copied: {error}")))
     }
 
     /// Returns what a reference to the float shows where the float has no

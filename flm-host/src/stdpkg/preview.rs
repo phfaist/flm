@@ -14,8 +14,8 @@
 //! The preview's builds require both definitions, together with the HTML backend's
 //! stylesheet for the marks of errors, through the HTML backend's render option
 //! [`required_definitions`](flm_core::stdlib::backends::html::HtmlRenderOptions::required_definitions)
-//! ([`crate::watch::build_settings`]). A build that does not require them, such as one of
-//! `flm render` or `flm check`, writes nothing of the preview into its page. The feature
+//! ([`crate::watch::required_definitions_setting`]). A build that does not require them,
+//! such as one of `flm render` or `flm check`, writes nothing of the preview into its page. The feature
 //! is nevertheless registered under every command, because the registry is the same for
 //! every command.
 //!

@@ -1,0 +1,207 @@
+---
+title: '@@NAME_YAML_SQ_ESCAPED@@'
+author:
+  - 'First Author'
+  - name: |-
+      Second Author
+    affiliation: |-
+      Institute of Example Documents, Funny Street, New City, Some Country
+date: '@@DATE_YAML_SQ_ESCAPED@@'
+
+# If these settings start accumulating here, you probably want to define your
+# own use-package and simply declare `flm: use: ['my-use-package']`. (Read
+# more on custom extensions in the docs.)
+flm:
+  #parsing:
+  #  dollar_math: true  # uncomment to use $...$ math
+  features:
+    userdefs:
+      macros:
+        Hs:
+          content: {math: '\mathcal{H}'}
+        pair:
+          args: ['{', '{']
+          content: '(#1, #2)'
+    annotations:
+      annotators:
+        AC:
+          initials: AC
+    compose:
+      template:
+        html: simple
+        latex-recomposed: simple
+        latex-rendered: simple
+      template_config:
+        latex-rendered:
+          simple:
+            accent: '400000'
+            titleblock_rules_use_accent_color: false
+            titleblock_top_rule: true
+    pieces:
+      include: ['flm.toc']
+    headings:
+      numbering:
+        up-to-depth: 2
+    toc:
+      depth: 1
+  use:
+    - syntax-highlight
+---
+
+\section{Welcome to FLM}
+\label{sec:welcome}
+
+This document serves as an quick-start introduction to FLM's capabilities.
+For additional information, point your browser to
+\url{https://github.com/phfaist/flm}.
+
+\section{Essential FLM syntax}
+
+If you know LaTeX, then FLM code will feel familiar.  You can type \emph{text
+in emphasis}, \textbf{bold text} --- not to mention em dashes --- along
+with "automatic curly quotes".  
+
+\section{Math, references, and footnotes}
+
+Equations follow LaTeX syntax:
+\begin{align}
+  a + b &= c
+  & d &= \int_0^\infty dx\,f(x)\ .
+  \label{eq:sum}
+\end{align}
+
+A reference to a section and to an equation work like this: \ref{sec:welcome}
+and \eqref{eq:sum}.  Inline math is typed like this \(x = y\). (Use the
+\verbcode+flm: parsing: dollar_math: true+ setting in the YAML front matter to
+enable \verbtext+$x=y$+-style math)
+
+Cite works using \verba+\cite+ with an appropriate
+identifier~\cite{arXiv:hep-th/9711200,doi:10.1103/PhysRev.47.777}. You can also
+use your own bibliography files, if you prefer (check the docs).
+
+Worried about typing special characters? Use
+\verbtext+\verbtext verbatim text input {mode, where {braces and special
+characters @#$%^&*()_ have no particular meaning+. Also available are
+\verbcode+\verbcode+ (to display code), and \verbcode+\verba+ (to display
+something like a name, typically in emphasis).
+
+Define user macros in the front matter, so you can use them anywhere:
+\(\Hs\) and \pair{a}{b}.  Type URLs like \url{https://example.com} and
+\href{https://example.com}{links} like this. Need a footnote?\footnote{Simply
+use the \verba+\footnote+ command.  Most content, like math
+\(a+b\), is perfectly fine in a footnote. Do you see how verbatim
+content just works?—
+\begin{verbatimcode}
+\Verbatim}} Content
+\end{verbatimcode}} 
+
+\section{Lists}
+
+Itemized and enumerated lists will feel familiar to LaTeX users:
+\begin{itemize}
+\item\label{item:one} One
+\item Two
+\end{itemize}
+\begin{enumerate}
+\item First
+\item Second
+\item[tag={3rd.}] Third
+\end{enumerate}
+
+A \verba+description+ environment expects you to specify each label
+individually:
+\begin{description}
+\item[One] First item
+\item[Two] Second item
+\end{description}
+
+\section{More things you can do with FLM}
+
+\subsection{Figures, tables, and verbatim-code environments}
+
+\begin{figure}
+%% A plain relative path like \includegraphics{myfile.svg} should work fine.
+%%\includegraphics{https://upload.wikimedia.org/wikipedia/commons/3/3f/Fronalpstock_big.jpg}
+\includegraphics{data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc1MDAnIGhlaWdodD0nMzMzJyB2aWV3Qm94PScwIDAgMTIwIDgwJz48bGluZWFyR3JhZGllbnQgaWQ9J3MnIHgyPScwJyB5Mj0nMSc+PHN0b3Agb2Zmc2V0PScwJyBzdG9wLWNvbG9yPScjNGE3YmQwJy8+PHN0b3Agb2Zmc2V0PScxJyBzdG9wLWNvbG9yPScjZjZjNDhmJy8+PC9saW5lYXJHcmFkaWVudD48cmVjdCB3aWR0aD0nMTIwJyBoZWlnaHQ9JzgwJyBmaWxsPSd1cmwoI3MpJy8+PGNpcmNsZSBjeD0nODgnIGN5PScyOCcgcj0nOCcgZmlsbD0nI2ZmZjNjNCcvPjxwYXRoIGQ9J00wIDgwVjU2TDI4IDMwTDQ4IDUwTDcwIDIyTDEwMCA1MkwxMjAgNDBWODBaJyBmaWxsPScjM2I0YTZiJy8+PHBhdGggZD0nTTAgODBWNjZMNDAgNTRMODAgNjRMMTIwIDU2VjgwWicgZmlsbD0nIzI0MzI0ZicvPjwvc3ZnPg==}
+\caption{My figure caption goes here.}
+\label{figure:myfig}
+\end{figure}
+
+\begin{table}
+  \begin{cells}
+  \celldata<l H>{One & Two & Three}
+  \celldata{1 & 2 & 3}
+  \celldata<c>{i & ii & iii}
+  \celldata<r blue>{I & II & III \\ A & B & C}
+  \celldata{un & deux & trois}
+  \end{cells}
+  \caption{A table of cells. Y'all know how to count to three?}
+  \label{table:cells}
+\end{table}
+
+For code listings, use the \verba+verbatimcode+ environment, which accepts a
+language as an optional argument.  You can get syntax highlighting provided
+you include the \verba+syntax-highlight+ package in the front matter:
+
+\begin{verbatimcode}[python]
+def show_xy(x, y):
+    print(f"x={x}, y={y}")
+\end{verbatimcode}
+
+See \ref{table:cells,figure:myfig}; also, see \ref{thm:main} and
+item~\ref{item:one}. \ref[S]{figure:myfig} illustrates how
+\verbcode+\ref[S]+ uses the capitalized form of the thing being referred
+to, e.g., when used at the beginning of a sentence.
+
+You like quoted literature?
+\begin{quote}
+  \text{To be or not to be.}
+  \attributed{Shakespeare}
+  \lines{
+  Rien ne se perd,\\
+  \indent rien ne se crée,\\
+  \indent\indent tout se transforme.}
+  \attributed{Antoine Lavoisier}
+\end{quote}
+
+To type addresses, you can use the \verba+address+ environment:
+\begin{address}
+1 First Street\\
+Nowhere, ZZ 99999
+\end{address}
+
+Then, are you annotating a document? Define your \AC{annotator command} in the
+front matter. \AC[A remark then appears like this.]
+
+
+\subsection{Definitions and theorems}
+
+You may define a term to refer to it later. Works like this:
+\begin{defterm}{Entropy}
+A measure of uncertainty.
+\end{defterm}
+
+Type theorems the way like you'd do with AMS/LaTeX.
+\begin{theorem}[Main]
+  \label{thm:main}
+  Every code is a code.
+\end{theorem}
+
+Now, \verba+proof+ environments have a special feature: The syntax
+\verbcode+\begin{proof}[*<THM-LABEL>]+ or
+\verbcode+\begin{proof}[**<THM-LABEL>]+ ties the proof to a specific theorem
+identified by its \verba+\label+.  With one star, it explicitly shows which
+theorem this proof is attached to; with two stars, it hides that information
+but marks it internally as attached to that theorem. You'll get a warning
+for each theorem that does not have a corresponding proof.
+\begin{proof}[*thm:main]
+  Obvious.
+\end{proof}
+
+To state a theorem without any corresponding proof, simply label the theorem
+with \verbcode+\noproofref+:
+\begin{theorem}[No free lunch; folklore]
+  \label{thm:no-free-lunch}
+  \noproofref
+  There ain't such thing as a free lunch.
+\end{theorem}

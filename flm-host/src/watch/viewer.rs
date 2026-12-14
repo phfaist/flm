@@ -1,5 +1,5 @@
 //! The viewer settings of the live preview: how the author wants the preview shown, kept in
-//! a file of the author's own, `watch.json` in the folder `.flm` of the home folder.
+//! the author's settings file ([`author_settings`]).
 //!
 //! The viewer settings concern the preview alone, never a document: the editor that a place
 //! opens in, the theme of the tools page, whether the page scrolls to what changed, whether
@@ -8,7 +8,8 @@
 //! ports and browsers, which the browser's own storage would not. The file never affects a
 //! build.
 //!
-//! **The file** is a JSON object ([`ViewerSettings`] lists its keys and their defaults):
+//! **The file** is a JSON object, and the viewer settings are keys at its top level
+//! ([`ViewerSettings`] lists them and their defaults):
 //!
 //! ```json
 //! {
@@ -38,14 +39,24 @@
 //! asks for a change shares its origin with the document's own scripts. A change that
 //! chooses the editor command ([`CUSTOM`]) while there is none writes
 //! [`PLACEHOLDER_COMMAND`], a command that opens nothing, for the author to replace by hand.
+//!
+//! **The viewer settings of a process** are one value, a [`SharedViewer`]. The program
+//! creates this value when it starts, from the file ([`author_settings::path_in`] gives its
+//! path from the home folder) or without one, and gives it to each preview server it runs
+//! ([`Server::start`](super::server::Server::start)). Each server subscribes to the value
+//! when it starts and unsubscribes when it stops. A change made through one server writes
+//! the file once, and every subscribed server then sends the message `viewer` to its pages.
+//! Two processes each read the file when they create their value, and neither sees the
+//! other's changes until it reads the file again, at a change.
 
 use std::fmt;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Map, Value, json};
 
 use super::editor::{CUSTOM, EditorCommand};
+use crate::author_settings::{self, AuthorSettingsError};
 
 /// The key of the editor command ([`ViewerSettings::editor_command`]), which a change never
 /// sets.
@@ -251,32 +262,17 @@ pub enum ViewerError {
     /// The change is not one a page may make: it names the editor command, a key that is
     /// not a viewer setting, or a value of the wrong kind. The text says which, in one line.
     Refused(String),
-    /// The file cannot be read: nothing is written until it can be.
-    Unreadable {
-        /// The file.
-        path: PathBuf,
-        /// Why, in one line.
-        reason: String,
-    },
-    /// The file cannot be written.
-    Unwritable {
-        /// The file.
-        path: PathBuf,
-        /// What the system said.
-        reason: String,
-    },
+    /// The file cannot be read or written ([`AuthorSettingsError`]). A file in which a
+    /// viewer setting has a value of the wrong kind cannot be read, and nothing is written
+    /// into a file until it can be read.
+    File(AuthorSettingsError),
 }
 
 impl fmt::Display for ViewerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ViewerError::Refused(reason) => f.write_str(reason),
-            ViewerError::Unreadable { path, reason } => {
-                write!(f, "Unreadable viewer settings file ‘{}’: {reason}", path.display())
-            }
-            ViewerError::Unwritable { path, reason } => {
-                write!(f, "Failed to write viewer settings file ‘{}’: {reason}", path.display())
-            }
+            ViewerError::File(error) => error.fmt(f),
         }
     }
 }
@@ -296,14 +292,15 @@ pub struct ViewerFile {
 
 impl ViewerFile {
     /// Reads the viewer settings from the file at `path`, as the system writes paths
-    /// ([`path_in`] gives it from the home folder), or holds them in memory when `path` is
-    /// `None`. A file that does not exist gives the defaults, and a change creates it. A file
+    /// ([`author_settings::path_in`] gives it from the home folder), or holds them in
+    /// memory when `path` is `None`. A file that does not exist gives the defaults, and a
+    /// change creates it. A file
     /// that cannot be read gives the defaults too, and [`ViewerFile::unreadable`] says why.
     pub fn read(path: Option<PathBuf>) -> ViewerFile {
         let Some(path) = path else {
             return ViewerFile::in_memory();
         };
-        let (settings, unreadable) = match read_object(&path).and_then(|object| settings_of(&path, &object)) {
+        let (settings, unreadable) = match author_settings::read(&path).map_err(ViewerError::File).and_then(|object| settings_of(&path, &object)) {
             Ok(settings) => (settings, None),
             Err(error) => (ViewerSettings::default(), Some(error)),
         };
@@ -325,8 +322,8 @@ impl ViewerFile {
         &self.settings
     }
 
-    /// Why the file cannot be read ([`ViewerError::Unreadable`]); `None` when it can, or does
-    /// not exist.
+    /// Why the file cannot be read ([`AuthorSettingsError::Unreadable`] in
+    /// [`ViewerError::File`]); `None` when it can, or does not exist.
     pub fn unreadable(&self) -> Option<&ViewerError> {
         self.unreadable.as_ref()
     }
@@ -345,9 +342,9 @@ impl ViewerFile {
     ///
     /// [`ViewerError::Refused`] for a change that names the editor command, a key that is
     /// not a viewer setting, an editor not among `editors` or a value of the wrong kind;
-    /// [`ViewerError::Unreadable`] when the file cannot be read (it is then left as it is);
-    /// [`ViewerError::Unwritable`] when it cannot be written. Nothing is changed in any of
-    /// these cases.
+    /// [`ViewerError::File`] with [`AuthorSettingsError::Unreadable`] when the file cannot be
+    /// read (it is then left as it is), and with [`AuthorSettingsError::Unwritable`] when it
+    /// cannot be written. Nothing is changed in any of these cases.
     pub fn change(&mut self, changes: &Map<String, Value>, editors: &[&str]) -> Result<(), ViewerError> {
         refusal(changes, editors).map_or(Ok(()), |reason| Err(ViewerError::Refused(reason)))?;
         let Some(path) = self.path.clone() else {
@@ -361,7 +358,7 @@ impl ViewerFile {
             self.settings = settings;
             return Ok(());
         };
-        let mut object = match read_object(&path) {
+        let mut object = match author_settings::read(&path).map_err(ViewerError::File) {
             Ok(object) => object,
             Err(error) => {
                 self.unreadable = Some(error.clone());
@@ -381,17 +378,109 @@ impl ViewerFile {
             object.insert(String::from(EDITOR_COMMAND), json!(PLACEHOLDER_COMMAND));
             settings = ViewerSettings::of_json(&object).map_err(ViewerError::Refused)?;
         }
-        write_object(&path, &object)?;
+        author_settings::write(&path, &object).map_err(ViewerError::File)?;
         self.settings = settings;
         self.unreadable = None;
         Ok(())
     }
 }
 
-/// The path of the file of the viewer settings in the home folder `home`:
-/// `.flm/watch.json`, beside the folder of the user's extensions (`.flm/extensions`).
-pub fn path_in(home: &Path) -> PathBuf {
-    home.join(".flm").join("watch.json")
+/// The viewer settings of a process, shared by the preview servers it runs: see the [module
+/// documentation](self), "The viewer settings of a process".
+///
+/// A clone is the same value: the program creates it once ([`SharedViewer::new`]) and gives
+/// it to each [`Server::start`](super::server::Server::start).
+#[derive(Clone)]
+pub struct SharedViewer {
+    held: Arc<Mutex<Held>>,
+}
+
+/// What a [`SharedViewer`] holds behind its lock.
+struct Held {
+    /// The viewer settings and their file.
+    file: ViewerFile,
+    /// The subscribers, each with the number that unsubscribes it.
+    subscribers: Vec<(u64, Subscriber)>,
+    /// The number of the next subscriber.
+    next: u64,
+}
+
+/// A function told the viewer settings after each change ([`SharedViewer::subscribe`]).
+type Subscriber = Box<dyn Fn(&ViewerFile) + Send>;
+
+impl fmt::Debug for SharedViewer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedViewer").finish_non_exhaustive()
+    }
+}
+
+impl SharedViewer {
+    /// Creates the viewer settings of a process from `file` ([`ViewerFile::read`], or
+    /// [`ViewerFile::in_memory`] without a file), with no subscriber.
+    pub fn new(file: ViewerFile) -> SharedViewer {
+        SharedViewer { held: Arc::new(Mutex::new(Held { file, subscribers: Vec::new(), next: 0 })) }
+    }
+
+    /// The viewer settings, locked until the value returned is dropped: while it is held, no
+    /// other change is made and no subscriber is told anything.
+    pub(crate) fn lock(&self) -> ViewerLock<'_> {
+        ViewerLock { held: self.held.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
+    }
+
+    /// Subscribes `subscriber`, which [`ViewerLock::tell`] calls with the viewer settings,
+    /// while they are locked, until the value returned is dropped.
+    pub(crate) fn subscribe(&self, subscriber: impl Fn(&ViewerFile) + Send + 'static) -> Subscription {
+        let mut lock = self.lock();
+        let number = lock.held.next;
+        lock.held.next += 1;
+        lock.held.subscribers.push((number, Box::new(subscriber)));
+        Subscription { viewer: self.clone(), number }
+    }
+}
+
+/// The viewer settings of a [`SharedViewer`], locked ([`SharedViewer::lock`]).
+pub(crate) struct ViewerLock<'v> {
+    held: MutexGuard<'v, Held>,
+}
+
+impl ViewerLock<'_> {
+    /// The viewer settings and their file.
+    pub(crate) fn file(&self) -> &ViewerFile {
+        &self.held.file
+    }
+
+    /// Changes the viewer settings by `changes`, and writes them once into the file
+    /// ([`ViewerFile::change`], whose errors this returns). The subscribers are told nothing
+    /// ([`ViewerLock::tell`] tells them).
+    pub(crate) fn change(&mut self, changes: &Map<String, Value>, editors: &[&str]) -> Result<(), ViewerError> {
+        self.held.file.change(changes, editors)
+    }
+
+    /// Calls every subscriber with the viewer settings, in the order they subscribed.
+    pub(crate) fn tell(&self) {
+        for (_, subscriber) in &self.held.subscribers {
+            subscriber(&self.held.file);
+        }
+    }
+}
+
+/// A subscriber of a [`SharedViewer`] ([`SharedViewer::subscribe`]): dropping it unsubscribes
+/// it.
+pub(crate) struct Subscription {
+    viewer: SharedViewer,
+    number: u64,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let removed = {
+            let mut lock = self.viewer.lock();
+            let at = lock.held.subscribers.iter().position(|(number, _)| *number == self.number);
+            at.map(|at| lock.held.subscribers.remove(at))
+        };
+        // The subscriber is dropped once the lock is let go: what it holds may take the lock.
+        drop(removed);
+    }
 }
 
 /// The reason a page may not make the change `changes`, or `None` when it may: every key
@@ -430,45 +519,10 @@ fn page_keys() -> Vec<&'static str> {
     KEYS.iter().copied().filter(|key| *key != EDITOR_COMMAND).collect()
 }
 
-/// The JSON object of the file at `path`: an empty object when the file does not exist.
-fn read_object(path: &Path) -> Result<Map<String, Value>, ViewerError> {
-    let unreadable = |reason: String| ViewerError::Unreadable { path: path.to_owned(), reason };
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Map::new()),
-        Err(error) => return Err(unreadable(error.to_string())),
-    };
-    match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Object(object)) => Ok(object),
-        Ok(_) => Err(unreadable(String::from("the file must hold a JSON object"))),
-        Err(error) => Err(unreadable(format!("invalid JSON ({error})"))),
-    }
-}
-
 /// The settings that the object `object` of the file at `path` writes.
 fn settings_of(path: &Path, object: &Map<String, Value>) -> Result<ViewerSettings, ViewerError> {
-    ViewerSettings::of_json(object).map_err(|reason| ViewerError::Unreadable { path: path.to_owned(), reason })
-}
-
-/// Writes `object` into the file at `path`, as JSON over several lines, making its folder
-/// when it does not exist. The text is written into a file beside it first, which then
-/// replaces it, so that the file is never left written in part.
-fn write_object(path: &Path, object: &Map<String, Value>) -> Result<(), ViewerError> {
-    let unwritable = |error: std::io::Error| ViewerError::Unwritable { path: path.to_owned(), reason: error.to_string() };
-    let mut text = serde_json::to_string_pretty(object).unwrap_or_default();
-    text.push('\n');
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder).map_err(unwritable)?;
-    }
-    let mut part = path.as_os_str().to_owned();
-    part.push(format!(".{}.part", std::process::id()));
-    let part = PathBuf::from(part);
-    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&part);
-        return Err(unwritable(error));
-    }
-    Ok(())
+    ViewerSettings::of_json(object)
+        .map_err(|reason| ViewerError::File(AuthorSettingsError::Unreadable { path: path.to_owned(), reason }))
 }
 
 #[cfg(test)]
@@ -495,7 +549,7 @@ mod tests {
     #[test]
     fn a_write_keeps_the_keys_it_does_not_know_and_those_it_does_not_name() {
         let home = folder("unknown_keys");
-        let path = path_in(&home);
+        let path = author_settings::path_in(&home);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let text = r#"{"future": {"a": [1, 2]}, "wrap_lines": false, "editor_command": "ed +{line} {file}"}"#;
         std::fs::write(&path, text).unwrap();
@@ -520,7 +574,7 @@ mod tests {
     #[test]
     fn choosing_the_editor_command_when_there_is_none_writes_the_placeholder() {
         let home = folder("placeholder");
-        let path = path_in(&home);
+        let path = author_settings::path_in(&home);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // No editor command, then an empty one. (An editor command already there is kept:
         // `a_write_keeps_the_keys_it_does_not_know_and_those_it_does_not_name`.)
@@ -537,15 +591,15 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_never_overwritten() {
         let home = folder("unreadable");
-        let path = path_in(&home);
+        let path = author_settings::path_in(&home);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         for text in ["{\"theme\": \"dark\",", "[1, 2]", "{\"theme\": \"blue\"}", "{\"editor_command\": \"ed '{file}\"}"] {
             std::fs::write(&path, text).unwrap();
             let mut file = ViewerFile::read(Some(path.clone()));
             assert_eq!(file.settings(), &ViewerSettings::default(), "{text}");
-            assert!(matches!(file.unreadable(), Some(ViewerError::Unreadable { .. })), "{text}");
+            assert!(matches!(file.unreadable(), Some(ViewerError::File(AuthorSettingsError::Unreadable { .. }))), "{text}");
             let refused = file.change(&object(json!({ "wrap_lines": false })), &EDITORS);
-            assert!(matches!(refused, Err(ViewerError::Unreadable { .. })), "{text}");
+            assert!(matches!(refused, Err(ViewerError::File(AuthorSettingsError::Unreadable { .. }))), "{text}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
             assert!(file.settings().wrap_lines, "{text}");
         }
@@ -565,7 +619,7 @@ mod tests {
     #[test]
     fn a_change_never_sets_the_editor_command_an_unknown_key_or_a_wrong_value() {
         let home = folder("refused");
-        let path = path_in(&home);
+        let path = author_settings::path_in(&home);
         let mut file = ViewerFile::read(Some(path.clone()));
         for change in [
             json!({ "editor_command": "sh -c {file}" }),

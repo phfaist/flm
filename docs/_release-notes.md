@@ -1,5 +1,30 @@
 # FLM Release Notes
 
+## flm 0.8.0
+
+This is FLM, the [Flexible Latex-like Markup language](https://github.com/phfaist/flm).
+You can install FLM as a command-line utility and as a Rust library. (FLM
+existed earlier as a [python project](https://github.com/phfaist/flm/tree/main-py).)
+
+We got a new Desktop App! Download a binary below. (It's not signed on macOS, so
+you need to manually authorize the app in *System Settings > Privacy & Security >
+Open Anyway*, or run `xattr -dr com.apple.quarantine /Applications/FLM.app`.
+Or compile your own version, following the instructions in the README file in
+this repository.)
+
+- A new ‘article’ HTML template loosely mirrors latex' "article" look
+- Additional options to `latex-recomposed` output enable the generation of
+  standard-looking latex without FLM-specific hooks
+- The `flm` command-line tool used without an explicit command (`watch`,
+  `render`) can serve as a shorthand to open the desktop app (`flm x.flm`), to
+  enter in-browser preview mode (`flm x.flm` with a saved setting in your config
+  file), or to render (`flm x.flm -o x.html -p html`).
+- FLM's watch mode `flm watch` can now write output files to disk and
+  continuously update them, while simultaneously serving them as a live preview
+- Various bug fixes (including output formatting fixes)
+- see [flm 0.7.1 release
+  notes](https://github.com/phfaist/flm/releases/tag/v0.7.1)
+
 ## flm 0.7.1
 
 This is FLM, the [Flexible Latex-like Markup

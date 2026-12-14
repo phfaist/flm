@@ -13,6 +13,13 @@
 //! labels), and refuses it otherwise with the words `exactly one image`, which
 //! complete the float's Error ("a ‘figure’ must hold exactly one image").
 //!
+//! The handler gives one [content
+//! property](crate::stdlib::features::floats::ContentProperties) of the image
+//! it accepted: its **shown width**, the width at which the image is shown
+//! ([`shown_size`], with the magnification of the float's backend), where
+//! that width is known and is a physical length. It reads for it the table
+//! of records [`INFO`] and the render options [`GraphicsRenderOptions`].
+//!
 //! The contribution is a peer contribution: in a registry without the
 //! `floats` feature, no feature declares the slot, the registry build drops
 //! the contribution with one Note, and the `graphics` feature builds and works
@@ -20,11 +27,19 @@
 
 use techy::core::node::NodeRef;
 
+use crate::core::lowering::{LowerError, Lowerer};
 use crate::lang::Flm;
 use crate::model::element::element_of;
-use crate::stdlib::features::floats::FloatContentHandler;
+use crate::stdlib::backends::pres::PhysicalLength;
+use crate::stdlib::features::floats::{
+    ContentProperties, ContentPropertiesReads, FloatContentHandler,
+};
 
 use super::IMAGE_ELEMENT;
+use super::inspect::INFO;
+use super::options::image_options;
+use super::rules::shown_size;
+use super::strategy::GraphicsRenderOptions;
 
 /// The name of the feature's content handler, `includegraphics`: the name a
 /// float type lists among its handlers to accept one image
@@ -33,7 +48,8 @@ pub const HANDLER: &str = "includegraphics";
 
 /// The content handler [`HANDLER`] (`includegraphics`): it accepts exactly one
 /// image, a node of [`IMAGE_ELEMENT`], and refuses anything else: two images,
-/// text, an image beside a paragraph, or no content at all. See the [module
+/// text, an image beside a paragraph, or no content at all. Its content
+/// properties hold the shown width of the image. See the [module
 /// documentation](self).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct IncludeGraphicsContent;
@@ -48,6 +64,35 @@ impl FloatContentHandler for IncludeGraphicsContent {
             [one] if element_of(one).name.as_str() == IMAGE_ELEMENT => Ok(()),
             _ => Err(String::from("exactly one image")),
         }
+    }
+
+    /// Returns the shown width of the one image of `content`, computed by
+    /// [`shown_size`] from the image's options, its record in the table
+    /// [`INFO`] and the magnification of the backend of `lw`
+    /// ([`GraphicsRenderOptions::magnification_for`]), where it is known and
+    /// is a physical length.
+    fn content_properties(
+        &self,
+        content: &[NodeRef<'_, Flm>],
+        lw: &dyn Lowerer,
+    ) -> Result<ContentProperties, LowerError> {
+        let mut properties = ContentProperties::default();
+        let [image] = content else {
+            return Err(LowerError::structure("a float's image content that is not one node"));
+        };
+        let options = image_options(image)?;
+        let addr = lw.addr_of(image)?;
+        let record = lw.get(INFO)?.and_then(|info| info.get(addr));
+        let magnification = lw.option::<GraphicsRenderOptions>()?.magnification_for(lw.backend().as_str());
+        let (width, _) = shown_size(&options, record, &magnification);
+        properties.shown_width = width.and_then(PhysicalLength::new);
+        Ok(properties)
+    }
+
+    /// The table of records [`INFO`] and the render options
+    /// [`GraphicsRenderOptions`].
+    fn content_properties_reads(&self) -> ContentPropertiesReads {
+        ContentPropertiesReads::new().reads(INFO).option::<GraphicsRenderOptions>()
     }
 }
 

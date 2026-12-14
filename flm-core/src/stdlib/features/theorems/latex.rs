@@ -23,6 +23,7 @@
 //! |---|---|---|
 //! | `\begin{theorem}[My Theorem]\label{thm:a}…\end{theorem}` | `\begin{theorem}[My Theorem]\flmLabels{\label{ref1}}…\end{theorem}` | the same |
 //! | `\begin{proof}[Sketch]…\end{proof}` | `\begin{proof}[{\flmProofTitle{Sketch}}]…\end{proof}` | the same |
+//! | the same, with the render option `proof_title_hook` off | `\begin{proof}[Sketch]…\end{proof}` | `\begin{proof}[\proofname\space (Sketch)]…\end{proof}` |
 //! | `\begin{proof}[*thm:a]…\end{proof}` | `\begin{proof}[*ref1]…\end{proof}` | `\begin{proof}[{\flmProofTitle{\flmRef{ref1}}}]…\end{proof}` |
 //! | `\begin{proof}[**thm:a]…\end{proof}` | `\begin{proof}[**ref1]…\end{proof}` | `\begin{proof}…\end{proof}` |
 //! | `\begin{lemma}\noproofref…\end{lemma}` | `\begin{lemma}\noproofref…\end{lemma}` | the same |
@@ -50,7 +51,12 @@
 //! the labels hook `\flmLabels`, as every group of labels is written
 //! ([`stage_label`](crate::stdlib::features::refs::stage_label),
 //! [`stage_label_group`](crate::stdlib::features::refs::stage_label_group));
-//! then `\noproofref` where the author wrote it; then the body.
+//! then `\noproofref` where the author wrote it; then the body. Where the
+//! environment has no optional argument and neither labels nor `\noproofref`
+//! follow the begin line, a body that begins with `[` begins with `\relax`
+//! ([`BODY_GUARD_COMMAND`]), `\begin{proof}\relax`, so that LaTeX, which
+//! looks for an optional argument past the line end, does not read it as
+//! the title.
 //!
 //! **A proof's title** (the title of a kind whose class reads
 //! back-references, [`relation_ref`](super::TheoremClass::relation_ref)) is
@@ -64,6 +70,22 @@
 //! title otherwise. A title that begins with a star on a proof but is not a
 //! well-formed back-reference is written in the hook as every title is; the
 //! feature's check reports it.
+//!
+//! With the render option
+//! [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook) off,
+//! the optional argument is the title itself, as the hook's default in the
+//! form runs: `[Sketch]` in the authored form, `[\proofname\space (Sketch)]`
+//! in the resolved form ([`NOHOOK_RESOLVED_TITLE_OPEN`],
+//! [`NOHOOK_RESOLVED_TITLE_CLOSE`]), the back-reference that a proof shows in
+//! the resolved form included. In the authored form, a title that begins
+//! with a star and is not a well-formed back-reference is written after an
+//! empty group, `[{}*Sketch]` ([`NOHOOK_STAR_TITLE_GUARD`]): `phfthm` reads an
+//! optional argument whose first token is a star as a back-reference, and
+//! the group makes it set the title as a title. So is a title that is one
+//! brace group beginning with a star, `[{}{*\emph{x}}]`, because LaTeX
+//! removes the braces around an optional argument that is one group. Neither form's definition
+//! piece is then required: the rule requests the form's package itself,
+//! `phfthm` or `amsthm`.
 //!
 //! **`\noproofref`** says that no proof of the statement is coming. It is
 //! written as the author wrote it in both forms, because LaTeX has a use for
@@ -106,15 +128,20 @@
 //!   the statement's safe label: `[{\flmProofTitle{\flmRef{ref1}}}]`, which
 //!   sets "Proof (theorem 1)" by default. With the render option
 //!   [`label_hooks`](LatexRecomposedRenderOptions::label_hooks) off, the
-//!   reference is `\zcref{ref1}`, the command the hook runs by default. A
+//!   reference is written as the references feature writes a `\ref` without
+//!   options ([`refs::stage_reference`]): `\zcref{ref1}` by default, the
+//!   command the hook runs by default, or the reference command of the render
+//!   option [`ref_nohook_command`](LatexRecomposedRenderOptions::ref_nohook_command). A
 //!   back-reference that is recorded and not shown writes no optional
-//!   argument, and the proof's heading is LaTeX's own, "Proof".
+//!   argument, and the proof's heading is LaTeX's own, "Proof"; a body that
+//!   then begins with `[` begins with `\relax`, `\begin{proof}\relax`
+//!   ([`BODY_GUARD_COMMAND`]).
 //!
 //! # The declarations in the style file
 //!
 //! LaTeX must know every theorem kind the document uses, so the rule writes
 //! a declaration of the kind into the style file, in the block of the
-//! definitions a feature writes from its configuration
+//! definitions a feature writes from the settings
 //! ([`style`](crate::stdlib::backends::latex::style)). The kind's display
 //! name is its base singular word (`Lemma`), which is FLM text, so the
 //! declaration is lowered through the rules at the theorem. It is staged
@@ -177,7 +204,13 @@
 //!   kind a reference type of its own for the `zref-clever` package, with the
 //!   kind's words, and maps the counter its environment steps to that type,
 //!   so that a reference to a lemma
-//!   counting in the shared counter prints "lemma".
+//!   counting in the shared counter prints "lemma". This is written only
+//!   where references are `zref-clever`'s
+//!   ([`references_are_zref_clever`](LatexRecomposedRenderOptions::references_are_zref_clever)):
+//!   with the label hooks off and a reference command of the user's
+//!   ([`ref_nohook_command`](LatexRecomposedRenderOptions::ref_nohook_command)),
+//!   the declaration holds neither, and the names that the user's package
+//!   prints are the user's.
 //!
 //! # Limitation: theorems numbered within sections
 //!
@@ -195,7 +228,8 @@ use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
-use crate::lang::Flm;
+use crate::lang::text::{is_blank, is_space};
+use crate::lang::{Flm, FlmGroupType};
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::latex::construct::{
@@ -209,7 +243,7 @@ use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOp
 use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
 use crate::stdlib::backends::pres::BODY_SLOT;
 use crate::stdlib::features::refs::{
-    self, SAFE_LABELS, SafeLabels, VALUE_SAFE_LABELS, ValueSafeLabels, ZCREF_COMMAND,
+    self, SAFE_LABELS, SafeLabels, VALUE_SAFE_LABELS, ValueSafeLabels,
     stage_spelling, target_spelling,
 };
 
@@ -253,7 +287,9 @@ pub const NOPROOFREF_COMMAND: &str = "noproofref";
 /// inside the proof environment's optional argument,
 /// `\begin{proof}[{\flmProofTitle{Sketch}}]`. The definition piece of the
 /// form that the render option chooses defines it, with that form's default
-/// ([`authored_piece`], [`resolved_piece`]).
+/// ([`authored_piece`], [`resolved_piece`]). It is written where the render
+/// option [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook)
+/// is on.
 pub const PROOF_TITLE_COMMAND: &str = "flmProofTitle";
 
 /// The name of the feature's definition piece, `theorems`; its identifier is
@@ -339,7 +375,10 @@ pub fn definition_piece() -> LatexPreambleDef {
 /// The authored form's definition piece, `flm.latex.def.theorems.authored`
 /// ([`AUTHORED_PIECE`]), required at every theorem when the render option
 /// [`resolved_proof_refs`](LatexRecomposedRenderOptions::resolved_proof_refs)
-/// is off. It requests the `phfthm` package ([`packages::PHFTHM`]).
+/// is off and the render option
+/// [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook) is
+/// on. It requests the `phfthm` package ([`packages::PHFTHM`]), which the
+/// rule requests itself with the hook off.
 ///
 /// It defines the proof title hook `\flmProofTitle{<title>}`
 /// ([`PROOF_TITLE_COMMAND`]), what a proof's heading shows for a title the
@@ -376,7 +415,10 @@ pub fn authored_piece() -> LatexPreambleDef {
 /// The resolved form's definition piece, `flm.latex.def.theorems.resolved`
 /// ([`RESOLVED_PIECE`]), required at every theorem when the render option
 /// [`resolved_proof_refs`](LatexRecomposedRenderOptions::resolved_proof_refs)
-/// is on. It requests the `amsthm` package alone ([`packages::AMSTHM`]).
+/// is on and the render option
+/// [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook) is
+/// on. It requests the `amsthm` package alone ([`packages::AMSTHM`]), which
+/// the rule requests itself with the hook off.
 ///
 /// It defines the proof title hook `\flmProofTitle{<title>}`
 /// ([`PROOF_TITLE_COMMAND`]), what a proof's heading shows for a title (one
@@ -409,38 +451,101 @@ pub fn resolved_piece() -> LatexPreambleDef {
     .requires([packages::AMSTHM])
 }
 
-/// Stages the reference hook around the safe label `key`, `\flmRef{<key>}`,
-/// or, with the render option
-/// [`label_hooks`](LatexRecomposedRenderOptions::label_hooks) off, the
-/// command that the hook runs by default, `\zcref{<key>}`; and requires what
-/// defines it, as the references feature does for a `\ref`.
-fn reference_hook(
-    cx: &mut LowerCx<'_>,
-    lw: &mut dyn Lowerer,
-    key: Vec<BuildId>,
-) -> Result<BuildId, LowerError> {
-    let command = if lw.option::<LatexRecomposedRenderOptions>()?.label_hooks {
-        lw.require(&Name::from(preamble::REFS));
-        preamble::REF_COMMAND
-    } else {
-        lw.require(&Name::from(packages::ZREF_CLEVER));
-        ZCREF_COMMAND
-    };
-    lw.pres_slots_with(
-        cx,
-        &ElementName::from(MACRO),
-        LatexMacroPayload::new(command, [LatexArgShape::Mandatory]),
-        vec![(String::from(ARG_SLOT), key)],
-    )
+/// The LaTeX text written before a proof's title in the resolved form with
+/// the render option
+/// [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook) off,
+/// `\proofname\space (`: the default of the proof title hook in that form
+/// ([`resolved_piece`]), which [`NOHOOK_RESOLVED_TITLE_CLOSE`] closes.
+pub const NOHOOK_RESOLVED_TITLE_OPEN: &str = "\\proofname\\space (";
+
+/// The LaTeX text written after a proof's title in the resolved form with
+/// the render option
+/// [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook) off,
+/// `)` ([`NOHOOK_RESOLVED_TITLE_OPEN`]).
+pub const NOHOOK_RESOLVED_TITLE_CLOSE: &str = ")";
+
+/// The LaTeX text written before a proof's title that begins with a star and
+/// is not a well-formed back-reference, or that is one brace group beginning
+/// with a star, such as `{*\emph{x}}`, in the authored form with the render
+/// option [`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook)
+/// off, `{}`: an empty group, so that `phfthm`, which reads an optional
+/// argument whose first token is a star as a back-reference, sets the title
+/// as a title. LaTeX removes the braces around an optional argument that is
+/// one group, so a group alone does not keep the star from being first.
+pub const NOHOOK_STAR_TITLE_GUARD: &str = "{}";
+
+/// The command written first in a theorem's body, `relax`:
+/// `\begin{proof}\relax`. The rule writes it when it writes no optional
+/// argument on the begin line, writes neither labels nor `\noproofref` after
+/// the begin line, and the body begins with `[`. The rule writes no optional
+/// argument for a theorem without a title and, in the resolved form, for a
+/// proof whose back-reference is recorded and not shown (`[**thm:a]`). The
+/// command does nothing; it keeps LaTeX, which looks for an optional argument
+/// past the line end, from reading the body as the title.
+pub const BODY_GUARD_COMMAND: &str = "relax";
+
+/// How a proof's title is written: the form that the render option
+/// [`resolved_proof_refs`](LatexRecomposedRenderOptions::resolved_proof_refs)
+/// chooses, and whether the proof title hook is written
+/// ([`proof_title_hook`](LatexRecomposedRenderOptions::proof_title_hook)).
+#[derive(Debug, Clone, Copy)]
+struct TitleForm {
+    resolved: bool,
+    hook: bool,
 }
 
-/// Stages the proof title hook around `title`, `\flmProofTitle{<title>}`.
+/// Stages a proof's title `title` in the form `form`: inside the proof title
+/// hook, `\flmProofTitle{<title>}`, where the hook is written; otherwise as
+/// the hook's default in the form runs, the title alone in the authored form
+/// (after [`NOHOOK_STAR_TITLE_GUARD`] where `starred`, a title beginning with
+/// a star that is not a back-reference, or one brace group beginning with a
+/// star) and `\proofname\space (<title>)` in
+/// the resolved form.
 fn proof_title(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     title: Vec<BuildId>,
-) -> Result<BuildId, LowerError> {
-    command(cx, lw, PROOF_TITLE_COMMAND, vec![LatexArgShape::Mandatory], vec![title])
+    form: TitleForm,
+    starred: bool,
+) -> Result<Vec<BuildId>, LowerError> {
+    if form.hook {
+        return Ok(vec![command(cx, lw, PROOF_TITLE_COMMAND, vec![LatexArgShape::Mandatory], vec![title])?]);
+    }
+    if form.resolved {
+        let mut out = vec![raw(cx, lw, NOHOOK_RESOLVED_TITLE_OPEN)?];
+        out.extend(title);
+        out.push(raw(cx, lw, NOHOOK_RESOLVED_TITLE_CLOSE)?);
+        return Ok(out);
+    }
+    if !starred {
+        return Ok(title);
+    }
+    let mut out = vec![raw(cx, lw, NOHOOK_STAR_TITLE_GUARD)?];
+    out.extend(title);
+    Ok(out)
+}
+
+/// Whether the title of the theorem `node` is, comments and blank nodes
+/// aside, one brace group whose content, comments and blank nodes aside,
+/// begins with characters beginning with a star, as the title
+/// `{*\emph{x}}` that an author writes `[{{*\emph{x}}}]`: a title, written
+/// `[{*\emph{x}}]`, which LaTeX reads without the braces around the whole
+/// optional argument, so that `phfthm` would read the star first.
+fn is_one_group_beginning_with_star(node: &NodeRef<'_, Flm>) -> bool {
+    let Ok(Some(title)) = node.argument_content_nodes_named(TITLE_ARG) else {
+        return false;
+    };
+    let mut written = title.iter().filter(|node| !(node.is_comment() || is_blank(node)));
+    let (Some(group), None) = (written.next(), written.next()) else {
+        return false;
+    };
+    group.group_type() == Some(FlmGroupType::Content)
+        && group
+            .children()
+            .iter()
+            .find(|node| !(node.is_comment() || is_blank(node)))
+            .and_then(|node| node.chars())
+            .is_some_and(|text| text.trim_start_matches(is_space).starts_with('*'))
 }
 
 /// The lowering rule [`THEOREM_LATEX_RULE`], the default on the
@@ -456,12 +561,12 @@ pub struct TheoremLatexRule {
 impl TheoremLatexRule {
     /// The optional argument of the theorem `node` of the kind `value`: the
     /// title lowered through the rules, a back-reference in the form
-    /// `resolved` chooses, or `None` where no title is written.
+    /// `form` chooses, or `None` where no title is written.
     fn title(
         &self,
         node: &NodeRef<'_, Flm>,
         value: &TheoremElement,
-        resolved: bool,
+        form: TitleForm,
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Option<Vec<BuildId>>, LowerError> {
@@ -470,10 +575,12 @@ impl TheoremLatexRule {
             // A malformed back-reference is reported by the `check` workflow
             // and written as the author wrote it: a title, as every output
             // shows it.
-            TitleReading::Title | TitleReading::Malformed => {
+            reading @ (TitleReading::Title | TitleReading::Malformed) => {
                 let title = lower_arg_named_or_nothing(cx, lw, node, TITLE_ARG)?;
                 if value.class.relation_ref {
-                    Ok(Some(vec![proof_title(cx, lw, title)?]))
+                    let starred = matches!(reading, TitleReading::Malformed)
+                        || is_one_group_beginning_with_star(node);
+                    Ok(Some(proof_title(cx, lw, title, form, starred)?))
                 } else {
                     Ok(Some(title))
                 }
@@ -481,7 +588,7 @@ impl TheoremLatexRule {
             // A kept template's title whose characters a call supplies: the
             // use sites are expanded, and each is lowered with its own.
             TitleReading::Unknown => Err(LowerError::PlaceholderCharacters),
-            TitleReading::Relation { text, label, shown } if !resolved => {
+            TitleReading::Relation { text, label, shown } if !form.resolved => {
                 let stars = if shown { "*" } else { "**" };
                 let mut title = vec![raw(cx, lw, stars)?];
                 let spelling = target_spelling(lw, &text, Some(&label))?;
@@ -497,8 +604,8 @@ impl TheoremLatexRule {
                 }
                 let spelling = target_spelling(lw, &text, Some(&label))?;
                 let key = stage_spelling(cx, lw, &spelling)?;
-                let reference = reference_hook(cx, lw, key)?;
-                Ok(Some(vec![proof_title(cx, lw, vec![reference])?]))
+                let reference = refs::stage_reference(cx, lw, None, vec![key])?;
+                Ok(Some(proof_title(cx, lw, reference, form, false)?))
             }
         }
     }
@@ -513,22 +620,48 @@ impl Lower for TheoremLatexRule {
     ) -> Result<Lowering, LowerError> {
         let value = element_value::<TheoremElement>(&node)
             .ok_or_else(|| LowerError::structure("a theorem without its element's data"))?;
-        let resolved = lw.option::<LatexRecomposedRenderOptions>()?.resolved_proof_refs;
+        let render = lw.option::<LatexRecomposedRenderOptions>()?;
+        let form = TitleForm { resolved: render.resolved_proof_refs, hook: render.proof_title_hook };
+        let resolved = form.resolved;
         lw.require(&Name::from(PIECE));
-        lw.require(&Name::from(if resolved { RESOLVED_PIECE } else { AUTHORED_PIECE }));
+        // The form's piece defines the proof title hook and requests the
+        // form's package; without the hook, the package alone.
+        let form_requirement = match (form.hook, resolved) {
+            (true, true) => RESOLVED_PIECE,
+            (true, false) => AUTHORED_PIECE,
+            (false, true) => packages::AMSTHM,
+            (false, false) => packages::PHFTHM,
+        };
+        lw.require(&Name::from(form_requirement));
         let declarations = self.declarations(value, resolved, cx, lw)?;
         let mut shapes = Vec::new();
         let mut slots = Vec::new();
-        if let Some(title) = self.title(&node, value, resolved, cx, lw)? {
-            shapes.push(LatexArgShape::Optional);
-            slots.push((String::from(ARG_SLOT), title));
-        }
+        // Without a title the environment is written with no optional
+        // argument.
+        let titled = match self.title(&node, value, form, cx, lw)? {
+            Some(title) => {
+                shapes.push(LatexArgShape::Optional);
+                slots.push((String::from(ARG_SLOT), title));
+                true
+            }
+            None => false,
+        };
         let mut labels = Vec::new();
         for written in refs::label_uses(&node) {
             labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
         }
+        let noproofref = has_noproofref(&node);
+        let guarded = !titled && labels.is_empty() && !noproofref && body_begins_with_bracket(&node);
         let mut body = refs::stage_label_group(cx, lw, labels, false)?;
-        if has_noproofref(&node) {
+        if guarded {
+            // Nothing between `\begin{<kind>}` and a body beginning with `[`
+            // (in the resolved form, the body of a proof whose
+            // back-reference the proof does not show, `[**<label>]`):
+            // LaTeX, which looks for an optional argument past the line end,
+            // would read it as the title.
+            body.push(command(cx, lw, BODY_GUARD_COMMAND, Vec::new(), Vec::new())?);
+        }
+        if noproofref {
             body.push(lw.pres_slots_with(
                 cx,
                 &ElementName::from(MACRO),
@@ -548,6 +681,25 @@ impl Lower for TheoremLatexRule {
         staged.push(environment);
         Ok(Lowering::Emit(staged))
     }
+}
+
+/// Whether the body of the theorem `node` begins with `[`: its first node
+/// that is neither a comment nor blank text is text that begins with `[`
+/// after its spaces. LaTeX skips spaces and comments where it looks for an
+/// optional argument, and would read that text as the environment's.
+fn body_begins_with_bracket(node: &NodeRef<'_, Flm>) -> bool {
+    let Some(body) = node.body() else { return false };
+    for child in body.iter() {
+        if child.is_comment() {
+            continue;
+        }
+        let Some(text) = child.chars() else { return false };
+        let text = text.trim_start_matches(is_space);
+        if !text.is_empty() {
+            return text.starts_with('[');
+        }
+    }
+    false
 }
 
 /// The parameters of `amsthm`'s `\newtheoremstyle` after the style's name
@@ -733,7 +885,8 @@ impl TheoremLatexRule {
                 body
             }
         };
-        if value.counter.is_some() {
+        // The reference type, for `zref-clever` alone.
+        if value.counter.is_some() && lw.option::<LatexRecomposedRenderOptions>()?.references_are_zref_clever() {
             body.extend(self.reference_type(value, resolved, cx, lw)?);
         }
         declaration(cx, lw, env, body)
@@ -863,7 +1016,9 @@ fn latex_rule(headings: Arc<Headings>) -> LoweringRule {
          labels in the LaTeX hook `\\flmLabels`, `\\noproofref` where written, and its body, \
          with the kind's declaration for the style file; a proof's title is written in the \
          LaTeX hook `\\flmProofTitle`, and its back-reference as written, or, under the \
-         render option `resolved_proof_refs`, as a reference in `\\flmProofTitle`",
+         render option `resolved_proof_refs`, as a reference in `\\flmProofTitle`; with the \
+         render option `proof_title_hook` off, the title is the optional argument itself, \
+         `\\proofname\\space (<title>)` under `resolved_proof_refs`",
     )
 }
 

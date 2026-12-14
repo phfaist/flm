@@ -69,7 +69,7 @@ fn edit(path: &Path, old: &str, new: &str) {
 /// their extensions, `wordcount`, `twopack`, `typst`, `bibfile`, `tinytpl` and `exercises`
 /// copied from `flm-ext`'s tests.
 fn folder(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flm-extensions-js-{name}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extensions-js-{name}"));
     let _ = std::fs::remove_dir_all(&path);
     copy_tree(&documents(), &path);
     for extension in ["wordcount", "twopack", "typst", "bibfile", "tinytpl", "exercises"] {

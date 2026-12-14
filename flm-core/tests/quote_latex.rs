@@ -130,9 +130,9 @@ fn the_piece_provides_the_hooks_and_the_two_environments() {
         assert_eq!(style.matches(&definition).count(), 1, "{name}: {style}");
     }
     // `quote` is LaTeX's own, and no definition of the feature's is written
-    // from its configuration.
+    // from the settings.
     assert!(!style.contains("Environment{quote}"), "{style}");
-    assert!(!style.contains("written from its configuration"), "{style}");
+    assert!(!style.contains("written from the settings"), "{style}");
     assert!(output.contains("\\flmQuoteBlock{one line}"), "{output}");
     assert!(output.contains("\\flmQuoteBlock{One paragraph.\n\nAnother paragraph.}"), "{output}");
     let run = run(&std(), TESTS_ONE_TO_THREE);

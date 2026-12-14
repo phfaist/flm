@@ -54,7 +54,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// A fresh folder `name` under the build folder, holding the documents of these tests and,
 /// in `_flmextensions/wordcount/`, the guest's manifest and its module `module`.
 fn folder(name: &str, module: &[u8]) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flm-extensions-wasm-{name}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extensions-wasm-{name}"));
     let _ = std::fs::remove_dir_all(&path);
     copy_tree(&documents(), &path);
     let extension = path.join("_flmextensions/wordcount");

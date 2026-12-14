@@ -20,7 +20,7 @@ fn shipped(engine: &str) -> PathBuf {
 
 /// A fresh folder for one test, under the build folder, holding the files `files`.
 fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flm-extensions-bundled-{name}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extensions-bundled-{name}"));
     let _ = std::fs::remove_dir_all(&path);
     for (file, bytes) in files {
         let file = path.join(file);

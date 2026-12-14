@@ -326,6 +326,15 @@ fn a_key_without_a_value_is_an_error() {
             "flm.lists.unknown-key"
         ]
     );
+    // A list is named by its environment, an item by its command as written.
+    for (construct, key, unknown) in [("enumerate", "label", "x"), ("\\item", "tag", "y")] {
+        flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.lists.missing-value")
+            .data(serde_json::json!({ "construct": construct, "key": key }))
+            .once();
+        flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.lists.unknown-key")
+            .data(serde_json::json!({ "construct": construct, "key": unknown }))
+            .once();
+    }
     assert_eq!(printed(&run), "1. x\n");
     // A bracket holding no `=` is a short form or nothing: `[label]` is not a
     // key without a value but a text that is no short form.

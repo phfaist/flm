@@ -1,7 +1,8 @@
 //! The lowering rule of the [`graphics`](super) feature for the
 //! `latex-recomposed` backend, which writes an image as the LaTeX hook
-//! `\flmIncludeGraphics`, and the feature's definition piece, which defines
-//! that hook.
+//! `\flmIncludeGraphics` (as `\includegraphics` with the render option
+//! `image_hook` off), and the feature's definition piece, which defines that
+//! hook.
 //!
 //! | written | LaTeX |
 //! |---|---|
@@ -22,8 +23,9 @@
 //!   shown at a set size, the size being decided as on every output
 //!   ([`shown_size`](super::rules::shown_size)): the options, one dimension
 //!   scaled from the inspected size where only the other is given, else the
-//!   inspected size, each multiplied by the output's magnification. Each length is written by [`stage_length`], the LaTeX
-//!   family's only way of writing a length, which writes a point (1/72 inch)
+//!   inspected size, each multiplied by the output's magnification. Each
+//!   length is written by [`stage_length`], the LaTeX family's only way of
+//!   writing a length, which writes a point (1/72 inch)
 //!   as LaTeX's big point `bp`. The optional argument is left out where there
 //!   is no key.
 //! - `<path>` is the published address (the path as written, under the
@@ -34,6 +36,15 @@
 //! a placeholder in a path is not written as a LaTeX definition: each of its
 //! use sites is expanded instead. The alternative text is not written,
 //! because LaTeX's `\includegraphics` has no place for it.
+//!
+//! # Without the LaTeX hook
+//!
+//! With the render option
+//! [`image_hook`](LatexRecomposedRenderOptions::image_hook) off, the rule
+//! writes the image as `\includegraphics[<keys>]{<path>}` ([`NOHOOK_COMMAND`]),
+//! the keys and the path as above, the optional argument left out where there
+//! is no key. It then requests the LaTeX package `graphicx` alone, and not the
+//! definition piece: nothing keeps an image within the line's width.
 //!
 //! # The definition piece
 //!
@@ -67,7 +78,7 @@ use crate::stdlib::backends::latex::{
     LatexArgShape, LatexMacroPayload, LatexPreambleDef, LatexRawPayload, escape_url, packages,
     preamble,
 };
-use crate::stdlib::backends::latex_recomposed::BACKEND;
+use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
 use crate::stdlib::backends::pres::Length;
 
 use super::inspect::INFO;
@@ -92,6 +103,11 @@ pub const PIECE: &str = "flm.latex.def.graphics";
 
 /// The name of the LaTeX hook an image is written as, `flmIncludeGraphics`.
 pub const HOOK_COMMAND: &str = "flmIncludeGraphics";
+
+/// The name of the command an image is written as when the render option
+/// [`image_hook`](LatexRecomposedRenderOptions::image_hook) is off,
+/// `includegraphics` of the LaTeX package `graphicx`.
+pub const NOHOOK_COMMAND: &str = "includegraphics";
 
 /// Returns the feature's definition piece, `flm.latex.def.graphics`, which
 /// defines the LaTeX hook `\flmIncludeGraphics[<keys>]{<path>}` with
@@ -118,9 +134,11 @@ pub fn definition_piece() -> LatexPreambleDef {
     .requires([packages::GRAPHICX, packages::ADJUSTBOX])
 }
 
-/// The body of [`LATEX_RULE`]: it stages the LaTeX hook `\flmIncludeGraphics`, with
-/// the image's size as keys where the image has one, and its published
-/// address escaped by [`escape_url`]. See the [module documentation](self).
+/// The body of [`LATEX_RULE`]: it stages the LaTeX hook `\flmIncludeGraphics`
+/// (or `\includegraphics` with
+/// [`image_hook`](LatexRecomposedRenderOptions::image_hook) off), with the
+/// image's size as keys where the image has one, and its published address
+/// escaped by [`escape_url`]. See the [module documentation](self).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ImageLatexRule;
 
@@ -146,11 +164,17 @@ impl Lower for ImageLatexRule {
         }
         shapes.push(LatexArgShape::Mandatory);
         slots.push(raw(cx, lw, &escape_url(&src))?);
-        lw.require(&Name::from(PIECE));
+        let command = if lw.option::<LatexRecomposedRenderOptions>()?.image_hook {
+            lw.require(&Name::from(PIECE));
+            HOOK_COMMAND
+        } else {
+            lw.require(&Name::from(packages::GRAPHICX));
+            NOHOOK_COMMAND
+        };
         let hook = lw.pres_slots_with(
             cx,
             &ElementName::from(MACRO),
-            LatexMacroPayload::new(HOOK_COMMAND, shapes),
+            LatexMacroPayload::new(command, shapes),
             slots.into_iter().map(|slot| (String::from(ARG_SLOT), slot)).collect(),
         )?;
         Ok(Lowering::Emit(vec![hook]))
@@ -187,8 +211,10 @@ fn keys(
 
 /// Returns the image's rule on the `latex-recomposed` backend,
 /// [`LATEX_RULE`], the default on that backend only. It reads the table of
-/// records [`INFO`], the backend's published table and the render options
-/// [`GraphicsRenderOptions`] (for the magnification).
+/// records [`INFO`], the backend's published table, the render options
+/// [`GraphicsRenderOptions`] (for the magnification) and the render options
+/// [`LatexRecomposedRenderOptions`] (for
+/// [`image_hook`](LatexRecomposedRenderOptions::image_hook)).
 pub fn latex_rule() -> LoweringRule {
     LoweringRule::new(
         LATEX_RULE,
@@ -197,14 +223,15 @@ pub fn latex_rule() -> LoweringRule {
             .reads(INFO)
             .reads(published_table(BACKEND))
             .option::<GraphicsRenderOptions>()
+            .option::<LatexRecomposedRenderOptions>()
             .produces(MACRO)
             .produces(RAW),
         Arc::new(ImageLatexRule),
         DefaultMark::OnBackends(vec![BACKEND.into()]),
     )
     .docs(
-        "an image lowers to the LaTeX hook `\\flmIncludeGraphics`, with its size as keys where it \
-         has one, and its escaped address",
+        "an image lowers to the LaTeX hook `\\flmIncludeGraphics` (to `\\includegraphics` with \
+         `image_hook` off), with its size as keys where it has one, and its escaped address",
     )
 }
 

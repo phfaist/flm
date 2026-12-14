@@ -165,6 +165,14 @@ fn an_unknown_macro_prints_its_source_spelling_inline() {
     assert_eq!(diagnostics(&run).len(), 1);
 }
 
+/// A comment prints nothing and leaves the text around it in one paragraph.
+#[test]
+fn a_comment_between_two_lines_of_text_leaves_them_in_one_paragraph() {
+    let run = render(&toy_registry(), &["a\n%% c\nb"]);
+    assert_eq!(text(&run), "a b\n");
+    assert!(diagnostics(&run).is_empty());
+}
+
 struct Refs;
 
 impl ProjectCx for Refs {

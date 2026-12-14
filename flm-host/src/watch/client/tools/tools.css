@@ -513,11 +513,17 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* The scrolling element of the PDF view. The view sets `--total-scale-factor` on it, the
+   CSS pixels of a PDF unit at the zoom shown, from which each page's size follows; the text
+   layer of pdf.js reads it, and the two that follow, too. */
 .flm-pdf-view {
   position: relative;
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
+  --total-scale-factor: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
 }
 
 .flm-pdf-pages {
@@ -531,9 +537,13 @@ button:disabled {
   padding: 24px;
 }
 
+/* A page, sized from its own size in PDF units (`--page-width`, `--page-height`, which the
+   view sets) at the zoom shown, rounded down to a whole pixel. */
 .flm-pdf-page {
   position: relative;
   flex: none;
+  width: round(down, var(--total-scale-factor) * var(--page-width), 1px);
+  height: round(down, var(--total-scale-factor) * var(--page-height), 1px);
   background: #ffffff;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
 }
@@ -2223,6 +2233,11 @@ button:disabled {
   color: var(--success-text);
 }
 
+/* A folder's path may be longer than the panel is wide, with no space to break at. */
+.flm-export-saved > span {
+  overflow-wrap: anywhere;
+}
+
 .flm-export-saved > .flm-icon {
   color: var(--success);
 }
@@ -2369,7 +2384,8 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
-/* Inspect, the problems, the shorthands of the tabs and the panel button, at the right end. */
+/* Edit, Export, Inspect, the problems, the shorthands of the tabs and the panel button, at
+   the right end. */
 .flm-status-end {
   flex: none;
   margin-left: auto;
@@ -2378,7 +2394,7 @@ button:disabled {
   gap: 4px;
 }
 
-/* The problems: text that opens the Problems tab, in the look of Inspect. */
+/* The problems: text that opens the Problems tab, in the look of Edit. */
 .flm-problems-button {
   flex: none;
   display: flex;
@@ -2392,17 +2408,10 @@ button:disabled {
   cursor: pointer;
 }
 
-/* The shorthands of the tabs, in a window wide enough that the left part keeps its room:
-   a name at its widest, the longest build state and three counts of two digits. */
+/* The shorthands of the tabs, hidden at phone width (below). */
 .flm-shorthands {
-  display: none;
-}
-
-@media (min-width: 1240px) {
-  .flm-shorthands {
-    display: flex;
-    align-items: center;
-  }
+  display: flex;
+  align-items: center;
 }
 
 /* The panel button: an arrow in a border, pressed while the panel is open. */
@@ -2528,8 +2537,11 @@ button:disabled {
   color: var(--disabled);
 }
 
-/* The status bar's Inspect: a toggle, the first of the right part, greyed out for an output
-   that is not an HTML page. */
+/* The status bar's Edit, the first of the right part, greyed out while the program does not
+   answer; then Export; then Inspect, a toggle, an icon alone, greyed out for an output that
+   is not an HTML page. */
+.flm-edit,
+.flm-export-button,
 .flm-inspect {
   flex: none;
   display: flex;
@@ -2544,11 +2556,16 @@ button:disabled {
   cursor: pointer;
 }
 
+.flm-inspect {
+  padding: 5px 6px;
+}
+
 .flm-inspect[aria-pressed='true'] {
   color: var(--pressed-text);
   background: var(--pressed);
 }
 
+.flm-edit:disabled,
 .flm-inspect[aria-disabled='true'] {
   color: var(--switch-off);
   cursor: default;
@@ -2669,10 +2686,39 @@ button:disabled {
   color: var(--error);
 }
 
+/* --- narrower windows ------------------------------------------------------------------ */
+
+/* The status bar keeps its controls as the window narrows, and drops its words in two steps,
+   keeping them for assistive technology only: first the words of a wide window alone
+   ("Showing", the words of the counts of the problems), then the others (Edit, Export, "No
+   problems"). The document's name and the build state take the room left, cut with an
+   ellipsis; their tooltips, and those of the counts, give them whole. */
+@media (max-width: 1000px) {
+  .flm-words-wide {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 700px) {
+  .flm-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* --- phone width ------------------------------------------------------------------------ */
 
-/* The panel under the output view, half of the height; no resize bar, no dock button; the
-   status bar's words are kept for assistive technology only. */
+/* The panel under the output view, half of the height; no resize bar, no dock button, no
+   shorthands of the tabs. */
 @media (max-width: 520px) {
   .flm-body,
   .flm-body[data-side='bottom'] {
@@ -2684,15 +2730,8 @@ button:disabled {
     border-top: 1px solid var(--border);
   }
   .flm-resize,
-  .flm-dock {
+  .flm-dock,
+  .flm-shorthands {
     display: none;
-  }
-  .flm-words {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }

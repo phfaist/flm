@@ -12,8 +12,11 @@ after each change of its files, and serves the page to a browser on the same mac
 - the *tools page*, a page of the preview's server, which shows the document's page in a
   frame beside the preview's tools: a status bar, and a panel with the problems, the
   outline, the help pages, the forms that change the document's front matter, the
-  export and the viewer settings. The two parts exchange messages when the page is in
-  that frame.
+  export and the viewer settings. The Export tab writes an export beside the document
+  (*Save as sibling*). It also writes an export at a place that the author chooses in a
+  dialog of the program running the preview, when that program gives one (*Export as…*),
+  or else into the browser's downloads (*Download*). The two parts exchange messages when
+  the page is in that frame.
 
 This package builds the watch client into the files that the crate `flm-host` embeds in
 the program. Its build is a member of the npm workspace of the repository (`npm/`, see

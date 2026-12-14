@@ -115,16 +115,19 @@ fn the_standard_package_declares_both_slots_with_the_standard_contributions() {
     // The `xnotes`, `href`, `defterm`, `theorems`, `quote`, `graphics`,
     // `floats`, `cells` and `citations` features stand before the family in the package and contribute their
     // pieces first: the definition of the one kind of xnote, `footnote`, then
-    // the three hyperlink hooks, then the defined terms' hooks and requests,
+    // the three hyperlink hooks and the hyperlinks' bookmark declaration,
+    // then the defined terms' hooks and requests,
     // then `\noproofref` and the proof title hook of each of the two forms of
     // the theorems, then the hooks of a quotation's sections, then the image
-    // hook, then the float's hook environment, then the table hook, then the
-    // citation hooks.
+    // hook, then the float's hook environment, then the three pieces of the
+    // tables of cells (what every table requires, the cell styles, the table
+    // hook), then the citation hooks.
     assert_eq!(
-        pieces[..11],
+        pieces[..14],
         [
             "flm.latex.def.xnotes.footnote",
             "flm.latex.def.href",
+            "flm.latex.def.href.bookmarks",
             "flm.latex.def.defterm",
             "flm.latex.def.theorems",
             "flm.latex.def.theorems.authored",
@@ -133,6 +136,8 @@ fn the_standard_package_declares_both_slots_with_the_standard_contributions() {
             "flm.latex.def.graphics",
             "flm.latex.def.floats",
             "flm.latex.def.cells",
+            "flm.latex.def.cells.styles",
+            "flm.latex.def.cells.table",
             "flm.latex.def.citations"
         ]
     );
@@ -141,7 +146,7 @@ fn the_standard_package_declares_both_slots_with_the_standard_contributions() {
     let rendered: Vec<String> =
         latex_rendered::chunks().iter().map(|d| d.id.as_str().to_string()).collect();
     assert_eq!(&pieces[pieces.len() - rendered.len()..], rendered);
-    let pieces = &pieces[11..pieces.len() - rendered.len()];
+    let pieces = &pieces[14..pieces.len() - rendered.len()];
     let expected_pieces: Vec<String> =
         preamble::standard_pieces().iter().map(|d| d.id.as_str().to_string()).collect();
     assert_eq!(pieces, expected_pieces);

@@ -1,168 +1,125 @@
-//! User definitions: macros, environments and special character sequences that
-//! are defined by substitution, and the rewrite pass that expands them.
+//! This module implements *user definitions*: macros, environments and special
+//! character sequences that an author or a program defines by substitution. It
+//! also provides the *expand pass*, which replaces each use of a user definition
+//! in a document tree by the template of the definition.
 //!
-//! A **user definition** ([`Definition`]) is a macro, environment or special
-//! character sequence that a document's author or the embedding program defines
-//! by substitution: it has a name, an argument syntax, a template, and the
-//! parsing modes it is defined for ([`DefinitionModes`]: text mode, mathematics
-//! mode, or both). Its **template** is FLM text with placeholders: `#1` or
-//! `#{name}` refers to an argument, and `#{body}` to an environment's body. A
-//! **use site** of a definition is a node of a document tree where the document
-//! uses it, such as `\hi{World}` for a macro `\hi`.
+//! # User definitions and the expand pass
 //!
-//! A user definition enters the [registry](crate::core::registry) as an
-//! ordinary element declaration whose element carries the [`Expand`] aspect (an
+//! A user definition ([`Definition`]) consists of a name, a kind (macro,
+//! environment or special character sequence), an argument syntax, a template,
+//! and parsing modes ([`DefinitionModes`]: text mode, math mode, or both). The
+//! *template* is FLM text with *placeholders*: `#1` or `#{name}` refers to an
+//! argument, and `#{body}` refers to the body of an environment. A *use site* is
+//! a node of a document tree at which the author of the document uses a
+//! definition. For instance, if the macro `\hi` has one argument and the
+//! template `Hello, #1!`, the use site `\hi{World}` expands to `Hello, World!`.
+//!
+//! A program declares user definitions in the configuration of the
+//! [`userdefs` feature](crate::stdlib::features::userdefs)
+//! ([`UserdefsConfig`](crate::stdlib::features::userdefs::UserdefsConfig)), and
+//! then builds the registry from this configuration. The user definitions of a
+//! registry cannot change afterwards. With the `flm` program, the author of a
+//! document can also declare user definitions in the front matter of the
+//! document. An author cannot define a command in the body of a document: FLM
+//! has no `\newcommand`.
+//!
+//! The `userdefs` feature registers each user definition as an element of the
+//! [registry](crate::core::registry) that carries the [`Expand`] aspect. (An
 //! [aspect](crate::guide::concepts_overview#elements-and-aspects) is a piece of
-//! behavior attached to an element and read back through a trait object). The
-//! [`userdefs` feature](crate::stdlib::features::userdefs) declares the
-//! definitions of its configuration this way and compiles their templates when
-//! the registry is built. The **expand pass** ([`expand`]) then replaces every
-//! use site in a tree by the definition's template, instantiated with the
-//! arguments written at the use site. The pass is a plain function over a tree,
-//! so it can be called on any tree; the `userdefs` feature runs it as two
-//! [rewrite stages](crate::core::stage::RewriteStage). A document's body cannot
-//! define a macro (FLM has no `\newcommand`): every user definition comes from
-//! the configuration the registry is built with, which an author can write in
-//! the document's front matter.
+//! behavior attached to an element.) The feature compiles the templates during
+//! the build of the registry, once the language of the registry is complete. It
+//! parses each template in the initial parsing state of this language. A
+//! template can therefore contain every element that is available at the top
+//! level of a document, other user definitions included, and its meaning does
+//! not depend on the place of the use site.
 //!
-//! The guide describes the same language for authors:
-//! [author definitions](crate::guide::language_syntax#author-definitions) and
-//! [the template language](crate::guide::language_syntax#the-template-language).
-//! Other features write their own templates in this template language (number
-//! templates, heading title templates, and others): see [the template language
-//! shared by features](crate::guide::concepts_overview#the-template-language-shared-by-features).
+//! The expand pass ([`expand`]) replaces every use site in a tree by the template
+//! of the definition, *instantiated* with the arguments of the use site: the pass
+//! replaces each placeholder by its value, and each conditional by the branch
+//! that its test selects. The pass runs in two [rewrite
+//! stages](crate::core::stage::RewriteStage) of the `userdefs` feature, one for
+//! each [`ExpandPolicy`]. A program can also call [`expand`] on a tree of its
+//! own.
 //!
-//! # Items of this module
+//! The guide describes user definitions for the authors of documents: [author
+//! definitions](crate::guide::language_syntax#author-definitions), [the template
+//! language](crate::guide::language_syntax#the-template-language), and the
+//! [conditionals](crate::guide::language_syntax#conditionals), which test the
+//! arguments of a use site inside a template. Other features have templates in
+//! the same template language, such as the number template of a counter style
+//! (see [the template language shared by
+//! features](crate::guide::concepts_overview#the-template-language-shared-by-features)).
+//! The template language corresponds to the `substmacros` feature of the Python
+//! implementation of FLM, and the migration guide lists the differences ([user
+//! definitions and the template
+//! language](crate::guide::python_flm_migration#user-definitions-and-the-template-language)).
 //!
-//! - [`definition`]: [`Definition`], the plain data a caller declares;
-//!   [`UserDefinition`], the data of a definition's element
-//!   ([`ElementSpec::value`](crate::model::element::ElementSpec::value)), which
-//!   implements [`Expand`] for that definition and which the `userdefs` feature
-//!   attaches to the definition's element; [`compile`], which compiles a definition's templates into a
-//!   [`CompiledDefinition`] against a built language; and [`compile_with`], the
-//!   same over one [`TemplateLanguage`] built once for all the definitions of a
-//!   registry. A registry build therefore proceeds in two steps: the language
-//!   first, then the templates written in it.
-//! - [`template`]: the template language (the placeholders `#1`, `#{name}`,
-//!   `#{body}`, `#[…]{…}` and `##`, and the conditionals), the parsing state a
-//!   template is parsed under, and the compiler of one template into a
-//!   [`CompiledTemplate`] whose placeholders are checked.
-//! - [`hook`]: the [`Expand`] aspect, the [`Expander`] interface through which
-//!   an `Expand` implementation asks the pass to instantiate a template or to
-//!   report a problem, and [`PlaceholderBindings`], which says what each
-//!   placeholder is replaced by at one use site.
-//! - [`instantiate`](mod@instantiate): what happens at one use site. The
-//!   substitution pass replaces each placeholder by the use site's already
-//!   parsed nodes and evaluates the conditionals; the re-sourcing pass then
-//!   copies every node of the template onto a new source created for this use
-//!   site. The function [`instantiate`](fn@instantiate) runs the two passes, and
-//!   a feature outside the library calls it to instantiate a template it
-//!   compiled, with the values it computed held by [`ValueBindings`]. An
-//!   expansion hook holds the values it computed for the extra placeholders of a
-//!   definition's template in [`ExtraValues`], laid over the use site's
-//!   bindings.
-//! - [`pass`]: [`expand`], the pass over a whole tree, its options
-//!   ([`ExpandOptions`]) and its failure ([`ExpandFailure`]).
-//! - [`diagnostics`]: the conditions the pass and the compiler report.
+//! # Expansion of a use site
 //!
-//! # How a use site is expanded
+//! - The expand pass inserts the nodes of the instantiated template in place of
+//!   the use site, without a wrapper node. For instance, when the
+//!   [block-structure pass](super::blocks) runs later, it splits the enclosing
+//!   paragraph at a paragraph break of the template.
+//! - The pass replaces a placeholder of an argument by the content nodes of the
+//!   argument, as the parser read them at the use site. The delimiters of the
+//!   argument, such as its braces, are not part of its content. The content nodes
+//!   keep their positions in the document, and the pass does not parse them
+//!   again. Therefore the template of a definition has no influence on how the
+//!   parser reads the arguments.
+//! - The pass creates a source for each use site. This source contains the text
+//!   of the template and stores the position of the use site. The nodes that the
+//!   pass copies from the template keep their positions in this text. A program
+//!   can therefore trace each expanded node to its position in the template and
+//!   to the use site.
+//! - The pass then expands the instantiated template, one level deeper, so that
+//!   it also expands the use sites in the template and in the arguments.
+//!   [`ExpandOptions::recursion_limit`] is the maximum number of nested
+//!   expansions. This limit applies to every [`Expand`] implementation,
+//!   including those of other crates.
+//! - No placeholder node remains in the expanded tree.
 //!
-//! - The nodes of the instantiated template are inserted in place of the use
-//!   site, without a wrapper node. A paragraph break in a template therefore
-//!   splits the enclosing paragraph when the
-//!   [block-structure pass](super::blocks) runs later.
-//! - The arguments are the use site's already parsed nodes, copied with their
-//!   positions in the document and never parsed again, so a definition cannot
-//!   change how its arguments were read.
-//! - Substitution comes first, then expansion: the instantiated template goes
-//!   through the pass again, one level deeper, so that definitions used in the
-//!   template or in an argument are expanded in turn.
-//! - Every use site gets a source of its own, created for it, so that each
-//!   expanded node can be traced back to its position in the template and to
-//!   the use site.
-//! - The whitespace after a macro invocation is part of the invocation and
-//!   disappears with it.
-//! - The pass limits how many expansions may be nested inside one another, and
-//!   the limit applies to every [`Expand`] implementation alike
-//!   ([`ExpandOptions::recursion_limit`]).
-//! - No placeholder node remains in the expanded tree, including in content
-//!   that an expansion hook computed.
-//! - A problem at one use site (a definition that was refused, a use in a
-//!   parsing mode where its template did not parse, a placeholder without a
-//!   value, the expansion depth limit) is reported as an Error diagnostic, and
-//!   the use site is replaced by its literal source text. Content nested deeper
-//!   than the [recursion guard](crate::lang::guard) allows, and a failure of the
-//!   pass itself, leave no expanded tree at all ([`ExpandFailure`]).
+//! # Errors in user definitions and at use sites
 //!
-//! # The three tests a template can write
+//! When the registry is built, the template compiler ([`compile`]) reports each
+//! problem in a user definition, such as a placeholder that refers to an
+//! argument that the definition does not have. The compiler then refuses the
+//! definition, and the build of the registry continues.
 //!
-//! A template can test its arguments with conditional commands. Each takes one
-//! placeholder as its first argument. The three tests are easy to confuse:
+//! The expand pass reports a problem at a use site, such as a use of a refused
+//! definition, as an Error diagnostic. The pass replaces this use site by its
+//! literal source text and expands the rest of the tree.
 //!
-//! - **provided**: `\IfProvidedT`, `\IfProvidedF`, `\IfProvidedTF`, and the
-//!   synonyms `\IfBooleanT`, `\IfBooleanF`, `\IfBooleanTF`. The test holds when
-//!   the use site *wrote* something at this argument: a `*` marker, an optional
-//!   argument in brackets, a mandatory group. A declared default value does not
-//!   make it hold.
-//! - **value**: `\IfValueT`, `\IfValueF`, `\IfValueTF`, and the negated
-//!   `\IfNoValueT`, `\IfNoValueF`, `\IfNoValueTF`. The test holds when the
-//!   placeholder has something to substitute. An argument the use site left out
-//!   has a value when a default is declared for it, because a default value is
-//!   bound before the conditionals are evaluated.
-//! - **blank**: `\ifblank`, and the negated `\notblank`. The test holds when
-//!   what the placeholder would substitute is empty or holds nothing but
-//!   comments. Whitespace is content, so `\m{ }` is not blank. The test reads
-//!   through a declared default value, as the *value* test does.
+//! In some cases, the expand pass fails and returns no expanded tree
+//! ([`ExpandFailure`]), for instance for a tree that is nested more deeply than
+//! the [recursion guard](crate::lang::guard) allows, or when an expansion hook
+//! fails. The [`diagnostics`] module describes each condition.
 //!
-//! # Rules of the template language
+//! # Contents of this module
 //!
-//! - **A template is compiled once, when the registry is built**, against the
-//!   language the registry declares. It is parsed in the language's initial
-//!   parsing state, so it can use every element available at the top level of
-//!   a document, other user definitions included, and what a template means
-//!   does not depend on where it is used.
-//! - **A bracketed part `#[…]` on a placeholder of an argument (numbered or by
-//!   its declared name) or of the body is refused when the registry is built.** That bracketed part, the
-//!   *substitution argument*, is data for a placeholder whose content an
-//!   expansion hook of an extension computes; on any other placeholder it would
-//!   have no effect, so the definition is refused once rather than the part
-//!   being ignored at every use.
-//! - **A declared default value is bound before the conditionals are
-//!   evaluated.** This is why the *provided* test exists beside the *value*
-//!   test: an argument that the use site left out and a default fills has a
-//!   value and is not blank, and only *provided* tells whether the use site
-//!   wrote anything.
-//! - **The test argument of `\ifblank` may be any content**, not only a
-//!   placeholder: the test holds when the argument holds nothing but comments
-//!   and placeholders that substitute blank content; any other node (text,
-//!   whitespace included, a group or a command) makes it not blank.
-//! - **A placeholder is replaced by the argument's content nodes and nothing
-//!   else**, regardless of the kind of argument declared: a verbatim argument
-//!   substitutes the characters between its delimiters, not its group (see
-//!   [`definition`]).
-//! - **A definition is available in the parsing modes it is defined for, and
-//!   nowhere else.** Its element is declared available in those modes alone, so
-//!   a use of a definition for text mode inside a formula is an unknown command
-//!   like any other name the registry does not define; there is no separate
-//!   condition for it. One name may be declared twice, once per mode, when the
-//!   two modes need different templates: each declaration applies in its own
-//!   mode, and the two never apply at the same place.
-//! - **The argument number offset is declared on the definition**
-//!   ([`Definition::argument_number_offset`]) and is never written in a
-//!   template. The numbered keys of the default values follow the same
-//!   numbering as the placeholders, so `#1` and the default value keyed `"1"`
-//!   always refer to the same argument (see [`definition`]).
-//! - **`\IfProvidedT/F/TF` and `\IfBooleanT/F/TF` are one test** under two
-//!   spellings; both are accepted.
-//!
-//! # Command names shared with the Python implementation
-//!
-//! The command names of the conditionals (`\IfValueTF`, `\IfNoValueTF`,
-//! `\IfBooleanTF`, `\ifblank`, `\notblank`) are those of the Python
-//! implementation of FLM, whose `substmacros` feature this module replaces.
-//! Where the behavior under one of those names differs, the migration guide
-//! lists the difference:
-//! [user definitions and the template language](crate::guide::python_flm_migration#user-definitions-and-the-template-language).
+//! - [`definition`]: [`Definition`], the declaration of a user definition;
+//!   [`UserDefinition`], the data of the element of a definition, which
+//!   implements [`Expand`]; and [`compile`], which compiles the templates of a
+//!   definition into a [`CompiledDefinition`]. [`compile_with`] does the same
+//!   with a [`TemplateLanguage`] that the caller builds once for many
+//!   definitions.
+//! - [`template`]: the template language and the compiler that turns one
+//!   template text into a [`CompiledTemplate`] ([`compile_template`],
+//!   [`compile_template_with`]). The compiler checks every placeholder of the
+//!   template.
+//! - [`hook`]: the [`Expand`] aspect; the [`Expander`] interface, through which
+//!   an `Expand` implementation instantiates a template or reports a problem at
+//!   a use site; and [`PlaceholderBindings`], which returns the value of each
+//!   placeholder at one use site.
+//! - [`instantiate`](mod@instantiate): the function
+//!   [`instantiate`](fn@instantiate), which instantiates a compiled template. To
+//!   fill a template of your own feature with values that the feature computed,
+//!   call this function with [`ValueBindings`]. With [`ExtraValues`], an
+//!   expansion hook adds the values that it computed to the placeholder bindings
+//!   of a use site.
+//! - [`pass`]: the expand pass [`expand`], its options ([`ExpandOptions`]) and
+//!   its failure ([`ExpandFailure`]).
+//! - [`diagnostics`]: the conditions that the template compiler and the expand
+//!   pass report.
 
 pub mod definition;
 pub mod diagnostics;

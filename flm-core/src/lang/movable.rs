@@ -210,16 +210,22 @@ fn tied_reason(node: &NodeRef<'_, Flm>) -> Option<TiedReason> {
 /// (`\footnote`), an environment by its name (`equation`), a special character
 /// sequence as written (`~`), and any other node by the name of its element.
 fn as_written(node: &NodeRef<'_, Flm>) -> String {
-    let Some(name) = node.name() else {
-        return node.ext().element.name.to_string();
-    };
-    match (node.callable_type(), node.invocation_syntax()) {
+    written_name(node).unwrap_or_else(|| node.ext().element.name.to_string())
+}
+
+/// Returns the name of `node` as the author wrote it, for messages: a command
+/// with its escape character (`\footnote`), an environment by its name
+/// (`equation`), a special character sequence as written (`~`); `None` for a
+/// node that has no name, such as a group or a synthesized element.
+pub(crate) fn written_name(node: &NodeRef<'_, Flm>) -> Option<String> {
+    let name = node.name()?;
+    Some(match (node.callable_type(), node.invocation_syntax()) {
         (Some(FlmCallableType::Macro), Some(InvocationSyntaxData::Macro { escape_char, .. })) => {
             format!("{escape_char}{name}")
         }
         (Some(FlmCallableType::Macro), _) => format!("\\{name}"),
         _ => name.to_string(),
-    }
+    })
 }
 
 /// The part of a command or an environment that holds movable content, as

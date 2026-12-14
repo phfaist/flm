@@ -96,39 +96,53 @@ pub const LINE_WIDTH: usize = 100;
 /// reports without a position in any document.
 pub(crate) const NOWHERE_LABEL: &str = "latex-rendered backend";
 
-/// Condition `flm.latex-rendered.too-deep` (Error): a lowered tree nests
-/// deeper than the emitter's depth limit. Recovery: nothing is written for
-/// that tree, and one Error is reported at its root. The detail gives the
-/// limit, in levels.
+/// The error that is reported when a lowered tree is nested too deeply to be
+/// written as LaTeX (id `flm.latex-rendered.too-deep`).
 ///
-/// The walk reads the limit once, when it starts, from the stack that remains
-/// on its worker thread for guarded operations: that stack divided by an
-/// estimate of the stack one level of the walk uses (12 KiB). At the top of a
-/// thread of the library, which declares
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE), the limit is
-/// just under 4096 levels; a thread that declares a smaller stack gives a
-/// smaller limit.
+/// The emitter limits the depth of its recursive walk of the tree. The limit
+/// is computed when the walk starts, from the stack that remains on the worker
+/// thread (see [the recursion guard and worker
+/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)):
+/// each level of the walk is counted as 12 KiB of stack. When the walk starts
+/// at the top of a worker thread with a stack of
+/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes, the
+/// limit is just under 4096 levels. A worker thread with a smaller stack gives
+/// a smaller limit.
+///
+/// Reported by [`emit_tree`] at the root of the tree. [`emit_tree`] then
+/// returns no LaTeX for the tree, and the tree is empty in the output.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.too-deep",
-    message = "the content nests too deeply to be written as LaTeX: {detail}"
+    message = "Content too deeply nested to be written as LaTeX ({detail})"
 )]
 pub struct NestingTooDeep {
-    /// The limit that was exceeded, in words.
+    /// The limit that was exceeded, in the form `more than N levels`.
     pub detail: String,
 }
 
-/// Condition `flm.latex-rendered.worker-thread` (Error): the emitter needs a
-/// thread with a large stack, and the operating system refused to create one.
-/// Recovery: nothing is written for the tree.
+/// The error that is reported when the operating system fails to create a
+/// worker thread for writing LaTeX (id `flm.latex-rendered.worker-thread`).
+///
+/// The emitter walks a tree recursively, so [`emit_tree`] runs the walk on a
+/// worker thread, a thread that declared the size of its stack (see [the
+/// recursion guard and worker
+/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+/// When the calling thread is not a worker thread, [`emit_tree`] creates one
+/// with a stack of [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE)
+/// bytes. This error is reported when the operating system fails to create
+/// this thread.
+///
+/// Reported by [`emit_tree`] at no position in the document. [`emit_tree`]
+/// then returns no LaTeX for the tree, and the tree is empty in the output.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-rendered.worker-thread",
-    message = "writing LaTeX needs a thread with a large stack, and the operating system \
-               refused to create one: {detail}"
+    message = "Failed to create a thread with a sufficiently large stack for writing LaTeX: \
+               {detail}"
 )]
 pub struct NoWorkerThread {
-    /// The operating system's error, as text.
+    /// The error message of the operating system.
     pub detail: String,
 }
 
@@ -408,13 +422,15 @@ impl<'o> Emitter<'o> {
         }
     }
 
-    /// Reports an element the emitter does not write, reaching it anyway.
+    /// Reports [`StageFailed`] at `node`, a node that the emitter cannot
+    /// write. The detail of the message is `what`, which states the problem,
+    /// followed by the quoted name of the node's element.
     pub(super) fn unexpected(&mut self, node: &NodeRef<'_, Flm>, what: &str) {
         self.diags.push(Diagnostic::error(
             StageFailed {
                 stage: String::from(super::stages::EMIT_STAGE),
                 detail: format!(
-                    "{what} `{}` reached the latex-rendered emitter, which cannot write it",
+                    "{what} ‘{}’",
                     element_of(node).name
                 ),
             },

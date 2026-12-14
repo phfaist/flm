@@ -77,7 +77,8 @@ dirs = "7"
 # signal, the hang-up of a closed terminal, `SIGTERM`), handled under `watch`, `render` and
 # `check` to stop the programs that extensions run before the program ends: `signal-hook`
 # tells which signal arrived and ends the process by that signal; `libc` tells whether the
-# program's parent left a signal ignored, which then stays ignored.
+# program's parent left a signal ignored, which then stays ignored. `libc` also starts the
+# desktop app in a session of its own (`setsid`), apart from the terminal.
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 libc = "0.2"

@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.6aba9645.sty
+% flm: style file flmrecomposed.5c1a3d81.sty
 \flmHeading[toc=true]
 \section{Tables of cells}{\flmLabels{\label{ref1}}}
 
@@ -214,9 +214,9 @@ x&y
  w}&\\
 \bottomrule
 }%%
-% ===== latex-recomposed:style flmrecomposed.6aba9645.sty =====
+% ===== latex-recomposed:style flmrecomposed.5c1a3d81.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.6aba9645}
+\ProvidesPackage{flmrecomposed.5c1a3d81}
 % --- packages ---
 % flm.latex.pkg.caption
 \RequirePackage{caption}
@@ -237,21 +237,23 @@ x&y
 % written as \begin{flmFloat}{<type>}{<case>} <content> \caption{<caption>}
 % <labels> \end{flmFloat}, <case> being NumCap (numbered, with a caption),
 % NumOnly (numbered, no caption: an empty \caption{} shows the number),
-% CapOnly (a caption, no number) or Bare (neither).
+% CapOnly (a caption, no number) or Bare (neither). <type> is the LaTeX float
+% environment: the type's name, with a star (figure*) for a float set
+% across both columns of a two-column page.
 % \flmFloatSetUseConfig<case>{<type>}{<placement>}: how a float of the case is
 %   set. By default a numbered float is set in the environment <type> at
 %   <placement>, and an unnumbered one where it is written, in a center
-%   environment in which \caption works as in the float <type>; a CapOnly
-%   float's caption is set with no number (\caption* of the caption package).
-% \flmFloatPlacementArgs<case>: the placement of a float of the case, [tbph]
-%   for the numbered cases and [h] for the others.
-% The content is centered. Redefine these commands to set floats differently.
-\providecommand\flmFloatPlacementArgsNumCap{[tbph]}
-\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}
-\providecommand\flmFloatPlacementArgsCapOnly{[h]}
-\providecommand\flmFloatPlacementArgsBare{[h]}
+%   environment in which \caption works as in the float <type> without its
+%   star; a CapOnly float's caption is set with no number (\caption* of the
+%   caption package).
+% \flmFloatPlacementArgs<case>: the placement of a float of the case, and
+% \flmFloatPreamble: the LaTeX that begins the content of every float. Their
+%   defaults are declared further down, from the render options of the
+%   recomposed LaTeX (by default [tbph] for every case, and \centering).
+% Redefine these commands to set floats differently.
 \def\flm@float@infloat#1#2{\edef\flm@float@begin{\noexpand\begin{#1}#2}\def\flm@float@end{\end{#1}}}
-\def\flm@float@incenter#1{\def\flm@float@begin{\begin{center}\def\@captype{#1}}\def\flm@float@end{\end{center}}}
+\def\flm@float@unstarred#1*#2\@nil{#1}
+\def\flm@float@incenter#1{\edef\flm@float@begin{\noexpand\begin{center}\def\noexpand\@captype{\flm@float@unstarred#1*\@nil}}\def\flm@float@end{\end{center}}}
 \def\flm@float@starcaption{\let\flm@float@caption\caption\def\caption{\flm@float@caption*}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumCap{m m}{\flm@float@infloat{#1}{#2}}
 \ProvideDocumentCommand\flmFloatSetUseConfigNumOnly{m m}{\flm@float@infloat{#1}{#2}}
@@ -260,54 +262,28 @@ x&y
 \ProvideDocumentEnvironment{flmFloat}{m m}{%
   \edef\flm@float@placement{\csname flmFloatPlacementArgs#2\endcsname}%
   \csname flmFloatSetUseConfig#2\endcsname{#1}{\flm@float@placement}%
-  \flm@float@begin\centering}{\flm@float@end}
+  \flm@float@begin\flmFloatPreamble}{\flm@float@end}
 % flm.latex.def.cells
-% Tables of cells. A table is written
-% \flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}: <natural> and
-% <fitted> are two column specifications of the tblr environment of the
-% tabularray package (<natural> has c for each column, <fitted> has X[-1]
-% for each column),
-% <options> are the table's other tblr options (the cells' spans, alignment
-% and header font, and the lines), and <rows> are the rows, the cells
-% separated by & and each row ended by \\.
-% By default the table is set at its natural width with <natural>; where it
-% is wider than \flmCellsMaxWidth, it is set again at that width with
-% <fitted>. It is set between \flmCellsBeginCenter and \flmCellsEndCenter,
-% except where LaTeX sets a single line, as in a cell of another table set
-% at its natural width, where no paragraph can begin. A header cell is set
-% in \flmCellsHeaderFont. Redefine \flmCellsTable to set tables another way,
-% or one of the four other commands to change one part of it.
-% A cell's custom style <name> is written \flmCellsSet{<name>} at the start
-% of the cell's text: a tabularray table command that applies the tabularray
-% cell keys held in \flmCellsKeys<name>. \flmCellsStyleKeys{<name>}{<keys>}
-% sets those keys unless keys are already set for <name>: define
-% \flmCellsKeys<name> before loading this file, or redefine it after, to
-% change how a style looks. The shipped styles green, blue, yellow and red
-% set the background colors flmCellsColor<name>, which you can define before
-% loading this file.
-% tabularray's counter library restores LaTeX's counters after the passes in
-% which tabularray sets a cell only to measure it.
-% The macros with @ in their names are internals, not a customization point.
+% Tables of cells. A table is set in the tblr environment of the tabularray
+% package, its rows between \toprule and \bottomrule of tabularray's booktabs
+% library. tabularray's counter library restores LaTeX's counters after the
+% passes in which tabularray sets a cell only to measure it.
 \UseTblrLibrary{booktabs}
 \UseTblrLibrary{counter}
-\providecommand\flmCellsHeaderFont{\bfseries}
-\providecommand\flmCellsBeginCenter{\begin{center}}
-\providecommand\flmCellsEndCenter{\end{center}}
-\providecommand\flmCellsMaxWidth{0.96\linewidth}
+% flm.latex.def.cells.styles
+% The custom styles of the cells of a table. A cell's custom style <name> is
+% written \flmCellsSet{<name>} at the start of the cell's text: a tabularray
+% table command that applies the tabularray cell keys held in
+% \flmCellsKeys<name>. \flmCellsStyleKeys{<name>}{<keys>} sets those keys
+% unless keys are already set for <name>: define \flmCellsKeys<name> before
+% loading this file, or redefine it after, to change how a style looks. The
+% shipped styles green, blue, yellow and red set the background colors
+% flmCellsColor<name>, which you can define before loading this file.
+% The macros with @ in their names are internals, not a customization point.
 \ExplSyntaxOn
-\long\def\flm@cells@fit#1#2#3#4{%
-  \setbox0=\hbox{\begin{tblr}{colspec={#1},#3}#4\end{tblr}}%
-  \dim_compare:nNnTF {\wd0} < {\flmCellsMaxWidth}
-    {\leavevmode\box0}
-    {\begin{tblr}{width=\flmCellsMaxWidth,colspec={#2},#3}#4\end{tblr}}}
-\long\def\flm@cells@iflr#1#2{\mode_if_horizontal:TF {\mode_if_inner:TF {#1} {#2}} {#2}}
 \def\flm@cells@set#1{\ifcsname flmCellsKeys#1\endcsname
   \exp_args:Nnv \tblr_set_cell:nn {} {flmCellsKeys#1}\fi}
 \ExplSyntaxOff
-\ProvideDocumentCommand\flmCellsTable{+m +m +m +m}{%
-  \flm@cells@iflr
-    {\flm@cells@fit{#1}{#2}{#3}{#4}}%
-    {\flmCellsBeginCenter\flm@cells@fit{#1}{#2}{#3}{#4}\flmCellsEndCenter}}
 \ProvideDocumentCommand\flmCellsStyleKeys{m m}{%
   \expandafter\providecommand\csname flmCellsKeys#1\endcsname{#2}}
 \ifcsname flmCellsSet\endcsname\else
@@ -322,6 +298,39 @@ x&y
 \flmCellsStyleKeys{blue}{bg=flmCellsColorblue}
 \flmCellsStyleKeys{yellow}{bg=flmCellsColoryellow}
 \flmCellsStyleKeys{red}{bg=flmCellsColorred}
+% flm.latex.def.cells.table
+% Tables of cells through a hook. A table is written
+% \flmCellsTable{<natural>}{<fitted>}{<options>}{<rows>}: <natural> and
+% <fitted> are two column specifications of the tblr environment of the
+% tabularray package (<natural> has c for each column, <fitted> has X[-1]
+% for each column),
+% <options> are the table's other tblr options (the cells' spans, alignment
+% and header font, and the lines), and <rows> are the rows, the cells
+% separated by & and each row ended by \\.
+% By default the table is set at its natural width with <natural>; where it
+% is wider than \flmCellsMaxWidth, it is set again at that width with
+% <fitted>. It is set between \flmCellsBeginCenter and \flmCellsEndCenter,
+% except where LaTeX sets a single line, as in a cell of another table set
+% at its natural width, where no paragraph can begin. A header cell is set
+% in \flmCellsHeaderFont. Redefine \flmCellsTable to set tables another way,
+% or one of the four other commands to change one part of it.
+% The macros with @ in their names are internals, not a customization point.
+\providecommand\flmCellsHeaderFont{\bfseries}
+\providecommand\flmCellsBeginCenter{\begin{center}}
+\providecommand\flmCellsEndCenter{\end{center}}
+\providecommand\flmCellsMaxWidth{0.96\linewidth}
+\ExplSyntaxOn
+\long\def\flm@cells@fit#1#2#3#4{%
+  \setbox0=\hbox{\begin{tblr}{colspec={#1},#3}#4\end{tblr}}%
+  \dim_compare:nNnTF {\wd0} < {\flmCellsMaxWidth}
+    {\leavevmode\box0}
+    {\begin{tblr}{width=\flmCellsMaxWidth,colspec={#2},#3}#4\end{tblr}}}
+\long\def\flm@cells@iflr#1#2{\mode_if_horizontal:TF {\mode_if_inner:TF {#1} {#2}} {#2}}
+\ExplSyntaxOff
+\ProvideDocumentCommand\flmCellsTable{+m +m +m +m}{%
+  \flm@cells@iflr
+    {\flm@cells@fit{#1}{#2}{#3}{#4}}%
+    {\flmCellsBeginCenter\flm@cells@fit{#1}{#2}{#3}{#4}\flmCellsEndCenter}}
 % flm.latex.def.refs
 % \flmRef[<options>]{<label>}: a reference that gives the name of its target
 % ("Section 2"), set by \zcref of the zref-clever package.
@@ -478,8 +487,8 @@ x&y
 % optional argument, and giving one to \section* is not an error, it is
 % silently wrong -- \section*[Short]{Long} takes one token as its heading,
 % so the opening bracket alone becomes the heading and Short, the closing
-% bracket and Long all run together into the following paragraph. Two keys
-% are defined:
+% bracket and Long all run together into the following paragraph. Three
+% keys are defined:
 %
 %   toc=true|false     whether the heading is listed in the table of contents.
 %                      Absent, it is listed as LaTeX lists it. After a starred
@@ -487,20 +496,27 @@ x&y
 %                      lists, \addcontentsline{toc}{<level>}{<entry>} adds it:
 %                      <level> is the command's own name (section for
 %                      \section), <entry> the alternative title if alt was
-%                      written, else the title; under hyperref the starred
-%                      command has already placed the anchor the line links
-%                      to. On an unstarred heading toc=false is not honored:
-%                      the heading stays listed and a warning says so.
+%                      written, else movable if it was written, else the
+%                      title; under hyperref the starred command has already
+%                      placed the anchor the line links to. On an unstarred
+%                      heading toc=false is not honored: the heading stays
+%                      listed and a warning says so.
 %
 %   alt={Short title}  an alternative title: what goes into the table of
 %                      contents, the running head and the PDF bookmark, while
 %                      the page keeps the full title. It is handed to the
 %                      sectioning command as its own optional argument, so it
 %                      does what \section[Short title]{Full title} does, and
-%                      nothing else: a reference to an unnumbered heading still
-%                      prints the full title. A starred heading does not hand
+%                      nothing else: a reference to an unnumbered heading
+%                      does not print it. A starred heading does not hand
 %                      it to the sectioning command; where it is written
 %                      toc=true, alt is its line in the table of contents.
+%
+%   movable={Title}    the title as shown again: the title with what is tied
+%                      to its place, such as a footnote, left out. Where alt
+%                      is not written, it does what alt does. A reference to
+%                      an unnumbered heading prints it where it is written,
+%                      and the full title where it is not.
 %
 % What counts is whether the key was written, not what it holds. alt={} is an
 % empty alternative title and is handed over as \section[]{Full title}, which
@@ -508,17 +524,20 @@ x&y
 % at all, and an empty one ([]), hand nothing over and leave the sectioning
 % command exactly as it was. Writing alt with no value is LaTeX's own error,
 % as is a key that is not defined here, and a value of toc other than true or
-% false. The values and the record that alt was written are cleared at every
-% call, so one heading's keys never reach the next. The recomposed LaTeX writes
-% toc on every heading and alt where the heading was given an alternative
-% title; both keys are also there for a document written by hand and for a
-% user who redefines the hook.
+% false; the same holds for movable. The values and the record that alt or
+% movable was written are cleared at every call, so one heading's keys never
+% reach the next. The optional argument handed to the sectioning command is
+% braced, so that a ] in it does not end it. The recomposed LaTeX writes toc
+% on every heading, alt where the heading was given an alternative title, and
+% movable where the title holds something tied to its place; the keys are
+% also there for a document written by hand and for a user who redefines the
+% hook.
 %
 % Redefine \flmHeading to change what a heading does. The block below uses
 % expl3, LaTeX's programming layer, which is part of the format and needs no
 % package; its names read only between \ExplSyntaxOn and \ExplSyntaxOff.
 % \keys_define:nn declares the keys and \keys_set:nn reads a list of them;
-% \bool_if:NTF asks whether the key was written. The three declarations are
+% \bool_if:NTF asks whether the key was written. The five declarations are
 % guarded on their own names, as every declaration in this file is, so that two
 % of these style files can be loaded in one LaTeX run. The macros with @ in
 % their names are internals, not a customization point: redefine \flmHeading,
@@ -527,13 +546,18 @@ x&y
 \ifcsname flm@heading@alt\endcsname\else\tl_new:N \flm@heading@alt\fi
 \ifcsname flm@heading@given\endcsname\else\bool_new:N \flm@heading@given\fi
 \ifcsname flm@heading@toc\endcsname\else\tl_new:N \flm@heading@toc\fi
+\ifcsname flm@heading@movable\endcsname\else\tl_new:N \flm@heading@movable\fi
+\ifcsname flm@heading@movable@given\endcsname\else\bool_new:N \flm@heading@movable@given\fi
 \keys_define:nn {flm/heading}
   {alt .code:n = {\tl_set:Nn \flm@heading@alt {#1}
                   \bool_set_true:N \flm@heading@given} ,
    alt .value_required:n = true ,
+   movable .code:n = {\tl_set:Nn \flm@heading@movable {#1}
+                      \bool_set_true:N \flm@heading@movable@given} ,
+   movable .value_required:n = true ,
    toc .choices:nn = {true, false} {\tl_set_eq:NN \flm@heading@toc \l_keys_choice_tl} ,
    toc .value_required:n = true}
-\def\flm@heading@withalt#1#2#3{#2[#1]{#3}}
+\def\flm@heading@withalt#1#2#3{#2[{#1}]{#3}}
 % The contents line of a starred heading: <level> then <entry>.
 \def\flm@heading@addtoc#1#2{\addcontentsline{toc}{#1}{#2}}
 % toc=false on an unstarred heading: the heading stays listed.
@@ -543,6 +567,8 @@ x&y
 \ProvideDocumentCommand\flmHeading{O{} m s m m}{%
   \tl_clear:N \flm@heading@alt
   \bool_set_false:N \flm@heading@given
+  \tl_clear:N \flm@heading@movable
+  \bool_set_false:N \flm@heading@movable@given
   \tl_clear:N \flm@heading@toc
   \keys_set:nn {flm/heading} {#1}%
   \def\@currentcounter{}%
@@ -552,18 +578,26 @@ x&y
        {\edef\flm@heading@level{\cs_to_str:N #2}%
         \bool_if:NTF \flm@heading@given
           {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@alt}
-          {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}
+          {\bool_if:NTF \flm@heading@movable@given
+             {\exp_args:NVV \flm@heading@addtoc \flm@heading@level \flm@heading@movable}
+             {\exp_args:NV \flm@heading@addtoc \flm@heading@level {#4}}}}}
     {\str_if_eq:VnT \flm@heading@toc {false} {\flm@heading@notoc{#2}}%
      \bool_if:NTF \flm@heading@given
        {\exp_args:NV \flm@heading@withalt \flm@heading@alt #2{#4}}
-       {#2{#4}}}%
+       {\bool_if:NTF \flm@heading@movable@given
+          {\exp_args:NV \flm@heading@withalt \flm@heading@movable #2{#4}}
+          {#2{#4}}}}%
   \ifx\@currentcounter\@empty
-    \flmLabelsWithDisplayText{#4}{#5}%
+    \bool_if:NTF \flm@heading@movable@given
+      {\exp_args:NV \flmLabelsWithDisplayText \flm@heading@movable {#5}}
+      {\flmLabelsWithDisplayText{#4}{#5}}%
   \else
     #5%
   \fi}
 \ExplSyntaxOff
-% --- definitions written from the configuration of FLM features ---
-% flm@float@reftype@table (the floats feature's, written from its configuration): declared unless \flm@float@reftype@table is already defined, so a definition made earlier under that name is kept
+% --- definitions written from the settings of FLM features ---
+% flm@float@defaults (the floats feature's, written from the settings): declared unless \flm@float@defaults is already defined, so a definition made earlier under that name is kept
+\ifcsname flm@float@defaults\endcsname\else\providecommand\flmFloatPlacementArgsNumCap{[tbph]}\providecommand\flmFloatPlacementArgsNumOnly{[tbph]}\providecommand\flmFloatPlacementArgsCapOnly{[tbph]}\providecommand\flmFloatPlacementArgsBare{[tbph]}\providecommand\flmFloatPreamble{\centering}\def\flm@float@defaults{}\fi
+% flm@float@reftype@table (the floats feature's, written from the settings): declared unless \flm@float@reftype@table is already defined, so a definition made earlier under that name is kept
 \ifcsname flm@float@reftype@table\endcsname\else\zcRefTypeSetup{table}{Name-sg={Table},name-sg={Tab.},Name-pl={Tables},name-pl={Tabs.}}\def\flm@float@reftype@table{}\fi
 \endinput

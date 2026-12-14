@@ -1,25 +1,28 @@
-//! The package `math-passthrough` and its one feature, `math-passthrough`:
-//! mathematics carried to the output as the author wrote it, without being read.
+//! This module defines the package `math-passthrough` and its feature
+//! [`MathPassthrough`]. The feature processes the mathematics of a document by
+//! copying the source of each formula into the output, where another program
+//! typesets it.
 //!
-//! The [`math`](crate::stdlib::features::math) feature, one of the standard
-//! features ([`stdlib`](crate::stdlib)), introduces mathematics into the language (the
-//! display-math environments, their equation lines and numbers, the text
-//! commands, `\eqref`) and processes none of it. This feature is one of the
-//! features that *process* mathematics, of which a registry holds one: it
-//! accepts any formula whose macro calls and environments are syntactically
-//! valid, reads nothing in it, and carries the source of each formula and of
-//! each equation line to the output. Every name it registers carries
-//! `passthrough`, as a reminder that FLM has not parsed the content. Each
-//! backend writes that source in a form the reader of the output typesets: a
-//! LaTeX compiler, or the MathJax script in a web browser.
+//! The standard feature [`math`](crate::stdlib::features::math) adds
+//! mathematics in LaTeX notation to the FLM language, but it does not check or
+//! lower formulas. This work is left to a *processing feature* (see [Processing
+//! mathematics](crate::stdlib::features::math#processing-mathematics)), and
+//! `math-passthrough` is the processing feature that the library provides. The
+//! feature does not interpret the content of a formula. It accepts every
+//! command inside a formula, and writes the source of the formula, as the
+//! author wrote it, into the output. MathJax then typesets the formulas of an
+//! HTML page in the reader's browser, and LaTeX typesets the formulas of the
+//! LaTeX outputs. The text output contains the source of each formula.
 //!
-//! # The package
+//! The feature needs nothing outside `flm-core`. A program can therefore render
+//! mathematics with it without JavaScript and without extensions.
 //!
-//! The package `math-passthrough` ([`PACKAGE`]) holds this one feature and uses
-//! no other package: the feature's declarations state what it needs (see *It
-//! requires `math`* below). A program written in Rust adds [`package`] after the
-//! package that holds the standard features; a program that reads its settings
-//! as data adds [`factory`] to its catalog of packages:
+//! # Adding the package to a registry
+//!
+//! A program written in Rust registers the package that [`package`] returns.
+//! The feature requires the `math` feature, which is one of the standard
+//! features, so the registry must also contain a package with the standard
+//! features:
 //!
 //! ```
 //! use flm_core::core::plan::{Overrides, Plan};
@@ -38,162 +41,159 @@
 //! # Ok::<(), flm_core::core::registry::RegistryBuildError>(())
 //! ```
 //!
-//! # It requires `math`
+//! A program that reads the settings of its packages as data adds [`factory`]
+//! to its package catalog. The `flm` program does so, and the author of a
+//! document selects this package as the math processor with `math: passthrough`
+//! in the front matter.
 //!
-//! The feature's rules lower `flm.math.environment` and its check stage
-//! provides `flm.math.content`, both declared by the `math` feature. A registry
-//! that holds this feature without `math` fails to build: a rule on an element
-//! that no feature declares, and a stage providing a capability that no
-//! feature declares, are each a [`BuildError::Undeclared`] naming the feature,
-//! the place and the name. Conversely, in a registry that holds `math` and no
-//! feature that processes mathematics, each formula is an Error (the
-//! [`math`](crate::stdlib::features::math) module documentation, *Processing
-//! mathematics*).
+//! A registry that contains this feature without the `math` feature fails to
+//! build. The rules of this feature lower the element `flm.math.environment`,
+//! and its check stage provides the capability `flm.math.content`. Both are
+//! declared in the `math` feature, and each is reported as a
+//! [`BuildError::Undeclared`] error in a registry without it.
 //!
-//! The feature depends on nothing outside `flm-core`: an embedded program with
-//! no JavaScript and no extension renders mathematics with it. It has no
-//! configuration and no settings of its own; a program that reads its settings
-//! as data switches it off like any other feature.
+//! Do not register this feature together with another processing feature, such
+//! as the feature of the `math-mathjax` extension. Both features would provide
+//! the capability `flm.math.content`, and the plan of a standard workflow would
+//! fail to build
+//! ([`PlanError::Contested`](crate::core::plan::PlanError::Contested)), unless
+//! the plan request prefers the check stage of one of the two features.
 //!
-//! # Unknown commands in mathematics
+//! # Unknown commands in math mode
 //!
-//! Mathematical notation uses an open-ended set of commands that FLM does not
-//! declare. This feature therefore registers a *fallback* ([`FallbackDef`]), a
-//! declaration of the element that the parse gives to a macro or an environment
-//! that no feature declares, for macros and for environments **in math mode
-//! only**. Such a command becomes a node of the element [`OPAQUE`]
-//! (`flm.math-passthrough.opaque`): it takes no argument, its source is kept
-//! character for character, and nothing is reported. A command of another
-//! feature written inside a formula (`\section`, `\href`) is such a command,
-//! since every other feature declares its commands for text mode only.
+//! FLM does not define the commands of mathematical notation, such as `\alpha`,
+//! `\frac` or the environment `pmatrix`. This feature therefore registers two
+//! *fallbacks* ([`FallbackDef`]), one for macros and one for environments,
+//! which apply in math mode only. A fallback specifies the element of a command
+//! that is not defined in any feature. With these fallbacks, such a macro or
+//! environment in math mode becomes a node of the element [`OPAQUE`]
+//! (`flm.math-passthrough.opaque`), and no diagnostic is reported. The node
+//! takes no argument, and its source is the command as written. For instance,
+//! `\frac{a}{b}` is parsed as an opaque node `\frac` followed by the groups
+//! `{a}` and `{b}`.
 //!
-//! Outside math mode the language layer's own fallbacks apply: an unknown macro
-//! becomes `flm.unknown.macro` and an unknown environment
-//! `flm.unknown.environment`, each with an Error diagnostic.
+//! A command that is declared for text mode only, such as `\section`, is not
+//! defined in math mode, and is therefore an opaque node inside a formula.
+//! Outside math mode, a macro or an environment that is not defined in any
+//! feature is reported as an error.
 //!
-//! # The check
+//! # The check stage
 //!
 //! The check stage [`CHECK`] (`flm.math-passthrough.check`) provides the
-//! capability [`flm.math.content`](crate::stdlib::features::math::CONTENT),
-//! and the feature adds that capability to the collection
-//! [`flm.validated`](crate::stdlib::VALIDATED), which every standard workflow
-//! demands. It accepts every formula and reports every equation line that
-//! holds no mathematics ([`check`]).
+//! capability [`flm.math.content`](crate::stdlib::features::math::CONTENT).
+//! The feature adds this capability to the collection
+//! [`flm.validated`](crate::stdlib::VALIDATED), so that every standard workflow
+//! runs the check. The check accepts every formula, and reports each equation
+//! line that contains no mathematics as an [`EmptyLine`] error (see the module
+//! [`check`]).
 //!
-//! # The rules
+//! # Lowering rules
 //!
-//! Each rule stages (builds into the lowered tree; see
-//! [`Lowerer`](crate::core::lowering::Lowerer)) presentation nodes. Except on the
-//! `latex-recomposed` backend, a formula becomes a
-//! [`flm.pres.math-passthrough`](crate::stdlib::backends::pres::MATH_PASSTHROUGH)
-//! node that holds its source; the rules write the source unchanged with one
-//! exception: **a text command becomes content**, lowered through its own rule
-//! into a [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT) node
-//! among the formula's source ([`source`]).
+//! The feature registers the following lowering rules. The rules in the column
+//! "Every backend" are marked as the default on every backend. The rules of the
+//! module [`latex`] are marked as the default on the `latex-recomposed`
+//! backend, where they take precedence over the rules for every backend.
 //!
-//! | element | every backend | `latex-recomposed` |
+//! | Element | Every backend | `latex-recomposed` |
 //! |---|---|---|
 //! | `flm.math` (`\(…\)`, `\[…\]`) | [`MATH_RULE`] | [`latex::MATH_LATEX_RULE`] |
 //! | `flm.math.environment` | [`ENVIRONMENT_RULE`] | [`latex::ENVIRONMENT_LATEX_RULE`] |
 //! | `flm.math-passthrough.opaque` | [`OPAQUE_RULE`] | [`OPAQUE_RULE`] |
 //!
-//! - [`MATH_RULE`] stages a `flm.pres.math-passthrough` node, displayed for
-//!   `\[…\]` and inline for `\(…\)`, over the group's source.
-//! - [`ENVIRONMENT_RULE`] stages a displayed `flm.pres.math-passthrough` node
-//!   that carries the environment's name, over the environment's lines. Each
-//!   line gives, in order: an empty `flm.pres.math-text` node carrying the
-//!   line's anchor, so that a link can lead to the line; the line's source;
-//!   the line's tag, written `\tag*{…}` around a `flm.pres.math-text` node that
-//!   holds the author's tag or the line's number; and, when another line
-//!   follows, the `\\` that ends the line. A line's `\label` and `\nonumber` are
-//!   not written: they are data of the line, which the `math` feature has
-//!   already read.
-//! - The rules of [`latex`] write mathematics back as LaTeX source, with each
-//!   line's labels in the [LaTeX hook](crate::stdlib::backends::latex::preamble)
-//!   `\flmLabels` (a macro of the style file that a user may redefine), and
-//!   leave the numbering to LaTeX.
-//! - [`OPAQUE_RULE`] stages a `flm.pres.math-passthrough` node over the opaque
-//!   node's source. A parse produces opaque nodes only in math mode, and the
-//!   rules above write a math group or an environment whole, so this rule runs
-//!   only for math-mode content that is lowered node by node, for example, on
-//!   the `latex-recomposed` backend, a math-mode argument of a user definition
-//!   written as a call of that definition.
+//! The rules for every backend lower a formula to a
+//! [`flm.pres.math-passthrough`](crate::stdlib::backends::pres::MATH_PASSTHROUGH)
+//! node, which contains the source of the formula. The four standard backends
+//! write this node into their output. In the source, each text command, such as
+//! `\text{…}`, is replaced by a
+//! [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT) node. The
+//! payload of this node contains the name of the command, and the node contains
+//! the argument of the command lowered as document content. The module
+//! [`source`] contains the bodies of these rules.
 //!
-//! The rules marked for every backend serve any backend that writes
-//! `flm.pres.math-passthrough` natively, which the four standard backends do:
-//! the `html` backend writes it as the [HTML
-//! contract](crate::guide::rendering#the-html-contract) states and loads the
-//! MathJax script at the first such formula of a page; the rendering guide
-//! describes the result under [mathematics in
-//! HTML](crate::guide::rendering#mathematics-in-html), [mathematics in the
-//! rendered LaTeX](crate::guide::rendering#mathematics-in-the-rendered-latex) and
-//! [mathematics in the recomposed
-//! LaTeX](crate::guide::rendering#mathematics-in-the-recomposed-latex).
+//! - [`MATH_RULE`] lowers a math group. The `flm.pres.math-passthrough` node is
+//!   displayed for `\[…\]` and inline for `\(…\)`.
+//! - [`ENVIRONMENT_RULE`] lowers a display-math environment to a displayed
+//!   `flm.pres.math-passthrough` node, whose payload contains the name of the
+//!   environment. The rule writes the content of each equation line without
+//!   its `\label`, `\tag` and `\nonumber` commands. Before the content, it
+//!   places the anchor of the line, so that a link can lead to the line. After
+//!   the content, it writes the number or the tag of the line as `\tag*{…}`.
+//! - [`OPAQUE_RULE`] lowers an opaque node to a `flm.pres.math-passthrough`
+//!   node, which contains the source of the node. The other rules lower a math
+//!   group or a display-math environment as a whole, so this rule runs only for
+//!   an opaque node that is lowered on its own, outside a math group and
+//!   outside a display-math environment. This is the case, for instance, on the
+//!   `latex-recomposed` backend, for a math-mode argument of a user definition
+//!   that is written back as a call.
+//! - The rules of the module [`latex`] write each formula back as LaTeX, and
+//!   leave the numbering of the equation lines to LaTeX.
 //!
-//! [`ENVIRONMENT_RULE`] reads two tables that other features own: the anchors
-//! table of the references feature
-//! ([`ANCHORS`]) and the counter table of the numbering feature
-//! ([`COUNTERS`]). It reads both
-//! optionally, under a peer declaration ([`PeerName`](crate::core::registry::PeerName))
-//! of each, so that a registry without those features still builds and renders:
-//! the formulas then carry no anchor and no number.
+//! The rendering guide describes the output of these rules under [Mathematics
+//! in HTML](crate::guide::rendering#mathematics-in-html), [Mathematics in the
+//! rendered LaTeX](crate::guide::rendering#mathematics-in-the-rendered-latex)
+//! and [Mathematics in the recomposed
+//! LaTeX](crate::guide::rendering#mathematics-in-the-recomposed-latex). On the
+//! `html` backend, a formula is written as the [HTML
+//! contract](crate::guide::rendering#the-html-contract) specifies. By default,
+//! a page that contains a formula loads the MathJax script. A host program can
+//! deliver this script in another way, or supply it in its own page, with the
+//! render option
+//! [`definitions`](crate::stdlib::backends::html::HtmlRenderOptions::definitions).
 //!
-//! # The rules under another feature's names
+//! [`ENVIRONMENT_RULE`] reads the anchors of the equation lines from the table
+//! [`ANCHORS`] of the references feature, and their numbers from the table
+//! [`COUNTERS`] of the numbering feature. Both tables are declared as peer
+//! tables in the `math-passthrough` feature ([`FeatureBuilder::peer_table`]),
+//! and the rule reads them optionally. A registry without the references
+//! feature or without the numbering feature therefore still builds. In such a
+//! registry, the equation lines have no anchors (without the references
+//! feature) or no numbers (without the numbering feature).
 //!
-//! Another feature that processes mathematics may write formulas as LaTeX
-//! with this feature's rules, registered under rule names of its own:
-//! [`math_rule_named`] and [`environment_rule_named`] build the rules that
-//! stage `flm.pres.math-passthrough` under a given name and default mark, and
-//! [`latex::math_rule_named`] and [`latex::environment_rule_named`] the rules
-//! of the `latex-recomposed` backend under a given name. Each rule carries
-//! this feature's body, declaration and description, and the documentation of
-//! each constructor lists the peer declarations the registering feature makes
-//! beside it. The registering feature owns the rule, so the plan's warning on
-//! its unchecked output (below) names that feature. [`OPAQUE_RULE`] has no
-//! such constructor: its element is this feature's fallback's.
+//! # Registering the rules under other names
 //!
-//! The `math-techxt` extension, which renders formulas as Unicode text on the
-//! `text` and `html` backends, registers the four on `latex-rendered` and
-//! `latex-recomposed`, where LaTeX typesets each formula from its LaTeX, and
-//! writes no LaTeX rule of its own. An extension reaches the constructors
-//! through the extension API's mirror of this module; in JavaScript, its
-//! modules are `flm:math_passthrough` and `flm:math_passthrough/latex`, which
-//! keep this module's name, with its underscore, while the feature and its
-//! package are named `math-passthrough`.
+//! Another processing feature can register the rules of this feature under rule
+//! names of its own, so that its formulas are lowered by these rules. The
+//! following functions return these rules under a given name:
+//!
+//! - [`math_rule_named`] and [`environment_rule_named`] return the rules
+//!   [`MATH_RULE`] and [`ENVIRONMENT_RULE`], also with a given default mark.
+//! - [`latex::math_rule_named`] and [`latex::environment_rule_named`] return
+//!   the rules of the `latex-recomposed` backend.
+//!
+//! The feature that registers such a rule is the owner of the rule, so the
+//! warning on unchecked output (see [Output that nothing
+//! checks](#output-that-nothing-checks)) contains the name of that feature. The
+//! documentation of each function lists the declarations to make in the
+//! registering feature together with the rule.
+//!
+//! For instance, the `math-techxt` extension, which renders formulas as Unicode
+//! text on the `text` and `html` backends, registers these four rules for the
+//! `latex-rendered` and `latex-recomposed` backends. An extension calls these
+//! functions through the extension API. In JavaScript, it imports them from the
+//! modules `flm:math_passthrough` and `flm:math_passthrough/latex`.
 //!
 //! # Output that nothing checks
 //!
-//! The feature does not read a formula, so nothing checks that the program
-//! reading the output accepts what it writes: a misspelled command reaches
-//! that program as written. Each rule declares so
-//! ([`LoweringDecl::unchecked_output`]) on the backends where a program reads
-//! the formulas after FLM:
+//! This feature does not read the content of a formula, so FLM does not check
+//! that the program that reads the output accepts the formula. A command that
+//! this program does not support is passed to it as written. In the declaration
+//! of each rule of this feature, the output is therefore declared unchecked
+//! with [`LoweringDecl::unchecked_output`] for the backends on which another
+//! program reads the formulas:
 //!
-//! | backend | rules | what is written | what reads it |
-//! |---|---|---|---|
-//! | `html` | [`MATH_RULE`], [`ENVIRONMENT_RULE`], [`OPAQUE_RULE`] | each formula's LaTeX source | the formula renderer in the reader's browser |
-//! | `latex-rendered` | [`MATH_RULE`], [`ENVIRONMENT_RULE`], [`OPAQUE_RULE`] | each formula's LaTeX source | LuaLaTeX |
-//! | `latex-recomposed` | the rules of [`latex`], [`OPAQUE_RULE`] | each formula's recomposed LaTeX | LaTeX |
+//! | Backend | Rules | Program that reads the formulas |
+//! |---|---|---|
+//! | `html` | [`MATH_RULE`], [`ENVIRONMENT_RULE`], [`OPAQUE_RULE`] | MathJax, in the reader's browser |
+//! | `latex-rendered` | [`MATH_RULE`], [`ENVIRONMENT_RULE`], [`OPAQUE_RULE`] | LuaLaTeX |
+//! | `latex-recomposed` | the rules of [`latex`], [`OPAQUE_RULE`] | LaTeX |
 //!
-//! A plan of one of these backends therefore keeps one
+//! The plan of one of these backends therefore contains the warning
 //! [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput)
-//! for this feature, or for the feature that registers the rules under its
-//! own names, which the run reports as the Warning
-//! `flm.run.unchecked-output`. The rules declare nothing on the `text`
-//! backend: the text output prints each formula's source as it is, and no
-//! program reads it afterwards.
-//!
-//! # Map of the module
-//!
-//! - [`PACKAGE`], [`package`], [`factory`] — the package.
-//! - [`MathPassthrough`] — the feature; [`feature`] returns it.
-//! - [`OPAQUE`] — the element of an unknown command in math mode.
-//! - [`CHECK`], [`check`] — the check stage and its one condition.
-//! - [`MATH_RULE`], [`ENVIRONMENT_RULE`], [`OPAQUE_RULE`], [`source`] — the
-//!   rules marked for every backend and their bodies.
-//! - [`math_rule_named`], [`environment_rule_named`] — the same rules under
-//!   another feature's names.
-//! - [`latex`] — the rules for the `latex-recomposed` backend.
+//! for this feature, and the run reports it as the warning
+//! `flm.run.unchecked-output`. If another feature registers the rules under its
+//! own names, the warning contains the name of that feature instead. No
+//! unchecked output is declared for the `text` backend: the text output
+//! contains the source of each formula, and no other program reads it.
 
 // An environment fallback stands beside the macro one because an alignment
 // environment nested inside displayed mathematics is the common case. There is
@@ -228,40 +228,45 @@ use crate::stdlib::features::refs::{self, ANCHORS};
 pub use check::{CHECK, EmptyLine};
 pub use source::{EnvironmentRule, MathRule, OpaqueRule};
 
-/// The name of the package, `math-passthrough`: the name by which a program
-/// looks the package up in its catalog of packages (with the `flm` program,
-/// the name a document lists under `use` in its front matter).
+/// The name of the package, `math-passthrough`.
+///
+/// A program that adds [`factory`] to its package catalog
+/// ([`PackageCatalog`](crate::core::registry::PackageCatalog)) finds the
+/// package under this name. In the `flm` program, the author of a document
+/// selects this package as the math processor with `math: passthrough` in the
+/// front matter.
 pub const PACKAGE: &str = "math-passthrough";
 
-/// The feature's registered name, `math-passthrough`, the name of its package
-/// too.
+/// The name of the feature, `math-passthrough`, which is also the name of its
+/// package ([`PACKAGE`]).
 pub const FEATURE: &str = "math-passthrough";
 
-/// Returns the package `math-passthrough`, holding the [`MathPassthrough`]
-/// feature.
+/// Returns the package `math-passthrough`, which contains the
+/// [`MathPassthrough`] feature.
 ///
-/// The returned [`PackageEntry`] uses no other package: a program that
-/// registers it registers the standard features
-/// ([`stdlib::add_features`](crate::stdlib::add_features)) too, before it,
-/// since the feature requires the `math` feature (see the [module
-/// documentation](self)).
+/// The package uses no other package. However, the feature requires the `math`
+/// feature, which is one of the standard features. Register this package in a
+/// registry that also contains a package with the standard features
+/// ([`stdlib::add_features`](crate::stdlib::add_features)), as in the example
+/// of the [module documentation](self).
 pub fn package() -> PackageEntry {
     PackageEntry::new(PACKAGE).feature(feature())
 }
 
-/// Returns the package factory of the package `math-passthrough`: the form in
-/// which a program adds the package to its catalog of packages
-/// ([`PackageCatalog::add_compiled`](crate::core::registry::PackageCatalog::add_compiled)).
+/// Returns the package factory of the package `math-passthrough`.
 ///
-/// The [`PackageFactory`] declares that the package uses no other package. The
-/// feature takes no settings; its build function returns [`package`], without
-/// the feature when the settings switch it off.
+/// A program that reads the settings of its packages as data adds this factory
+/// to its package catalog
+/// ([`PackageCatalog::add_compiled`](crate::core::registry::PackageCatalog::add_compiled)).
+/// The package uses no other package, and its feature has no settings. When
+/// the feature is switched off in the settings, the factory builds the package
+/// without any feature.
 ///
 /// # Errors
 ///
-/// A [`PackageError`] when the build function fails for empty settings
-/// ([`PackageFactory::new`] calls it once). This build function never fails, so
-/// the error does not occur.
+/// This function never returns an error. The result type is that of
+/// [`PackageFactory::new`], which returns the error of the build function of
+/// the package; the build function of this package always succeeds.
 pub fn factory() -> Result<PackageFactory, PackageError> {
     PackageFactory::new(PACKAGE, |settings: &PackageSettings| {
         let mut entry = package();
@@ -270,36 +275,44 @@ pub fn factory() -> Result<PackageFactory, PackageError> {
     })
 }
 
-/// The name of the element of a macro or an environment that no feature
-/// declares, written in math mode, `flm.math-passthrough.opaque`: the node
-/// keeps its source as written. See the module documentation, *Unknown
-/// commands in mathematics*.
+/// The name of the element `flm.math-passthrough.opaque`. In math mode, a
+/// macro or an environment that is not defined in any feature, such as
+/// `\frac`, is parsed as a node of this element.
+///
+/// The node takes no argument, and its source is the command as written. See
+/// [Unknown commands in math mode](self#unknown-commands-in-math-mode).
 pub const OPAQUE: &str = "flm.math-passthrough.opaque";
 
-/// The name of the default lowering rule of [`OPAQUE`] on every backend,
-/// `flm.math-passthrough.opaque.lower.default`, whose body is [`OpaqueRule`].
+/// The name `flm.math-passthrough.opaque.lower.default` of the lowering rule of
+/// [`OPAQUE`].
+///
+/// The rule is the default on every backend. [`opaque_rule`] returns the rule,
+/// and [`OpaqueRule`] is its body.
 pub const OPAQUE_RULE: &str = "flm.math-passthrough.opaque.lower.default";
 
-/// The name of the rule of `flm.math` (inline and displayed mathematics
-/// written without an environment), `flm.math.lower.passthrough`, whose body is
-/// [`MathRule`]: the default on every backend. On the `latex-recomposed`
-/// backend, [`MATH_LATEX_RULE`](latex::MATH_LATEX_RULE) is chosen instead,
-/// because it is the default on that backend.
+/// The name `flm.math.lower.passthrough` of the lowering rule of math groups
+/// (`flm.math`), such as `\(…\)` and `\[…\]`.
+///
+/// The rule is the default on every backend. On the `latex-recomposed`
+/// backend, the rule [`MATH_LATEX_RULE`](latex::MATH_LATEX_RULE) takes
+/// precedence, since it is marked as the default on that backend.
+/// [`math_rule`] returns the rule, and [`MathRule`] is its body.
 pub const MATH_RULE: &str = "flm.math.lower.passthrough";
 
-/// The name of the rule of the display-math environments
-/// (`flm.math.environment`), `flm.math.environment.lower.passthrough`, whose
-/// body is [`EnvironmentRule`]: the default on every backend. On the
-/// `latex-recomposed` backend,
-/// [`ENVIRONMENT_LATEX_RULE`](latex::ENVIRONMENT_LATEX_RULE) is chosen
-/// instead, because it is the default on that backend.
+/// The name `flm.math.environment.lower.passthrough` of the lowering rule of
+/// display-math environments (`flm.math.environment`), such as `align`.
+///
+/// The rule is the default on every backend. On the `latex-recomposed`
+/// backend, the rule [`ENVIRONMENT_LATEX_RULE`](latex::ENVIRONMENT_LATEX_RULE)
+/// takes precedence, since it is marked as the default on that backend.
+/// [`environment_rule`] returns the rule, and [`EnvironmentRule`] is its body.
 pub const ENVIRONMENT_RULE: &str = "flm.math.environment.lower.passthrough";
 
-/// Adds to `decl` the two backends on which a rule of this feature writes a
-/// formula's source and nothing checks it before the program that reads the
-/// output: `html`, whose formulas the formula renderer in the reader's browser
-/// typesets, and `latex-rendered`, whose formulas LuaLaTeX typesets (see the
-/// module documentation, *Output that nothing checks*).
+/// Adds to `decl` the unchecked output of a rule of this feature on the `html`
+/// and `latex-rendered` backends, and returns the declaration. On these
+/// backends, the rule writes the LaTeX source of each formula into the output.
+/// MathJax typesets the formulas of an HTML page in the reader's browser, and
+/// LuaLaTeX typesets the formulas of the rendered LaTeX.
 fn source_unchecked(decl: LoweringDecl) -> LoweringDecl {
     decl.unchecked_output(
         html::BACKEND,
@@ -309,10 +322,10 @@ fn source_unchecked(decl: LoweringDecl) -> LoweringDecl {
     .unchecked_output(latex_rendered::BACKEND, "each formula's LaTeX source", "LuaLaTeX")
 }
 
-/// Adds to `decl` the `latex-recomposed` backend, on which a rule of this
-/// feature writes each formula as LaTeX recomposed from its nodes and nothing
-/// checks it before LaTeX reads it (see the module documentation, *Output that
-/// nothing checks*).
+/// Adds to `decl` the unchecked output of a rule of this feature on the
+/// `latex-recomposed` backend, and returns the declaration. On this backend,
+/// the rule writes each formula as LaTeX recomposed from its nodes, which LaTeX
+/// then reads.
 fn recomposed_unchecked(decl: LoweringDecl) -> LoweringDecl {
     decl.unchecked_output(
         latex_recomposed::BACKEND,
@@ -321,20 +334,22 @@ fn recomposed_unchecked(decl: LoweringDecl) -> LoweringDecl {
     )
 }
 
-/// The element value of every node of [`OPAQUE`].
+/// Returns the element value of the nodes of [`OPAQUE`]. This value is the
+/// element of the two fallbacks of this feature.
 fn opaque_element() -> Arc<ElementSpec> {
     Arc::new(ElementSpec::new(OPAQUE).docs(
-        "A macro or environment that no feature declares, written in math mode: the node \
-         keeps its source as written, because mathematical notation uses an open-ended set \
-         of commands.",
+        "A command of math mode that is not defined in any feature, written to the output as \
+         it is.",
     ))
 }
 
-/// The rule [`OPAQUE_RULE`], ready to be registered: it targets [`OPAQUE`],
-/// produces `flm.pres.math-passthrough`, is the default on every backend, and
-/// declares its output unchecked on `html`, `latex-rendered` and
-/// `latex-recomposed` (see the module documentation, *Output that nothing
-/// checks*).
+/// Returns the lowering rule [`OPAQUE_RULE`], ready to be registered.
+///
+/// The rule lowers a node of [`OPAQUE`] to a `flm.pres.math-passthrough` node,
+/// which contains the source of the node. The rule is the default on every
+/// backend. Its output on the `html`, `latex-rendered` and `latex-recomposed`
+/// backends is declared unchecked (see [Output that nothing
+/// checks](self#output-that-nothing-checks)).
 pub fn opaque_rule() -> LoweringRule {
     LoweringRule::new(
         OPAQUE_RULE,
@@ -349,29 +364,34 @@ pub fn opaque_rule() -> LoweringRule {
     )
 }
 
-/// The rule [`MATH_RULE`], ready to be registered: [`math_rule_named`] under
-/// that name, marked [`DefaultMark::Everywhere`].
+/// Returns the lowering rule [`MATH_RULE`], ready to be registered. This is
+/// the rule of [`math_rule_named`] under the name [`MATH_RULE`], marked as the
+/// default on every backend ([`DefaultMark::Everywhere`]).
 pub fn math_rule() -> LoweringRule {
     math_rule_named(MATH_RULE, DefaultMark::Everywhere)
 }
 
-/// The library's rule of `flm.math` that stages `flm.pres.math-passthrough`,
-/// under the rule name `name` and the default mark `mark`, ready to be
-/// registered by any feature: its body is [`MathRule`], it targets
-/// `flm.math`, produces `flm.pres.math-passthrough`, declares its output
-/// unchecked on `html` and `latex-rendered` (see the module documentation,
-/// *Output that nothing checks*), and carries the library's description.
-/// [`math_rule`] is this rule under [`MATH_RULE`].
+/// Returns the lowering rule of math groups (`flm.math`) of this feature, under
+/// the rule name `name` and with the default mark `mark`.
 ///
-/// The rule does not declare that it produces `flm.pres.math-text`: the
-/// `flm.pres.math-text` node of a text command is staged by that command's own
-/// rule ([`text::RULE`](crate::stdlib::features::math::text::RULE)).
+/// Another feature that processes mathematics can register this rule under a
+/// name of its own, so that its formulas are lowered by this rule. For
+/// instance, the `math-techxt` extension registers the rule for the
+/// `latex-rendered` backend.
 ///
-/// The rule reads no table, so a feature that registers it declares nothing
-/// beside it. The feature that registers the rule is its owner: a plan that
-/// keeps one of its unchecked outputs names that feature in the
-/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput),
-/// with the texts the library declares.
+/// The rule lowers a math group to a `flm.pres.math-passthrough` node, which
+/// contains the source of the formula. The argument of each text command in the
+/// formula, such as `\text{…}`, is lowered as document content. The output of
+/// the rule on the `html` and `latex-rendered` backends is declared unchecked
+/// (see [Output that nothing checks](self#output-that-nothing-checks)).
+///
+/// The rule reads no table, so no other declaration is needed for it in the
+/// registering feature. The feature that registers the rule is its owner. If
+/// the rule is chosen in the plan of the `html` or the `latex-rendered`
+/// backend, the warning
+/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput)
+/// of the plan contains the name of this owner. [`math_rule`] returns this
+/// rule under the name [`MATH_RULE`].
 pub fn math_rule_named(name: impl Into<RuleName>, mark: DefaultMark) -> LoweringRule {
     LoweringRule::new(
         name,
@@ -387,32 +407,44 @@ pub fn math_rule_named(name: impl Into<RuleName>, mark: DefaultMark) -> Lowering
     )
 }
 
-/// The rule [`ENVIRONMENT_RULE`], ready to be registered:
-/// [`environment_rule_named`] under that name, marked
-/// [`DefaultMark::Everywhere`].
+/// Returns the lowering rule [`ENVIRONMENT_RULE`], ready to be registered.
+/// This is the rule of [`environment_rule_named`] under the name
+/// [`ENVIRONMENT_RULE`], marked as the default on every backend
+/// ([`DefaultMark::Everywhere`]).
 pub fn environment_rule() -> LoweringRule {
     environment_rule_named(ENVIRONMENT_RULE, DefaultMark::Everywhere)
 }
 
-/// The library's rule of `flm.math.environment` that stages
-/// `flm.pres.math-passthrough`, under the rule name `name` and the default
-/// mark `mark`, ready to be registered by any feature: its body is
-/// [`EnvironmentRule`], it targets `flm.math.environment`, reads the anchors
-/// table and the counter table optionally, produces
-/// `flm.pres.math-passthrough` and `flm.pres.math-text`, declares its output
-/// unchecked on `html` and `latex-rendered` (see the module documentation,
-/// *Output that nothing checks*), and carries the library's description.
-/// [`environment_rule`] is this rule under [`ENVIRONMENT_RULE`].
+/// Returns the lowering rule of display-math environments
+/// (`flm.math.environment`) of this feature, under the rule name `name` and
+/// with the default mark `mark`.
 ///
-/// A feature that registers the rule declares beside it, as
-/// [`MathPassthrough`] does, a peer table
-/// ([`FeatureBuilder::peer_table`]) of each table it reads: the anchors table
-/// ([`ANCHORS`], of value type [`Anchors`](refs::Anchors)) and the counter
-/// table ([`COUNTERS`], of value type [`Counters`]). The feature that
-/// registers the rule is its owner: a plan that keeps one of its unchecked
-/// outputs names that feature in the
-/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput),
-/// with the texts the library declares.
+/// Another feature that processes mathematics can register this rule under a
+/// name of its own, so that its display-math environments are lowered by this
+/// rule. For instance, the `math-techxt` extension registers the rule for the
+/// `latex-rendered` backend.
+///
+/// The rule lowers a display-math environment to a displayed
+/// `flm.pres.math-passthrough` node. The payload of this node contains the name
+/// of the environment, and the node contains the source of the equation lines.
+/// The [module documentation](self#lowering-rules) describes what the rule
+/// writes for each line. The output of the rule on the `html` and
+/// `latex-rendered` backends is declared unchecked (see [Output that nothing
+/// checks](self#output-that-nothing-checks)).
+///
+/// The rule reads two tables optionally: the anchors table [`ANCHORS`] of the
+/// references feature, and the counter table [`COUNTERS`] of the numbering
+/// feature. In the registering feature, declare both tables as peer tables with
+/// [`FeatureBuilder::peer_table`], with the value types
+/// [`Anchors`](refs::Anchors) and [`Counters`], as in [`MathPassthrough`].
+/// Otherwise, a registry without the references feature or without the
+/// numbering feature fails to build ([`BuildError::Undeclared`]).
+///
+/// The feature that registers the rule is its owner. If the rule is chosen in
+/// the plan of the `html` or the `latex-rendered` backend, the warning
+/// [`PlanWarning::UncheckedOutput`](crate::core::plan::PlanWarning::UncheckedOutput)
+/// of the plan contains the name of this owner. [`environment_rule`] returns
+/// this rule under the name [`ENVIRONMENT_RULE`].
 pub fn environment_rule_named(name: impl Into<RuleName>, mark: DefaultMark) -> LoweringRule {
     LoweringRule::new(
         name,
@@ -428,28 +460,29 @@ pub fn environment_rule_named(name: impl Into<RuleName>, mark: DefaultMark) -> L
         mark,
     )
     .docs(
-        "a display-math environment lowers to a displayed `flm.pres.math-passthrough` that \
-         carries its name, over its equation lines; each line begins with an empty \
-         `flm.pres.math-text` carrying its anchor and ends with its tag (the author's tag or \
-         the line's number) and, unless it is the last line, its line break; labels are not \
-         written",
+        "a display-math environment lowers to a displayed `flm.pres.math-passthrough` node \
+         over the source of its equation lines, without their `\\label`, `\\tag` and \
+         `\\nonumber` commands, and with the anchor and the number or tag of each line",
     )
 }
 
-/// The `math-passthrough` feature: it registers the fallback of math mode,
-/// the check stage that provides `flm.math.content`, which it adds to the
-/// collection `flm.validated`, and the lowering rules of the formulas on every
-/// backend. See the module documentation.
+/// The `math-passthrough` feature, which processes the mathematics of a
+/// document by copying the source of each formula into the output.
+///
+/// The feature registers two fallbacks for the unknown commands of math mode,
+/// the check stage [`CHECK`], and the lowering rules of formulas. The [module
+/// documentation](self) describes them. [`feature`] returns this feature as a
+/// shared value.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MathPassthrough;
 
 impl FlmFeature for MathPassthrough {
     fn info(&self) -> FeatureInfo {
         FeatureInfo::new(FEATURE, "Math passthrough").docs(
-            "Mathematics carried to the output as written: unknown macros and environments in \
-             math mode kept as source (`flm.math-passthrough.opaque`), the check \
-             `flm.math.content`, which accepts every formula, and the lowering rules of the \
-             formulas on every backend. Requires the `math` feature.",
+            "Copies the source of each formula into the output, for MathJax or LaTeX to \
+             typeset. In math mode, a macro or an environment that is not defined in any \
+             feature is accepted and written to the output as it is. Requires the `math` \
+             feature.",
         )
     }
 
@@ -466,8 +499,9 @@ impl FlmFeature for MathPassthrough {
         }
         b.element_type_text(
             OPAQUE,
-            "A command of mathematical notation that no feature declares, kept as written and \
-             passed to the output, where the program that typesets the formula reads it.",
+            "A macro or an environment in math mode that is not defined in any feature, such as \
+             `\\frac` or `\\begin{pmatrix}`. Its source is written to the output as it is, for \
+             the program that typesets the formula.",
         )?;
         b.stage(Arc::new(check::PassthroughCheck))?;
         // Every workflow that validates a document demands the check of its
@@ -495,8 +529,8 @@ impl FlmFeature for MathPassthrough {
     }
 }
 
-/// The [`MathPassthrough`] feature, as a shared value ready to be listed in a
-/// package entry.
+/// Returns the [`MathPassthrough`] feature as a shared value, ready to be added
+/// to a [`PackageEntry`].
 pub fn feature() -> Arc<dyn FlmFeature> {
     Arc::new(MathPassthrough)
 }
@@ -531,7 +565,8 @@ mod tests {
         assert!(math_rule().decl.reads_opt.is_empty());
     }
 
-    /// The backends each rule declares unchecked output on.
+    /// Returns the backends on which the output of `rule` is declared
+    /// unchecked.
     fn unchecked_backends(rule: &LoweringRule) -> Vec<&str> {
         rule.decl.unchecked_output.iter().map(|decl| decl.backend.as_str()).collect()
     }

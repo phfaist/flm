@@ -78,7 +78,7 @@ fn an_empty_align_line_is_reported_by_the_check_stage_at_the_second_break() {
     assert_eq!(identifiers(&run), ["flm.math-passthrough.empty-line"]);
     expect(run.diagnostics().iter(), "flm.math-passthrough.empty-line")
         .at("\\\\")
-        .data(json!({ "environment": "align", "line": 1 }))
+        .data(json!({ "environment": "align", "line": 2 }))
         .once();
 }
 
@@ -105,6 +105,53 @@ fn the_page_of_a_formula_carries_the_passthrough_class_and_stylesheet() {
     assert!(page.contains("class=\"flm-pres-math--passthrough flm-math-formula\""), "{page}");
     assert!(page.contains("data-flm-def=\"flm.html.style.math-passthrough\""), "{page}");
     common::html::assert_golden("math-passthrough.page.html", &page);
+}
+
+/// On the text output, `\end{align}` stands on a line of its own, at the
+/// indentation of `\begin{align}`, whether or not the last line is numbered.
+#[test]
+fn the_end_of_an_environment_is_on_a_line_of_its_own_after_an_unnumbered_last_line() {
+    let registry = std();
+    for (last, shown) in [("c &= d \\nonumber", "c &= d"), ("c &= d", "c &= d\\tag*{(2)}")] {
+        let document = format!("\\begin{{align}}\n  a &= b \\\\\n  {last}\n  \\end{{align}}\n");
+        let run = run_workflow(&registry, text::WORKFLOW, &[&document], &Overrides::none());
+        assert!(!run.diagnostics().has_errors(), "{document}");
+        let printed = common::lowering::text(&run);
+        assert_eq!(
+            printed,
+            format!("  \\begin{{align}}\n    a &= b \\tag*{{(1)}}\\\\\n    {shown}\n  \\end{{align}}\n"),
+            "{document}"
+        );
+    }
+}
+
+/// On the text output, the argument of a text command keeps one space at each
+/// edge where it begins or ends with whitespace, in inline math, in display
+/// math and on a line of an environment; an argument that is only whitespace
+/// is one space.
+#[test]
+fn the_argument_of_a_text_command_keeps_a_space_at_each_edge_written_with_one() {
+    let registry = std();
+    for (written, shown) in [
+        ("\\text{ such  that }", "\\text{ such that }"),
+        ("\\text{such that}", "\\text{such that}"),
+        ("\\text{ such that}", "\\text{ such that}"),
+        ("\\text{such that\n}", "\\text{such that }"),
+        ("\\mbox{  }", "\\mbox{ }"),
+    ] {
+        for (document, expected) in [
+            (format!("\\(x{written}y\\)\n"), format!("\\(x{shown}y\\)\n")),
+            (format!("\\[x{written}y\\]\n"), format!("  \\[x{shown}y\\]\n")),
+            (
+                format!("\\begin{{align}}\n  x{written}y \\nonumber\n\\end{{align}}\n"),
+                format!("  \\begin{{align}}\n    x{shown}y\n  \\end{{align}}\n"),
+            ),
+        ] {
+            let run = run_workflow(&registry, text::WORKFLOW, &[&document], &Overrides::none());
+            assert!(!run.diagnostics().has_errors(), "{document}");
+            assert_eq!(common::lowering::text(&run), expected, "{document}");
+        }
+    }
 }
 
 /// The unchecked outputs a workflow's plan keeps, as the backend, the

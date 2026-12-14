@@ -4,8 +4,8 @@
 # the other parts run on Linux, one after the other in one job, each after installing
 # what it needs (the Rust toolchains, the WebAssembly target, `clang` and `llvm` for the
 # JavaScript engine built for WebAssembly, TeX Live and Poppler, Node and the npm
-# workspace). The script runs with `--strict`: a test skipped for a missing program
-# fails.
+# workspace, the libraries of the desktop app). The script runs with `--strict`: a test
+# skipped for a missing program fails.
 #
 # The test programs of the workspace take more disk than a runner has free: the tests run
 # in pieces, each piece's programs deleted after it runs (`--on-tight-disk-space`), and
@@ -60,6 +60,10 @@ on:
         description: "Tests that run the npm workspace's tools"
         type: boolean
         default: true
+      app:
+        description: "Tests and clippy of the desktop app (installs WebKitGTK)"
+        type: boolean
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -95,7 +99,7 @@ jobs:
 
   linux:
     name: other checks (Linux)
-    if: ${{ inputs.clippy || inputs.docs || inputs.msrv || inputs.features || inputs.wasm || inputs.latex || inputs.browser || inputs.npm }}
+    if: ${{ inputs.clippy || inputs.docs || inputs.msrv || inputs.features || inputs.wasm || inputs.latex || inputs.browser || inputs.npm || inputs.app }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -155,6 +159,14 @@ jobs:
       - name: Install Poppler's pdftotext
         if: ${{ inputs.latex }}
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      # The libraries of the web view and the windows of the desktop app, with their
+      # development files.
+      - name: Install the libraries of the desktop app
+        if: ${{ inputs.app }}
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+          librsvg2-dev libayatana-appindicator3-dev libxdo-dev
       - uses: Swatinem/rust-cache@v2
       # Each part runs even when an earlier one failed.
       - name: Clippy
@@ -181,6 +193,9 @@ jobs:
       - name: npm workspace
         if: ${{ !cancelled() && inputs.npm }}
         run: scripts/check.sh --locked --strict --on-tight-disk-space npm
+      - name: Desktop app
+        if: ${{ !cancelled() && inputs.app }}
+        run: scripts/check.sh --locked --strict --on-tight-disk-space app
       - name: Free disk after the checks
         if: ${{ !cancelled() }}
         run: df -h .

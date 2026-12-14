@@ -18,8 +18,11 @@ use flm_core::model::names::Name;
 use flm_core::model::options::{Bind, OptionKey, Options};
 use flm_core::stdlib::backends::html::{DefinitionOverride, HtmlRenderOptions};
 use flm_core::stdlib::backends::latex::{ExtraPreamble, LatexPackageDef, UnicodeMode};
-use flm_core::stdlib::backends::latex_recomposed::{LatexRecomposedRenderOptions, StyleFile};
+use flm_core::stdlib::backends::latex_recomposed::{
+    CodeBlockNohookEnvironment, FloatPlacement, LatexRecomposedRenderOptions, LatexText, StyleFile,
+};
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
+use flm_core::stdlib::backends::pres::PhysicalLength;
 use flm_core::stdlib::backends::text::{HeadingRules, TableFrame, TextRenderOptions};
 use flm_core::stdlib::features::annotations::{
     AnnotationsConfig, AnnotationsRenderOptions, Annotator,
@@ -609,8 +612,24 @@ fn the_backends_read_every_key() {
             "style_file": "always",
             "heading_hook": false,
             "label_hooks": false,
+            "ref_nohook_command": "\\cref",
+            "ref_nohook_command_capitalized": "\\Cref",
             "drop_math_labels_without_refs": true,
             "resolved_proof_refs": true,
+            "image_hook": false,
+            "float_hook": false,
+            "float_placement": "!ht",
+            "float_preamble": "\\raggedright 100\\%",
+            "float_starred_past_width": "4.5in",
+            "xnote_hooks": false,
+            "href_hooks": false,
+            "code_block_hook": false,
+            "code_block_nohook_environment": "lstlisting",
+            "cells_hook": false,
+            "citation_hooks": false,
+            "citation_pre_space": "\\unskip",
+            "term_hooks": false,
+            "proof_title_hook": false,
         }),
     );
     let built = LatexRecomposedRenderOptions {
@@ -636,8 +655,24 @@ fn the_backends_read_every_key() {
         style_file: StyleFile::Always,
         heading_hook: false,
         label_hooks: false,
+        ref_nohook_command: Some(LatexText::new("\\cref").unwrap()),
+        ref_nohook_command_capitalized: Some(LatexText::new("\\Cref").unwrap()),
         drop_math_labels_without_refs: true,
         resolved_proof_refs: true,
+        image_hook: false,
+        float_hook: false,
+        float_placement: FloatPlacement::new("!ht").unwrap(),
+        float_preamble: LatexText::new("\\raggedright 100\\%").unwrap(),
+        float_starred_past_width: Some(PhysicalLength::parse("4.5in").unwrap()),
+        xnote_hooks: false,
+        href_hooks: false,
+        code_block_hook: false,
+        code_block_nohook_environment: CodeBlockNohookEnvironment::Lstlisting,
+        cells_hook: false,
+        citation_hooks: false,
+        citation_pre_space: LatexText::new("\\unskip").unwrap(),
+        term_hooks: false,
+        proof_title_hook: false,
     };
     assert_eq!(read, built);
 }
@@ -822,6 +857,35 @@ fn a_value_of_the_wrong_shape_is_named_by_its_path() {
         .unwrap_err();
     assert!(errors[0].path.starts_with("refs.join"), "{}", errors[0].path);
 
+    // A float placement with a character other than a placement letter, and
+    // LaTeX text holding a comment: the value types refuse them.
+    let errors = decl("latex-recomposed")
+        .read(json!({ "float_placement": "[t]" }).as_object().unwrap())
+        .unwrap_err();
+    assert_eq!(errors[0].path, "latex-recomposed.float_placement");
+    assert_eq!(errors[0].kind, SettingsErrorKind::InvalidValue);
+    let errors = decl("latex-recomposed")
+        .read(json!({ "float_preamble": "\\centering % centered" }).as_object().unwrap())
+        .unwrap_err();
+    assert_eq!(errors[0].path, "latex-recomposed.float_preamble");
+    assert_eq!(errors[0].kind, SettingsErrorKind::InvalidValue);
+    for option in ["ref_nohook_command", "ref_nohook_command_capitalized"] {
+        let errors = decl("latex-recomposed")
+            .read(json!({ option: "\\cref% a comment" }).as_object().unwrap())
+            .unwrap_err();
+        assert_eq!(errors[0].path, format!("latex-recomposed.{option}"));
+        assert_eq!(errors[0].kind, SettingsErrorKind::InvalidValue);
+    }
+    // A length with no fixed size, and a text that is no length: the
+    // physical length refuses them.
+    for width in ["2em", "9"] {
+        let errors = decl("latex-recomposed")
+            .read(json!({ "float_starred_past_width": width }).as_object().unwrap())
+            .unwrap_err();
+        assert_eq!(errors[0].path, "latex-recomposed.float_starred_past_width");
+        assert_eq!(errors[0].kind, SettingsErrorKind::InvalidValue);
+    }
+
     // An argument code no form answers to.
     let errors = decl("userdefs")
         .read(json!({ "macros": { "hi": { "args": ["q"] } } }).as_object().unwrap())
@@ -923,6 +987,11 @@ mod schema {
                     ],
                 }),
             ),
+            // A value the value types of the options refuse.
+            ("latex-recomposed", json!({ "float_placement": "x" })),
+            ("latex-recomposed", json!({ "float_preamble": "a % b" })),
+            ("latex-recomposed", json!({ "float_starred_past_width": "1tab" })),
+            ("latex-recomposed", json!({ "float_starred_past_width": "10 cm" })),
         ];
         for (feature, data) in refused {
             assert!(decl(feature).read(data.as_object().unwrap()).is_err(), "`{feature}` reads {data}");

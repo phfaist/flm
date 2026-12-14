@@ -108,7 +108,11 @@ pub const ID_PREFIX: &str = "flm.latex.pkg.";
 pub const AMSMATH: &str = "flm.latex.pkg.amsmath";
 /// `flm.latex.pkg.zref-clever` — the `zref-clever` package: `\zcref`, the
 /// command that the default reference hook (`\flmRef`,
-/// [`refs_piece`](super::preamble::refs_piece)) sets a reference with.
+/// [`refs_piece`](super::preamble::refs_piece)) sets a reference with, and
+/// that a reference is written with where the label hooks are off and the
+/// render option
+/// [`ref_nohook_command`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::ref_nohook_command)
+/// is unset.
 pub const ZREF_CLEVER: &str = "flm.latex.pkg.zref-clever";
 /// `flm.latex.pkg.textcase` — the `textcase` package: `\NoCaseChange`, the
 /// wrapper that keeps a reference out of a command that rewrites its
@@ -182,7 +186,11 @@ pub const PHFCC: &str = "flm.latex.pkg.phfcc";
 
 /// `flm.latex.pkg.graphicx` — the `graphicx` package: `\includegraphics`,
 /// with which the `graphics` feature's LaTeX hook `\flmIncludeGraphics`
-/// ([`preamble`](super::preamble#the-features-pieces)) shows a picture.
+/// ([`preamble`](super::preamble#the-features-pieces)) shows a picture, and
+/// which the feature's rule requests alone where it writes
+/// `\includegraphics` itself (the render option
+/// [`image_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::image_hook)
+/// off).
 pub const GRAPHICX: &str = "flm.latex.pkg.graphicx";
 
 /// `flm.latex.pkg.adjustbox` — the `adjustbox` package loaded with the option
@@ -198,16 +206,26 @@ pub const ADJUSTBOX: &str = "flm.latex.pkg.adjustbox";
 /// number.
 pub const CAPTION: &str = "flm.latex.pkg.caption";
 /// `flm.latex.pkg.tabularray` — the `tabularray` package: the `tblr`
-/// environment, in which the `cells` feature's LaTeX hook `\flmCellsTable`
-/// sets a table of cells, and `\NewTableCommand`, with which the `cells`
-/// feature's definition piece defines the table command a cell's custom style
-/// is written as.
+/// environment, in which a table of cells is set, through the `cells`
+/// feature's LaTeX hook `\flmCellsTable` or, with the render option
+/// `cells_hook` off, written directly, and `\NewTableCommand`, with which the piece of the
+/// cell styles
+/// ([`LATEX_STYLES_PIECE`](crate::stdlib::features::cells::LATEX_STYLES_PIECE))
+/// defines the table command a cell's custom style is written as.
 pub const TABULARRAY: &str = "flm.latex.pkg.tabularray";
 
 /// `flm.latex.pkg.xcolor` — the `xcolor` package: `\providecolor`, with
-/// which the `cells` feature's definition piece declares the background
-/// colors of the cell styles the `cells` feature declares by default.
+/// which the piece of the cell styles
+/// ([`LATEX_STYLES_PIECE`](crate::stdlib::features::cells::LATEX_STYLES_PIECE))
+/// declares the background colors of the cell styles the `cells` feature
+/// declares by default.
 pub const XCOLOR: &str = "flm.latex.pkg.xcolor";
+
+/// `flm.latex.pkg.listings` — the `listings` package: the `lstlisting`
+/// environment, in which a code block is written where the render option
+/// [`code_block_nohook_environment`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::code_block_nohook_environment)
+/// selects it.
+pub const LISTINGS: &str = "flm.latex.pkg.listings";
 
 /// The identifier of the package `name`: [`ID_PREFIX`] followed by the name.
 pub fn package_id(name: &str) -> Name {
@@ -750,7 +768,8 @@ fn merge_under(
 /// require —
 /// [`AMSMATH`], [`ZREF_CLEVER`], [`TEXTCASE`], [`HYPERREF`], [`FVEXTRA`],
 /// [`NEWUNICODECHAR`], [`ENUMITEM`], [`AMSTHM`], [`PHFTHM`], [`PHFCC`],
-/// [`GRAPHICX`], [`ADJUSTBOX`], [`CAPTION`], [`TABULARRAY`], [`XCOLOR`] — in
+/// [`GRAPHICX`], [`ADJUSTBOX`], [`CAPTION`], [`TABULARRAY`], [`XCOLOR`],
+/// [`LISTINGS`] — in
 /// that order, followed by the definitions derived from the Unicode-to-LaTeX
 /// table's package chunks ([`chunk_packages`]), which the escaping requires.
 pub fn standard_packages() -> Vec<LatexPackageDef> {
@@ -823,6 +842,11 @@ pub fn standard_packages() -> Vec<LatexPackageDef> {
         LatexPackageDef::new(
             "xcolor",
             "`\\providecolor`, for the background colors of cells; needed by tables of cells",
+        ),
+        LatexPackageDef::new(
+            "listings",
+            "the `lstlisting` environment; needed by code blocks written without the LaTeX hook \
+             in that environment",
         ),
     ];
     packages.extend(chunk_packages());

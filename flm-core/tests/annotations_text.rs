@@ -346,7 +346,19 @@ fn an_annotation_in_text_inside_a_formula_is_the_text_modes() {
         .expect("a parse");
     let count = fragment.tree().root().descendants().filter(|node| node.ext().element.name == ANNOTATION).count();
     assert_eq!(count, 1);
-    assert_eq!(printed(document), "a \\(x \\text{yPhF}\\) b\n");
+    assert_eq!(printed(document), "a \\(x \\text{ [PhF] y }\\) b\n");
+}
+
+/// The argument of a text command prints as the same inline content prints in
+/// a paragraph, with its marks, on one line.
+#[test]
+fn an_annotation_inside_a_text_command_prints_as_in_a_paragraph() {
+    for content in ["a \\phf{note} b", "a \\phf[note] b", "a \\abc[note] b", "a \\phf{x}[y] b"] {
+        let paragraph = printed(content);
+        let in_formula = printed(&format!("\\(x \\text{{{content}}}\\)"));
+        assert_eq!(in_formula, format!("\\(x \\text{{{}}}\\)\n", paragraph.trim_end()), "{content}");
+    }
+    assert_eq!(printed("\\(x \\text{a \\phf{note} b}\\)"), "\\(x \\text{a [PhF] note b}\\)\n");
 }
 
 #[test]

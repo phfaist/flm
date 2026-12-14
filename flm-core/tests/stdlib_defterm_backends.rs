@@ -267,7 +267,7 @@ fn a_definition_is_written_back_as_its_environment_with_its_labels_and_the_term(
     // the document's own definitions.
     assert!(
         style.contains(
-            "% --- definitions written from the configuration of FLM features ---\n% defterm (the defterm feature's, written from its configuration): defined unless the name is already taken"
+            "% --- definitions written from the settings of FLM features ---\n% defterm (the defterm feature's, written from the settings): defined unless the name is already taken"
         ),
         "{style}"
     );
@@ -392,6 +392,64 @@ fn a_term_link_is_written_as_its_hook_and_inside_its_own_definition_as_the_other
     assert!(style.contains("\\ProvideDocumentCommand\\flmTermInDefterm{m}{\\emph{#1}}"), "{style}");
     assert!(style.contains("% flm.latex.def.hyperref"), "{style}");
     common::latex::assert_golden("defterm-terms.tex", &run);
+}
+
+/// The overrides with the render option `term_hooks` off, and `label_hooks`
+/// as given.
+fn without_term_hooks(label_hooks: bool) -> Overrides {
+    Overrides {
+        render_options: OptionValues::new().with(LatexRecomposedRenderOptions {
+            term_hooks: false,
+            label_hooks,
+            ..Default::default()
+        }),
+        ..Overrides::none()
+    }
+}
+
+#[test]
+fn with_the_term_hooks_off_a_term_link_is_written_as_a_reference_that_shows_its_text() {
+    let run = recompose_under(&std(), TERMS_DOCUMENT, &without_term_hooks(true));
+    assert_only_unchecked_output(&run);
+    let output = common::latex::output(&run);
+    // As a `\hyperref` is written with the label hooks on: `\flmHyperref`.
+    assert!(output.contains("\\section{About \\flmHyperref{ref1}{Entropy}}"), "{output}");
+    assert!(output.contains("not the \\flmHyperref{ref1}{entropy}."), "{output}");
+    assert!(output.contains("\\flmHref{https://example.com/}{a page on \\flmHyperref{ref1}{Entropy}}"), "{output}");
+    // Inside its own definition: `\emph`.
+    assert!(output.contains("the \\emph{Entropy} of a system"), "{output}");
+    // The environment and its labels are written as with the hooks.
+    assert!(output.contains("\\begin{defterm}{Entropy}\\phantomsection\\flmLabelsWithDisplayText{Entropy}"), "{output}");
+    assert!(!output.contains("\\flmTerm"), "{output}");
+    let (style, _) = common::latex::style(&run);
+    assert!(!style.contains("% flm.latex.def.defterm\n"), "{style}");
+    assert!(!style.contains("flmTerm"), "{style}");
+    assert!(style.contains("% flm.latex.def.hyperref\n"), "{style}");
+    assert!(style.contains("\\ProvideDocumentEnvironment{defterm}"), "{style}");
+    common::latex::assert_golden("defterm-terms-no-hook.tex", &run);
+}
+
+#[test]
+fn with_the_term_hooks_and_the_label_hooks_off_a_term_link_is_written_as_hyperref() {
+    let run = recompose_under(&std(), TERMS_DOCUMENT, &without_term_hooks(false));
+    assert_only_unchecked_output(&run);
+    let output = common::latex::output(&run);
+    assert!(output.contains("\\section{About \\hyperref[ref1]{Entropy}}"), "{output}");
+    assert!(output.contains("the \\emph{Entropy} of a system"), "{output}");
+    assert!(output.contains("not the \\hyperref[ref1]{entropy}."), "{output}");
+    assert!(!output.contains("\\flmHyperref"), "{output}");
+    let (style, _) = common::latex::style(&run);
+    assert!(style.contains("\\RequirePackage{hyperref}"), "{style}");
+    assert!(!style.contains("flmTerm"), "{style}");
+    assert!(!style.contains("% flm.latex.def.hyperref\n"), "{style}");
+}
+
+#[test]
+fn an_empty_term_link_with_the_term_hooks_off_is_written_with_an_empty_label() {
+    let run = recompose_under(&std(), "See \\term{ }.\n", &without_term_hooks(true));
+    assert!(identifiers(&run).contains(&String::from("flm.defterm.empty-term")), "{}", run.diagnostics().render_all());
+    let output = common::latex::output(&run);
+    assert!(output.contains("See \\flmHyperref{}{ }."), "{output}");
 }
 
 #[test]

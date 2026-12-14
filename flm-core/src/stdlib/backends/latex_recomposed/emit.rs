@@ -52,7 +52,7 @@
 //! | `flm.pres.latex.raw` | the payload's text, byte for byte; text holding a `%` that would start a comment is refused and reported, since only the comment writer writes comments |
 //! | `flm.pres.latex.definition` | nothing at its place: the definition is recorded for the style file (below) |
 //! | `flm.pres.math-passthrough` | `\(`…`\)`, `\[`…`\]` or `\begin{env}`…`\end{env}` around the source, byte for byte |
-//! | `flm.pres.verbatim` | inline: `\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{<kind>}]{…}` in the `\EscVerb` encoding; block: the `flmVerbatimCode` or `flmVerbatimText` environment, or the escaped block (below) |
+//! | `flm.pres.verbatim` | inline: `\EscVerb[fontfamily=\flmVRBFamily,formatcom=\flmFmtVRB{<kind>}]{…}` in the `\EscVerb` encoding; block: the code block's environment ([`code_block_form`](LatexRecomposedRenderOptions::code_block_form), `flmVerbatimCode` by default) or the `flmVerbatimText` environment, or the escaped block (below) |
 //! | `flm.pres.unknown` | a macro as `\name`; an environment as `\begin{name}`, the body, `\end{name}` |
 //! | `flm.pres.unsupported` | the comment `% flm: unsupported element <name>` on a line of its own, through the comment writer, which ends that line |
 //! | `flm.pres.dropped` | the comment `% flm: dropped <detail>` on a line of its own, written like the `flm.pres.unsupported` comment |
@@ -92,7 +92,7 @@
 //! own name is written unconditionally instead (`\long\def`,
 //! `\DeclareDocumentEnvironment`), because such a name is listed precisely so
 //! that the document's definition replaces LaTeX's own, which a guard would
-//! prevent. A definition that a feature writes from its configuration
+//! prevent. A definition that a feature writes from the settings
 //! ([`LatexDefinitionPayload::feature`]) is always guarded, and is recorded
 //! with the feature's name, which the style file writes in its comment line.
 //! A macro that the render option `robust_names` lists is written
@@ -111,24 +111,34 @@
 //! argument, or a recomposed definition's own body in the style file), it is
 //! written instead as the escaped call
 //! `\flmVerbatimBlock[<lang>]{<environment>}{<lines>}`
-//! ([`VERBATIM_BLOCK_COMMAND`](preamble::VERBATIM_BLOCK_COMMAND)), which
+//! ([`VERBATIM_BLOCK_COMMAND`](preamble::VERBATIM_BLOCK_COMMAND)), the
+//! optional argument written only for an environment that takes one, which
 //! rebuilds the block where it is: one brace group per line of the block and,
 //! inside each line, one brace group per tab-separated segment, every segment
 //! in the encoding that `\EscVerb` reads. The emitter chooses the form from
 //! the constructs that enclose the block. A block in plain document content
 //! is therefore written out in full:
 //! the recomposed LaTeX is meant to be read and edited by a person, and a code
-//! listing is written the way a person would write it.
+//! listing is written the way a person would write it. The escaped call is
+//! written with the environment of the form in use, so it holds `verbatim` or
+//! `lstlisting` where the render option
+//! [`code_block_hook`](LatexRecomposedRenderOptions::code_block_hook) is off;
+//! it is defined by the verbatim definition piece, which the emitter then
+//! adds to the tree's requirements with the `fvextra` package.
 //!
 //! **A verbatim node without a construct around it** (a `flm.pres.verbatim`
 //! node that reaches the emitter outside an `\EscVerb` argument or a verbatim
 //! environment's body, which happens for a verbatim group that no feature's
 //! rule handled) is written the way the `verbatim` feature's rules write
 //! theirs, with the `\EscVerb` option from the same
-//! [`escverb_options`](preamble::escverb_options), so that the output
-//! compiles either way. The emitter then adds the `fvextra` package and the
-//! LaTeX family's verbatim definition piece to the tree's requirements
-//! ([`LatexFragment::requires`]).
+//! [`escverb_options`](preamble::escverb_options), and a block of code in the
+//! environment of the same
+//! [`code_block_form`](LatexRecomposedRenderOptions::code_block_form), so
+//! that the output compiles either way. The emitter then adds what it wrote
+//! requires to the tree's requirements ([`LatexFragment::requires`]): the
+//! `fvextra` package and the LaTeX family's verbatim definition piece for
+//! inline content, a block of text and the escaped call, and the requirements
+//! of the code block's environment for a block of code.
 //!
 //! # Conditions the emitter reports
 //!
@@ -185,7 +195,7 @@ use crate::stdlib::backends::pres::{
     payload_of, recompose_source,
 };
 
-use super::feature::LatexRecomposedRenderOptions;
+use super::feature::{CodeBlockLanguage, LatexRecomposedRenderOptions};
 use super::stages::StageFailed;
 
 // --- the per-tree record ------------------------------------------------------------------
@@ -204,9 +214,9 @@ pub struct LatexFragment {
     pub declared: Declared,
     /// The requirement identifiers that the tree needs: the identifiers of
     /// LaTeX packages and definition pieces. [`emit_tree`] fills in only what
-    /// the emitter needs on its own, the `fvextra` package and the verbatim
-    /// definition piece for a verbatim node without a construct around it
-    /// (see the module documentation); the emit stage then adds what the
+    /// the emitter needs on its own, for a verbatim node without a construct
+    /// around it and for the escaped call `\flmVerbatimBlock` (see the module
+    /// documentation); the emit stage then adds what the
     /// tree's lowering rules required. A user's per-character spelling
     /// ([`unicode_overrides`](super::LatexRecomposedRenderOptions::unicode_overrides))
     /// adds nothing here.
@@ -239,49 +249,58 @@ pub struct Emitted {
 
 // --- conditions ---------------------------------------------------------------------------
 
-/// Condition `flm.latex-recomposed.unknown-character`, a Warning: a character
-/// of document text has no LaTeX spelling, neither in the Unicode-to-LaTeX
-/// table of [`untechxt`] (the table that gives each
-/// character a LaTeX spelling and states what that spelling needs) nor among
-/// the user's per-character spellings
-/// ([`unicode_overrides`](super::LatexRecomposedRenderOptions::unicode_overrides)).
+/// The warning that is reported when a character of the document text has no
+/// known LaTeX spelling (id `flm.latex-recomposed.unknown-character`).
 ///
-/// Reported once per character per tree, at the tree's root. Recovery: under
-/// the `Declare` Unicode mode the character is written as it is, without a
-/// declaration, and the recomposed LaTeX compiles only where the user's LaTeX
-/// installation can print it; under `Replace` it is replaced by a spelling
-/// that shows its code point
-/// ([`escape`](crate::stdlib::backends::latex::escape)).
+/// Each non-ASCII character of the document text needs a LaTeX spelling, e.g.
+/// `\'e` for `é`. The emitter takes the spelling from the render option
+/// [`unicode_overrides`](super::LatexRecomposedRenderOptions::unicode_overrides)
+/// or else from the Unicode-to-LaTeX table of [`untechxt`]. This warning is
+/// reported for a character that has a spelling in neither of them.
+/// Mathematics and verbatim content are written byte for byte, and their
+/// characters need no spelling.
+///
+/// Reported by [`emit_tree`] once for each such character of a tree, at the
+/// root of the tree. What is written for the character depends on the render
+/// option [`unicode`](super::LatexRecomposedRenderOptions::unicode):
+///
+/// - Under [`Declare`](crate::stdlib::backends::latex::UnicodeMode::Declare),
+///   the character is written unchanged and is not declared in the style
+///   file. The LaTeX output then compiles only if the LaTeX installation can
+///   print the character.
+/// - Under [`Replace`](crate::stdlib::backends::latex::UnicodeMode::Replace),
+///   the character is replaced by its code point, as in
+///   `\ensuremath{\langle}\texttt{U+0E18}\ensuremath{\rangle}`.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.unknown-character",
-    message = "the character `{ch}` (U+{code}) has no known LaTeX spelling: neither the \
-               built-in table of LaTeX spellings nor the render option `unicode_overrides` gives \
-               one; give it a spelling in `unicode_overrides`, or leave the character out of \
-               the document"
+    message = "Missing LaTeX spelling for character ‘{ch}’ (U+{code}); add one to \
+               the render option ‘unicode_overrides’"
 )]
 pub struct UnknownCharacter {
-    /// The character that has no spelling.
+    /// The character that has no known LaTeX spelling.
     pub ch: char,
-    /// Its code point, as four or more uppercase hexadecimal digits.
+    /// The code point of the character, as at least four uppercase
+    /// hexadecimal digits, e.g. `0E18`.
     pub code: String,
 }
 
-/// Condition `flm.latex-recomposed.worker-thread-unavailable`, an Error: the
-/// emitter could not run on a worker thread, because the calling thread is not
-/// one and the operating system refused to create one.
+/// The error that is reported when the operating system fails to create a
+/// worker thread for writing LaTeX (id
+/// `flm.latex-recomposed.worker-thread-unavailable`).
 ///
-/// A worker thread is a thread marked with the size of its stack
-/// ([`mark_worker_thread`](crate::lang::guard::mark_worker_thread));
-/// [`on_worker_thread`](crate::lang::guard::on_worker_thread) creates one, with
-/// [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes of stack,
-/// when the calling thread is not one. The emitter needs one because its walk
-/// recurses as deeply as the tree nests, and its depth limit is read from the
-/// stack that the thread declares. See [the
+/// The emitter walks a tree recursively, so [`emit_tree`] runs the walk on a
+/// worker thread, a thread that declared the size of its stack (see [the
 /// recursion guard and worker
-/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads).
-/// Recovery: the tree has no recomposed LaTeX ([`Emitted::fragment`] is
-/// `None`).
+/// threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+/// When the calling thread is not a worker thread, [`emit_tree`] creates one
+/// with a stack of [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE)
+/// bytes. This error is reported when the operating system fails to create
+/// this thread.
+///
+/// Reported by [`emit_tree`] at no position in the document. [`emit_tree`]
+/// then returns no LaTeX for the tree ([`Emitted::fragment`] is `None`), and
+/// the tree is absent from the output.
 // The emitter creates the worker thread itself rather than requiring the
 // caller to run it on one, so that a deeply nested document never crashes the
 // process. The refusal is the operating system's and cannot be provoked without
@@ -289,11 +308,11 @@ pub struct UnknownCharacter {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.worker-thread-unavailable",
-    message = "writing the document as LaTeX needs a thread with a large stack, and the \
-               operating system refused to create one: {detail}"
+    message = "Failed to create a thread with a sufficiently large stack for writing LaTeX: \
+               {detail}"
 )]
 pub struct NoWorkerThread {
-    /// The operating system's error message.
+    /// The error message of the operating system.
     pub detail: String,
 }
 
@@ -305,25 +324,29 @@ pub struct NoWorkerThread {
 /// this estimate.
 const LEVEL_STACK_ESTIMATE: usize = 12 * 1024;
 
-/// Condition `flm.latex-recomposed.nesting-too-deep`, an Error: a lowered tree
-/// nests deeper than the emitter's depth limit, which the walk reads when it
-/// starts from the stack that remains on its thread (see the [module
-/// documentation](self)). The detail gives the limit, in levels.
+/// What the emitter's own verbatim output requires: the `fvextra` package and
+/// the verbatim definition piece, which define `\EscVerb`, `flmVerbatimText`
+/// and `\flmVerbatimBlock`.
+const VERBATIM_PIECE_REQUIRES: &[&str] = &[packages::FVEXTRA, preamble::VERBATIM];
+
+/// The error that is reported when a lowered tree is nested too deeply to be
+/// written as LaTeX (id `flm.latex-recomposed.nesting-too-deep`).
 ///
-/// A tree that came from a parsed document never comes near the limit on a
-/// thread of the library, since the parse refuses much shallower nesting; a
-/// lowered tree can, when its lowering rules stage (build into the lowered
-/// tree) levels of their own.
+/// The emitter limits the depth of its recursive walk of the tree. The limit
+/// is computed when the walk starts, from the stack that remains on the worker
+/// thread (see [the conditions that the emitter
+/// reports](self#conditions-the-emitter-reports)).
 ///
-/// Reported once, at the tree's root. Recovery: nothing is written for that
-/// tree ([`Emitted::fragment`] is `None`).
+/// Reported by [`emit_tree`] at the root of the tree. [`emit_tree`] then
+/// returns no LaTeX for the tree ([`Emitted::fragment`] is `None`), and the
+/// tree is absent from the output.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.latex-recomposed.nesting-too-deep",
-    message = "the content nests too deeply to be written as LaTeX: {detail}"
+    message = "Content too deeply nested to be written as LaTeX ({detail})"
 )]
 pub struct NestingTooDeep {
-    /// The limit that was exceeded, as a number of levels.
+    /// The limit that was exceeded, in the form `more than N levels`.
     pub detail: String,
 }
 
@@ -723,16 +746,14 @@ impl Emitter<'_> {
         self.depth -= 1;
     }
 
-    /// Reports a broken internal invariant at `node` as
-    /// [`StageFailed`](super::StageFailed): an element that the backend
-    /// neither writes natively nor expects reached the emitter. `what`
-    /// describes the node and comes before the element's name in the
-    /// message's detail.
+    /// Reports [`StageFailed`](super::StageFailed) at `node`, a node that the
+    /// emitter cannot write. The detail of the message is `what`, which
+    /// states the problem, followed by the quoted name of the node's element.
     fn unexpected(&mut self, node: &NodeRef<'_, Flm>, what: &str) {
         self.diags.push(Diagnostic::error(
             StageFailed {
                 stage: String::from(super::stages::EMIT_STAGE),
-                detail: format!("{what} `{}` reached the LaTeX emitter, which cannot write it", element_of(node).name),
+                detail: format!("{what} ‘{}’", element_of(node).name),
             },
             node.span().clone(),
         ));
@@ -791,7 +812,7 @@ impl Emitter<'_> {
                     if name.as_str() == structural::CONTAINER {
                         self.children(node);
                     } else {
-                        self.unexpected(node, "a node of the element");
+                        self.unexpected(node, "Unsupported element");
                     }
                 }
             }
@@ -823,7 +844,7 @@ impl Emitter<'_> {
             pres::DROPPED => self.dropped(node, siblings, index),
             pres::SUBTREE => self.subtree(node),
             pres::SPAN => self.children(node),
-            _ => self.unexpected(node, "a presentation node of the element"),
+            _ => self.unexpected(node, "Unsupported element"),
         }
     }
 
@@ -954,7 +975,10 @@ impl Emitter<'_> {
     /// its body and `\end`, are.
     fn packed_arguments(&mut self, node: &NodeRef<'_, Flm>, args: &[LatexArgShape]) {
         if args.iter().any(|shape| *shape != LatexArgShape::Mandatory) {
-            return self.unexpected(node, "a packed call with an argument that is not a group,");
+            return self.unexpected(
+                node,
+                "Unsupported non-mandatory argument in a packed call of the element",
+            );
         }
         self.sink.open_brace();
         for (_, slot) in arg_slots(node, args) {
@@ -1006,7 +1030,7 @@ impl Emitter<'_> {
     /// run.
     fn macro_call(&mut self, node: &NodeRef<'_, Flm>, next: Option<&NodeRef<'_, Flm>>) {
         let Some(payload) = payload_of::<LatexMacroPayload>(node) else {
-            return self.unexpected(node, "a macro node without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         self.control_word(&payload.name, !payload.args.is_empty(), next);
         self.arguments(node, &payload.args, payload.packed);
@@ -1015,7 +1039,7 @@ impl Emitter<'_> {
     /// A `flm.pres.latex.environment` node.
     fn environment(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexEnvironmentPayload>(node) else {
-            return self.unexpected(node, "an environment node without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         if payload.verbatim && self.in_token_group {
             return self.escaped_verbatim_environment(node, payload);
@@ -1047,14 +1071,18 @@ impl Emitter<'_> {
     /// \flmVerbatimBlock[<lang>]{flmVerbatimCode}{{{first\ line}}{{second}}}
     /// ```
     ///
-    /// The optional argument is the block environment's own, written always,
-    /// `[<lang>]` or `[]`, exactly as the full form writes it. The first
+    /// The optional argument is the block environment's own, written
+    /// (`options`) exactly as the full form writes it: always, `[<lang>]` or
+    /// `[]`, for an environment that takes one, and not at all for one that
+    /// does not, such as `verbatim`. The first
     /// mandatory argument is the environment's name, so one command serves
     /// every block environment. The second is the content: one brace group per
     /// line and, inside each line, one brace group per tab-separated segment,
     /// every segment in the encoding `\EscVerb` reads
     /// ([`escverb`](LatexSink::escverb)) — the same encoding inline verbatim
-    /// content is written in.
+    /// content is written in. The call adds the `fvextra` package and the
+    /// verbatim definition piece, which defines the command, to the tree's
+    /// requirements.
     ///
     /// The line and segment structure is carried by braces rather than by a
     /// line feed and a tab character, because LaTeX does not keep either
@@ -1069,6 +1097,7 @@ impl Emitter<'_> {
         options: impl FnOnce(&mut Self),
         pieces: Vec<VerbatimPiece>,
     ) {
+        self.require_verbatim_piece();
         self.sink.control_word(preamble::VERBATIM_BLOCK_COMMAND);
         options(self);
         self.sink.open_brace();
@@ -1176,7 +1205,7 @@ impl Emitter<'_> {
     /// preamble defined under that name first is kept.
     fn definition(&mut self, node: &NodeRef<'_, Flm>) {
         let Some(payload) = payload_of::<LatexDefinitionPayload>(node) else {
-            return self.unexpected(node, "a definition node without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         let display_name = match payload.kind {
             LatexDefinitionKind::Macro => format!("\\{}", payload.name),
@@ -1333,7 +1362,11 @@ impl Emitter<'_> {
     }
 
     /// A bare `flm.pres.verbatim` node, written as the `verbatim` feature's
-    /// rules write theirs (see the module documentation).
+    /// rules write theirs (see the module documentation): a block of code in
+    /// the environment of
+    /// [`code_block_form`](LatexRecomposedRenderOptions::code_block_form), a
+    /// block of text in `flmVerbatimText`, its optional argument written
+    /// empty, `\begin{flmVerbatimText}[]`.
     fn verbatim(&mut self, node: &NodeRef<'_, Flm>) {
         let body: Vec<NodeRef<'_, Flm>> =
             node.body().map(|body| body.iter().collect()).unwrap_or_default();
@@ -1341,10 +1374,9 @@ impl Emitter<'_> {
             .map_or((VerbatimKind::Text, VerbatimDisplay::Inline, None), |payload| {
                 (payload.kind, payload.display, payload.lang.clone())
             });
-        self.requires.insert(Name::from(packages::FVEXTRA));
-        self.requires.insert(Name::from(preamble::VERBATIM));
         match display {
             VerbatimDisplay::Inline => {
+                self.require_verbatim_piece();
                 self.sink.control_word(preamble::ESCVERB);
                 self.sink.open_bracket();
                 self.write_raw(
@@ -1360,33 +1392,47 @@ impl Emitter<'_> {
                 self.sink.close_brace();
             }
             VerbatimDisplay::Block => {
-                let env = match kind {
-                    VerbatimKind::Text => preamble::VERBATIM_TEXT_ENVIRONMENT,
+                // A block of code takes the form the render options select;
+                // a block of text is always `flmVerbatimText`, whose optional
+                // argument is written empty.
+                let (env, language, requires, lang) = match kind {
+                    VerbatimKind::Text => (
+                        preamble::VERBATIM_TEXT_ENVIRONMENT,
+                        CodeBlockLanguage::Argument,
+                        VERBATIM_PIECE_REQUIRES,
+                        None,
+                    ),
                     VerbatimKind::Code | VerbatimKind::Identifier => {
-                        preamble::VERBATIM_CODE_ENVIRONMENT
+                        let form = self.options.code_block_form();
+                        (form.environment, form.language, form.requires, lang)
                     }
                 };
-                let lang = lang.filter(|_| env == preamble::VERBATIM_CODE_ENVIRONMENT);
+                for id in requires {
+                    self.requires.insert(Name::from(*id));
+                }
+                let lang = lang.filter(|_| language.takes_optional_argument());
                 if self.in_token_group {
                     let pieces = verbatim_pieces(&body);
                     return self.verbatim_block_call(
                         node,
                         env,
                         |me| {
-                            me.sink.open_bracket();
-                            if let Some(lang) = lang {
-                                me.sink.text(&lang);
+                            if language.takes_optional_argument() {
+                                me.code_block_language(language, lang.as_deref());
                             }
-                            me.sink.close_bracket();
                         },
                         pieces,
                     );
                 }
+                // The optional argument is always written where the
+                // environment takes one, `[]` for a block of text: without
+                // the brackets, LaTeX's lookahead for the absent argument
+                // swallows the line end after `\begin{flmVerbatimText}`,
+                // `fancyvrb` stops with "Extraneous input", and a first line
+                // beginning with `[` is read as the argument.
                 self.sink.begin(env);
-                if let Some(lang) = lang {
-                    self.sink.open_bracket();
-                    self.sink.text(&lang);
-                    self.sink.close_bracket();
+                if language.takes_optional_argument() {
+                    self.code_block_language(language, lang.as_deref());
                 }
                 self.verbatim_body(&body);
                 self.sink.end(env);
@@ -1394,11 +1440,35 @@ impl Emitter<'_> {
         }
     }
 
+    /// The optional argument of a code block's environment: `[<lang>]`, or
+    /// `[<key>=<lang>]` for an environment whose language is a key, or `[]`
+    /// where the block has no language.
+    fn code_block_language(&mut self, language: CodeBlockLanguage, lang: Option<&str>) {
+        self.sink.open_bracket();
+        if let Some(lang) = lang {
+            if let Some(key) = language.key() {
+                self.sink.text(key);
+                self.sink.text("=");
+            }
+            self.sink.text(lang);
+        }
+        self.sink.close_bracket();
+    }
+
+    /// Adds the `fvextra` package and the verbatim definition piece to the
+    /// tree's requirements, for what the emitter writes with them on its own:
+    /// inline verbatim content, a block of text, and `\flmVerbatimBlock`.
+    fn require_verbatim_piece(&mut self) {
+        for id in VERBATIM_PIECE_REQUIRES {
+            self.requires.insert(Name::from(*id));
+        }
+    }
+
     /// A `flm.pres.unknown` node: a macro as its name, an environment
     /// around its lowered body.
     fn unknown(&mut self, node: &NodeRef<'_, Flm>, next: Option<&NodeRef<'_, Flm>>) {
         let Some(payload) = payload_of::<UnknownPayload>(node) else {
-            return self.unexpected(node, "an unattributed-callable node without its payload,");
+            return self.unexpected(node, "Missing payload in a node of the element");
         };
         match payload.kind {
             UnknownKind::Macro => self.control_word(&payload.name, false, next),

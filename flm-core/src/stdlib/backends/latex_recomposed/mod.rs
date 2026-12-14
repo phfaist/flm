@@ -83,6 +83,9 @@
 //! - [`mod@feature`]: the [`LatexRecomposed`] feature, the native element set
 //!   ([`native_elements`]) and the render options
 //!   ([`LatexRecomposedRenderOptions`]).
+//! - [`mod@values`]: the value types of the render options, LaTeX text
+//!   ([`LatexText`]) and a float's placement ([`FloatPlacement`]), which
+//!   refuse an invalid value when the options are read.
 //! - [`mod@rules`]: the two structural lowering rules (the paragraph break and
 //!   the paragraph), which require the raw tree.
 //! - [`mod@emit`]: the emitter ([`emit_tree`]), what each lowered node writes,
@@ -96,8 +99,9 @@
 //!   the final stage, their tables, the artifact set, and the
 //!   conditions `flm.latex-recomposed.stage-failed`,
 //!   `flm.latex-recomposed.unknown-requirement`,
-//!   `flm.latex-recomposed.package-options-conflict` and
-//!   `flm.latex-recomposed.definition-name-refused`.
+//!   `flm.latex-recomposed.package-options-conflict`,
+//!   `flm.latex-recomposed.definition-name-refused` and
+//!   `flm.latex-recomposed.default-hook-option`.
 //!
 //! [The recomposed LaTeX
 //! backend](crate::guide::rendering#the-recomposed-latex-backend) section of the
@@ -109,19 +113,23 @@ pub mod emit;
 pub mod feature;
 pub mod rules;
 pub mod stages;
+pub mod values;
 
 pub use emit::{
     Emitted, LatexFragment, NestingTooDeep, NoWorkerThread,
     UnknownCharacter, emit_tree,
 };
 pub use feature::{
-    BACKEND, DEFAULT_STYLE_STEM, FEATURE_NAME, FLOW_THROUGH, LatexRecomposed,
+    BACKEND, CodeBlockForm, CodeBlockLanguage, DEFAULT_CITATION_PRE_SPACE, DEFAULT_FLOAT_PREAMBLE, DEFAULT_STYLE_STEM, FEATURE_NAME, FLOW_THROUGH, LatexRecomposed,
     LatexRecomposedRenderOptions, SHARED_NATIVE, StyleFile, feature,
     native_elements,
 };
+pub use values::{
+    CodeBlockNohookEnvironment, DEFAULT_FLOAT_PLACEMENT, FloatPlacement, InvalidFloatPlacement, InvalidLatexText, LatexText,
+};
 pub use rules::{PARAGRAPH_RULE, PARBREAK_RULE, ParagraphRule, ParbreakRule, rules};
 pub use stages::{
-    ARTIFACT_OWNER, ARTIFACTS, DefinitionNameRefusal, DefinitionNameRefused, DOCUMENT, DOCUMENT_ARTIFACT,
+    ARTIFACT_OWNER, ARTIFACTS, DefaultHookUnsupportedOption, DefinitionNameRefusal, DefinitionNameRefused, DOCUMENT, DOCUMENT_ARTIFACT,
     DefinitionNameOption, EMIT_STAGE,
     EXTENSION, FINAL_STAGE,
     LatexFragments, LatexPackages, LatexPreamble, LatexRecomposedEmitStage,

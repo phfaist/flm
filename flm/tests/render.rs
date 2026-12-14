@@ -238,6 +238,17 @@ fn a_document_with_errors_writes_nothing_unless_asked() {
 }
 
 #[test]
+fn source_spans_are_written_with_the_option_only() {
+    let dir = with_file("source-spans", PAPER);
+    let with = flm(&dir, &["render", "--source-spans", "paper.flm"]);
+    assert_eq!(with.status.code(), Some(0), "{}", stderr(&with));
+    assert!(stdout(&with).contains("data-flm-source-span='[\"paper.flm\","), "{}", stdout(&with));
+    let without = flm(&dir, &["render", "paper.flm"]);
+    assert_eq!(without.status.code(), Some(0), "{}", stderr(&without));
+    assert!(stdout(&without).contains("world") && !stdout(&without).contains("data-flm-source-span"), "{}", stdout(&without));
+}
+
+#[test]
 fn warnings_alone_succeed() {
     let dir = with_file("warnings", PAPER);
     let output = flm(&dir, &["render", "-p", "text", "-O", "pieces.include=[nosuch.piece]", "paper.flm"]);
@@ -337,7 +348,8 @@ fn arguments_that_make_no_command() {
     assert_eq!(flm(&dir, &[]).status.code(), Some(2));
     assert_eq!(flm(&dir, &["render"]).status.code(), Some(2));
     assert_eq!(flm(&dir, &["render", "-p", "text", "--nosuch", "x.flm"]).status.code(), Some(2));
-    // `-V` belongs to `render`, and there is no `-W`: the bare form is the preview.
+    // `-V` belongs to `render`, and there is no `-W`: the short form accepts only `-p`,
+    // `-O` and `-o`.
     assert_eq!(flm(&dir, &["-V", "x.flm"]).status.code(), Some(2));
     assert_eq!(flm(&dir, &["-W", "x.flm"]).status.code(), Some(2));
     assert_eq!(flm(&dir, &["render", "-W", "x.flm"]).status.code(), Some(2));
@@ -694,6 +706,7 @@ fn a_second_render_under_another_name_leaves_the_earlier_file() {
 
 /// An extension whose stage runs `sleep 1` through the host service `programs`, under its
 /// workflow `slow`, so that a build lasts past the moment the progress is first shown.
+#[cfg(all(unix, feature = "js"))]
 const SLOW_EXTENSION: &str = r#"import { StageDecl, Effect, Scope } from "flm:core/stage";
 
 export default function (ext) {

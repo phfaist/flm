@@ -1,199 +1,221 @@
-//! FLM's extension layer: packages found at run time, written as data, in
-//! JavaScript, or in Rust (compiled to WebAssembly, or compiled into the
-//! program that loads them), contribute elements, stages, tables, settings
-//! and templates to the registry of [`flm_core`]; a package with behavior
-//! (JavaScript or Rust) also contributes lowering rules, rewrite stages,
-//! presentation elements of its own, and whole backends with their outputs.
+//! This crate is the extension layer of FLM. It loads packages from
+//! *extensions*: sets of files that a host finds by name while it processes
+//! a document, and that are not compiled into the host program. An extension
+//! is written as data, in JavaScript, or in Rust (compiled to WebAssembly, or
+//! compiled into the program that loads it). The packages of an extension
+//! contribute to the [registry](flm_core::core::registry) of [`flm_core`] in
+//! the same way as packages written in Rust and compiled into the program.
 //!
-//! An *extension* is the unit a host finds and loads: a manifest, and for an
-//! extension written as a folder, the files beside it. A *package* is the unit
-//! a `use` entry names (`myext`, `myext#svg`); an extension provides one or
-//! more. An *engine* turns an extension's files into packages: `data` reads an
-//! extension written as data, `js` runs one written in JavaScript (cargo
-//! feature `quickjs`), `wasm` runs one compiled to a WebAssembly module (cargo
-//! feature `wasm`), and `native` runs one written in Rust and compiled into
-//! the program (cargo feature `native`). The crate reads no file: the host
-//! gives it *sources*, which find an extension by name and read its files.
+//! This documentation uses the following terms:
+//!
+//! - An *extension* is the unit that a host finds and reads: a manifest
+//!   ([`Manifest`]), and for an extension written as a folder, the other
+//!   files of the folder.
+//! - A *package* is a named group of features. A document uses a package by
+//!   listing it in the `use` list of its front matter. For a package of an
+//!   extension, the entry consists of the *locator* of the extension and,
+//!   optionally, the name of the package, as in `myext` or `myext#svg`
+//!   ([`UseEntry`]). One extension provides one or more packages.
+//! - An *engine* turns the files of an extension into packages ([`Engine`]).
+//!   The engine of an extension is given in its manifest.
+//!
+//! There are four engines:
+//!
+//! | Engine | Extensions that it runs | Cargo feature |
+//! |---|---|---|
+//! | `data` | extensions written as data: settings of features, workflows and compose templates, without code ([`data`]) | none |
+//! | `js` | extensions written in JavaScript, run by the JavaScript interpreter QuickJS (module `quickjs`) | `quickjs` |
+//! | `wasm` | extensions compiled to a WebAssembly module, run by the interpreter wasmi (module `wasm`) | `wasm` |
+//! | `native` | extensions written in Rust and compiled into the program (module `native`) | `native` |
+//!
+//! An extension of the engine `js`, `wasm` or `native` contains features. In
+//! these features, elements, tables, stages, rewrite stages, lowering rules,
+//! presentation elements, backends, outputs and settings are declared through
+//! the same feature builder as in a feature written in Rust.
 //!
 //! # Loading extensions
 //!
-//! - [`source`]: where extensions come from — the host's [`ExtensionSource`]s
-//!   (a locator in, an extension out) and each extension's [`ExtensionFiles`],
-//!   with the in-memory [`MemorySource`] and [`MemoryFiles`], and the rule
-//!   of a path inside an extension.
-//! - [`collection`]: the format of a collection, one WebAssembly module that
-//!   holds several extensions whole: the macro that writes the record of one
-//!   file in the module's custom section `flmextensions`, and the reader of
-//!   that section.
-//! - [`manifest`]: the manifest ([`Manifest`]): the `extension:` block
-//!   (description, author, required FLM version, engine, the keys of the
-//!   engines `js` and `wasm`)
-//!   and the data engine's `flm:` block.
-//! - [`entry`]: the `use` entry and its grammar ([`UseEntry`]: `LOCATOR` or
-//!   `LOCATOR#PACKAGE`, `_` the default package, a locator never a path).
-//! - [`block`]: the block step, which reads a parsed `flm` block (a data
-//!   extension's, or a document's front matter) into a package's
-//!   contributions.
-//! - [`engine`]: the engine contract ([`Engine`]) and what an engine reports
-//!   ([`Loaded`], [`PackageReport`], [`FeatureReport`]); [`data`] is the data
-//!   engine, and [`templates`] reads compose templates from an extension's
-//!   files for every engine.
-//! - [`host`]: the host services contract ([`host::HostService`]): named
-//!   services a host offers on the loader
-//!   ([`ExtensionLoader::with_host_service`]), which a package declares in its
-//!   `host` list and a handler calls through a handle; a package declaring a
-//!   service the host does not offer fails its load. The crate states the
-//!   protocols of two services: `files` (a file at a qualified path: of the
-//!   extension's folder, of another extension, of the document's folder) and
-//!   `download` (the file at an `https` address, through which a template
-//!   module ships such a file); a host may offer others (the `flm` program also
-//!   offers `cache`, which stores and reads the values of the caches a package
-//!   declares, and `programs`, which finds and runs a program installed on the
-//!   machine).
-//! - [`paths`]: the syntax of a path with a root (`self:`, `ext+NAME:`,
-//!   `std:`, `doc:`, `cwd:`, `https:`), a bare path joined to the place of
-//!   its text, and the files of the extensions of a preparation by use name
-//!   ([`paths::ExtensionsByName`]), which the loader fills.
-//! - [`loader`]: [`ExtensionLoader`], a package resolver of `flm-core` over
-//!   the sources and the engines, which a host adds to its package catalog;
-//!   it loads each extension once and answers a factory per package, and
-//!   gives the settings each package writes ([`ExtensionLoader::blocks`]) for
-//!   the host's settings cascade.
+//! This crate reads no file itself. The host passes *sources* to it
+//! ([`ExtensionSource`]). A source finds an extension by its locator, and
+//! returns the manifest of the extension together with an [`ExtensionFiles`]
+//! value, which reads the files of the extension. [`MemorySource`] and
+//! [`MemoryFiles`] store extensions in memory.
 //!
-//! # The extension API and the adapter
+//! An [`ExtensionLoader`] loads the packages of extensions. It is a
+//! [`PackageResolver`](flm_core::core::registry::PackageResolver), which a
+//! host adds to its
+//! [`PackageCatalog`](flm_core::core::registry::PackageCatalog) so that the
+//! `use` list of a document can refer to the packages of extensions.
+//! [`ExtensionLoader::new`] creates a loader that searches the given sources
+//! in order and has the engine `data`. The other engines are added with
+//! `ExtensionLoader::with_js` (cargo feature `quickjs`),
+//! `ExtensionLoader::with_wasm` (cargo feature `wasm`) and
+//! [`ExtensionLoader::with_engine`]. The loader loads each extension once,
+//! and returns a [package factory](flm_core::core::registry::PackageFactory)
+//! for each of its packages. [`ExtensionLoader::blocks`] returns the `flm`
+//! block of each loaded package, which contains the settings written in the
+//! package. The host combines these settings with the settings from its other
+//! sources.
 //!
-//! - [`api`], the extension API: the part of `flm-core`'s public interface an
-//!   extension may use, mirrored item for item (same module paths, same names,
-//!   same method names). Objects with methods are object-safe traits; plain
-//!   data is the `flm-core` type itself, or a data type of the same name where
-//!   the `flm-core` type cannot be built from data.
-//! - [`runtime`], the contract a language binding implements: [`ExtRuntime`]
-//!   (what FLM calls in an extension) and [`ExtError`] (a failure at the
-//!   boundary).
-//! - [`adapter`], which implements `flm-core`'s own traits (a feature, a stage,
-//!   a rewrite stage, an expansion hook, a lowering rule's body, a table) by
-//!   calling the extension, registers a scripted backend with the library's
-//!   lowering stage and the extension's emit and final stages, builds a scripted
-//!   feature's settings from data, and holds the per-call handle table and the
-//!   by-name dispatcher through which a binding whose values cross as JSON
-//!   reaches the API. It also implements the aspects an extension answers
-//!   through handlers, `Referenceable` and `Sectioning`
-//!   ([`adapter::aspects`]); reads the values an extension contributes as
-//!   data to another feature's service slots, such as a counter for the
-//!   numbering feature or a preamble piece for the LaTeX backends
-//!   ([`adapter::slots`]); and keeps, per feature and registry, the durable
-//!   table ([`adapter::durable`]): the template languages and compiled
-//!   templates a handler may hold beyond the call that made them, each named
-//!   by a token valid on every thread for the registry's life.
+//! # Host services
 //!
-//! # The QuickJS binding
+//! The code of an extension accesses the resources of the host, such as the
+//! files of the document's folder, through *host services*
+//! ([`host::HostService`]). A host service is a named service that the host
+//! offers on the loader ([`ExtensionLoader::with_host_service`]). The host
+//! services that the code of a package calls are declared in the `host` list
+//! of the package. The loader fails to load a package whose `host` list
+//! contains a service that the host does not offer.
 //!
-//! `quickjs` (cargo feature `quickjs`) is the engine `js`: an extension whose
-//! main module, written in JavaScript, declares its packages from its default
-//! export; the module documentation describes how the API appears in
-//! JavaScript, the sandbox, the limits and the engine instances. A loader
-//! gains it with `ExtensionLoader::with_js`. The binding's JavaScript modules
-//! of the API (the prelude) and the TypeScript declarations `flm.d.ts` are
-//! generated from the sources of [`api`], by the crate's test
-//! `tests/api_surface.rs`.
+//! This crate defines the protocols of two host services: `files`, which
+//! reads the file at a path with a root, such as `doc:figures/a.png`
+//! ([`paths`]), and `download`, which downloads the file at an `https`
+//! address. A host can offer other services under names of its own. For
+//! instance, the `flm` program also offers `cache`, which stores and reads
+//! the values of the caches declared in a package, and `programs`, which
+//! finds and runs a program installed on the machine.
 //!
-//! # The WebAssembly binding, the engine `native` and the guest client
+//! # Modules
 //!
-//! `wasm` (cargo feature `wasm`, over the interpreter wasmi) is the engine
-//! `wasm`: an extension whose code is one WebAssembly module, which reaches
-//! FLM through one import carrying the same requests the JavaScript prelude
-//! makes, and answers the same entry points, in JSON text. Every entry that
-//! the engine sends names the extension it is for, by its stem, so that one
-//! instance of a module can run several extensions. A loader gains the engine
-//! with `ExtensionLoader::with_wasm`; the module documentation states the
-//! interface between the host and the module, the limits (fuel per handler
-//! call, memory per instance) and the instances.
+//! The following modules load extensions:
 //!
-//! `guest` (cargo feature `guest`, no dependency) is the guest client: the
-//! library an extension written in Rust is compiled against, the mirrored API
-//! as Rust types whose methods forward to the host. A crate written against
-//! [`api`] moves to it by changing its module paths and the façade types in
-//! its signatures. Its surface is generated from the sources of [`api`] by the
-//! same test as the prelude's. A crate that is one extension invokes the macro
-//! `extension!` at its root. A crate that holds several extensions lists them
-//! in a *table of code*, a static slice of `guest::NamedExtension` rows (each
-//! an extension's stem and its code), and invokes the macro `extensions!`
-//! over the table. The same crate builds for `wasm32-unknown-unknown`, as a
-//! module of the engine `wasm`, and compiles unchanged into a program, built
-//! for any target, that carries the engine `native`.
+//! - [`source`]: the sources of extensions and the files of an extension.
+//! - [`manifest`]: the manifest of an extension.
+//! - [`entry`]: the syntax of a `use` entry, `LOCATOR` or `LOCATOR#PACKAGE`.
+//! - [`loader`]: the loader, [`ExtensionLoader`].
+//! - [`engine`]: the interface of an engine, and what an engine reports about
+//!   a loaded extension ([`Loaded`], [`PackageReport`], [`FeatureReport`]).
+//! - [`data`]: the engine `data`.
+//! - [`block`]: reads an `flm` block into the contributions of a package. An
+//!   `flm` block contains the `use` list, the settings and the workflows of a
+//!   package. It is written, for instance, under the key `flm` of the
+//!   manifest of a data extension or of the front matter of a document.
+//! - [`templates`]: reads compose templates (the templates that assemble the
+//!   parts of an output, such as an HTML page) from the files of an
+//!   extension, for every engine.
+//! - [`host`]: the interface of a host service.
+//! - [`paths`]: the syntax of a path with a root, through which the code of
+//!   an extension refers to a file.
+//! - [`collection`]: the format of a *collection*, which is one WebAssembly
+//!   module that contains several extensions.
 //!
-//! `native` (cargo feature `native`, which turns on `guest`) is the engine
-//! `native`: it runs the extensions compiled into the program, each written
-//! against the guest client, in the same process, with no sandbox and no
-//! limit. A program gives the engine its table of code and adds it to a loader
-//! with `ExtensionLoader::with_engine`. The feature also
-//! chooses the guest client's route to FLM. With it, every request of an
-//! extension is a direct, typed call of [`api`] on the handle table of the
-//! running handler call, the lending of a handler object builds the host's
-//! object directly, and the engine calls the extension's entries directly,
-//! their arguments and replies the guest's Rust values: no JSON value is
-//! built or read but the data that is JSON by nature (a feature's settings,
-//! which its `register` and its template modules' `describe` receive, and
-//! the declarations of the extension's packages). Without it, a
-//! WebAssembly module's requests and entries cross as JSON text, as above.
-//! The feature, not the target, decides, so a program built for `wasm32`
-//! carries extensions compiled in too; an extension's own WebAssembly module
-//! is therefore built in a cargo run where no crate turns on `native` (the
-//! module documentation of `flm_ext::native` states why). The handlers of
-//! the three bindings run through one shared host side: the handle tables,
-//! the objects that call an extension's handlers, and the bodies of the
-//! lending natives. The bindings differ in the values they accept. The
-//! engines `js` and `wasm`, which carry an extension's values as JSON text,
-//! refuse a value nested more than 127 levels deep where they read the text,
-//! and refuse, in a request's arguments, in its answer and in a template
-//! module's data, a number that is not an integer between `i64::MIN` and
-//! `i64::MAX` and a reserved map key (one beginning with `$`, or the key that
-//! marks a handle; [`check_data`](adapter::values::check_data) states the
-//! rules, and [`check_arguments`](adapter::values::check_arguments) those of
-//! a request's arguments, where a map written as a handle is a handle); the engine
-//! `native` reads no text and passes each value as it is. On every engine,
-//! the extension API itself refuses such a number or map key where it keeps
-//! a value as data: an item of an extension's table, a presentation node's
-//! data payload, a diagnostic's data, the data contributed to a service slot
-//! (the module documentation of `flm_ext::native`, section "Limits and
-//! failures").
+//! The following modules define the interface between FLM and the code of an
+//! extension:
 //!
-//! # Extensions that a program carries
+//! - [`api`]: the *extension API*, which is the part of the public interface
+//!   of `flm-core` that the code of an extension can use. The extension API
+//!   mirrors `flm-core` item for item, with the same module paths and the
+//!   same names.
+//! - [`runtime`]: the interface that a *binding* implements ([`ExtRuntime`],
+//!   [`ExtError`]). A binding connects FLM to the code of the extensions
+//!   written in one programming language. For instance, the module `quickjs`
+//!   is the binding for JavaScript.
+//! - [`adapter`]: implements the traits of `flm-core`, such as a feature, a
+//!   stage or a lowering rule, by calling the code of an extension.
+//! - `quickjs`, `wasm`, `guest` and `native`, each under the cargo feature of
+//!   the same name: see the sections below.
 //!
-//! A program can carry extensions itself, so that a document finds them by
-//! name with nothing installed. It describes them with two tables. The *table
-//! of files* is a static slice of [`source::BundledExtension`] rows: each
-//! extension's folder (`data`, `js` or `rust`), its stem and its files, the
-//! manifest among them. The *table of code* (cargo feature `guest`) holds the
-//! code of those written in Rust, which the engine `native` runs. The crate
-//! `flm-extensions` gives both tables for the extensions shipped with FLM, and
-//! the host library `flm-host` makes the source and the engine from them.
+//! # Extensions written in JavaScript
 //!
-//! A program can also offer the extensions of a *collection*: one
-//! WebAssembly module that holds several extensions whole, the code of those
-//! written in Rust and every file of each in its custom section
-//! `flmextensions` ([`collection`]). The program reads a collection with
-//! `wasm::Collection::read` (cargo feature `wasm`) and gives it to the engine
-//! `wasm`; no source opens a collection on its own. The manifest, the
-//! files and the code of an extension always come from the same source: its
-//! folder, a collection, or the tables built into the program. Files from two
-//! sources are never combined.
+//! The module `quickjs` (cargo feature `quickjs`) provides the engine `js`,
+//! which runs extensions written in JavaScript on the JavaScript interpreter
+//! QuickJS. The main module of such an extension declares the packages of the
+//! extension in its default export. `ExtensionLoader::with_js` adds the
+//! engine to a loader. The module documentation describes how the extension
+//! API appears in JavaScript, the sandbox in which the code runs, and the
+//! limits on time and memory.
+//!
+//! # Extensions compiled to WebAssembly
+//!
+//! The module `wasm` (cargo feature `wasm`) provides the engine `wasm`, which
+//! runs extensions compiled to one WebAssembly module on the interpreter
+//! wasmi. The module and FLM exchange requests and replies as JSON text.
+//! `ExtensionLoader::with_wasm` adds the engine to a loader. The module
+//! documentation describes the interface between the host and the
+//! WebAssembly module, and the limits on the computation time of each call
+//! into the module (*fuel*) and on the memory of each instance.
+//!
+//! # Extensions written in Rust
+//!
+//! An extension written in Rust is a crate that depends on `flm-ext` with the
+//! cargo feature `guest`. The module `guest` is the *guest client*: the
+//! library against which such an extension is compiled. It provides the
+//! extension API as Rust types. In a crate that contains one extension,
+//! invoke the macro `extension!` at the root of the crate. In a crate that
+//! contains several extensions, list the extensions in a *table of code*,
+//! which is a static slice of `guest::NamedExtension` rows, and invoke the
+//! macro `extensions!` on this table.
+//!
+//! The same crate runs in one of two ways:
+//!
+//! - Compiled to a WebAssembly module (target `wasm32-unknown-unknown`), it
+//!   is run by the engine `wasm`.
+//! - Compiled into a program, it is run by the engine `native` (module
+//!   `native`, cargo feature `native`) in the same process as the program,
+//!   with no sandbox and no limit. The engine is created from the table of
+//!   code of the program, and added to a loader with
+//!   [`ExtensionLoader::with_engine`].
+//!
+//! Which of the two ways applies depends on the cargo feature `native` of
+//! `flm-ext`, and not on the target. In a cargo build in which `native` is
+//! turned on, the macros `extension!` and `extensions!` generate no
+//! WebAssembly exports, on every target. Therefore, build the WebAssembly
+//! module of an extension in a cargo run in which `native` is not turned on.
+//! The module documentation of `flm_ext::native` explains this in detail.
+//!
+//! # Extensions compiled into a program
+//!
+//! A program can contain extensions, so that the extensions are found by name
+//! without any installed file. These extensions are described with two
+//! tables:
+//!
+//! - The *table of files* is a static slice of [`source::BundledExtension`]
+//!   rows. Each row contains the stem of an extension, which is the name of
+//!   its folder or of its manifest file without `.yaml`, and the files of the
+//!   extension, including the manifest. A `use` entry refers to the
+//!   extension by its stem.
+//! - The table of code described above (cargo feature `guest`) contains the
+//!   code of the extensions written in Rust, which the engine `native` runs.
+//!
+//! The crate `flm-extensions` provides both tables for the extensions shipped
+//! with FLM, and the host library `flm-host` creates a source and an engine
+//! from them.
+//!
+//! A program can also offer the extensions of a *collection*: one WebAssembly
+//! module that contains several extensions, with the code of the extensions
+//! written in Rust and all the files of each extension ([`collection`]). The
+//! program reads a collection with `wasm::Collection::read` (cargo feature
+//! `wasm`) and gives it to the engine `wasm`.
+//!
+//! The manifest, the files and the code of one extension always come from the
+//! same place: a folder, a collection, or the tables compiled into the
+//! program.
 //!
 //! # Trust
 //!
-//! An extension runs code. The sandbox of the engine `js` keeps a script
-//! away from files, the network and programs, and a module of the engine
-//! `wasm` reaches nothing but the host's imports (an extension of the engine
-//! `native` is the program's own code, with the program's rights), but the
-//! host services a host offers are the way out: through a service that runs programs, such as the
-//! `flm` program's `programs`, an extension can run any program on the
-//! machine with the rights of the user. Install extensions from trusted
-//! sources only. Extensions found beside a document (the `flm` program's
-//! folder `_flmextensions`) come with the document: building a document
-//! received from someone else runs the extensions in its folder.
+//! An extension runs code. The protection of the machine against this code
+//! depends on the engine:
 //!
-//! The crate reaches the parser toolkit only through the library's re-export
-//! [`flm_core::techy`].
+//! - The engine `js` runs the code in a sandbox, which has no access to
+//!   files, to the network or to other programs.
+//! - A module of the engine `wasm` can call only the functions that the host
+//!   provides to it as imports.
+//! - An extension of the engine `native` is part of the program, and has the
+//!   rights of the program.
+//!
+//! However, the host services give the code of an extension access to
+//! resources outside the engine. For instance, through the service `programs`
+//! of the `flm` program, an extension can run any program on the machine with
+//! the rights of the user. Install extensions from trusted sources only. The
+//! `flm` program also loads the extensions in the folder `_flmextensions`
+//! next to a document: building a document that you received from someone
+//! else runs the extensions in its folder.
+
+// The documentation is written for a build with every feature, and links items that
+// exist only under some of them. A build that leaves one of these features off keeps
+// those links unresolved, and is not refused for them; the build with every feature
+// checks them.
+#![cfg_attr(not(all(feature = "quickjs", feature = "guest")), allow(rustdoc::broken_intra_doc_links))]
 
 pub mod adapter;
 pub mod api;

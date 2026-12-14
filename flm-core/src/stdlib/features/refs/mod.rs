@@ -324,7 +324,7 @@
 //!   [`stage_label_group`], [`stage_labels_with_display_text`],
 //!   [`target_spelling`], [`label_spelling`], [`stage_spelling`],
 //!   [`read_target_at_lowering`], [`reference_type_words`],
-//!   [`stage_reference_type_setup`].
+//!   [`stage_reference_type_setup`], [`stage_reference`], [`stage_hyperref`].
 
 // The label is a declared field that the labeled construct reads, not an element
 // of this feature: a construct declares its labels as it declares any other
@@ -385,11 +385,12 @@ pub use tables::{
     RefResolutions, RefTarget, RefTargets, RefusedLabel, Resolution, SiteId,
 };
 pub use latex::{
-    HYPERREF_LATEX_RULE, HyperrefLatexRule, LABEL_COMMAND, LabelSpelling, REF_LATEX_RULE,
-    RefLatexRule, RefsRecomposeOptions, SafeLabelMode, ZCREF_COMMAND, label_spelling,
-    read_target_at_lowering, reference_type_words, stage_label, stage_label_group,
-    stage_labels_with_display_text, stage_ref_options, stage_reference_type_setup, stage_spelling,
-    target_spelling,
+    DEFAULT_REF_NOHOOK_COMMAND, DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED, HYPERREF_LATEX_RULE,
+    HyperrefLatexRule, LABEL_COMMAND, LATEX_REF_COMMAND, LabelSpelling, REF_LATEX_RULE,
+    RefLatexRule, RefsRecomposeOptions, SafeLabelMode, label_spelling, read_target_at_lowering,
+    reference_type_words, stage_label, stage_label_group, stage_labels_with_display_text,
+    stage_hyperref, stage_ref_options, stage_reference, stage_reference_type_setup,
+    stage_spelling, target_spelling,
 };
 pub use safe_labels::{
     REF_DOMAIN, SAFE_LABELS, STAGE as SAFE_LABELS_STAGE, SafeLabels, SafeLabelsStage,

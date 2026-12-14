@@ -89,7 +89,7 @@
 //! group set in `\small`. Their text does not depend on the configuration, so
 //! it belongs in a definition piece; the family's definition construct
 //! ([`DEFINITION`](crate::stdlib::backends::latex::construct::DEFINITION))
-//! is for text a feature builds from its configuration. An environment of any
+//! is for text that depends on the settings. An environment of any
 //! other name that a host configures is written under its name, and the
 //! author's LaTeX must define it.
 
@@ -199,7 +199,7 @@ pub fn hook_of(section: QuoteSection) -> &'static str {
 /// The environments' text does not depend on the configuration, so it
 /// belongs to the definition piece, which is written into the style file of every
 /// document holding a quotation; the family's definition construct is for
-/// text a feature builds from its configuration. A definition of the same
+/// text that depends on the settings. A definition of the same
 /// name made before the style file is loaded is kept.
 ///
 /// The LaTeX hooks of the four kinds of quotation section take a long

@@ -2946,8 +2946,12 @@
       problems: readProblems(message.problems),
       references: readReferences(message.references),
       help: message.help === true,
+      exportAs: message.export_as === true,
       ...readOutput(message)
     };
+  }
+  function names(list) {
+    return Array.isArray(list) ? list.filter((name) => typeof name === "string" && name !== "") : [];
   }
   function readOutput(message) {
     const duration2 = numberOrNull(message.duration_ms);
@@ -2962,7 +2966,8 @@
       durationMs: duration2 !== null && duration2 >= 0 ? duration2 : null,
       profile: profile !== "" ? profile : null,
       defaultProfile: defaultProfile !== "" ? defaultProfile : null,
-      profiles: Array.isArray(message.profiles) ? message.profiles.filter((name) => typeof name === "string" && name !== "") : [],
+      profiles: names(message.profiles),
+      extensionProfiles: names(message.extension_profiles),
       environment: environment !== "" ? environment : null,
       settings: numberOrNull(message.settings) ?? 0
     };
@@ -3014,8 +3019,8 @@
     if (!isObject(value)) return null;
     const [path, kind, title2] = [text(value.path), text(value.kind), text(value.title)];
     if (path === null || kind === null || title2 === null) return null;
-    const names = Array.isArray(value.names) ? value.names.filter((name) => typeof name === "string") : [];
-    return { path, kind, title: title2, summary: text(value.summary) ?? "", names };
+    const names2 = Array.isArray(value.names) ? value.names.filter((name) => typeof name === "string") : [];
+    return { path, kind, title: title2, summary: text(value.summary) ?? "", names: names2 };
   }
   function readHelpIndex(value) {
     if (!isObject(value) || !Array.isArray(value.pages)) return null;
@@ -3121,6 +3126,9 @@
   // ../node_modules/lucide-static/icons/square-arrow-out-up-right.svg
   var square_arrow_out_up_right_default = '<svg class="lucide lucide-square-arrow-out-up-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" /><path d="m21 3-9 9" /><path d="M15 3h6v6" /></svg>';
 
+  // ../node_modules/lucide-static/icons/square-pen.svg
+  var square_pen_default = '<svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></svg>';
+
   // ../node_modules/lucide-static/icons/tag.svg
   var tag_default = '<svg class="lucide lucide-tag" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></svg>';
 
@@ -3184,6 +3192,7 @@
     settings: settings_default,
     "sliders-horizontal": sliders_horizontal_default,
     "square-arrow-out-up-right": square_arrow_out_up_right_default,
+    "square-pen": square_pen_default,
     tag: tag_default,
     "trash-2": trash_2_default,
     "triangle-alert": triangle_alert_default,
@@ -3465,12 +3474,14 @@
     profile: null,
     defaultProfile: null,
     profiles: [],
+    extensionProfiles: [],
     environment: null,
     settings: 0,
     problems: [],
     outline: null,
     labels: null,
     help: false,
+    exportAs: false,
     notice: null
   };
   function step(state, event) {
@@ -3495,12 +3506,14 @@
           profile: hello.profile,
           defaultProfile: hello.defaultProfile,
           profiles: hello.profiles,
+          extensionProfiles: hello.extensionProfiles,
           environment: hello.environment,
           settings: hello.settings,
           problems: hello.problems,
           outline: hello.outline,
           labels: hello.labels,
           help: hello.help,
+          exportAs: hello.exportAs,
           notice: null
         };
       }
@@ -3524,6 +3537,7 @@
           profile: update.profile,
           defaultProfile: update.defaultProfile,
           profiles: update.profiles,
+          extensionProfiles: update.extensionProfiles,
           environment: update.environment,
           settings: update.settings,
           problems: update.problems,
@@ -3565,6 +3579,27 @@
       warnings: problems.filter((problem) => problem.severity === "warning").length,
       notes: problems.filter((problem) => problem.severity === "note").length
     };
+  }
+  function countsText({ errors, warnings, notes }) {
+    const words = [
+      [errors, "error"],
+      [warnings, "warning"],
+      [notes, "note"]
+    ];
+    const parts = words.filter(([count2]) => count2 > 0).map(([count2, word]) => `${count2} ${word}${count2 === 1 ? "" : "s"}`);
+    return parts.length === 0 ? "No problems" : parts.join(", ");
+  }
+  var PREFERRED_PROFILES = ["html", "pdf-latex", "text"];
+  function profileGroups(state, profile) {
+    const { profiles, extensionProfiles } = state;
+    const names2 = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
+    const preferred = PREFERRED_PROFILES.filter((name) => names2.includes(name));
+    const others = names2.filter((name) => !PREFERRED_PROFILES.includes(name));
+    return [
+      preferred,
+      others.filter((name) => extensionProfiles.includes(name)),
+      others.filter((name) => !extensionProfiles.includes(name))
+    ];
   }
   function view(state) {
     if (state.mediaType === null) {
@@ -3984,8 +4019,8 @@
     };
     return inUse.flatMap((name) => typeof name === "string" && !written2.includes(name) ? [{ name, why: why(name) }] : []);
   }
-  function automaticPackagesShown(state, names) {
-    return [...names, ...packagesFound(state).map((each) => each.name)].some(loadedAutomatically);
+  function automaticPackagesShown(state, names2) {
+    return [...names2, ...packagesFound(state).map((each) => each.name)].some(loadedAutomatically);
   }
   function pathOf(state, path) {
     const output = shownOutput(state);
@@ -4197,8 +4232,8 @@
     ];
   }
   function keptList(before, now) {
-    const names = new Set(now.map((each) => each.name));
-    const kept = before.filter((each) => names.has(each.name));
+    const names2 = new Set(now.map((each) => each.name));
+    const kept = before.filter((each) => names2.has(each.name));
     const known = new Set(kept.map((each) => each.name));
     return [...kept, ...now.filter((each) => !known.has(each.name))];
   }
@@ -4352,6 +4387,17 @@
   function opensProblems(settings2, panelOpen, problems) {
     return settings2.openProblemsOnErrors && !panelOpen && counts(problems).errors > 0;
   }
+  var CUSTOM = "custom";
+  function editAction(settings2, editors, document2) {
+    const name = settings2.editor;
+    if (name === null) return { kind: "choose", title: "Choose an editor in which to open the document" };
+    const label = name === CUSTOM ? void 0 : editors.find((editor) => editor.name === name)?.label;
+    return {
+      kind: "open",
+      target: { file: document2, line: 1, column: 1 },
+      title: label === void 0 ? "Open the document in the editor" : `Open the document in ${label}`
+    };
+  }
 
   // src/tools/state/store.ts
   var preview2 = y3(INITIAL);
@@ -4420,6 +4466,19 @@
     return /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button flm-copy-code", "aria-label": `Copy ‘${code}’`, title: `Copy ${code}`, onClick: copy, children: /* @__PURE__ */ a4(Icon, { name: copied ? "check" : "copy", size: 14 }) });
   }
 
+  // src/tools/controls/profiles.tsx
+  var DEFAULT_MARK = "★";
+  function ProfileOptions({ profile, marked = null }) {
+    const groups = profileGroups(preview2.value, profile).filter((group) => group.length > 0);
+    return /* @__PURE__ */ a4($, { children: [
+      profile === null && /* @__PURE__ */ a4("option", { value: "", disabled: true }),
+      groups.map((group, index2) => [
+        index2 > 0 && /* @__PURE__ */ a4("hr", {}, `before-${group[0]}`),
+        ...group.map((name) => /* @__PURE__ */ a4("option", { value: name, children: name === marked ? `${name} ${DEFAULT_MARK}` : name }, name))
+      ])
+    ] });
+  }
+
   // src/shared/export.ts
   var EXPORT = "/.flm-preview/export";
   var EXPORT_OPEN = "/.flm-preview/export/open";
@@ -4435,8 +4494,9 @@
       commandContinuing: textOrNull3(value.command_continuing)
     };
   }
-  function readSavedName(value) {
-    return isObject(value) && typeof value.name === "string" ? value.name : null;
+  function readSaved(value) {
+    if (!isObject(value) || typeof value.name !== "string" || typeof value.folder !== "string") return null;
+    return { name: value.name, folder: value.folder };
   }
   function downloadName(disposition) {
     const encoded = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
@@ -4585,7 +4645,7 @@
     window.setTimeout(() => URL.revokeObjectURL(address2), 0);
   }
   async function exportDocument(order) {
-    const action = order.action === "save" ? "save the export" : "download the export";
+    const action = order.action === "download" ? "download the export" : "save the export";
     try {
       const response = await fetch(EXPORT, {
         method: "POST",
@@ -4598,12 +4658,13 @@
         return { kind: "refused", reason: reason !== "" ? reason : `Failed to ${action} (the server answered with the status ${response.status})`, log, documentErrors };
       }
       if (order.action === "download") {
-        const name2 = downloadName(response.headers.get("Content-Disposition"));
-        hand(await response.blob(), name2 ?? "export");
-        return null;
+        const name = downloadName(response.headers.get("Content-Disposition"));
+        hand(await response.blob(), name ?? "export");
+        return { kind: "downloaded" };
       }
-      const name = readSavedName(await response.json());
-      return name !== null ? { kind: "saved", name } : { kind: "refused", reason: `Failed to ${action}: the server’s answer is not understood`, log: null, documentErrors: false };
+      if (order.action === "save_as" && response.status === 204) return { kind: "cancelled" };
+      const saved = readSaved(await response.json());
+      return saved !== null ? { kind: "saved", ...saved } : { kind: "refused", reason: `Failed to ${action}: the server’s answer is not understood`, log: null, documentErrors: false };
     } catch {
       return { kind: "refused", reason: UNREACHED, log: null, documentErrors: false };
     }
@@ -4644,14 +4705,27 @@
   function commandShown(name, continuing) {
     return continuing ? name.commandContinuing : name.command;
   }
+  function exportButtons(exportAs, running, name) {
+    const save = running === "save" ? "Saving…" : name !== null ? `Save as sibling “${name}”` : "Save as sibling";
+    const second = exportAs ? { action: "save_as", label: running === "save_as" ? "Exporting…" : "Export as…", primary: false } : { action: "download", label: running === "download" ? "Downloading…" : "Download", primary: false };
+    return [{ action: "save", label: save, primary: true }, second];
+  }
+  function afterExport(state, profile, outcome) {
+    switch (outcome.kind) {
+      case "cancelled":
+        return { ...state, running: null };
+      case "downloaded":
+        return { ...state, running: null, last: null };
+      default:
+        return { ...state, running: null, last: { profile, result: outcome }, confirmed: refusedForErrors(outcome) ? false : state.confirmed };
+    }
+  }
 
   // src/tools/panels/export.tsx
   function chosenProfile() {
     return exporting.value.profile ?? preview2.value.profile;
   }
   function BuildType({ profile, disabled }) {
-    const { profiles } = preview2.value;
-    const names = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
     return /* @__PURE__ */ a4("label", { class: "flm-export-type", children: [
       /* @__PURE__ */ a4("span", { children: "Build type" }),
       /* @__PURE__ */ a4(
@@ -4664,10 +4738,7 @@
             const chosen = event.currentTarget.value;
             exporting.value = { ...exporting.value, profile: chosen, last: null };
           },
-          children: [
-            profile === null && /* @__PURE__ */ a4("option", { value: "", disabled: true }),
-            names.map((name) => /* @__PURE__ */ a4("option", { value: name, children: name }, name))
-          ]
+          children: /* @__PURE__ */ a4(ProfileOptions, { profile })
         }
       )
     ] });
@@ -4698,18 +4769,13 @@
   }
   async function run(profile, action, continuing) {
     exporting.value = { ...exporting.value, running: action };
-    const result = await exportDocument({ profile, action, continue_with_errors: continuing });
-    const confirmed = refusedForErrors(result) ? false : exporting.value.confirmed;
-    const last = result !== null ? { profile, result } : null;
-    exporting.value = { ...exporting.value, running: null, last, confirmed };
+    const outcome = await exportDocument({ profile, action, continue_with_errors: continuing });
+    exporting.value = afterExport(exporting.value, profile, outcome);
   }
   function Buttons({ profile, name, enabled, continuing }) {
     const { running } = exporting.value;
     const disabled = !enabled || running !== null;
-    return /* @__PURE__ */ a4("div", { class: "flm-export-buttons", children: [
-      /* @__PURE__ */ a4("button", { type: "button", class: "flm-button flm-button-primary", disabled, onClick: () => void run(profile, "save", continuing), children: running === "save" ? "Saving…" : name !== null ? `Save as sibling “${name}”` : "Save as sibling" }),
-      /* @__PURE__ */ a4("button", { type: "button", class: "flm-button", disabled, onClick: () => void run(profile, "download", continuing), children: running === "download" ? "Downloading…" : "Download" })
-    ] });
+    return /* @__PURE__ */ a4("div", { class: "flm-export-buttons", children: exportButtons(preview2.value.exportAs, running, name).map(({ action, label, primary }) => /* @__PURE__ */ a4("button", { type: "button", class: primary ? "flm-button flm-button-primary" : "flm-button", disabled, onClick: () => void run(profile, action, continuing), children: label }, action)) });
   }
   function Result({ result, disconnected }) {
     const [log, setLog] = d2(false);
@@ -4720,6 +4786,8 @@
         /* @__PURE__ */ a4("span", { children: [
           "Successfully wrote “",
           result.name,
+          "” in “",
+          result.folder,
           "”."
         ] }),
         /* @__PURE__ */ a4("button", { type: "button", class: "flm-button flm-export-open", disabled: disconnected, onClick: openExported, children: [
@@ -4792,9 +4860,9 @@
     return INTERNAL_KINDS.includes(entry2.kind);
   }
   function standing(entry2, wanted) {
-    const names = entry2.names.map((name) => name.toLowerCase());
-    if (names.includes(wanted)) return 0;
-    if (names.some((name) => name.startsWith(wanted))) return 1;
+    const names2 = entry2.names.map((name) => name.toLowerCase());
+    if (names2.includes(wanted)) return 0;
+    if (names2.some((name) => name.startsWith(wanted))) return 1;
     if (entry2.title.toLowerCase().includes(wanted)) return 2;
     if (entry2.summary.toLowerCase().includes(wanted)) return 3;
     return null;
@@ -6039,8 +6107,8 @@
       /* @__PURE__ */ a4("span", { children: box.label })
     ] }, box.entry)) });
   }
-  function reordered(names, from, to) {
-    const next = [...names];
+  function reordered(names2, from, to) {
+    const next = [...names2];
     const [taken] = next.splice(from, 1);
     next.splice(to > from ? to - 1 : to, 0, taken);
     return next;
@@ -6054,7 +6122,7 @@
       description !== null && /* @__PURE__ */ a4("span", { class: "flm-name-description", title: description, children: description })
     ] });
   }
-  function OrderedNames({ names, describe, locked = [], available, disabled, name, other: other2, note, onChange }) {
+  function OrderedNames({ names: names2, describe, locked = [], available, disabled, name, other: other2, note, onChange }) {
     const [typed, setTypedState] = d2("");
     const current3 = T2("");
     const setTyped = (text2) => {
@@ -6065,7 +6133,7 @@
     const [drag, setDrag] = d2(null);
     const keyed2 = T2(null);
     const writing = T2(false);
-    const order = names.join("\n");
+    const order = names2.join("\n");
     F2(() => {
       const wanted = keyed2.current;
       if (wanted === null || wanted.order === order) return;
@@ -6084,9 +6152,9 @@
       void written2.then(settled, () => settled(false));
     };
     const keyMoved = (at, by) => {
-      if (writing.current || at + by < 0 || at + by >= names.length) return;
-      keyed2.current = { name: names[at], order };
-      write2(reordered(names, at, by > 0 ? at + 2 : at - 1));
+      if (writing.current || at + by < 0 || at + by >= names2.length) return;
+      keyed2.current = { name: names2[at], order };
+      write2(reordered(names2, at, by > 0 ? at + 2 : at - 1));
     };
     const placeAt = (y5) => {
       const rows = [...list.current?.children ?? []];
@@ -6097,24 +6165,24 @@
       return at === -1 ? rows.length : at;
     };
     const dropped = () => {
-      if (drag !== null && moves(drag)) write2(reordered(names, drag.from, drag.to));
+      if (drag !== null && moves(drag)) write2(reordered(names2, drag.from, drag.to));
       setDrag(null);
     };
     const added = (each) => {
-      if (each !== "" && !names.includes(each)) void onChange([...names, each]);
+      if (each !== "" && !names2.includes(each)) void onChange([...names2, each]);
     };
     const addTyped = () => {
       added(current3.current.trim());
       setTyped("");
     };
-    const addable = available.filter((each) => !names.includes(each.name) && !locked.some((kept) => kept.name === each.name));
+    const addable = available.filter((each) => !names2.includes(each.name) && !locked.some((kept) => kept.name === each.name));
     const line = (at) => {
       if (drag === null || !moves(drag)) return void 0;
       if (drag.to === at) return "before";
-      return drag.to === names.length && at === names.length - 1 ? "after" : void 0;
+      return drag.to === names2.length && at === names2.length - 1 ? "after" : void 0;
     };
     return /* @__PURE__ */ a4("div", { class: "flm-names", role: "group", "aria-label": name, children: [
-      names.length > 0 && /* @__PURE__ */ a4("ol", { ref: list, class: "flm-names-list", children: names.map((each, at) => {
+      names2.length > 0 && /* @__PURE__ */ a4("ol", { ref: list, class: "flm-names-list", children: names2.map((each, at) => {
         const description = describe(each);
         return /* @__PURE__ */ a4("li", { class: "flm-name", "data-dragged": drag?.from === at ? "true" : void 0, "data-drop": line(at), children: [
           /* @__PURE__ */ a4(
@@ -6125,7 +6193,7 @@
               "data-handle": each,
               "aria-label": `Move ‘${each}’`,
               title: "Drag to move, or use the up and down arrow keys",
-              disabled: disabled || names.length < 2,
+              disabled: disabled || names2.length < 2,
               onPointerDown: (event) => {
                 if (event.button !== 0) return;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -6148,7 +6216,7 @@
             }
           ),
           /* @__PURE__ */ a4(NameText, { name: each, description }),
-          /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": `Remove ‘${each}’`, title: "Remove", disabled, onClick: () => void onChange(names.filter((kept) => kept !== each)), children: /* @__PURE__ */ a4(Icon, { name: "x", size: 13 }) })
+          /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": `Remove ‘${each}’`, title: "Remove", disabled, onClick: () => void onChange(names2.filter((kept) => kept !== each)), children: /* @__PURE__ */ a4(Icon, { name: "x", size: 13 }) })
         ] }, each);
       }) }),
       locked.length > 0 && /* @__PURE__ */ a4("ul", { class: "flm-names-list flm-locked-list", children: locked.map((each) => /* @__PURE__ */ a4("li", { class: "flm-name", children: [
@@ -6518,13 +6586,13 @@
     const [saved, run2] = useSaved();
     const disabled = lockedAt(state, path);
     const written2 = valueAt(state.frontMatter, path);
-    const names = textsOf(written2);
+    const names2 = textsOf(written2);
     const found = packagesFound(state);
     const offered = packagesOffered(state);
     const source = sourceAt(state, path);
     const math = describedRows(state, MATH_ROW)[0];
     const processor = math === void 0 ? "math processor" : /* @__PURE__ */ a4("button", { type: "button", class: "flm-link", onClick: () => onShowRow(math.path), children: "math processor" });
-    const note = automaticPackagesShown(state, names) ? /* @__PURE__ */ a4($, { children: [
+    const note = automaticPackagesShown(state, names2) ? /* @__PURE__ */ a4($, { children: [
       "Packages ",
       /* @__PURE__ */ a4("code", { children: "math-*" }),
       " and ",
@@ -6537,9 +6605,9 @@
       /* @__PURE__ */ a4(
         OrderedNames,
         {
-          names,
+          names: names2,
           describe: (name) => found.find((each) => each.name === name)?.description ?? null,
-          locked: packagesInUse(state, names, preview2.value.profile),
+          locked: packagesInUse(state, names2, preview2.value.profile),
           available: offered,
           disabled,
           name: "Packages",
@@ -6875,15 +6943,15 @@
           options: editorOptions,
           disabled,
           change: (name) => ({ editor: name }),
-          below: settings2.editor === "custom" && /* @__PURE__ */ a4("p", { class: "flm-viewer-hint", children: [
+          below: settings2.editor === CUSTOM && /* @__PURE__ */ a4("p", { class: "flm-viewer-hint", children: [
             "Configure your custom editor command in ",
-            /* @__PURE__ */ a4("code", { children: "~/.flm/watch.json" })
+            /* @__PURE__ */ a4("code", { children: "~/.flm/settings.json" })
           ] })
         }
       ),
       /* @__PURE__ */ a4("p", { class: "flm-viewer-file", children: [
         "Edit viewer settings in ",
-        /* @__PURE__ */ a4("code", { children: "~/.flm/watch.json" }),
+        /* @__PURE__ */ a4("code", { children: "~/.flm/settings.json" }),
         "."
       ] })
     ] });
@@ -7042,6 +7110,37 @@
     ] });
   }
 
+  // src/tools/edit.tsx
+  var NO_EDITOR = "Missing editor: choose one under ‘Editor’ in the ‘Viewer’ tab";
+  function EditButton() {
+    const document2 = preview2.value.document;
+    if (document2 === null) return null;
+    const { settings: settings2, editors } = viewer.value;
+    const action = editAction(settings2, editors, document2);
+    const click = () => {
+      if (action.kind === "open") {
+        void openPlace(action.target);
+      } else {
+        focusTab("viewer");
+        dispatch({ type: "noted", text: NO_EDITOR });
+      }
+    };
+    return /* @__PURE__ */ a4(
+      "button",
+      {
+        type: "button",
+        class: "flm-edit",
+        title: action.title,
+        disabled: preview2.value.connection === "disconnected",
+        onClick: click,
+        children: [
+          /* @__PURE__ */ a4(Icon, { name: "square-pen", size: 14 }),
+          /* @__PURE__ */ a4("span", { class: "flm-words", children: "Edit" })
+        ]
+      }
+    );
+  }
+
   // src/tools/state/inspect.ts
   function asWritten(construct) {
     switch (construct.kind) {
@@ -7129,16 +7228,14 @@
       {
         type: "button",
         class: "flm-inspect",
+        "aria-label": "Inspect",
         "aria-pressed": pressed,
         "aria-disabled": !html,
-        title: html ? "Inspect" : "Inspect works on an HTML page",
+        title: html ? "Inspect: click an element of the page to see its source" : "Inspect works on an HTML page",
         onClick: () => {
           if (html) setInspecting(!inspecting.value);
         },
-        children: [
-          /* @__PURE__ */ a4(Icon, { name: "mouse-pointer-2", size: 14 }),
-          /* @__PURE__ */ a4("span", { class: "flm-words", children: "Inspect" })
-        ]
+        children: /* @__PURE__ */ a4(Icon, { name: "mouse-pointer-2", size: 14 })
       }
     );
   }
@@ -7239,7 +7336,7 @@
   function Count({ count: count2, word }) {
     return /* @__PURE__ */ a4("span", { children: [
       count2,
-      /* @__PURE__ */ a4("span", { class: "flm-words", children: [
+      /* @__PURE__ */ a4("span", { class: "flm-words flm-words-wide", children: [
         " ",
         count2 === 1 ? word : `${word}s`
       ] })
@@ -7271,10 +7368,18 @@
   }
   function Problems() {
     if (preview2.value.durationMs === null) return null;
-    return /* @__PURE__ */ a4("button", { type: "button", class: "flm-problems-button", title: "Show the problems", onClick: () => focusTab("problems"), children: /* @__PURE__ */ a4(Counts, {}) });
+    const title2 = `${countsText(counts(preview2.value.problems))} – Show the problems`;
+    return /* @__PURE__ */ a4("button", { type: "button", class: "flm-problems-button", title: title2, onClick: () => focusTab("problems"), children: /* @__PURE__ */ a4(Counts, {}) });
   }
+  function ExportButton() {
+    return /* @__PURE__ */ a4("button", { type: "button", class: "flm-export-button", title: "Open the Export tab", onClick: () => focusTab("export"), children: [
+      /* @__PURE__ */ a4(Icon, { name: "download", size: 14 }),
+      /* @__PURE__ */ a4("span", { class: "flm-words", children: "Export" })
+    ] });
+  }
+  var OWN_BUTTONS = ["problems", "export"];
   function Shorthands() {
-    const tabs = offeredTabs().filter((each) => each.id !== "problems" && !each.end);
+    const tabs = offeredTabs().filter((each) => !OWN_BUTTONS.includes(each.id) && !each.end);
     return /* @__PURE__ */ a4("span", { class: "flm-shorthands", children: tabs.map((tab) => /* @__PURE__ */ a4(
       "button",
       {
@@ -7296,17 +7401,15 @@
   function togglePanel() {
     panel.value = { ...panel.value, open: !panel.value.open };
   }
-  var DEFAULT_MARK = "★";
   function BuildType2({ disabled }) {
     const { profile, defaultProfile, profiles } = preview2.value;
     if (profile === null && profiles.length === 0) return null;
-    const names = profile === null || profiles.includes(profile) ? profiles : [...profiles, profile].sort();
     const choose = async (event) => {
       const select = event.currentTarget;
       if (!await chooseProfile(select.value)) select.value = preview2.value.profile ?? "";
     };
     return /* @__PURE__ */ a4("label", { class: "flm-build-type", children: [
-      /* @__PURE__ */ a4("span", { class: "flm-words", children: "Showing" }),
+      /* @__PURE__ */ a4("span", { class: "flm-words flm-words-wide", children: "Showing" }),
       /* @__PURE__ */ a4(
         "select",
         {
@@ -7315,10 +7418,7 @@
           value: profile ?? "",
           disabled,
           onChange: choose,
-          children: [
-            profile === null && /* @__PURE__ */ a4("option", { value: "", disabled: true }),
-            names.map((name) => /* @__PURE__ */ a4("option", { value: name, children: name === defaultProfile ? `${name} ${DEFAULT_MARK}` : name }, name))
-          ]
+          children: /* @__PURE__ */ a4(ProfileOptions, { profile, marked: defaultProfile })
         }
       )
     ] });
@@ -7343,8 +7443,10 @@
           children: /* @__PURE__ */ a4(Icon, { name: "rotate-cw", size: 14 })
         }
       ),
-      /* @__PURE__ */ a4("span", { class: "flm-build-state", "data-tone": line?.tone, role: "status", children: line?.text ?? "" }),
+      /* @__PURE__ */ a4("span", { class: "flm-build-state", "data-tone": line?.tone, role: "status", title: line?.text, children: line?.text ?? "" }),
       /* @__PURE__ */ a4("div", { class: "flm-status-end", children: [
+        /* @__PURE__ */ a4(EditButton, {}),
+        /* @__PURE__ */ a4(ExportButton, {}),
         /* @__PURE__ */ a4(InspectButton, {}),
         /* @__PURE__ */ a4(Problems, {}),
         /* @__PURE__ */ a4(Shorthands, {}),
@@ -7369,9 +7471,44 @@
   var ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
   var LEAST_ZOOM = 0.25;
   var MARGIN = 24;
+  var WHEEL_PIXELS_PER_E = 300;
+  var PINCH_PIXELS_PER_E = 100;
+  var WHEEL_LINE_PIXELS = 16;
+  var REST_MS = 200;
   function steppedZoom(zoom, direction) {
     const next = direction > 0 ? ZOOMS.find((step2) => step2 > zoom + 1e-9) : [...ZOOMS].reverse().find((step2) => step2 < zoom - 1e-9);
     return next ?? zoom;
+  }
+  function boundedZoom(zoom, from) {
+    const least = Math.min(ZOOMS[0], from);
+    const most = Math.max(ZOOMS[ZOOMS.length - 1], from);
+    return Math.min(most, Math.max(least, zoom));
+  }
+  function wheelPixels(delta, mode, pageHeight) {
+    if (mode === 1) return delta * WHEEL_LINE_PIXELS;
+    if (mode === 2) return delta * pageHeight;
+    return delta;
+  }
+  function isPinch(wheel, ctrlHeld) {
+    return wheel.ctrlKey && !wheel.metaKey && !ctrlHeld && wheel.deltaMode === 0 && wheel.deltaX === 0;
+  }
+  function wheelFactor(wheel, context, pageHeight) {
+    if (!(wheel.ctrlKey || wheel.metaKey)) return null;
+    if (context.pinching && wheel.ctrlKey) return 1;
+    if (isPinch(wheel, context.ctrlHeld)) return Math.exp(-wheel.deltaY / PINCH_PIXELS_PER_E);
+    return Math.exp(-wheelPixels(wheel.deltaY, wheel.deltaMode, pageHeight) / WHEEL_PIXELS_PER_E);
+  }
+  function placeIn(box, scroll, point) {
+    return {
+      x: box.width > 0 ? (scroll.x + point.x - box.left) / box.width : 0,
+      y: box.height > 0 ? (scroll.y + point.y - box.top) / box.height : 0
+    };
+  }
+  function scrollKeeping(box, place, point) {
+    return { x: box.left + place.x * box.width - point.x, y: box.top + place.y * box.height - point.y };
+  }
+  function finite(value) {
+    return typeof value === "number" && Number.isFinite(value);
   }
   var loading = null;
   function loadPdfJs() {
@@ -7394,11 +7531,26 @@
     observer;
     library = null;
     sheet = null;
-    /** The zoom; `null` until the first file is shown, which sets it. */
+    /** The zoom the pages are sized for; `null` until the first file is shown, which sets it. */
     zoom = null;
+    /** The change of the zoom that the next animation frame applies, and that frame; `null` when none is wanted. */
+    wanted = null;
+    frame = null;
     /** Counts the files given, so that a file given later replaces the drawing of one before it. */
     given = 0;
     closed = false;
+    /** The timer that draws the pages again once the wheel rests; `null` when none runs. */
+    resting = null;
+    /** The pinch reported as gesture events that is under way; `null` outside one. */
+    pinch = null;
+    /**
+     * Whether the Ctrl key is held, as the window's key events tell it. Chrome and Firefox set
+     * `ctrlKey` on the wheel events of a pinch too, while no key is held: the key's own state
+     * tells the two apart.
+     */
+    ctrlHeld = false;
+    /** The pointer's last place over the view, in client coordinates; `null` when it is outside. */
+    pointer = null;
     /**
      * The pages drawn into `scroller`, which tells `report` what it shows, and `failed` of a
      * page that pdf.js could not draw.
@@ -7411,11 +7563,20 @@
         for (const entry2 of entries) {
           const page = this.sheet?.pages.find((candidate) => candidate.element === entry2.target);
           if (page === void 0) continue;
-          if (entry2.isIntersecting) this.draw(page).catch(this.failed);
-          else release(page);
+          if (!entry2.isIntersecting) release(page);
+          else if (this.resting === null && this.pinch === null) this.draw(page).catch(this.failed);
         }
       }, { root: scroller, rootMargin: "100% 0px" });
       scroller.addEventListener("scroll", this.scrolled, { passive: true });
+      scroller.addEventListener("wheel", this.wheeled, { passive: false });
+      scroller.addEventListener("gesturestart", this.pinchStarted, { passive: false });
+      scroller.addEventListener("gesturechange", this.pinchChanged, { passive: false });
+      scroller.addEventListener("gestureend", this.pinchEnded, { passive: false });
+      scroller.addEventListener("pointermove", this.pointed, { passive: true });
+      scroller.addEventListener("pointerleave", this.pointerLeft, { passive: true });
+      window.addEventListener("keydown", this.keyed);
+      window.addEventListener("keyup", this.keyed);
+      window.addEventListener("blur", this.blurred);
     }
     /**
      * Shows the PDF file `data`: its pages are drawn beside those shown, which stay until the
@@ -7447,11 +7608,12 @@
         const page = { proxy, element: document.createElement("div"), width, height, drawn: null, drawing: null };
         page.element.className = "flm-pdf-page";
         page.element.dataset.page = String(proxy.pageNumber);
+        page.element.style.setProperty("--page-width", `${width}px`);
+        page.element.style.setProperty("--page-height", `${height}px`);
         element.append(page.element);
         return page;
       });
       const zoom = this.zoom ?? this.fitted(pages[0]);
-      for (const page of pages) this.size(page, zoom);
       const before = this.position();
       const at = before === null ? 0 : Math.min(before.index, pages.length - 1);
       await Promise.all(pages.slice(Math.max(0, at - 1), at + 2).map((page) => this.drawAt(library, page, zoom)));
@@ -7460,7 +7622,7 @@
         return;
       }
       const chosen = this.zoom ?? zoom;
-      if (chosen !== zoom) for (const page of pages) this.size(page, chosen);
+      if (this.zoom === null) this.scale(chosen);
       const position = this.position();
       const shown2 = this.sheet;
       if (shown2 !== null) {
@@ -7479,25 +7641,193 @@
       for (const page of pages) this.observer.observe(page.element);
       this.scrolled();
     }
-    /** Changes the zoom; the page read stays at the top of the visible part. */
+    /** Changes the zoom and draws the pages at it; the page read stays at the top of the visible part. */
     setZoom(zoom) {
-      const sheet = this.sheet;
-      if (sheet === null || zoom === this.zoom) return;
-      const position = this.position();
-      this.zoom = zoom;
-      for (const page of sheet.pages) {
-        this.size(page, zoom);
-        this.observer.unobserve(page.element);
-      }
-      if (position !== null) this.restore(position);
-      for (const page of sheet.pages) this.observer.observe(page.element);
-      this.scrolled();
+      this.zoomTo(zoom, null);
     }
+    /**
+     * Changes the zoom, the one way the buttons, the wheel and a pinch change it: the next
+     * animation frame applies the last change wanted. With `point` (a point of the visible
+     * part, from its top left corner), the place of the page under it stays under it, and the
+     * pages are drawn again once the wheel rests or the pinch ends; without it, the page read
+     * stays at the top of the visible part, and the pages are drawn at once. A change to the
+     * zoom wanted changes nothing.
+     */
+    zoomTo(zoom, point) {
+      if (this.sheet === null || this.zoom === null || zoom === this.wantedZoom()) return;
+      this.wanted = { zoom, point };
+      this.frame ??= requestAnimationFrame(this.apply);
+    }
+    /** The zoom of the last change wanted, or the zoom when none is; `null` before the first file. */
+    wantedZoom() {
+      return this.wanted?.zoom ?? this.zoom;
+    }
+    /**
+     * Applies the change of the zoom wanted: one style written, the layout read once after it,
+     * then the scroll offsets written.
+     */
+    apply = () => {
+      this.frame = null;
+      const wanted = this.wanted;
+      this.wanted = null;
+      if (wanted === null || this.sheet === null || this.zoom === null || wanted.zoom === this.zoom) return;
+      const { zoom, point } = wanted;
+      const position = point === null ? this.position() : null;
+      const held = point === null ? null : this.placeAt(point);
+      this.zoom = zoom;
+      this.scale(zoom);
+      if (position !== null) this.restore(position);
+      if (held !== null) {
+        const scroll = scrollKeeping(boxOf(held.page), held.place, held.point);
+        this.scroller.scrollLeft = scroll.x;
+        this.scroller.scrollTop = scroll.y;
+      }
+      if (point === null) this.redraw();
+      else if (this.pinch === null) {
+        if (this.resting !== null) clearTimeout(this.resting);
+        this.resting = setTimeout(() => this.redraw(), REST_MS);
+      }
+      this.scrolled();
+    };
+    /** Applies the change of the zoom wanted at once, rather than at the next animation frame. */
+    flush() {
+      if (this.frame !== null) cancelAnimationFrame(this.frame);
+      this.apply();
+    }
+    /**
+     * Sizes the pages for `zoom`: the style sheet derives each page's size, and the text layer
+     * of pdf.js its sizes, from the scale this sets on the scrolling element.
+     */
+    scale(zoom) {
+      this.scroller.style.setProperty("--total-scale-factor", String(zoom * CSS_UNITS));
+    }
+    /** Draws the pages near the visible part at the zoom: observed again, they are reported. */
+    redraw() {
+      if (this.resting !== null) clearTimeout(this.resting);
+      this.resting = null;
+      const pages = this.sheet?.pages ?? [];
+      for (const page of pages) this.observer.unobserve(page.element);
+      for (const page of pages) this.observer.observe(page.element);
+    }
+    /**
+     * The page under `point` of the visible part (the last page whose top lies above it), and
+     * the place of the point in it; `null` when no page is shown.
+     */
+    placeAt(point) {
+      const pages = this.sheet?.pages ?? [];
+      if (pages.length === 0) return null;
+      const y5 = this.scroller.scrollTop + point.y;
+      let page = pages[0];
+      for (const candidate of pages) {
+        if (candidate.element.offsetTop <= y5) page = candidate;
+        else break;
+      }
+      const scroll = { x: this.scroller.scrollLeft, y: this.scroller.scrollTop };
+      return { page, place: placeIn(boxOf(page), scroll, point), point };
+    }
+    /**
+     * The point of the visible part to keep in place under a change of the zoom by an event at
+     * the client coordinates `x` and `y`: that point when they are finite numbers; otherwise
+     * the pointer's last place over the view, or the view's middle.
+     */
+    pointKept(x3, y5) {
+      const client = finite(x3) && finite(y5) ? { x: x3, y: y5 } : this.pointer;
+      if (client === null) return { x: this.scroller.clientWidth / 2, y: this.scroller.clientHeight / 2 };
+      const bounds = this.scroller.getBoundingClientRect();
+      return { x: client.x - bounds.left - this.scroller.clientLeft, y: client.y - bounds.top - this.scroller.clientTop };
+    }
+    /**
+     * The wheel with Ctrl or Cmd, and a pinch that Chrome or Firefox reports as wheel events,
+     * change the zoom once a file is shown; the wheel alone scrolls.
+     */
+    wheeled = (event) => {
+      const context = { ctrlHeld: this.ctrlHeld, pinching: this.pinch !== null };
+      const factor = wheelFactor(event, context, this.scroller.clientHeight);
+      if (factor === null) return;
+      event.preventDefault();
+      const zoom = this.wantedZoom();
+      if (zoom === null) return;
+      this.zoomTo(boundedZoom(zoom * factor, zoom), this.pointKept(event.clientX, event.clientY));
+    };
+    /**
+     * A pinch reported as gesture events begins: no page is drawn until it ends. It keeps the
+     * zoom it starts from, `null` while no file is shown, so that the pinch then changes
+     * nothing.
+     */
+    pinchStarted = (event) => {
+      event.preventDefault();
+      if (this.resting !== null) clearTimeout(this.resting);
+      this.resting = null;
+      this.pinch = { from: this.wantedZoom() };
+    };
+    /** A pinch multiplies the zoom it started from by its scale, about its center. */
+    pinchChanged = (event) => {
+      event.preventDefault();
+      const from = this.pinch?.from ?? null;
+      const gesture = event;
+      if (from === null || !finite(gesture.scale) || gesture.scale <= 0) return;
+      this.zoomTo(boundedZoom(from * gesture.scale, from), this.pointKept(gesture.clientX, gesture.clientY));
+    };
+    /** A pinch ends: the zoom stays as it left it, and the pages are drawn at it. */
+    pinchEnded = (event) => {
+      event.preventDefault();
+      this.endPinch();
+    };
+    /** Ends the pinch under way, if any: the zoom stays as it left it, and the pages are drawn at it. */
+    endPinch() {
+      if (this.pinch === null) return;
+      this.pinch = null;
+      this.flush();
+      this.redraw();
+    }
+    /**
+     * The pointer moves over the view: its place is kept for a change of the zoom by an event
+     * that gives no coordinates.
+     */
+    pointed = (event) => {
+      this.pointer = { x: event.clientX, y: event.clientY };
+    };
+    /**
+     * The pointer leaves the view: a change of the zoom by an event that gives no coordinates
+     * keeps the view's middle in place.
+     */
+    pointerLeft = () => {
+      this.pointer = null;
+    };
+    /**
+     * A key is pressed or released: the Ctrl key's state is followed as the viewer of pdf.js
+     * follows it, by the window's key events.
+     */
+    keyed = (event) => {
+      if (event.key === "Control") this.ctrlHeld = event.type === "keydown";
+    };
+    /**
+     * The window loses the focus, which can hide the release of the Ctrl key and the end of a
+     * pinch: the key is taken as released, and the pinch under way ends.
+     */
+    blurred = () => {
+      this.ctrlHeld = false;
+      this.endPinch();
+    };
     /** Ends the drawing and lets pdf.js free the file. */
     close() {
       this.closed = true;
+      if (this.resting !== null) clearTimeout(this.resting);
+      this.resting = null;
+      if (this.frame !== null) cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.wanted = null;
       this.observer.disconnect();
       this.scroller.removeEventListener("scroll", this.scrolled);
+      this.scroller.removeEventListener("wheel", this.wheeled);
+      this.scroller.removeEventListener("gesturestart", this.pinchStarted);
+      this.scroller.removeEventListener("gesturechange", this.pinchChanged);
+      this.scroller.removeEventListener("gestureend", this.pinchEnded);
+      this.scroller.removeEventListener("pointermove", this.pointed);
+      this.scroller.removeEventListener("pointerleave", this.pointerLeft);
+      window.removeEventListener("keydown", this.keyed);
+      window.removeEventListener("keyup", this.keyed);
+      window.removeEventListener("blur", this.blurred);
       if (this.sheet !== null) void this.sheet.file.loadingTask.destroy();
       this.sheet = null;
     }
@@ -7508,16 +7838,6 @@
       const width = page.width * CSS_UNITS;
       if (room <= 0 || width <= room) return 1;
       return Math.max(LEAST_ZOOM, Math.floor(room / width * 100) / 100);
-    }
-    /** Sizes the element of `page` for `zoom`; a drawing at another zoom is stretched until redrawn. */
-    size(page, zoom) {
-      const scale = zoom * CSS_UNITS;
-      const { style } = page.element;
-      style.width = `${Math.floor(page.width * scale)}px`;
-      style.height = `${Math.floor(page.height * scale)}px`;
-      style.setProperty("--total-scale-factor", String(scale));
-      style.setProperty("--scale-round-x", "1px");
-      style.setProperty("--scale-round-y", "1px");
     }
     /** Draws `page` at the zoom of the view, unless it shows that zoom or is being drawn at it. */
     draw(page) {
@@ -7582,6 +7902,10 @@
       this.report({ page, pages: sheet.pages.length, zoom: this.zoom });
     };
   };
+  function boxOf(page) {
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = page.element;
+    return { left: offsetLeft, top: offsetTop, width: offsetWidth, height: offsetHeight };
+  }
   function giveUp(page) {
     page.drawing?.task?.cancel();
     page.drawing?.text?.cancel();

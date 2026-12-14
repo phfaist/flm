@@ -1,7 +1,8 @@
 //! The lowering rule of the [`floats`](super) feature for the
 //! `latex-recomposed` backend, which writes a float as the environment
-//! `flmFloat`, and the feature's definition piece, which defines that
-//! environment.
+//! `flmFloat`, or as LaTeX's float environment of its type with the render
+//! option `float_hook` off, and the feature's definition piece, which
+//! defines that environment.
 //!
 //! | written | LaTeX |
 //! |---|---|
@@ -16,7 +17,8 @@
 //! `\begin{flmFloat}{<type>}{<case>}`, then the float's content, lowered
 //! through the ordinary rules (an image as the `graphics` feature's
 //! `\flmIncludeGraphics`), then `\caption{<caption>}` where the float has a
-//! caption (the caption's full content), then its labels, then
+//! caption (the caption's full content; see [A caption that is not
+//! movable](#a-caption-that-is-not-movable)), then its labels, then
 //! `\end{flmFloat}`. The **case** ([`FloatCase`]) says whether the float is
 //! numbered and whether it has a caption: `NumCap`, `NumOnly`, `CapOnly` or
 //! `Bare`.
@@ -39,18 +41,50 @@
 //! `\flmLabelsWithDisplayText{<shown>}{\flmLabels{…}}`
 //! ([`refs::stage_labels_with_display_text`]), so that a reference to the
 //! float prints `<shown>`, as on FLM's other outputs. `<shown>` is the
-//! caption's alternative text where its optional argument gives one, else its
-//! full content, lowered as ordinary content. An xnote in it (a note set apart
-//! from the running text, such as a footnote, an endnote or a side note;
-//! [`xnotes`](crate::stdlib::features::xnotes)) is written there too,
-//! and LaTeX typesets it again at every reference, so an author keeps a
-//! footnote out of a reference by giving the caption an alternative text
-//! without it. With the
+//! caption's alternative text where its optional argument gives one, else the
+//! caption as shown again where the caption is not movable ([A caption that is
+//! not movable](#a-caption-that-is-not-movable)), else its full content,
+//! lowered as ordinary content. With the
 //! render option
 //! [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
 //! off, the labels are written as bare `\label` commands, without either
 //! LaTeX hook. A `Bare` float's labels are written in `\flmLabels` alone: a
 //! reference to it has nothing to show, which FLM's other outputs report.
+//!
+//! # A caption that is not movable
+//!
+//! A caption is **not movable** where one of the nodes of its full content is
+//! tied to its place ([`tied_nodes`](crate::lang::movable::tied_nodes)), such
+//! as an xnote (a note set apart from the running text, such as a footnote,
+//! an endnote or a side note; [`xnotes`](crate::stdlib::features::xnotes)).
+//! LaTeX sets a caption a second time in the list of figures, and the display
+//! text of an unnumbered float a second time at each reference; a note
+//! written there would be set again in each place. For such a caption, the
+//! rule writes the **caption as shown again** ([`Caption::shown_again`]), the
+//! copy that FLM's other outputs show where they show the caption away from
+//! the float, in which a note stands as nothing, in these places:
+//!
+//! - a numbered float's caption is
+//!   `\caption[<caption as shown again>]{<caption>}`, with or without the
+//!   LaTeX hook, so that the list of figures holds the copy:
+//!   `\caption[A photo]{A photo\flmXNfootnote{Taken in 2020.}}`;
+//! - the display text of an unnumbered float's labels, where its caption has
+//!   no alternative text, is the copy:
+//!   `\flmLabelsWithDisplayText{A photo}{…}`. An unnumbered float's caption is
+//!   never given an optional argument, which the default definition of
+//!   `flmFloat` would set as the caption.
+//!
+//! The note itself is written once, in the caption. LaTeX sets the mark of a
+//! footnote inside a float and loses its text: that is LaTeX's own behavior,
+//! and the author's to handle. The alternative text of a caption keeps its
+//! meaning, what a reference to an unnumbered float prints, and is never
+//! written as the optional argument of a numbered float's caption.
+//!
+//! Where the copy cannot be made, as for a caption that also holds an element
+//! whose copy still states a label (such as a `defterm` environment), the rule
+//! fails (`flm.lowering.rule-failed`, at the float) and the float is not
+//! written, as for a heading's title ([When a rule
+//! fails](crate::guide::rendering#when-a-rule-fails) in the rendering guide).
 //!
 //! # The definition piece and its LaTeX hooks
 //!
@@ -68,17 +102,86 @@
 //! `\ProvideDocumentEnvironment{flmFloat}{m m}`. The environment calls
 //! `\flmFloatSetUseConfig<case>{<type>}{<placement>}` to choose how a float of
 //! that case is set, `<placement>` being the value of
-//! `\flmFloatPlacementArgs<case>`, then centers the content with
-//! `\centering`. By default, a numbered float is set in LaTeX's environment of
-//! the type's name at the placement `[tbph]`, which lets LaTeX move it; an
-//! unnumbered float is set where it is written, in a `center` environment in
+//! `\flmFloatPlacementArgs<case>`, then begins the content with
+//! `\flmFloatPreamble`. By default, a numbered float is set in the LaTeX
+//! float environment that `flmFloat` is given as `<type>` (the type's name,
+//! starred under [Wide floats](#wide-floats)) at its placement, `[tbph]`, which lets
+//! LaTeX move it; an unnumbered float is set where it is written, in a `center` environment in
 //! which `\caption` works as in a float of the type, and a `CapOnly` float's
 //! caption is set without a number, as `\caption*` of the `caption` package,
 //! which the piece requests ([`packages::CAPTION`]; [package
-//! requests](crate::stdlib::backends::latex::packages)). Each of the eight
-//! commands `\flmFloatSetUseConfig<case>` and `\flmFloatPlacementArgs<case>` is
-//! a LaTeX hook: redefine it, before or after loading the style file, to set
-//! floats differently.
+//! requests](crate::stdlib::backends::latex::packages)). Each of the four
+//! commands `\flmFloatSetUseConfig<case>` is a LaTeX hook: redefine it,
+//! before or after loading the style file, to set floats differently.
+//!
+//! The five other LaTeX hooks take their defaults from the render options
+//! ([`LatexRecomposedRenderOptions`]): `\flmFloatPlacementArgs<case>`, for
+//! each case, is `[<float_placement>]`, empty where
+//! [`float_placement`](LatexRecomposedRenderOptions::float_placement) is
+//! empty, and `\flmFloatPreamble` is
+//! [`float_preamble`](LatexRecomposedRenderOptions::float_preamble),
+//! `\centering` by default. The piece's fixed text does not define them: the
+//! rule stages their defaults as one definition construct of kind
+//! [`LatexDefinitionKind::Declaration`], guarded on the control sequence
+//! `\flm@float@defaults` ([`DEFAULTS_GUARD`]), which it defines, each default
+//! made with `\providecommand`, so that a definition made before the style
+//! file is loaded takes precedence. One placement applies to the four cases;
+//! the default definitions of the two unnumbered cases set the float where
+//! it is written and do not read it.
+//!
+//! # Without the LaTeX hook
+//!
+//! With the render option
+//! [`float_hook`](LatexRecomposedRenderOptions::float_hook) off, the rule
+//! writes the LaTeX that the hook's default definition runs, and requires
+//! neither the definition piece nor the defaults of its hooks:
+//!
+//! ```latex
+//! \begin{figure}[tbph]
+//! \centering
+//! \flmIncludeGraphics{a.png}\caption{A photo}\flmLabels{\label{ref1}}\end{figure}
+//! ```
+//!
+//! The content and the labels follow their own render options
+//! ([`image_hook`](LatexRecomposedRenderOptions::image_hook) for an image,
+//! `label_hooks` for the labels).
+//!
+//! The environment is the float type's name, starred where the content is
+//! shown wider than `float_starred_past_width` ([Wide
+//! floats](#wide-floats)). Its optional argument is
+//! `float_placement`, left out where that is empty, and `float_preamble`
+//! follows on a line of its own, where it is not empty. Where both are
+//! empty, the content begins with `\relax` ([`CONTENT_GUARD_COMMAND`]),
+//! `\begin{figure}\relax`, so that content beginning with `[` is not read
+//! as the placement. The caption is
+//! `\caption{<caption>}` for a numbered float (with the caption as shown
+//! again as its optional argument where the caption is not movable),
+//! `\caption{}` for a numbered float without one, `\caption*{<caption>}`
+//! for an unnumbered float with a caption, for which the rule requests the
+//! `caption` package, and nothing for an unnumbered float without one. The
+//! labels are written as with the hook, `\phantomsection` and the display
+//! text included, in the form that `label_hooks` selects. Every float is then
+//! a LaTeX float, including an unnumbered one, which the default hook sets
+//! where it is written.
+//!
+//! # Wide floats
+//!
+//! Where the render option
+//! [`float_starred_past_width`](LatexRecomposedRenderOptions::float_starred_past_width)
+//! is set and the float's content is shown wider than it, the float is
+//! written in the starred environment of its type ([`STARRED_SUFFIX`]),
+//! which LaTeX sets across both columns of a two-column page:
+//! `\begin{figure*}[tbph]` … `\end{figure*}` without the hook, and
+//! `\begin{flmFloat}{figure*}{NumCap}` with it. The first argument of
+//! `flmFloat` is thus the LaTeX float environment: the default definitions of
+//! the numbered cases set the float in it as given, and those of the
+//! unnumbered cases, which set the float where it is written, use the type
+//! without the star. The width at which the content is shown is a content
+//! property ([`ContentProperties`](super::content::ContentProperties)) that
+//! the content handler that accepted the content gives, such as the
+//! `graphics` feature's handler for an image; a float whose content has no
+//! known shown width is not starred. A starred float's reference type,
+//! counter and words are those of its type.
 //!
 //! # The reference type of each float type
 //!
@@ -105,6 +208,13 @@
 //! file. The words of every float type are compiled as FLM content once, when
 //! the registry is built; a word that does not compile fails the build.
 //!
+//! The declaration is written only where references are `zref-clever`'s
+//! ([`references_are_zref_clever`](LatexRecomposedRenderOptions::references_are_zref_clever)):
+//! with the label hooks off and a reference command of the user's
+//! ([`ref_nohook_command`](LatexRecomposedRenderOptions::ref_nohook_command)),
+//! no reference type is declared, the package is not requested, and the
+//! names that the user's package prints are the user's.
+//!
 //! # A float type that a host configures
 //!
 //! `figure` and `table` are LaTeX's own environments. The environment of a
@@ -119,6 +229,7 @@
 //! backends. The rendering guide shows the result ([floats in the recomposed
 //! LaTeX](crate::guide::rendering#floats-in-the-recomposed-latex)).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -137,17 +248,21 @@ use crate::stdlib::backends::latex::{
     LatexArgShape, LatexDefinitionKind, LatexDefinitionPayload, LatexEnvironmentPayload,
     LatexMacroPayload, LatexPreambleDef, LatexRawPayload, packages, preamble,
 };
-use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
+use crate::stdlib::backends::latex_recomposed::{
+    BACKEND, FloatPlacement, LatexRecomposedRenderOptions, LatexText,
+};
 use crate::stdlib::backends::lowering::{lower_run, lower_written_pieces};
-use crate::stdlib::backends::pres::BODY_SLOT;
+use crate::stdlib::backends::pres::{BODY_SLOT, PhysicalLength};
 use crate::stdlib::features::numbering::{COUNTERS, compile_text, instantiate_fixed};
 use crate::stdlib::features::refs::{self, ANCHORS, SAFE_LABELS, SafeLabels};
 
 use super::body::{Caption, is_float_field, read_float};
 use super::config::FloatType;
-use super::content::Handlers;
+use super::content::{ContentPropertiesReads, FloatContentHandler, Handlers};
 use super::elements::FloatElement;
-use super::{CAPTION_FIELD, CAPTION_TEXT_ARG, CHECK_HANDLERS, FEATURE, FLOAT, TYPES_SLOT};
+use super::{
+    CAPTION_FIELD, CAPTION_TEXT_ARG, CHECK_HANDLERS, CONTENT_SLOT, FEATURE, FLOAT, TYPES_SLOT,
+};
 
 /// The name of the float's rule on the `latex-recomposed` backend,
 /// `flm.floats.float.lower.latex-recomposed`, whose body is
@@ -181,6 +296,27 @@ pub const PLACEMENT_ARGS_PREFIX: &str = "flmFloatPlacementArgs";
 /// type's reference type is guarded, `flm@float@reftype@`, followed by the
 /// type's name.
 pub const REFERENCE_TYPE_GUARD_PREFIX: &str = "flm@float@reftype@";
+
+/// The name of the LaTeX hook that begins the content of every float,
+/// `flmFloatPreamble`; its default is the render option
+/// [`float_preamble`](LatexRecomposedRenderOptions::float_preamble).
+pub const PREAMBLE_COMMAND: &str = "flmFloatPreamble";
+
+/// What follows a float type's name in the name of its starred environment,
+/// `*`: `figure*`, which LaTeX sets across both columns of a two-column page.
+pub const STARRED_SUFFIX: &str = "*";
+
+/// The command written first in a float's content, without the LaTeX hook,
+/// where neither a placement nor a preamble follows the beginning of the
+/// float environment, `relax`: `\begin{figure}\relax`. It does nothing, and
+/// it keeps content that begins with `[` from being read as the
+/// environment's optional argument, the placement.
+pub const CONTENT_GUARD_COMMAND: &str = "relax";
+
+/// The control sequence on which the declaration of the defaults of the
+/// LaTeX hooks `\flmFloatPlacementArgs<case>` and `\flmFloatPreamble` is
+/// guarded, `flm@float@defaults`.
+pub const DEFAULTS_GUARD: &str = "flm@float@defaults";
 
 /// How a float is written on the recomposed LaTeX: whether it is numbered,
 /// under its type's numbering policy and its `\label` and `\nonumber`, and
@@ -235,9 +371,10 @@ impl FloatCase {
 }
 
 /// Returns the feature's definition piece, `flm.latex.def.floats`, which
-/// defines the environment `flmFloat` and the eight LaTeX hooks it calls, the
-/// commands `\flmFloatSetUseConfig<case>` and `\flmFloatPlacementArgs<case>`
-/// of the four cases. It requests the `caption` package
+/// defines the environment `flmFloat` and the four LaTeX hooks
+/// `\flmFloatSetUseConfig<case>` it calls, one per case. The environment also
+/// reads `\flmFloatPlacementArgs<case>` and runs `\flmFloatPreamble`, whose
+/// defaults the float's rule declares. It requests the `caption` package
 /// ([`packages::CAPTION`]) for `\caption*`. See the [module
 /// documentation](self#the-definition-piece-and-its-latex-hooks).
 pub fn definition_piece() -> LatexPreambleDef {
@@ -248,21 +385,23 @@ pub fn definition_piece() -> LatexPreambleDef {
 % written as \\begin{flmFloat}{<type>}{<case>} <content> \\caption{<caption>}
 % <labels> \\end{flmFloat}, <case> being NumCap (numbered, with a caption),
 % NumOnly (numbered, no caption: an empty \\caption{} shows the number),
-% CapOnly (a caption, no number) or Bare (neither).
+% CapOnly (a caption, no number) or Bare (neither). <type> is the LaTeX float
+% environment: the type's name, with a star (figure*) for a float set
+% across both columns of a two-column page.
 % \\flmFloatSetUseConfig<case>{<type>}{<placement>}: how a float of the case is
 %   set. By default a numbered float is set in the environment <type> at
 %   <placement>, and an unnumbered one where it is written, in a center
-%   environment in which \\caption works as in the float <type>; a CapOnly
-%   float's caption is set with no number (\\caption* of the caption package).
-% \\flmFloatPlacementArgs<case>: the placement of a float of the case, [tbph]
-%   for the numbered cases and [h] for the others.
-% The content is centered. Redefine these commands to set floats differently.
-\\providecommand\\flmFloatPlacementArgsNumCap{[tbph]}
-\\providecommand\\flmFloatPlacementArgsNumOnly{[tbph]}
-\\providecommand\\flmFloatPlacementArgsCapOnly{[h]}
-\\providecommand\\flmFloatPlacementArgsBare{[h]}
+%   environment in which \\caption works as in the float <type> without its
+%   star; a CapOnly float's caption is set with no number (\\caption* of the
+%   caption package).
+% \\flmFloatPlacementArgs<case>: the placement of a float of the case, and
+% \\flmFloatPreamble: the LaTeX that begins the content of every float. Their
+%   defaults are declared further down, from the render options of the
+%   recomposed LaTeX (by default [tbph] for every case, and \\centering).
+% Redefine these commands to set floats differently.
 \\def\\flm@float@infloat#1#2{\\edef\\flm@float@begin{\\noexpand\\begin{#1}#2}\\def\\flm@float@end{\\end{#1}}}
-\\def\\flm@float@incenter#1{\\def\\flm@float@begin{\\begin{center}\\def\\@captype{#1}}\\def\\flm@float@end{\\end{center}}}
+\\def\\flm@float@unstarred#1*#2\\@nil{#1}
+\\def\\flm@float@incenter#1{\\edef\\flm@float@begin{\\noexpand\\begin{center}\\def\\noexpand\\@captype{\\flm@float@unstarred#1*\\@nil}}\\def\\flm@float@end{\\end{center}}}
 \\def\\flm@float@starcaption{\\let\\flm@float@caption\\caption\\def\\caption{\\flm@float@caption*}}
 \\ProvideDocumentCommand\\flmFloatSetUseConfigNumCap{m m}{\\flm@float@infloat{#1}{#2}}
 \\ProvideDocumentCommand\\flmFloatSetUseConfigNumOnly{m m}{\\flm@float@infloat{#1}{#2}}
@@ -271,11 +410,11 @@ pub fn definition_piece() -> LatexPreambleDef {
 \\ProvideDocumentEnvironment{flmFloat}{m m}{%
   \\edef\\flm@float@placement{\\csname flmFloatPlacementArgs#2\\endcsname}%
   \\csname flmFloatSetUseConfig#2\\endcsname{#1}{\\flm@float@placement}%
-  \\flm@float@begin\\centering}{\\flm@float@end}
+  \\flm@float@begin\\flmFloatPreamble}{\\flm@float@end}
 ",
         "`\\begin{flmFloat}{type}{case}`: the LaTeX hook environment of a float, with \
-         `\\flmFloatSetUseConfig<case>` and `\\flmFloatPlacementArgs<case>` for each of its four \
-         cases",
+         `\\flmFloatSetUseConfig<case>` for each of its four cases, running `\\flmFloatPreamble` \
+         and reading `\\flmFloatPlacementArgs<case>`, whose defaults the float's rule declares",
     )
     .requires([packages::CAPTION])
 }
@@ -337,26 +476,33 @@ fn reference_words(
     Ok(ReferenceWords { keys })
 }
 
-/// The build hook (a [`Finalizer`]) that hands every float type of the
+/// The build hook (a [`Finalizer`]) that declares the rule [`LATEX_RULE`]
+/// once the service slots are assembled. It hands every float type of the
 /// service slot [`TYPES_SLOT`], the feature's own and those other features
 /// contribute, to the late-initialization hook that compiles their words once
-/// the language is built ([`CompileWords`]).
-struct CollectTypes {
+/// the language is built ([`CompileWords`]), and declares the rule with the
+/// reads of every content handler of the service slot [`CONTENT_SLOT`]
+/// merged into its declaration ([`latex_rule`]).
+struct DeclareRule {
+    handlers: Arc<Handlers>,
     words: Arc<TypeWords>,
 }
 
-impl Finalizer for CollectTypes {
+impl Finalizer for DeclareRule {
     fn finalize(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
-        let types: Vec<FloatType> = match b.services() {
-            Some(services) => services.services_named::<FloatType>(TYPES_SLOT).cloned().collect(),
-            None => {
-                return Err(BuildError::Feature {
-                    feature: b.feature().clone(),
-                    detail: String::from("the types slot must be assembled before the finalizer runs"),
-                });
-            }
+        let Some(services) = b.services() else {
+            return Err(BuildError::Feature {
+                feature: b.feature().clone(),
+                detail: String::from("the service slots must be assembled before the finalizer runs"),
+            });
         };
-        b.late_init(Arc::new(CompileWords { words: Arc::clone(&self.words), types }))
+        let types: Vec<FloatType> = services.services_named::<FloatType>(TYPES_SLOT).cloned().collect();
+        let reads: Vec<ContentPropertiesReads> = services
+            .shared_named::<dyn FloatContentHandler>(CONTENT_SLOT)
+            .map(|handler| handler.content_properties_reads())
+            .collect();
+        b.late_init(Arc::new(CompileWords { words: Arc::clone(&self.words), types }))?;
+        b.lowering_rule(latex_rule(Arc::clone(&self.handlers), Arc::clone(&self.words), &reads))
     }
 }
 
@@ -388,10 +534,19 @@ impl LateInit for CompileWords {
     }
 }
 
-/// The body of [`LATEX_RULE`]: it stages the declaration of the float type's
-/// reference type, which goes to the style file, then the environment
-/// `flmFloat` with the float's type and case as arguments, around its content,
-/// its caption and its labels. See the [module documentation](self).
+/// The body of [`LATEX_RULE`]: it stages the declarations that go to the
+/// style file (the defaults of the hooks that the render options set, with
+/// the hook, and the float type's reference type), then the environment
+/// `flmFloat` with the float's LaTeX float environment and case as
+/// arguments, or without the hook that LaTeX float environment itself, around
+/// its content, its caption and its labels. The LaTeX float environment is
+/// the type's, starred where the content is shown wider than the render
+/// option `float_starred_past_width`. Where the caption is not movable, it
+/// writes the caption as shown again as the optional argument of a numbered
+/// float's caption and as the display text of an unnumbered float's labels
+/// where the caption has no alternative text; where that copy cannot be made,
+/// the rule fails and the float is not written. See the [module
+/// documentation](self).
 #[derive(Debug)]
 pub struct FloatLatexRule {
     handlers: Arc<Handlers>,
@@ -420,24 +575,31 @@ fn command(
     )
 }
 
-/// Lowers what a reference to an unnumbered float with a caption prints, as
-/// ordinary content: the caption's alternative text where its optional
-/// argument gives one, else its full content, each as the author wrote it.
+/// Lowers what a reference to an unnumbered float with a caption prints: the
+/// caption's alternative text where its optional argument gives one, as the
+/// author wrote it; else the caption as shown again
+/// ([`Caption::shown_again`]) where the caption is not movable; else its full
+/// content, as the author wrote it.
 fn shown(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     caption: &Caption<'_>,
 ) -> Result<Vec<BuildId>, LowerError> {
-    let Some(alt) = &caption.alt else {
-        return lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG);
-    };
-    lower_written_pieces(cx, lw, alt)
+    if let Some(alt) = &caption.alt {
+        return lower_written_pieces(cx, lw, alt);
+    }
+    if !caption.is_movable() {
+        return lw.splice(cx, &caption.shown_again()?);
+    }
+    lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG)
 }
 
 impl FloatLatexRule {
     /// Stages the declaration of the reference type of `float_type` for the
     /// style file: `\zcRefTypeSetup{<type>}{<keys>}`, guarded on
-    /// `\flm@float@reftype@<type>`, which it defines.
+    /// `\flm@float@reftype@<type>`, which it defines. The rule calls it only
+    /// where references are `zref-clever`'s
+    /// ([`references_are_zref_clever`](LatexRecomposedRenderOptions::references_are_zref_clever)).
     fn reference_type(
         &self,
         float_type: &FloatType,
@@ -460,6 +622,44 @@ impl FloatLatexRule {
     }
 }
 
+/// Stages the declaration of the defaults of the five LaTeX hooks that the
+/// render options set, for the style file: `\providecommand` of
+/// `\flmFloatPlacementArgs<case>` for each case, as `[<float_placement>]`
+/// (empty where the placement is empty), and of `\flmFloatPreamble`, as
+/// `float_preamble`, guarded on `\flm@float@defaults`, which it defines.
+fn stage_hook_defaults(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    placement: &FloatPlacement,
+    preamble: &LatexText,
+) -> Result<BuildId, LowerError> {
+    let placement = if placement.is_empty() { String::new() } else { format!("[{}]", placement.as_str()) };
+    let mut text = String::new();
+    for case in FloatCase::ALL {
+        text.push_str(&format!("\\providecommand\\{PLACEMENT_ARGS_PREFIX}{}{{{placement}}}", case.as_str()));
+    }
+    text.push_str(&format!("\\providecommand\\{PREAMBLE_COMMAND}{{"));
+    let body = vec![
+        raw(cx, lw, &text)?,
+        lw.pres_with(cx, &ElementName::from(RAW), preamble.raw_payload(), Vec::new())?,
+        raw(cx, lw, &format!("}}\\def\\{DEFAULTS_GUARD}{{}}"))?,
+    ];
+    let payload =
+        LatexDefinitionPayload::new(LatexDefinitionKind::Declaration, DEFAULTS_GUARD, 0).of_feature(FEATURE);
+    lw.pres_slots_with(cx, &ElementName::from(DEFINITION), payload, vec![(String::from(BODY_SLOT), body)])
+}
+
+/// Whether a float is written in the starred environment of its type: the
+/// render option
+/// [`float_starred_past_width`](LatexRecomposedRenderOptions::float_starred_past_width)
+/// is set and the float's content has a shown width greater than it.
+fn is_starred(past_width: Option<PhysicalLength>, shown_width: Option<PhysicalLength>) -> bool {
+    match (past_width, shown_width) {
+        (Some(past_width), Some(shown_width)) => shown_width.cmp_size(&past_width) == Ordering::Greater,
+        _ => false,
+    }
+}
+
 impl Lower for FloatLatexRule {
     fn lower(
         &self,
@@ -469,30 +669,86 @@ impl Lower for FloatLatexRule {
     ) -> Result<Lowering, LowerError> {
         let reading = read_float(&node, &self.handlers, lw)?;
         let fields = &reading.fields;
+        // What the handler that accepted the content knows of it, asked for
+        // every float, whatever it is written as.
+        let properties = self.handlers.content_properties(&reading.verdict, &fields.body.content, &*lw)?;
         let float_type = &element_value::<FloatElement>(&node)
             .ok_or_else(|| LowerError::structure("a float without its value"))?
             .float_type;
         // The policy's answer, never the counter table's: LaTeX numbers the
         // float.
         let case = FloatCase::of(fields.numbered, fields.caption.is_some());
-        lw.require(&Name::from(PIECE));
-        let declaration = self.reference_type(float_type, cx, lw)?;
+        let options = lw.option::<LatexRecomposedRenderOptions>()?;
+        let (hook, label_hooks) = (options.float_hook, options.label_hooks);
+        let zref_clever = options.references_are_zref_clever();
+        let (placement, preamble) = (options.float_placement.clone(), options.float_preamble.clone());
+        let starred = is_starred(options.float_starred_past_width, properties.shown_width);
+        // The LaTeX float environment; the type's own name everywhere else.
+        let environment_name = if starred {
+            format!("{}{STARRED_SUFFIX}", float_type.name.as_str())
+        } else {
+            String::from(float_type.name.as_str())
+        };
+        let mut emitted = Vec::new();
+        if hook {
+            lw.require(&Name::from(PIECE));
+            emitted.push(stage_hook_defaults(cx, lw, &placement, &preamble)?);
+        }
+        // The reference type, for `zref-clever` alone.
+        if zref_clever {
+            emitted.push(self.reference_type(float_type, cx, lw)?);
+        }
+        let mut content = Vec::new();
+        if !hook && !preamble.is_empty() {
+            // The preamble on a line of its own.
+            content.push(raw(cx, lw, "\n")?);
+            content.push(lw.pres_with(cx, &ElementName::from(RAW), preamble.raw_payload(), Vec::new())?);
+            content.push(raw(cx, lw, "\n")?);
+        } else if !hook && placement.is_empty() {
+            // Nothing between `\begin{<type>}` and the content: LaTeX would
+            // read content beginning with `[` as the placement.
+            content.push(command(cx, lw, CONTENT_GUARD_COMMAND, Vec::new(), Vec::new())?);
+        }
         // The body as written, the fields left out: on the raw tree this
         // backend reads, the fields stand among the body's children.
         let body: Vec<NodeRef<'_, Flm>> = node.body().map(|body| body.iter().collect()).unwrap_or_default();
-        let mut content = Vec::new();
         for run in body.split(is_float_field) {
             content.extend(lower_run(cx, lw, run)?);
         }
+        // Each caption is written with its text, and a numbered float's
+        // caption that is not movable also with its copy as shown again,
+        // which LaTeX sets in the list of figures in place of the text.
         let caption = match &fields.caption {
-            Some(caption) => Some(lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG)?),
+            Some(caption) => {
+                let text = lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG)?;
+                let shown_again = if case.is_numbered() && !caption.is_movable() {
+                    Some(lw.splice(cx, &caption.shown_again()?)?)
+                } else {
+                    None
+                };
+                Some((shown_again, text))
+            }
             // A numbered float with no caption: an empty one, so that LaTeX
             // shows the number.
-            None if case.is_numbered() => Some(Vec::new()),
+            None if case.is_numbered() => Some((None, Vec::new())),
             None => None,
         };
-        if let Some(text) = caption {
-            content.push(command(cx, lw, CAPTION_FIELD, vec![LatexArgShape::Mandatory], vec![text])?);
+        if let Some((shown_again, text)) = caption {
+            let mut shapes = Vec::new();
+            let mut slots = Vec::new();
+            // Without the hook, nothing makes LaTeX leave out the number of
+            // an unnumbered float's caption but `\caption*`.
+            if !hook && case == FloatCase::CapOnly {
+                lw.require(&Name::from(packages::CAPTION));
+                shapes.push(LatexArgShape::Star);
+            }
+            if let Some(shown_again) = shown_again {
+                shapes.push(LatexArgShape::Optional);
+                slots.push(shown_again);
+            }
+            shapes.push(LatexArgShape::Mandatory);
+            slots.push(text);
+            content.push(command(cx, lw, CAPTION_FIELD, shapes, slots)?);
         }
         let mut labels = Vec::new();
         for written in refs::label_uses_in(fields.body.labels.iter().copied()) {
@@ -504,9 +760,8 @@ impl Lower for FloatLatexRule {
                 // showing the caption, as an unnumbered heading's do.
                 lw.require(&Name::from(packages::HYPERREF));
                 content.push(command(cx, lw, preamble::PHANTOMSECTION_COMMAND, Vec::new(), Vec::new())?);
-                let hooks = lw.option::<LatexRecomposedRenderOptions>()?.label_hooks;
                 let group = refs::stage_label_group(cx, lw, labels, false)?;
-                if hooks {
+                if label_hooks {
                     let shown = shown(cx, lw, caption)?;
                     content.push(refs::stage_labels_with_display_text(cx, lw, shown, group)?);
                 } else {
@@ -515,47 +770,72 @@ impl Lower for FloatLatexRule {
             }
             _ => content.extend(refs::stage_label_group(cx, lw, labels, false)?),
         }
-        let type_arg = vec![raw(cx, lw, float_type.name.as_str())?];
-        let case_arg = vec![raw(cx, lw, case.as_str())?];
-        let environment = lw.pres_slots_with(
-            cx,
-            &ElementName::from(ENVIRONMENT),
-            LatexEnvironmentPayload::new(ENVIRONMENT_NAME, [LatexArgShape::Mandatory, LatexArgShape::Mandatory]),
-            vec![
-                (String::from(ARG_SLOT), type_arg),
-                (String::from(ARG_SLOT), case_arg),
-                (String::from(BODY_SLOT), content),
-            ],
-        )?;
-        Ok(Lowering::Emit(vec![declaration, environment]))
+        let environment = if hook {
+            let type_arg = vec![raw(cx, lw, &environment_name)?];
+            let case_arg = vec![raw(cx, lw, case.as_str())?];
+            lw.pres_slots_with(
+                cx,
+                &ElementName::from(ENVIRONMENT),
+                LatexEnvironmentPayload::new(ENVIRONMENT_NAME, [LatexArgShape::Mandatory, LatexArgShape::Mandatory]),
+                vec![
+                    (String::from(ARG_SLOT), type_arg),
+                    (String::from(ARG_SLOT), case_arg),
+                    (String::from(BODY_SLOT), content),
+                ],
+            )?
+        } else {
+            let mut shapes = Vec::new();
+            let mut slots = Vec::new();
+            if !placement.is_empty() {
+                shapes.push(LatexArgShape::Optional);
+                slots.push((String::from(ARG_SLOT), vec![raw(cx, lw, placement.as_str())?]));
+            }
+            slots.push((String::from(BODY_SLOT), content));
+            lw.pres_slots_with(
+                cx,
+                &ElementName::from(ENVIRONMENT),
+                LatexEnvironmentPayload::new(&environment_name, shapes),
+                slots,
+            )?
+        };
+        emitted.push(environment);
+        Ok(Lowering::Emit(emitted))
     }
 }
 
 /// Returns the float's rule on the `latex-recomposed` backend,
 /// [`LATEX_RULE`], the default on that backend only. It tests a float's
-/// content against the content handlers `handlers` and writes the float
-/// types' compiled words `words`.
-fn latex_rule(handlers: Arc<Handlers>, words: Arc<TypeWords>) -> LoweringRule {
+/// content against the content handlers `handlers`, asks the handler that
+/// accepts it for the content's properties, and writes the float types'
+/// compiled words `words`. Its declaration holds `reads`, the reads of every
+/// contributed content handler.
+fn latex_rule(handlers: Arc<Handlers>, words: Arc<TypeWords>, reads: &[ContentPropertiesReads]) -> LoweringRule {
+    let decl = LoweringDecl::new()
+        .reads_opt(ANCHORS)
+        .reads_opt(COUNTERS)
+        .reads_opt(SAFE_LABELS)
+        .requires(CHECK_HANDLERS)
+        .option::<LatexRecomposedRenderOptions>()
+        .produces(DEFINITION)
+        .produces(ENVIRONMENT)
+        .produces(MACRO)
+        .produces(RAW);
+    let decl = reads.iter().fold(decl, |decl, reads| reads.declare_in(decl));
     LoweringRule::new(
         LATEX_RULE,
         FLOAT,
-        LoweringDecl::new()
-            .reads_opt(ANCHORS)
-            .reads_opt(COUNTERS)
-            .reads_opt(SAFE_LABELS)
-            .requires(CHECK_HANDLERS)
-            .option::<LatexRecomposedRenderOptions>()
-            .produces(DEFINITION)
-            .produces(ENVIRONMENT)
-            .produces(MACRO)
-            .produces(RAW),
+        decl,
         Arc::new(FloatLatexRule { handlers, words }),
         DefaultMark::OnBackends(vec![BACKEND.into()]),
     )
     .docs(
-        "a float lowers to the LaTeX hook environment `flmFloat` over its type and case, \
-         around its content, `\\caption{…}` and its labels, after the declaration of its type's \
-         reference type",
+        "a float lowers to the LaTeX hook environment `flmFloat` over its LaTeX float \
+         environment and case, or with `float_hook` off to that environment, around its content, \
+         `\\caption{…}` and its labels, after the declaration of its type's reference type; the \
+         environment is the type's, starred where the content is shown wider than \
+         `float_starred_past_width`; a caption that holds content tied to its place, such as a \
+         footnote, is also written as shown again, as a numbered float's `\\caption[…]` and as an \
+         unnumbered float's display text",
     )
 }
 
@@ -563,8 +843,9 @@ fn latex_rule(handlers: Arc<Handlers>, words: Arc<TypeWords>) -> LoweringRule {
 /// the peer declarations of the backend, of the LaTeX constructs the rule
 /// stages and of the safe-labels table it reads; the definition piece, as a
 /// peer contribution to the service slot of definition pieces
-/// ([`preamble::SLOT`]); the build hooks that compile the float types' words;
-/// and [`latex_rule`]. A peer declaration
+/// ([`preamble::SLOT`]); and the build hook that compiles the float types'
+/// words and declares [`latex_rule`], in the second round of the registry
+/// build, once every content handler is known ([`DeclareRule`]). A peer declaration
 /// ([`PeerName`](crate::core::registry::PeerName)) tells the registry build
 /// that another feature owns a name. A registry without the LaTeX features
 /// therefore builds, with the rule set aside (excluded from rule selection;
@@ -601,8 +882,7 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>, handlers: Arc<Handlers>) -> R
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
     let words = Arc::new(TypeWords::default());
-    b.finalizer(Arc::new(CollectTypes { words: Arc::clone(&words) }))?;
-    b.lowering_rule(latex_rule(handlers, words))
+    b.finalizer(Arc::new(DeclareRule { handlers, words }))
 }
 
 #[cfg(test)]
@@ -619,19 +899,18 @@ mod tests {
     }
 
     #[test]
-    fn the_piece_defines_the_environment_and_the_two_commands_of_each_case() {
+    fn the_piece_defines_the_environment_and_the_set_up_of_each_case_and_not_the_option_defaults() {
         let piece = definition_piece();
         for case in FloatCase::ALL {
-            for prefix in [SET_USE_CONFIG_PREFIX, PLACEMENT_ARGS_PREFIX] {
-                let name = format!("\\{prefix}{}{{", case.as_str());
-                assert!(piece.content.contains(&name), "{name}");
-            }
+            let name = format!("\\{SET_USE_CONFIG_PREFIX}{}{{", case.as_str());
+            assert!(piece.content.contains(&name), "{name}");
+            let placement = format!("\\providecommand\\{PLACEMENT_ARGS_PREFIX}{}", case.as_str());
+            assert!(!piece.content.contains(&placement), "{placement}");
         }
         assert!(piece.content.contains("\\ProvideDocumentEnvironment{flmFloat}{m m}"));
-        assert!(piece.content.contains("\\providecommand\\flmFloatPlacementArgsNumCap{[tbph]}"));
-        assert!(piece.content.contains("\\providecommand\\flmFloatPlacementArgsCapOnly{[h]}"));
         assert!(piece.content.contains("\\flm@float@caption*"));
-        assert!(piece.content.contains("\\centering"));
+        assert!(piece.content.contains("\\flm@float@begin\\flmFloatPreamble}"));
+        assert!(!piece.content.contains("\\providecommand\\flmFloatPreamble"));
     }
 
     #[test]

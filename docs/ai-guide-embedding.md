@@ -810,10 +810,11 @@ the text for a terminal: an output `tty` (`tty:document`, `text/plain`, extensio
 whose `Compute` stage reads the projection of `flm.output.text` and writes the text with
 SGR and OSC 8 escape sequences from the style marks; it lays nothing out
 ([Text for a terminal](crate::guide::command_line#text-for-a-terminal)). The workflow also
-sets the graphics strategy `content` for `text` and a rule `tty.graphics.image` that draws
-each block image with half-block characters from its row of `flm.graphics.content.text`;
-the stage colors a drawing by finding its node through a position mark (`node_at` on
-`flm.lowered.text`) and drawing the image again.
+sets, for `text`, the graphics strategy `content` and a conversion of `svg` and `pdf`
+images to `png`, and it selects the rule `tty.graphics.image` (as preferred on `text`),
+which draws each block image with half-block characters from its row of
+`flm.graphics.content.text`; the stage colors a drawing by finding its node through a
+position mark (`node_at` on `flm.lowered.text`) and drawing the image again.
 
 ### HTML output
 
@@ -1601,7 +1602,8 @@ over a file system of the program's own reads and writes no file.
   entries; a value marked `path` receives the root of its origin
   (`flm_host::settings::Origin::resolve_path`: `doc:` for the front matter, `cwd:` for the
   command line, `ext+NAME:` for an extension's manifest, `std:` for the defaults; a
-  one-file extension has no files, so a bare path in it names no file); a key written
+  one-file extension has no files, so a bare path in it names no file; an empty path, or a
+  root followed by nothing, is refused, and `null` is left as it is); a key written
   under `compose.template_config.OUTPUT.NAME` that the compose template does not declare
   is left out with the Warning `flm.host.unknown-setting`;
   between packages, a package wins over the packages it uses, and two packages of which
@@ -1806,9 +1808,9 @@ receives the extensions' `console` lines.
   filled from it); an extension's caches `flm.ext.STEM.NAME` (instance key
   `{"extension": IDENTITY}`, plus `"document"` for the scope `document`);
   `flm.host.download.files` (`download::CACHE`: the downloaded files, `Sqlite` with a
-  blob, volatile, seven days, grace unlimited, shared; key = SHA-256 of the address; a
-  stale value is requested again and, when that fails, answered, with a warning past its
-  hard expiry).
+  blob, volatile with the lifetime declared in `download::CACHE`, grace unlimited, shared;
+  key = SHA-256 of the address; a stale value is requested again and, when that fails,
+  answered, with a warning past its hard expiry).
 - **Cargo feature `sqlite`** (off in `flm-host`, on in `flm`): turns on
   `cachette/sqlite`. A cache declared with `ValuesEngine::Sqlite` uses SQLite only on a
   manager made by `open_path` in a program with the feature; otherwise the handle opens it
@@ -1846,28 +1848,49 @@ receives the extensions' `console` lines.
 line. Guide: [Watching a document: the live
 preview](crate::guide::command_line#watching-a-document-the-live-preview).
 
+- **The whole preview of `flm watch`**: the module `flm::preview` of the crate `flm`
+  assembles the parts below as `flm watch` does, with the program's services.
+  `PreviewOptions::new(build: flm::BuildArgs, flm::preview::viewer_settings())` (fields
+  `port`, `editor`, `editor_command`, `openings`, `place_chooser`, `source_spans` (`true`),
+  `continue_with_errors` (`true`), `output: Option<PathBuf>` (`-o`: write each build's
+  files there, served under those names, the entry also at `/`)), then
+  `Preview::start(options, &carried)` → `Result<Preview, String>`; `tools_url()`,
+  `handle()`, `opener()`, `maintain_cache()` (once per process), then `run(before,
+  after)` on the calling thread until `Handle::stop`. It prints nothing and handles no
+  signal; one preview per document, each on its own thread, sharing one `viewer_settings()`
+  value. FLM's desktop application (`flm-app/` in FLM's repository) runs on it.
+
 - **Loop** (cargo feature `watch`): `Watch::new(request, files, compiled:
   Vec<PackageFactory>)`, `.watching_files()` to watch the disk, `.handle()` for a
   `Handle`, `.run(|event| …)`. It builds the document, then builds again whenever a file
   the last build attempt read changes (found or not, also when the attempt stopped
   early) or the handle asks, one build at a time; it prepares again only when
-  `Prepared::is_current` is false. Each build continues through the document's errors,
-  writes source positions into the page, requires the preview's script and stylesheet
-  and the HTML backend's stylesheet of the error marks (`watch::build_settings` lists
-  the settings it adds), and writes no file. `Watch::new` keeps the output in memory and
-  resets the request's `output_folder` to its default; the exports use the request as
-  given.
+  `Prepared::is_current` is false. The request is used as given (`continue_with_errors`
+  and `options` included), except that `Watch::new` keeps the output in memory, resets
+  the request's `output_folder` to its default, and `set_profile` replaces `profile`; the
+  exports use the request as given. `.preview_settings(watch::build_settings())` puts the
+  settings of a served page before the request's (source spans on; the preview's script
+  and stylesheet and the HTML backend's stylesheet of the error marks required); exports
+  leave them out. `.writing_to(sink, naming)` (from `output::disk_destination(path)`)
+  writes each ended build's files to disk as `flm render -o` does (`watch::written`;
+  `Built::written`: `Some(Ok(Written { folder, files }))` or `Some(Err(WriteError))`,
+  `ReadByBuild` when a file of the build is a file it read, nothing written then);
+  without it, no file is written. The page script starts only on a page served over
+  HTTP(S).
 - **Handle**: `stop()`, `build_again()`, `set_profile(name)` (the profile of the next
   builds; clears `format`; never written to the document) — each of these three first
   cancels the build under way, as a changed file does (an export is never cancelled, and
   asking for one cancels nothing); `progress()` → `Option<watch::BuildProgress>`
   (`sheet`, `expected`: the last handed-over build's `measure` over
   `expected_durations()`, `origin: Instant`; `None` between builds), `export_name(profile)` (the
-  export's name `STEM.EXT`) and `export(ExportOrder)` (`watch::export`: a build as `flm
-  render -o STEM.EXT` builds it, run by the loop between two builds;
-  `ExportAction::SaveAsSibling` writes beside the document, `Download` returns the files;
-  `ExportError` says why nothing was written; its `log()` gives the build's errors).
-  Never call `export_name` or `export` from the function given to `run`.
+  export's name `STEM.EXT`), `export_place(profile)` (an `ExportPlace { folder, name }`,
+  the document's folder and that name) and `export(ExportOrder)` (`watch::export`: a
+  build as `flm render -o` builds it, run by the loop between two builds;
+  `ExportAction::SaveAsSibling` writes beside the document as `STEM.EXT`, `SaveAt { path
+  }` writes as `flm render -o PATH`, `Download` returns the files; `ExportError` says why
+  nothing was written, including `ReadByBuild` for a save over a file the build read; its
+  `log()` gives the build's errors). Never call `export_name`, `export_place` or `export`
+  from the function given to `run`.
 - **Events**: a cancelled build hands no `Built` (it keeps the current output, adds the
   paths it read to the watched set; its number is used, so `update.build` can skip).
   `Building` (the files whose change caused the build), `Built` (a
@@ -1878,23 +1901,32 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
   and constructs by place) or `Watcher` (a problem of the file watcher; the loop
   continues). `watch::update`, the comparison of two builds, performs no input or output
   and is compiled without the cargo feature.
-- **Server**: `watch::server::Server::start(port, document, handle, editors, openings,
-  settings, services)` serves the output from memory on the loopback address, the tools
+- **Server**: `watch::server::Server::start(port, document, handle, editors, &viewer,
+  openings, settings, services)` serves the output from memory on the loopback address, the tools
   page at `/.flm-preview/` and the stream (with `progress {"text"}` messages, at most four
   a second, while a build runs) and requests of the watch client
   (`npm/flm-watchclient/PROTOCOL.md` in FLM's repository); `server.tell(&event)` for each
   event of the loop; `tools_url()` is the address to open. `editors`:
-  `watch::editor::Editors::find(preferred, search_path, application_folders)`, then
-  `.with_command(Option<EditorCommand>)`; `openings` receives each `Opening`;
+  `watch::editor::Editors::find(preferred, search_path, application_folders)`, `preferred`
+  an `Option<EditorName>` (`watch::editor::EditorName::parse(name)`), then
+  `.with_command(Option<EditorCommand>)`; `viewer`: the viewer settings of the process,
+  one `watch::viewer::SharedViewer::new(ViewerFile::read(Some(author_settings::path_in(&home))))`
+  (`~/.flm/settings.json`, the author's settings file: the viewer keys at its top level
+  beside other programs' keys such as `open_in`; `author_settings::read`/`write` keep
+  unknown keys; `ViewerError` is `Refused(String)` or `File(AuthorSettingsError)`) (or
+  `ViewerFile::in_memory()`) given to every server, so that a change through one reaches
+  the pages of all; `openings` receives each `Opening`;
   `settings`: `watch::settings::DocumentSettings::on_disk(front_matter_schema,
   document)` (front matter edited in place by `watch::front_matter::edit_front_matter`).
 - **Services** (`watch::services::Services`, each method with a default that gives
   nothing; `NoServices` gives none): `help()` (the trait `Help`: `index`, `page`,
   `construct_page`, for the last successful `Prepared`), `export_command(profile, name,
   continue_with_errors)` (the `flm render` line shown), `open_file(path)` (the system's
-  default application, for an export saved), `home_folder()` (where `.flm/watch.json`,
-  the viewer settings of `watch::viewer`, is read and written; `None`: kept in memory).
-  The server calls them on its request threads.
+  default application, for an export saved), `place_chooser()` (a `PlaceChooser`, whose
+  `choose(&ExportPlace)` returns the path of an export's main file or `None` when the
+  author cancelled; enables *Export as…*, the action `save_as`, and `hello`'s `export_as`).
+  The server calls them on its request threads; it calls the place chooser on the thread
+  of the request, which waits for the author.
 - A program that updates pages its own way follows [a page updated in
   place](crate::guide::rendering#a-page-updated-in-place).
 

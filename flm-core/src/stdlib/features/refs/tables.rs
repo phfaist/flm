@@ -183,6 +183,9 @@ pub struct RefusedLabel {
     pub accepted: Vec<String>,
     /// The span of the point's node.
     pub span: FlmSpan,
+    /// The point's construct as the author wrote it
+    /// ([`RefPointRecord::construct`]).
+    pub construct: Option<String>,
 }
 
 /// The label table, `flm.labels` ([`LABELS`]): for every label, the first
@@ -225,6 +228,7 @@ impl Labels {
                     kind: point.kind.clone(),
                     accepted: point.accepts.listed().unwrap_or(&[]).to_vec(),
                     span: record.span.clone(),
+                    construct: record.construct.clone(),
                 });
                 continue;
             }
@@ -662,6 +666,7 @@ mod tests {
                 accepts: AcceptedRefTypes::Any,
             },
             span: span(),
+            construct: None,
         }
     }
 

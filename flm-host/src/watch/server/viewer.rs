@@ -2,6 +2,7 @@
 //! [`VIEWER`](super::VIEWER).
 
 use std::io::Read;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 use tiny_http::Request;
@@ -9,6 +10,7 @@ use tiny_http::Request;
 use super::Shared;
 use super::http::reply;
 use super::stream::frame;
+use crate::author_settings::AuthorSettingsError;
 use crate::watch::editor::{Chosen, Editors};
 use crate::watch::viewer::{ViewerError, ViewerFile};
 
@@ -16,28 +18,23 @@ use crate::watch::viewer::{ViewerError, ViewerFile};
 /// answered with `400`.
 const VIEWER_BODY_LIMIT: u64 = 4 * 1024;
 
-/// The viewer settings as the server holds them: the file and what it gives, and whether
-/// the program's command line still chooses the editor.
-pub(super) struct Viewer {
-    /// The file of the viewer settings, and the settings in effect.
-    pub(super) file: ViewerFile,
+/// The viewer settings as a server reads them: those of the process, and whether the
+/// program's command line still chooses this server's editor.
+pub(super) struct Viewer<'v> {
+    /// The file of the viewer settings of the process, and the settings in effect.
+    pub(super) file: &'v ViewerFile,
     /// Whether the editor the program's command line asks for still counts over the file's:
-    /// until a page chooses an editor.
+    /// until a page of this server chooses an editor.
     pub(super) preferred: bool,
 }
 
-impl Viewer {
-    /// The viewer settings read from `file`, with the editor of the command line counting.
-    pub(super) fn new(file: ViewerFile) -> Viewer {
-        Viewer { file, preferred: true }
-    }
-
+impl Viewer<'_> {
     /// The editor a place opens in, among `editors` ([`Editors::choose`]): the one the
     /// command line asks for while it counts and while it is available, else the one of the
     /// viewer settings.
     pub(super) fn chosen<'e>(&'e self, editors: &'e Editors) -> Option<Chosen<'e>> {
         let settings = self.file.settings();
-        let preferred = editors.preferred().filter(|_| self.preferred);
+        let preferred = editors.preferred().filter(|_| self.preferred).map(|name| name.name());
         let asked: Vec<&str> = preferred.into_iter().chain(settings.editor.as_deref()).collect();
         editors.choose(&asked, settings.editor_command.as_ref())
     }
@@ -93,27 +90,35 @@ pub(super) fn change(shared: &Shared, mut request: Request) {
         reply(request, 400, Some("text/plain"), None, reason.as_bytes());
         return;
     };
-    let mut viewer = shared.viewer();
-    let names = viewer.names(&shared.editors);
-    match viewer.file.change(&changes, &names) {
+    let mut lock = shared.viewer.lock();
+    let names = shared.seen(lock.file()).names(&shared.editors);
+    match lock.change(&changes, &names) {
         Ok(()) => {
             if changes.contains_key("editor") {
-                viewer.preferred = false;
+                shared.preferred.store(false, Ordering::SeqCst);
             }
-            // Sent before the viewer settings are let go, so that the pages are told every
-            // change in its order and a stream that opens meanwhile misses none.
-            let message = frame("viewer", &Value::Object(viewer.fields(&shared.editors)));
-            shared.state().send(&message);
-            drop(viewer);
+            // Told before the viewer settings are let go, so that the pages of every server
+            // are told every change in its order and a stream that opens meanwhile misses
+            // none.
+            lock.tell();
+            drop(lock);
             reply(request, 204, None, None, b"");
         }
         Err(error) => {
+            drop(lock);
             let status = match error {
                 ViewerError::Refused(_) => 400,
-                ViewerError::Unreadable { .. } => 409,
-                ViewerError::Unwritable { .. } => 500,
+                ViewerError::File(AuthorSettingsError::Unreadable { .. }) => 409,
+                ViewerError::File(AuthorSettingsError::Unwritable { .. }) => 500,
             };
             reply(request, status, Some("text/plain"), None, error.to_string().as_bytes());
         }
     }
+}
+
+/// Sends this server's pages the message `viewer`, for the viewer settings `file` after a
+/// change, made through this server or another; called while the viewer settings are locked.
+pub(super) fn tell(shared: &Shared, file: &ViewerFile) {
+    let message = frame("viewer", &Value::Object(shared.seen(file).fields(&shared.editors)));
+    shared.state().send(&message);
 }

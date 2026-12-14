@@ -194,7 +194,7 @@ fn a_label_of_another_type_on_a_definition_is_refused() {
     );
     // The report names the types an author may write, and no other.
     expect(run.diagnostics().iter(), "flm.refs.label-type-not-accepted")
-        .data(json!({ "label": "sec:e", "kind": "defterm", "accepted": ["term", "topic"] }))
+        .data(json!({ "label": "sec:e", "construct": "defterm", "kind": "defterm", "accepted": ["term", "topic"] }))
         .once();
 }
 
@@ -210,7 +210,7 @@ fn a_written_label_of_the_computed_type_on_a_definition_is_refused() {
         run.diagnostics().render_all()
     );
     expect(run.diagnostics().iter(), "flm.refs.label-type-not-accepted")
-        .data(json!({ "label": "defterm:S", "kind": "defterm", "accepted": ["term", "topic"] }))
+        .data(json!({ "label": "defterm:S", "construct": "defterm", "kind": "defterm", "accepted": ["term", "topic"] }))
         .once();
     // The computed label still defines the term, and anchors the point.
     assert_eq!(anchor_of(&run, &term_label("Entropy")).as_deref(), Some("defterm-Entropy"));
@@ -235,7 +235,7 @@ fn a_written_label_of_the_computed_type_declares_no_alias() {
         run.diagnostics().render_all()
     );
     expect(run.diagnostics().iter(), "flm.refs.label-type-not-accepted")
-        .data(json!({ "label": "defterm:Other", "kind": "defterm", "accepted": ["term", "topic"] }))
+        .data(json!({ "label": "defterm:Other", "construct": "defterm", "kind": "defterm", "accepted": ["term", "topic"] }))
         .once();
 }
 

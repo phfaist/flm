@@ -23,7 +23,7 @@ use flm_core::stdlib::features::theorems::{TheoremClass, TheoremKind, TheoremsCo
 use flm_core::stdlib::features::userdefs::UserdefsConfig;
 use flm_core::stdlib::StdlibConfig;
 
-use common::stdlib::{assert_only_unchecked_output, run_workflow};
+use common::stdlib::{UNCHECKED_OUTPUT, assert_only_unchecked_output, identifiers, run_workflow};
 
 /// The standard package under its default configuration.
 fn std() -> Arc<FlmRegistry> {
@@ -255,7 +255,7 @@ fn the_kinds_the_document_uses_are_declared_guarded_in_the_authored_form() {
     let (_, style) = written(&std(), CASES, false);
     assert!(
         style.contains(
-            "% --- definitions written from the configuration of FLM features ---\n% th@theoremlike (the theorems feature's, written from its configuration): declared unless \\th@theoremlike is already defined"
+            "% --- definitions written from the settings of FLM features ---\n% th@theoremlike (the theorems feature's, written from the settings): declared unless \\th@theoremlike is already defined"
         ),
         "{style}"
     );
@@ -520,6 +520,95 @@ fn every_kind_is_written_in_the_resolved_form() {
     common::latex::assert_golden("theorems-resolved.tex", &run);
 }
 
+/// Proofs with titles: a back-reference, a plain title, a title holding a
+/// command, a title that begins with a star and is not a back-reference,
+/// which the feature's check reports, and a title that is one brace group
+/// beginning with a star and holding a command, which is a title (the
+/// outer braces of `[{{…}}]` enclose the optional argument).
+const PROOF_TITLES: &str = "\\begin{theorem}[My Theorem]\\label{thm:a}
+A theorem.
+\\end{theorem}
+
+\\begin{proof}[*thm:a]
+By contradiction.
+\\end{proof}
+
+\\begin{proof}[Sketch]
+A sketch.
+\\end{proof}
+
+\\begin{proof}[A \\emph{rich} title]
+Rich.
+\\end{proof}
+
+\\begin{proof}[*starred title]
+Starred.
+\\end{proof}
+
+\\begin{proof}[{{*grouped \\emph{star} title}}]
+Grouped.
+\\end{proof}
+";
+
+/// The recomposition of [`PROOF_TITLES`] with the render option
+/// `proof_title_hook` off, in the form `resolved` chooses: the run reports
+/// the feature's check of the star title and nothing else.
+fn recompose_without_title_hook(resolved: bool) -> Run {
+    let overrides = Overrides {
+        render_options: OptionValues::new().with(LatexRecomposedRenderOptions {
+            resolved_proof_refs: resolved,
+            proof_title_hook: false,
+            ..Default::default()
+        }),
+        ..Overrides::none()
+    };
+    let run = run_workflow(&std(), latex_recomposed::WORKFLOW, &[PROOF_TITLES], &overrides);
+    assert_eq!(
+        identifiers(&run),
+        [UNCHECKED_OUTPUT, "flm.theorems.bad-relation-ref"],
+        "{}",
+        run.diagnostics().render_all()
+    );
+    run
+}
+
+#[test]
+fn without_the_proof_title_hook_a_title_is_the_optional_argument_in_the_authored_form() {
+    let run = recompose_without_title_hook(false);
+    let output = common::latex::output(&run);
+    assert!(output.contains("\\begin{proof}[*ref1]\nBy contradiction."), "{output}");
+    assert!(output.contains("\\begin{proof}[Sketch]\nA sketch."), "{output}");
+    assert!(output.contains("\\begin{proof}[{A \\emph{rich} title}]\nRich."), "{output}");
+    // An empty group before the star, which `phfthm` would read as a
+    // back-reference.
+    assert!(output.contains("\\begin{proof}[{}*starred title]\nStarred."), "{output}");
+    // An empty group before the title that is one group, whose braces
+    // LaTeX removes.
+    assert!(output.contains("\\begin{proof}[{}{*grouped \\emph{star} title}]\nGrouped."), "{output}");
+    assert!(!output.contains("flmProofTitle"), "{output}");
+    let (style, _) = common::latex::style(&run);
+    assert!(style.contains("\\RequirePackage[thmset=empty]{phfthm}"), "{style}");
+    assert!(!style.contains("flmProofTitle"), "{style}");
+    common::latex::assert_golden("theorems-authored-no-title-hook.tex", &run);
+}
+
+#[test]
+fn without_the_proof_title_hook_a_title_is_the_optional_argument_in_the_resolved_form() {
+    let run = recompose_without_title_hook(true);
+    let output = common::latex::output(&run);
+    assert!(output.contains("\\begin{proof}[{\\proofname\\space (\\flmRef{ref1})}]\nBy contradiction."), "{output}");
+    assert!(output.contains("\\begin{proof}[\\proofname\\space (Sketch)]\nA sketch."), "{output}");
+    assert!(output.contains("\\begin{proof}[{\\proofname\\space (A \\emph{rich} title)}]\nRich."), "{output}");
+    assert!(output.contains("\\begin{proof}[\\proofname\\space (*starred title)]\nStarred."), "{output}");
+    assert!(output.contains("\\begin{proof}[\\proofname\\space ({*grouped \\emph{star} title})]\nGrouped."), "{output}");
+    assert!(!output.contains("flmProofTitle"), "{output}");
+    let (style, _) = common::latex::style(&run);
+    assert!(style.contains("\\RequirePackage{amsthm}"), "{style}");
+    assert!(!style.contains("{phfthm}"), "{style}");
+    assert!(!style.contains("flmProofTitle"), "{style}");
+    common::latex::assert_golden("theorems-resolved-no-title-hook.tex", &run);
+}
+
 /// A host's configuration: a class counting in counters of its own, its
 /// kind `exercise` declaring no lowercase words.
 fn host_config() -> TheoremsConfig {
@@ -677,4 +766,30 @@ fn a_literal_back_reference_in_a_kept_template_is_written_in_the_template() {
             "{style}"
         );
     }
+}
+
+#[test]
+fn a_body_beginning_with_a_bracket_after_no_title_begins_with_relax() {
+    // In the resolved form, a proof whose back-reference the proof does not
+    // show (`[**<label>]`) is written `\begin{proof}` with no optional
+    // argument. Where its body begins with `[`, LaTeX, which looks for an
+    // optional argument past the line end, would read `[a]` as the title:
+    // the body begins with `\relax`, also after a comment.
+    let lemma = "\\begin{lemma}\\label{lem:b}\nA lemma.\n\\end{lemma}\n\n";
+    let document = format!("{lemma}\\begin{{proof}}[**lem:b]\n[a] holds.\n\\end{{proof}}\n");
+    let (output, _) = written(&std(), &document, true);
+    assert!(output.contains("\\begin{proof}\\relax\n[a] holds.\n\\end{proof}"), "{output}");
+    let commented = format!("{lemma}\\begin{{proof}}[**lem:b]%% a comment\n  [a] holds.\n\\end{{proof}}\n");
+    let (output, _) = written(&std(), &commented, true);
+    assert!(output.contains("\\begin{proof}\\relax"), "{output}");
+
+    // Nowhere else: not where the proof has an optional argument (the
+    // authored form), nor where its body begins otherwise.
+    let (output, _) = written(&std(), &document, false);
+    assert!(output.contains("\\begin{proof}[**ref1]\n[a] holds."), "{output}");
+    assert!(!output.contains("\\relax"), "{output}");
+    let plain = format!("{lemma}\\begin{{proof}}[**lem:b]\nIt holds [a].\n\\end{{proof}}\n");
+    let (output, _) = written(&std(), &plain, true);
+    assert!(output.contains("\\begin{proof}\nIt holds [a]."), "{output}");
+    assert!(!output.contains("\\relax"), "{output}");
 }

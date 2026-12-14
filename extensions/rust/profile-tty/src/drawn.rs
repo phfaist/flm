@@ -50,7 +50,7 @@ pub fn cells(cx: &StageCx, projection: &Value, styled: &StyledText) -> Result<Ve
             return Err(ExtError::Value { detail: format!("the table `{LOWERED}` must be read as lowered trees") });
         }
     };
-    let positions = position_marks(projection);
+    let positions = position_marks(projection).ok_or_else(crate::profile_tty::not_the_text_output)?;
     let mut grids = Vec::new();
     for mark in &styled.styles {
         if mark.style != Style::Verbatim {
@@ -93,16 +93,20 @@ pub fn cells(cx: &StageCx, projection: &Value, styled: &StyledText) -> Result<Ve
 }
 
 /// The position marks of `projection`, the projection of `flm.output.text`: each one's byte
-/// range and the address of the node that printed it. A mark of another shape is left out.
-fn position_marks(projection: &Value) -> Vec<(Range<usize>, &str)> {
-    let marks = projection["marks"].as_array().map(Vec::as_slice).unwrap_or_default();
-    marks
+/// range and the address of the node that printed it. `None` when `projection` does not
+/// have this shape: a list `marks` of maps, each holding `bytes` (the start and the end, two
+/// whole numbers) and `addr` (a text), as [`StyledText::from_projection`] refuses a style
+/// mark of another shape.
+fn position_marks(projection: &Value) -> Option<Vec<(Range<usize>, &str)>> {
+    projection
+        .get("marks")?
+        .as_array()?
         .iter()
-        .filter_map(|mark| {
-            let [start, end] = mark["bytes"].as_array()?.as_slice() else { return None };
+        .map(|mark| {
+            let [start, end] = mark.get("bytes")?.as_array()?.as_slice() else { return None };
             let start = usize::try_from(start.as_u64()?).ok()?;
             let end = usize::try_from(end.as_u64()?).ok()?;
-            Some((start..end, mark["addr"].as_str()?))
+            Some((start..end, mark.get("addr")?.as_str()?))
         })
         .collect()
 }
@@ -171,11 +175,21 @@ mod tests {
         let projection = serde_json::json!({
             "marks": [
                 { "addr": "tree#0/3", "bytes": [2, 8] },
-                { "addr": "tree#0/4", "bytes": [2] },
-                { "bytes": [0, 1] },
+                { "addr": "tree#0/4", "bytes": [9, 10] },
             ],
         });
-        assert_eq!(position_marks(&projection), [(2..8, "tree#0/3")]);
-        assert_eq!(position_marks(&Value::Null), []);
+        assert_eq!(position_marks(&projection), Some(vec![(2..8, "tree#0/3"), (9..10, "tree#0/4")]));
+    }
+
+    #[test]
+    fn a_projection_with_a_mark_of_another_shape_gives_none() {
+        for marks in [
+            serde_json::json!([{ "addr": "tree#0/4", "bytes": [2] }]),
+            serde_json::json!([{ "bytes": [0, 1] }]),
+            serde_json::json!("marks"),
+        ] {
+            assert_eq!(position_marks(&serde_json::json!({ "marks": marks })), None, "{marks}");
+        }
+        assert_eq!(position_marks(&Value::Null), None);
     }
 }

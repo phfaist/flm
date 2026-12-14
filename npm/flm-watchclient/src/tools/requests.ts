@@ -6,12 +6,12 @@ import { ENTRY, OPEN, PROFILE, REBUILD, UNREACHED, failure, isObject, readUnopen
 import type { ConstructsAt, HelpIndex, PageAnswer } from '../shared/help';
 import { AT, HELP_INDEX, HELP_PAGE, readConstructsAt, readHelpIndex, readPageAnswer } from '../shared/help';
 import type { ExportName, ExportOrder } from '../shared/export';
-import { EXPORT, EXPORT_OPEN, downloadName, readExportName, readSavedName, refusalOf } from '../shared/export';
+import { EXPORT, EXPORT_OPEN, downloadName, readExportName, readSaved, refusalOf } from '../shared/export';
 import type { Copied, FrontMatterWrite, SettingsState, Sources } from '../shared/settings';
 import { FRONT_MATTER, SETTINGS, SETTINGS_SOURCES, SETTINGS_YAML, pointerOf, readCopied, readSettings, readSources } from '../shared/settings';
 import type { ViewerChange } from '../shared/viewer';
 import { VIEWER } from '../shared/viewer';
-import type { ExportResult } from './state/export';
+import type { ExportOutcome } from './state/export';
 import { dispatch } from './state/store';
 
 /**
@@ -221,12 +221,13 @@ function hand(blob: Blob, name: string): void {
 }
 
 /**
- * Exports the document as `order` says. A save gives the name written; a download hands
- * the browser the file, or the archive of the files, and gives `null`; an export refused
- * gives why nothing was written.
+ * Exports the document as `order` says. A save, by either action, gives the folder and the
+ * name written; a download hands the browser the file, or the archive of the files; a
+ * cancelled choice of a place (`204`) writes nothing; an export refused gives why nothing
+ * was written.
  */
-export async function exportDocument(order: ExportOrder): Promise<ExportResult | null> {
-  const action = order.action === 'save' ? 'save the export' : 'download the export';
+export async function exportDocument(order: ExportOrder): Promise<ExportOutcome> {
+  const action = order.action === 'download' ? 'download the export' : 'save the export';
   try {
     const response = await fetch(EXPORT, {
       method: 'POST',
@@ -241,10 +242,11 @@ export async function exportDocument(order: ExportOrder): Promise<ExportResult |
     if (order.action === 'download') {
       const name = downloadName(response.headers.get('Content-Disposition'));
       hand(await response.blob(), name ?? 'export');
-      return null;
+      return { kind: 'downloaded' };
     }
-    const name = readSavedName(await response.json());
-    return name !== null ? { kind: 'saved', name } : { kind: 'refused', reason: `Failed to ${action}: the server’s answer is not understood`, log: null, documentErrors: false };
+    if (order.action === 'save_as' && response.status === 204) return { kind: 'cancelled' };
+    const saved = readSaved(await response.json());
+    return saved !== null ? { kind: 'saved', ...saved } : { kind: 'refused', reason: `Failed to ${action}: the server’s answer is not understood`, log: null, documentErrors: false };
   } catch {
     return { kind: 'refused', reason: UNREACHED, log: null, documentErrors: false };
   }

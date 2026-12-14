@@ -65,7 +65,8 @@
 //!   [`LatexEnvironmentPayload::body_argument`]); only an environment carries
 //!   it, its definition and its calls alike, with the same value.
 //! - `source`: the name the document declared, where it differs from `name`.
-//! - `feature`: the feature that wrote the definition from its configuration
+//! - `feature`: the feature that wrote the definition from the settings (a
+//!   feature's configuration or option values)
 //!   ([`LatexDefinitionPayload::feature`]).
 //!
 //! # Reading a node's content slots
@@ -704,7 +705,7 @@ pub enum LatexDefinitionKind {
     /// before the style file is loaded (by the document class, a package or
     /// the author's own preamble) is kept, and the declaration does nothing.
     /// It takes no argument, its whole text is its `body` slot, and it is
-    /// always written by a feature from its own configuration
+    /// always written by a feature from the settings
     /// ([`feature`](field@LatexDefinitionPayload::feature)).
     Declaration,
 }
@@ -834,10 +835,11 @@ pub struct LatexDefinitionPayload {
     /// definition already, so [`LatexDefinitionKind::Macro`] leaves this
     /// `false`.
     pub body_argument: bool,
-    /// The feature that writes this definition from its own configuration,
-    /// where the definition is not one the document declared: `defterm` for
-    /// the environment of a defined term, whose begin code is the configured
-    /// lead-in. `None` for a recomposed user definition.
+    /// The feature that writes this definition from the settings (a
+    /// feature's configuration or option values), where the definition is
+    /// not one the document declared: `defterm` for the environment of a
+    /// defined term, whose begin code is the configured lead-in. `None` for a
+    /// recomposed user definition.
     ///
     /// Such a definition is written under the name it is given and always
     /// **guarded** — `\providecommand`, `\ProvideDocumentEnvironment`, the
@@ -846,9 +848,10 @@ pub struct LatexDefinitionPayload {
     /// before the style file is loaded wins; the style file writes it before
     /// the document's own definitions, under a comment line that gives the
     /// feature's name ([`RecomposedDefinition::feature`](super::RecomposedDefinition::feature)).
-    /// A feature stages one where the definition's text must be lowered — a
-    /// template of its configuration, written through the ordinary rules —
-    /// which a definition piece, fixed text, cannot hold.
+    /// A feature stages one where the definition's text depends on the
+    /// settings, such as a template of its configuration lowered through the
+    /// ordinary rules or the value of a render option, which a definition
+    /// piece, fixed text, cannot hold.
     pub feature: Option<String>,
 }
 
@@ -869,9 +872,9 @@ impl LatexDefinitionPayload {
         }
     }
 
-    /// The same definition written by the feature `feature` from its own
-    /// configuration ([`feature`](field@Self::feature)): guarded, under the
-    /// name it is given.
+    /// The same definition written by the feature `feature` from the
+    /// settings ([`feature`](field@Self::feature)): guarded, under the name
+    /// it is given.
     pub fn of_feature(mut self, feature: impl Into<String>) -> Self {
         self.feature = Some(feature.into());
         self

@@ -1,8 +1,8 @@
-//! `flm watch` and the bare form `flm FILE`, run as the binary over files under the build
-//! folder: the link the program gives, the page served, an update after a change, Ctrl+C; the
-//! browser opened through a program the test supplies (the environment variable
-//! `BROWSER`); the editor a place opens in, among programs the test puts on the search path
-//! (the environment variable `PATH`); what the preview refuses. (What `-V` under `render`
+//! `flm watch`, run as the binary over files under the build folder: the link the program
+//! gives, the page served, an update after a change, Ctrl+C; the browser opened through a
+//! program the test supplies (the environment variable `BROWSER`); the editor a place opens
+//! in, among programs the test puts on the search path (the environment variable `PATH`);
+//! what the preview refuses, and what the short form `flm INPUT` refuses alike. (What `-V` under `render`
 //! opens is tested in process, in the crate itself, since it opens a window otherwise.)
 //! Every wait has an upper bound and ends as soon as what is expected arrives; the system
 //! chooses the port (`--port 0`), and no browser window or editor opens. Each test runs
@@ -201,38 +201,36 @@ fn updates(address: &str) -> Receiver<String> {
 
 #[cfg(unix)]
 #[test]
-fn the_preview_serves_the_page_updates_it_and_ends_on_the_interrupt_both_spellings() {
-    for (name, args) in [("bare", &["paper.flm", "--port", "0"][..]), ("watch", &["watch", "paper.flm", "--port", "0"][..])] {
-        let dir = folder(name);
-        std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
-        let browser = recorder(&dir);
-        let mut running = Running::start(&dir, args, &browser);
-        let address = running.address();
-        running.logged("build 1 done");
-        let page = get(&address, "/");
-        assert!(page.contains("Hello world."), "{page}");
-        assert!(page.contains("flm.preview.script"), "{page}");
-        // The browser was opened on the link given, the tools page's.
-        let tools = format!("{address}.flm-preview/");
-        assert!(running.seen.iter().any(|record| record["kind"] == "preview-link" && record["url"] == *tools), "{:?}", running.seen);
-        eventually("the browser opened", || opened(&dir) == [tools.clone()]);
-        assert!(get(&address, "/.flm-preview/").contains("/.flm-preview/assets/tools.js"));
+fn the_preview_serves_the_page_updates_it_and_ends_on_the_interrupt() {
+    let dir = folder("served");
+    std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
+    let browser = recorder(&dir);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--port", "0"], &browser);
+    let address = running.address();
+    running.logged("build 1 done");
+    let page = get(&address, "/");
+    assert!(page.contains("Hello world."), "{page}");
+    assert!(page.contains("flm.preview.script"), "{page}");
+    // The browser was opened on the link given, the tools page's.
+    let tools = format!("{address}.flm-preview/");
+    assert!(running.seen.iter().any(|record| record["kind"] == "preview-link" && record["url"] == *tools), "{:?}", running.seen);
+    eventually("the browser opened", || opened(&dir) == [tools.clone()]);
+    assert!(get(&address, "/.flm-preview/").contains("/.flm-preview/assets/tools.js"));
 
-        let updates = updates(&address);
-        std::fs::write(dir.join("paper.flm"), "---\ntitle: A paper\n---\nHello again.\n").unwrap();
-        running.logged("changed paper.flm");
-        // The update that carries the change. The system may report the file's first
-        // writing late, which causes a build of the same text before it.
-        loop {
-            let update = updates.recv_timeout(BOUND).expect("an update within the bound");
-            if update.contains("Hello again.") {
-                assert!(update.contains("\"page\":\"regions\""), "{update}");
-                break;
-            }
+    let updates = updates(&address);
+    std::fs::write(dir.join("paper.flm"), "---\ntitle: A paper\n---\nHello again.\n").unwrap();
+    running.logged("changed paper.flm");
+    // The update that carries the change. The system may report the file's first
+    // writing late, which causes a build of the same text before it.
+    loop {
+        let update = updates.recv_timeout(BOUND).expect("an update within the bound");
+        if update.contains("Hello again.") {
+            assert!(update.contains("\"page\":\"regions\""), "{update}");
+            break;
         }
-        assert!(get(&address, "/").contains("Hello again."));
-        assert_eq!(running.interrupt(), Some(0), "{name}");
     }
+    assert!(get(&address, "/").contains("Hello again."));
+    assert_eq!(running.interrupt(), Some(0));
 }
 
 #[cfg(unix)]
@@ -241,7 +239,7 @@ fn no_browser_opens_nothing() {
     let dir = folder("no-browser");
     std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["paper.flm", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--no-browser", "--port", "0"], &browser);
     let address = running.address();
     running.logged("build 1 done");
     assert!(get(&address, "/").contains("Hello world."));
@@ -259,7 +257,7 @@ fn a_place_opens_in_the_editor_the_command_line_asks_for() {
     // Two editors on the search path, Code first; the command line asks for Zed.
     let bin = dir.join("bin");
     let (code, zed) = (editor(&bin, "code"), editor(&bin, "zed"));
-    let args = ["paper.flm", "--no-browser", "--port", "0", "--editor", "zed"];
+    let args = ["watch", "paper.flm", "--no-browser", "--port", "0", "--editor", "zed"];
     let mut running = Running::start_with_path(&dir, &args, &browser, Some(&bin));
     let address = running.address();
     running.logged("build 1 done");
@@ -280,16 +278,40 @@ fn the_editor_command_of_the_command_line_counts_over_the_viewer_settings() {
     // on the command line.
     let bin = dir.join("bin");
     let (given, set) = (editor(&bin, "myeditor"), editor(&bin, "fileeditor"));
-    let settings = dir.join(".flm/watch.json");
+    let settings = dir.join(".flm/settings.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     std::fs::write(&settings, r#"{"editor_command": "fileeditor {file}"}"#).unwrap();
-    let args = ["paper.flm", "--no-browser", "--port", "0", "--editor-command", "myeditor +{line} {file}"];
+    let args = ["watch", "paper.flm", "--no-browser", "--port", "0", "--editor-command", "myeditor +{line} {file}"];
     let mut running = Running::start_with_path(&dir, &args, &browser, Some(&bin));
     let address = running.address();
     running.logged("build 1 done");
     open_place(&address);
     eventually("the command line's command ran", || given.exists());
     assert!(!set.exists(), "the viewer settings' command did not run");
+    assert_eq!(running.interrupt(), Some(0));
+}
+
+/// Under `--no-server`, the program builds the document and builds it again after a change,
+/// gives no link, opens no browser, and listens at no port, not even at the one `--port`
+/// names.
+#[cfg(unix)]
+#[test]
+fn without_a_server_the_program_builds_and_listens_at_no_port() {
+    let dir = folder("no-server");
+    std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
+    let browser = recorder(&dir);
+    // A port free a moment ago, which the program is given.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--no-server", "--port", &port.to_string()], &browser);
+    running.logged("build 1 done");
+    std::fs::write(dir.join("paper.flm"), "---\ntitle: A paper\n---\nHello again.\n").unwrap();
+    running.logged("changed paper.flm");
+    running.record_where("the end of the build", |record| {
+        record["kind"] == "log" && record["text"].as_str().is_some_and(|text| text.ends_with(" done"))
+    });
+    assert!(running.seen.iter().all(|record| record["kind"] != "preview-link"), "{:?}", running.seen);
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(opened(&dir).is_empty());
     assert_eq!(running.interrupt(), Some(0));
 }
 
@@ -301,12 +323,13 @@ fn what_the_preview_refuses_is_reported_and_nothing_is_served_or_opened() {
     let dir = folder("refused");
     std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
     let browser = recorder(&dir);
-    let cases: [&[&str]; 12] = [
-        &["--editor", "nano", "paper.flm"],
+    // The cases without a command name check that the short form `flm INPUT` refuses them
+    // in the same way: an option outside `-p`, `-O` and `-o`, or no input file.
+    let cases: [&[&str]; 11] = [
+        &["watch", "--editor", "nano", "paper.flm"],
         &["watch", "--editor", "emacs", "paper.flm"],
         &["watch", "--editor-command", "myeditor '{file}", "paper.flm"],
-        &["-o", "paper.html", "paper.flm"],
-        &["watch", "-o", "paper.html", "paper.flm"],
+        &["watch", "-o", "-", "paper.flm"],
         &["-c", "Some text."],
         &["watch", "-c", "Some text."],
         &["-"],
@@ -333,6 +356,132 @@ fn what_the_preview_refuses_is_reported_and_nothing_is_served_or_opened() {
     assert!(!dir.join("out.html").exists());
 }
 
+// --- the files of `-o` --------------------------------------------------------------------------
+
+/// Reads records until the `written` record of a build, and gives it.
+fn written(running: &mut Running) -> serde_json::Value {
+    running.record_where("the files written", |record| record["kind"] == "written")
+}
+
+/// `flm watch -o` writes the files of each build with the names that `flm render -o` gives
+/// them, and writes them again after a change; the preview serves the same page.
+#[cfg(unix)]
+#[test]
+fn the_files_of_each_build_are_written_with_the_names_render_gives_them() {
+    let dir = folder("output");
+    std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
+    let browser = recorder(&dir);
+    let args = ["watch", "paper.flm", "--no-browser", "--port", "0", "-o", "out/paper.html"];
+    let mut running = Running::start(&dir, &args, &browser);
+    let address = running.address();
+    let first = written(&mut running);
+    assert_eq!(first["number"], 1, "{first}");
+    assert_eq!(first["files"], serde_json::json!(["paper.html"]), "{first}");
+    assert_eq!(first["folder"], dir.join("out").display().to_string(), "{first}");
+    let page = std::fs::read_to_string(dir.join("out/paper.html")).unwrap();
+    assert!(page.contains("Hello world."), "{page}");
+    assert_eq!(get(&address, "/"), get(&address, "/paper.html"));
+    assert!(get(&address, "/").contains("Hello world."));
+
+    std::fs::write(dir.join("paper.flm"), "---\ntitle: A paper\n---\nHello again.\n").unwrap();
+    let again = written(&mut running);
+    assert!(again["number"].as_u64().unwrap() > 1, "{again}");
+    let page = std::fs::read_to_string(dir.join("out/paper.html")).unwrap();
+    assert!(page.contains("Hello again."), "{page}");
+    assert_eq!(running.interrupt(), Some(0));
+
+    // The names that `flm render -o` gives, from another folder holding the same document.
+    let other = folder("output-render");
+    std::fs::write(other.join("paper.flm"), PAPER).unwrap();
+    let rendered = Command::new(env!("CARGO_BIN_EXE_flm"))
+        .args(["render", "-o", "out/paper.html", "paper.flm"])
+        .current_dir(&other)
+        .env("HOME", &other)
+        .env_remove("FLMPATH")
+        .output()
+        .unwrap();
+    assert!(rendered.status.success(), "{rendered:?}");
+    assert_eq!(names(&dir.join("out")), names(&other.join("out")));
+}
+
+/// A file that the build reads is not written over: the build's files are not written, and
+/// an error says so.
+#[cfg(unix)]
+#[test]
+fn a_file_that_the_build_reads_is_not_written_over() {
+    let dir = folder("output-read");
+    std::fs::write(dir.join("paper.flm"), "Main \\input{included.html}\n").unwrap();
+    std::fs::write(dir.join("included.html"), "included\n").unwrap();
+    let browser = recorder(&dir);
+    let args = ["watch", "paper.flm", "--no-server", "-o", "included.html"];
+    let mut running = Running::start(&dir, &args, &browser);
+    running.record_where("the error", |record| record["kind"] == "problem" && record["severity"] == "error");
+    running.logged("build 1 done");
+    assert!(running.seen.iter().all(|record| record["kind"] != "written"), "{:?}", running.seen);
+    assert_eq!(std::fs::read_to_string(dir.join("included.html")).unwrap(), "included\n");
+    assert!(!dir.join(".included.html.flm-written").exists());
+    assert_eq!(running.interrupt(), Some(0));
+}
+
+/// `flm watch --final -o` writes, byte for byte, the files that `flm render -o` writes with
+/// the same other options, and serves no preview.
+///
+/// The document's images are given under the strategies `reference` and `copy`, so that the
+/// page holds addresses computed from the output folder, and the copies are named after the
+/// output file. (Under the default strategy, `data-uri`, the page holds the images itself,
+/// and nothing would depend on the output folder.)
+#[cfg(unix)]
+#[test]
+fn final_files_are_the_bytes_that_render_writes() {
+    let dir = folder("final");
+    let documents = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/documents");
+    std::fs::copy(documents.join("every-feature.flm"), dir.join("paper.flm")).unwrap();
+    std::fs::create_dir_all(dir.join("figures")).unwrap();
+    for name in names(&documents.join("figures")) {
+        std::fs::copy(documents.join("figures").join(&name), dir.join("figures").join(&name)).unwrap();
+    }
+    let contents = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        names(dir).into_iter().map(|name| (name.clone(), std::fs::read(dir.join(&name)).unwrap())).collect()
+    };
+    for strategy in ["reference", "copy"] {
+        let setting = format!("graphics.strategy.html={strategy}");
+        let rendered = Command::new(env!("CARGO_BIN_EXE_flm"))
+            .args(["render", "-O", &setting, "-o", "out/paper.html", "paper.flm"])
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env_remove("FLMPATH")
+            .output()
+            .unwrap();
+        assert!(rendered.status.success(), "{rendered:?}");
+        let by_render = contents(&dir.join("out"));
+        let page = String::from_utf8_lossy(&by_render.iter().find(|(name, _)| name == "paper.html").unwrap().1).into_owned();
+        match strategy {
+            "reference" => assert!(page.contains("src=\"../figures/plot.png\""), "{page}"),
+            _ => assert!(by_render.iter().any(|(name, _)| name.starts_with("paper-plot-")), "{:?}", names(&dir.join("out"))),
+        }
+        std::fs::remove_dir_all(dir.join("out")).unwrap();
+
+        let browser = recorder(&dir);
+        let args = ["watch", "--final", "-O", &setting, "-o", "out/paper.html", "paper.flm"];
+        let mut running = Running::start(&dir, &args, &browser);
+        let first = written(&mut running);
+        assert_eq!(first["number"], 1, "{first}");
+        assert!(running.seen.iter().all(|record| record["kind"] != "preview-link"), "{:?}", running.seen);
+        assert_eq!(running.interrupt(), Some(0));
+        let by_watch = contents(&dir.join("out"));
+        assert_eq!(
+            by_watch.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            by_render.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            "{strategy}"
+        );
+        for ((name, watched), (_, rendered)) in by_watch.iter().zip(&by_render) {
+            assert!(watched == rendered, "{strategy}, {name}: the bytes differ");
+        }
+        assert!(opened(&dir).is_empty());
+        std::fs::remove_dir_all(dir.join("out")).unwrap();
+    }
+}
+
 // --- what `-v` prints ------------------------------------------------------------------------------
 
 /// Under `--json-messages`, the preview writes JSON records on standard error: the
@@ -346,7 +495,7 @@ fn json_messages_writes_the_preview_s_lines_and_builds_as_records() {
     let dir = folder("json-messages");
     std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["paper.flm", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--no-browser", "--port", "0"], &browser);
     let address = running.address();
     running.logged("build 1 done");
     assert!(get(&address, "/").contains("Hello world."));
@@ -365,11 +514,35 @@ fn json_messages_writes_the_preview_s_lines_and_builds_as_records() {
 
 #[cfg(unix)]
 #[test]
+fn without_continuing_with_errors_a_build_of_a_document_with_an_error_gives_no_output() {
+    let dir = folder("no-continue-with-errors");
+    std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
+    let browser = recorder(&dir);
+    let args = ["watch", "paper.flm", "--no-browser", "--port", "0", "--no-continue-with-errors"];
+    let mut running = Running::start(&dir, &args, &browser);
+    let address = running.address();
+    running.logged("build 1 done");
+    assert!(get(&address, "/").contains("Hello world."));
+    std::fs::write(dir.join("paper.flm"), "---\ntitle: A paper\n---\nHello \\nosuchmacro Zanzibar.\n").unwrap();
+    running.record_where("the error", |record| {
+        record["kind"] == "diagnostic" && record["id"] == "core.specs.unresolvable-command"
+    });
+    running.record_where("the end of the build", |record| {
+        record["kind"] == "log" && record["text"].as_str().is_some_and(|text| text.ends_with(" done"))
+    });
+    // The output served is still the first build's.
+    let page = get(&address, "/");
+    assert!(page.contains("Hello world.") && !page.contains("Zanzibar"), "{page}");
+    assert_eq!(running.interrupt(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
 fn verbose_prints_the_packages_and_the_workflow_as_render_does() {
     let dir = folder("verbose");
     std::fs::write(dir.join("paper.flm"), PAPER).unwrap();
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["paper.flm", "-v", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "-v", "--no-browser", "--port", "0"], &browser);
     running.logged("build 1 done");
     let seen = running.seen.clone();
     let before = |text: &str| seen.iter().any(|record| record["text"].as_str().is_some_and(|logged| logged.starts_with(text)));
@@ -426,7 +599,7 @@ fn the_settings_tool_reads_the_schema_and_a_change_is_built_as_any_save_of_the_f
     let paper = "---\ntitle: A paper\n---\n\\begin{theorem}\nA claim.\n\\end{theorem}\n";
     std::fs::write(dir.join("paper.flm"), paper).unwrap();
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["paper.flm", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--no-browser", "--port", "0"], &browser);
     let address = running.address();
     running.logged("build 1 done");
     assert!(get(&address, "/").contains("flm-theorems-theorem"));
@@ -481,6 +654,7 @@ fn the_settings_tool_reads_the_schema_and_a_change_is_built_as_any_save_of_the_f
 
 /// A data extension beside the document, which defines the macro `\project` with a
 /// documentation text.
+#[cfg(all(unix, feature = "bundled-extensions"))]
 const NOTES: &str = "flm:\n  features:\n    userdefs:\n      macros:\n        project:\n          \
                      content: 'the project'\n          docs: \"The project of the course.\\n\\nIt is written as text.\"\n";
 
@@ -497,7 +671,7 @@ fn the_help_pages_hold_the_document_s_own_command_and_a_path_without_a_page_answ
     let content = "The \\project is late.\n";
     std::fs::write(dir.join("paper.flm"), format!("---\nflm:\n  use: [notes]\n---\n{content}")).unwrap();
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["paper.flm", "--no-browser", "--port", "0", "--math", "passthrough"], &browser);
+    let mut running = Running::start(&dir, &["watch", "paper.flm", "--no-browser", "--port", "0", "--math", "passthrough"], &browser);
     let address = running.address();
     running.logged("build 1 done");
 
@@ -566,7 +740,7 @@ fn with_wordcount(name: &str) -> PathBuf {
 fn the_preview_rebuilds_when_a_script_of_an_extension_is_saved() {
     let dir = with_wordcount("script");
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["wordcount.flm", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "wordcount.flm", "--no-browser", "--port", "0"], &browser);
     let address = running.address();
     running.logged("build 1 done");
     assert!(get(&address, "/").contains("LISTEN!"));
@@ -584,7 +758,7 @@ fn the_preview_rebuilds_when_a_script_of_an_extension_is_saved() {
 fn the_settings_tool_s_schema_holds_the_settings_of_a_scripted_feature() {
     let dir = with_wordcount("settings-js");
     let browser = recorder(&dir);
-    let mut running = Running::start(&dir, &["wordcount.flm", "-p", "counted", "--no-browser", "--port", "0"], &browser);
+    let mut running = Running::start(&dir, &["watch", "wordcount.flm", "-p", "counted", "--no-browser", "--port", "0"], &browser);
     let address = running.address();
     running.logged("build 1 done");
     let printed = Command::new(env!("CARGO_BIN_EXE_flm"))
@@ -679,7 +853,10 @@ fn an_export_saved_from_the_preview_writes_what_its_command_line_writes() {
     let (status, body) =
         post_answer(&address, "/.flm-preview/export", r#"{"profile": "text", "action": "save", "continue_with_errors": false}"#);
     assert_eq!(status, 200, "{body}");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({"name": "paper.txt", "files": ["paper.txt"]}));
+    // The folder written into is the document's, resolved against the folder `flm watch` was
+    // started in.
+    let saved = serde_json::json!({"name": "paper.txt", "files": ["paper.txt"], "folder": dir.join("doc").display().to_string()});
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), saved);
     assert_eq!(running.interrupt(), Some(0));
 
     // The command line, without `--view`, run from another folder holding the same document.

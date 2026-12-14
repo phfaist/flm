@@ -71,8 +71,7 @@ function run_preamble(tex, preamble) {
     MathJax.convert(tex, preamble, false);
   } catch (error) {
     if (!(error instanceof MathJax.TexError)) throw error;
-    throw new Error("the `preamble` of the feature `math-mathjax` must be TeX that MathJax accepts; "
-      + `MathJax reports: ${error.message}`);
+    throw new Error(`Failed to process setting ‘preamble’ of feature ‘math-mathjax’: ${error.message}`);
   }
 }
 
@@ -98,14 +97,16 @@ const check = {
     const tree = cx.my_tree();
     if (tree === null) return;
     for (const node of tree.root().descendants().elements([ENVIRONMENT])) {
+      const environment = node.name();
       equation_lines(node).forEach((line, index) => {
         if ([...line.content].some(is_content)) return;
         out.diags({
           id: EMPTY_LINE,
           severity: "error",
-          message: `line ${index} (counting from 0) of the \`${node.name()}\` environment must hold mathematics; `
-            + "a `\\label`, `\\tag` or `\\nonumber` alone is not mathematics",
+          message: `Missing mathematics on line ${index + 1} of the ‘${environment}’ environment; `
+            + "‘\\label’, ‘\\tag’ and ‘\\nonumber’ do not count as mathematics",
           at: line.content.get(0) ?? node,
+          data: { environment, line: index + 1 },
         });
       });
     }

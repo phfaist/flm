@@ -376,81 +376,118 @@ impl SingletonTable for HtmlPieces {
 
 // --- conditions -------------------------------------------------------------------------
 
-/// Condition `flm.html.stage-failed` (Error): a stage of this backend could not
-/// read or write a table or an option it declared, or the emitter met an
-/// element it does not write.
+/// The error that is reported when a stage of the HTML backend fails because
+/// of an error in the program (id `flm.html.stage-failed`).
 ///
-/// The first case means the stage runs in a plan its declarations do not
-/// describe; the second means an element outside the backend's native set
-/// reached the emitter. Both report a mistake in the library or in an
-/// extension, never anything a document can write. Recovery: the stage's
-/// output is absent, or the node writes nothing.
+/// A document cannot cause this error. A stage fails in the following cases:
+///
+/// - The stage accesses a table or an option that it did not declare, or
+///   accesses a table with a value type that differs from the declared one
+///   (see [`AccessError`](crate::core::data::store::AccessError)). This
+///   happens only when the code of a stage is faulty.
+/// - The HTML emitter ([`emit_tree`]) meets an element that it cannot write,
+///   that is, the lowered tree contains an element that the backend does not
+///   write natively ([`native_elements`](super::native_elements)). This error
+///   is reported at the node, and the node is not written.
+/// - The final stage [`HtmlFinalStage`] cannot add the page to its artifact
+///   set.
+///
+/// Except for an element that the emitter cannot write, the error is reported
+/// at no position in the document. The consequences for the page depend on
+/// the stage:
+///
+/// - If the emit stage [`HtmlEmitStage`] fails for a tree, the tree has no
+///   HTML and is absent from the page.
+/// - If the stage [`HtmlEmitPiecesStage`] fails, the page contains no
+///   pieces.
+/// - If the stage
+///   [`ResolveDefinitionsStage`](super::defs::ResolveDefinitionsStage) fails,
+///   the page contains no stylesheets and no scripts. If this stage cannot
+///   read the table that supplies a part of a definition, only this part is
+///   empty.
+/// - If the regions stage [`HtmlRegionsStage`] or the final stage
+///   [`HtmlFinalStage`] fails, no page is produced.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.stage-failed",
-    message = "the stage `{stage}` failed: {detail}"
+    message = "{detail} [in stage ‘{stage}’]"
 )]
 pub struct StageFailed {
-    /// The name of the stage.
+    /// The name of the stage: `flm.html.emit`, `flm.html.emit-pieces`,
+    /// `flm.html.resolve-definitions`, `flm.html.regions` or
+    /// `flm.html.final.singlefile`. For an element that the emitter cannot
+    /// write, the name is `flm.html.emit`, also when the emitter writes a
+    /// piece.
     pub stage: String,
-    /// What failed, as text.
+    /// The description of the failure.
     pub detail: String,
 }
 
-/// Condition `flm.html.missing-subtree` (Error): a `flm.pres.subtree` node
-/// places a document tree that has no HTML for this backend, because its
-/// lowering or its emission failed, or because the identifier refers to no
-/// tree.
+/// The error that is reported when a document tree placed inside another tree
+/// has no HTML (id `flm.html.missing-subtree`).
 ///
-/// Reported by the regions stage, at no position in a document. Recovery:
-/// nothing is written in the node's place.
+/// A `flm.pres.subtree` node
+/// ([`SUBTREE`](crate::stdlib::backends::pres::SUBTREE)) places a document
+/// tree at its position. For instance, the lowering rule of `\input` creates
+/// such a node for a heading input (see the [`input`
+/// feature](crate::stdlib::features::input)). The regions stage
+/// [`HtmlRegionsStage`] writes the HTML of the placed tree at this position. A
+/// tree has no HTML when its lowering or its emission failed, which another
+/// condition reports, or when no tree has the identifier given in the node.
+///
+/// Reported by the regions stage once for each such placement, at no position
+/// in the document. Nothing is written at the position of the node.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.missing-subtree",
-    message = "the document tree `{tree}` is placed inside another tree, but it has no HTML to \
-               write there: no tree has that identifier, or that tree could not be converted to \
-               HTML"
+    message = "Missing HTML for document tree ‘{tree}’ placed inside another tree"
 )]
 pub struct MissingSubtree {
-    /// The placed tree.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.html.subtree-cycle` (Error): a `flm.pres.subtree` node
-/// places a document tree that is already being written, so the tree would be
-/// placed inside itself, directly or through other trees (a placement cycle).
+/// The error that is reported when a document tree is placed inside itself
+/// (id `flm.html.subtree-cycle`).
 ///
-/// Reported by the regions stage, at no position in a document. Recovery:
-/// nothing is written in the node's place.
+/// A `flm.pres.subtree` node places a document tree at its position (see
+/// [`MissingSubtree`]). This error is reported when the placed tree is already
+/// being written at this position, that is, when the node is inside the placed
+/// tree, directly or through other placed trees.
+///
+/// Reported by the regions stage [`HtmlRegionsStage`] at no position in the
+/// document. Nothing is written at the position of the node.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.subtree-cycle",
-    message = "the document tree `{tree}` must not be placed inside itself, but it is, \
-               directly or through other trees"
+    message = "Document tree ‘{tree}’ may not be placed inside itself (directly or \
+               through other trees)"
 )]
 pub struct SubtreeCycle {
-    /// The placed tree.
+    /// The identifier of the placed tree, e.g. `tree#2`.
     pub tree: String,
 }
 
-/// Condition `flm.html.piece-placement` (Error): a `flm.pres.subtree` node is
-/// inside a piece.
+/// The error that is reported when a piece places a document tree (id
+/// `flm.html.piece-placement`).
 ///
 /// A [piece](crate::core::piece::Piece) is a document-level value placed
-/// beside the document's content (the title, a list of notes); it is never
-/// placed inside a tree and never places a tree. Reported by
-/// [`HtmlEmitPiecesStage`] at the node's position. Recovery: nothing is written
-/// in the node's place.
+/// beside the content of the document, such as the title or a list of notes.
+/// A piece may not contain a `flm.pres.subtree` node, which places a document
+/// tree (see [`MissingSubtree`]).
+///
+/// Reported by the stage [`HtmlEmitPiecesStage`] at the position of the node.
+/// Nothing is written at the position of the node, and the rest of the piece
+/// is written as usual.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.piece-placement",
-    message = "the document tree `{tree}` cannot be placed inside `{piece}`, which the page \
-               places beside the document's content"
+    message = "Document tree ‘{tree}’ may not be placed inside piece ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The name of the piece.
+    /// The name of the piece, e.g. `flm.toc`.
     pub piece: String,
-    /// The tree the node places.
+    /// The identifier of the tree that the node places.
     pub tree: String,
 }
 

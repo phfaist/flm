@@ -104,9 +104,8 @@
 //!
 //! The subtree of a **construct node** — the element `flm.pres.html.tag`, one
 //! HTML tag a lowering rule staged itself — is exempt from all but the first
-//! two:
-//! a rule that stages a tag owns everything about it, so its tag name, its
-//! classes and its attributes are outside the contract by design. Which
+//! two: a rule that stages a tag owns everything about it, so its tag name,
+//! its classes and its attributes are outside the contract by design. Which
 //! goldens hold one, and which tag roots it, is recorded in this file
 //! (`ALLOWANCES`), because the bytes of a golden do not say where a
 //! construct node stood.

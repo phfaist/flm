@@ -269,9 +269,16 @@
   }
 
   /* Text written inside a formula is page text, not mathematics, so it is set
-     upright regardless of the slant of the formula around it. */
+     upright regardless of the slant of the formula around it.  TeX sets the
+     argument of a text command as one box, with its spaces as written and no
+     line break; `white-space: pre` does the same here.  The formula renderer
+     puts this element in a box of its own, at whose edges the browser would
+     otherwise drop the spaces, so that `\text{ such that }` would be set as
+     `\text{such that}`.  The whitespace of the argument reaches this element
+     already reduced to single spaces. */
   .flm-pres-math--text {
     font-style: normal;
+    white-space: pre;
   }
   /* An empty element of this class is a point in the formula that a
      reference can lead to, such as the start of an equation line.  It must

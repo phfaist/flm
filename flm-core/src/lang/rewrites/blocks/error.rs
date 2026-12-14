@@ -1,30 +1,30 @@
-//! The problems the [block-structure pass](super) reports: the conditions it
-//! recovers from, and the failure that leaves no tree.
+//! This module defines the errors that the [block-structure pass](super)
+//! reports.
 //!
-//! The pass reports a problem in one of two ways, as every part of FLM does
-//! (see [diagnostics](crate::guide::concepts_overview#diagnostics)):
+//! The pass reports a problem in one of two ways (see also
+//! [diagnostics](crate::guide::concepts_overview#diagnostics)):
 //!
-//! - A problem in the document's content is reported as an Error diagnostic
-//!   and the pass goes on: it returns the structured tree, and the diagnostic
-//!   marks the place of the problem. The conditions are [`BlockInInline`],
-//!   [`ParbreakInInline`] and [`DecoratorWithoutHome`]; each one's
-//!   documentation says what the pass does with the content.
-//! - A problem after which the pass cannot continue ends the pass with a
-//!   [`StructureError`], and there is **no tree**. One Error diagnostic
-//!   explains the absent tree ([`StructureError::diagnostic`]): the
-//!   [recursion guard](crate::lang::guard) refused the nesting depth, the pass
-//!   or an element's aspect broke an invariant of the tree builder, or no
-//!   [worker thread](crate::lang::guard::on_worker_thread) could be created.
+//! - A problem in the content of the document is reported as an Error
+//!   diagnostic at the position of the problem, and the pass continues. The
+//!   pass then still returns the structured tree. This module defines two
+//!   errors of this kind, [`BlockInInline`] and [`ParbreakInInline`]. The
+//!   error [`DecoratorWithoutHome`], which is caused by a faulty
+//!   block-structure hook, is reported in the same way.
+//! - A failure after which the pass cannot continue is returned as a
+//!   [`StructureError`], and the pass returns no tree.
+//!   [`StructureError::diagnostic`] returns the Error diagnostic that reports
+//!   the failure: [`NestingTooDeep`] when the content is nested too deeply,
+//!   [`NoWorkerThread`] when no worker thread could be created, and
+//!   [`StructureFailed`] when a program or an extension is faulty.
 //!
-//! No input document makes the pass panic.
+//! The pass does not panic on any input document.
 //!
-//! The pass has an error type of its own rather than
+//! The pass returns an error type of its own, [`StructureError`], and not
 //! [`RewriteError`](crate::core::stage::RewriteError), the error type of
-//! rewrite stages, because the pass is a
-//! plain function that can be called with no stage around it, and
-//! `RewriteError` belongs to the stages. The rewrite stage of the `blocks`
-//! feature ([`crate::stdlib::features::blocks`]) converts one into the other
-//! with [`StructureError::diagnostic`].
+//! rewrite stages, because the pass can be called without any stage. The
+//! rewrite stage of the [`blocks` feature](crate::stdlib::features::blocks)
+//! converts a [`StructureError`] into a `RewriteError` with
+//! [`StructureError::diagnostic`].
 
 use std::fmt;
 
@@ -39,196 +39,232 @@ use crate::lang::origin::FlmDiagnostic;
 
 // --- recovered conditions -------------------------------------------------------------
 
-/// Condition `flm.blocks.block-in-inline`: a node whose element has the block
-/// role [`Block`](crate::model::aspects::BlockRole::Block) is placed in a
-/// [content region](super) (a run of sibling nodes laid out together) laid out
-/// inline, such as the top level of a fragment laid out
-/// [`Inline`](crate::model::doc::FragmentLayout::Inline), a `{…}` group, an
-/// argument laid out inline, or a body laid out inline.
+/// The error that is reported when a block is placed inside inline content
+/// (id `flm.blocks.block-in-inline`).
 ///
-/// Recovery: the node is kept where it is written, among the inline content;
-/// the diagnostic is placed at the node. A lowering rule that renders
-/// such a node differently in an inline content region asks
-/// [`stands_in_blocks`](super::stands_in_blocks).
+/// A block is a node whose element has the block role
+/// [`Block`](crate::model::aspects::BlockRole::Block), such as a list or a
+/// quotation. Inline content is the content of a [content region](super) that
+/// is laid out inline, without paragraphs: for instance the argument of
+/// `\emph{…}`, the title of a heading, a `{…}` group, or the top level of a
+/// fragment laid out [`Inline`](crate::model::doc::FragmentLayout::Inline).
+///
+/// Reported by the [block-structure pass](super) at the position of the block.
+/// The block is kept where it is written, among the inline content. A lowering
+/// rule that renders such a block differently inside inline content can test
+/// the position of the block with [`stands_in_blocks`](super::stands_in_blocks).
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.block-in-inline",
     message = "Block-level element ‘{element}’ may not be placed inside inline content"
 )]
 pub struct BlockInInline {
-    /// The stable name of the node's element.
+    /// The type name of the element of the block, for instance `flm.defterm`.
     pub element: String,
 }
 
-/// Condition `flm.blocks.parbreak-in-inline`: a paragraph break (a blank line)
-/// is written in a [content region](super) (a run of sibling nodes laid out
-/// together) laid out inline: a `{…}` group, an argument
-/// laid out inline, a body laid out inline, or the top level of a fragment laid
-/// out [`Inline`](crate::model::doc::FragmentLayout::Inline).
+/// The error that is reported when a paragraph break is placed inside inline
+/// content (id `flm.blocks.parbreak-in-inline`).
 ///
-/// Recovery: the paragraph break is read as one space; the diagnostic is
-/// placed at the blank line.
+/// A paragraph break is a blank line. Inline content is the content of a
+/// [content region](super) that is laid out inline, without paragraphs: for
+/// instance the argument of `\emph{…}`, the title of a heading, a `{…}` group,
+/// or the top level of a fragment laid out
+/// [`Inline`](crate::model::doc::FragmentLayout::Inline).
+///
+/// Reported by the [block-structure pass](super) at the position of the blank
+/// line. The paragraph break is then read as one space.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.parbreak-in-inline",
     message = "Paragraph breaks may not be placed inside inline content"
 )]
 pub struct ParbreakInInline {
-    /// The kind of content region the paragraph break was found in: `group`,
-    /// `argument`, `body`, `fragment` (the top level), `list` (the content of a
-    /// container node inside inline content), or `run` (a run of nodes that a
-    /// block-structure hook laid out).
+    /// The kind of content region that contains the paragraph break:
+    ///
+    /// - `group`: a `{…}` group;
+    /// - `argument`: the content of an argument;
+    /// - `body`: the body of an environment, or another node slot;
+    /// - `fragment`: the top level of the tree;
+    /// - `list`: the content of a container node inside inline content;
+    /// - `run`: a run of nodes that a block-structure hook lays out inline.
     pub context: String,
 }
 
-/// Condition `flm.blocks.decorator-without-home`: an element's
-/// [block-structure hook](super::hook::BlockStructure) created a node through
-/// [`BlockStructurer::synthesize_callable`](super::hook::BlockStructurer::synthesize_callable)
-/// and returned without placing that node in any run of nodes it laid out, so
-/// the node has no place in the structured tree.
+/// Error representing a node that a block-structure hook created and did not
+/// place (id `flm.blocks.decorator-without-home`).
 ///
-/// This is a programming error in the hook. It is reported as a diagnostic
-/// rather than as a failure, so that one faulty element does not make the
-/// document lose its tree.
+/// A [block-structure hook](super::hook::BlockStructure) can create a node with
+/// [`BlockStructurer::synthesize_callable`](super::hook::BlockStructurer::synthesize_callable),
+/// for instance a decorator at the start of a paragraph. The hook must place
+/// each node that it creates in a run of nodes that it lays out with
+/// [`build_blocks`](super::hook::BlockStructurer::build_blocks) or
+/// [`build_inline`](super::hook::BlockStructurer::build_inline).
 ///
-/// Recovery: the node is dropped; the diagnostic is placed at the node whose
-/// hook created it.
+/// A document cannot cause this error: it is caused by a faulty hook. Reported
+/// by the [block-structure pass](super) when the hook returns, at the position
+/// of the node for which the hook was called. The created node is dropped. This
+/// error is reported as a diagnostic, and is not returned as a
+/// [`StructureError`], so that the pass still returns a structured tree when one
+/// hook is faulty.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.decorator-without-home",
     message = "Misconfigured block-structure hook ‘{hook}’: The hook failed to place a node for ‘{element}’"
 )]
 pub struct DecoratorWithoutHome {
-    /// The stable name of the created node's element.
+    /// The type name of the element of the created node.
     pub element: String,
-    /// The stable name of the element whose hook created the node.
+    /// The type name of the element whose hook created the node.
     pub hook: String,
 }
 
 // --- failures ---------------------------------------------------------------------------
 
-/// Condition `flm.blocks.structure-failed`: the pass failed for a reason in the
-/// program, not in the document: the pass itself, an element's
-/// [`BlockTransparent`](super::transparent::BlockTransparent) aspect or its
-/// [block-structure hook](super::hook::BlockStructure) broke an invariant of
-/// techy's tree builder, or the aspect or the hook reported a failure of its
-/// own.
+/// Error representing a failure of the block-structure pass that is caused by
+/// a faulty program or extension (id `flm.blocks.structure-failed`).
 ///
-/// Recovery: none; there is no tree. [`StructureError::diagnostic`] builds this
-/// diagnostic at the root of the tree and the caller records it in place of
-/// the tree.
+/// The pass fails in this way when the pass itself, the
+/// [`BlockTransparent`](super::transparent::BlockTransparent) aspect of an
+/// element or the [block-structure hook](super::hook::BlockStructure) of an
+/// element is faulty. For instance, the pass, the aspect or the hook
+/// stages nodes that techy's tree builder refuses, or the aspect or the hook
+/// reports a failure of its own. Each variant of [`StructureError`] other than
+/// `NestingTooDeep` and `WorkerThread` describes one such case.
+///
+/// A document cannot cause this error. [`StructureError::diagnostic`] returns
+/// this error at the position of the root of the tree that the pass was called
+/// on. The pass returns no structured tree. When the pass runs as a rewrite
+/// stage, the tree is then absent from the output of the run.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.structure-failed",
-    message = "Block and paragraph structure processing failed: {detail}"
+    message = "{detail}"
 )]
 pub struct StructureFailed {
-    /// What failed, as text: the [`Display`](fmt::Display) text of the
+    /// The message of the diagnostic: the [`Display`](fmt::Display) text of the
     /// [`StructureError`].
     pub detail: String,
 }
 
-/// Condition `flm.blocks.worker-thread-unavailable`: the pass was not run,
-/// because the calling thread is not a [worker
-/// thread](crate::lang::guard::on_worker_thread) and the operating system
-/// refused to create one.
+/// The error that is reported when the operating system fails to create a
+/// worker thread for the block-structure pass (id
+/// `flm.blocks.worker-thread-unavailable`).
 ///
-/// The pass runs only on a worker thread, whose declared stack size gives the
-/// [recursion guard](crate::lang::guard) its budget, so that the guard can
-/// refuse deeply nested content with a diagnostic before the stack overflows.
+/// The pass walks the tree recursively, so it runs on a worker thread, a thread
+/// that is marked with the size of its stack (see [the recursion guard and
+/// worker threads](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)).
+/// When the calling thread is not a worker thread, the pass creates one with a
+/// stack of [`WORKER_STACK_SIZE`](crate::lang::guard::WORKER_STACK_SIZE) bytes.
+/// This error is reported when the operating system fails to create this
+/// thread.
 ///
-/// Recovery: none; there is no tree.
+/// [`StructureError::diagnostic`] returns this error for
+/// [`StructureError::WorkerThread`], at the position of the root of the tree.
+/// The pass does not run and returns no structured tree.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.blocks.worker-thread-unavailable",
     message = "Failed to create a thread with a sufficiently large stack: {detail}"
 )]
 pub struct NoWorkerThread {
-    /// The operating system's error.
+    /// The error message of the operating system.
     pub detail: String,
 }
 
-/// The failure of a call to the [block-structure pass](super::pass) that
-/// returned no tree.
+/// A `StructureError` is the error that the [block-structure pass](super::pass)
+/// returns when it fails and returns no structured tree.
 ///
 /// [`structure`](super::structure) and
-/// [`structure_with_guard`](super::structure_with_guard) return it; an element's
-/// [`BlockTransparent`](super::transparent::BlockTransparent) aspect or
-/// [block-structure hook](super::hook::BlockStructure) returns it to report a
-/// failure of its own ([`StructureError::cut`], [`StructureError::hook`]), and
-/// the operations of [`BlockCutter`](super::transparent::BlockCutter) and
-/// [`BlockStructurer`](super::hook::BlockStructurer) return it when they fail.
+/// [`structure_with_guard`](super::structure_with_guard) return this error. The
+/// [`BlockTransparent`](super::transparent::BlockTransparent) aspect or the
+/// [block-structure hook](super::hook::BlockStructure) of an element returns it
+/// to end the pass with a failure of its own ([`StructureError::cut`],
+/// [`StructureError::hook`]). The operations of
+/// [`BlockCutter`](super::transparent::BlockCutter) and
+/// [`BlockStructurer`](super::hook::BlockStructurer), which these aspects call,
+/// also return it when they fail.
 ///
-/// Every variant corresponds to one Error diagnostic, which
-/// [`diagnostic`](StructureError::diagnostic) builds, so an absent tree is
-/// always explained.
+/// [`diagnostic`](StructureError::diagnostic) returns the Error diagnostic that
+/// reports the failure.
 #[derive(Debug, Clone)]
 pub enum StructureError {
-    /// The [recursion guard](crate::lang::guard) refused to descend further:
-    /// the content is nested too deeply. The diagnostic carries
-    /// [`NestingTooDeep`] (`flm.blocks.nesting-too-deep`).
+    /// The content is nested too deeply: the [recursion
+    /// guard](crate::lang::guard) stopped the pass. The diagnostic of this error
+    /// is [`NestingTooDeep`] (`flm.blocks.nesting-too-deep`).
     NestingTooDeep {
-        /// The guard's explanation of which limit was reached.
+        /// techy's description of the limit that was reached.
         detail: String,
     },
-    /// The pass was not run, because the operating system refused to create a
-    /// worker thread. The diagnostic carries [`NoWorkerThread`]
+    /// The operating system failed to create a worker thread, so the pass did
+    /// not run. The diagnostic of this error is [`NoWorkerThread`]
     /// (`flm.blocks.worker-thread-unavailable`).
     WorkerThread {
-        /// The operating system's error.
+        /// The error message of the operating system.
         detail: String,
     },
-    /// An operation of techy's tree builder failed: the pass, an aspect or a
-    /// hook broke an invariant of the builder, or asked for an edit of an
-    /// argument or a node slot (techy's `ParsedSlot`, a part of a node's
-    /// content outside its arguments) that the builder refuses. The diagnostic
-    /// carries [`StructureFailed`].
+    /// techy rejected an operation that the pass itself, a
+    /// [`BlockTransparent`](super::transparent::BlockTransparent) aspect or a
+    /// [block-structure hook](super::hook::BlockStructure) performed through
+    /// the restage context ([`StructureCx`](super::hook::StructureCx)) or its
+    /// tree builder. The diagnostic of this error is [`StructureFailed`].
     ///
-    /// The error is boxed because the type is recursive: techy's restage error
-    /// can hold an error of the walk, which is this type again.
+    /// The techy error is boxed because the type is recursive: a
+    /// [`RestageError`] can contain an error of this type.
     Restage(Box<RestageError<StructureError>>),
-    /// An element's [block-structure hook](super::hook::BlockStructure)
-    /// reported a failure of its own ([`StructureError::hook`]). The diagnostic
-    /// carries [`StructureFailed`].
+    /// A [block-structure hook](super::hook::BlockStructure) reported a failure
+    /// of its own with [`StructureError::hook`]. The diagnostic of this error is
+    /// [`StructureFailed`].
     Hook {
-        /// The element whose hook failed.
+        /// The type name of the element whose hook failed.
         element: ElementName,
-        /// The hook's explanation.
+        /// The description of the failure that the hook passed to
+        /// [`StructureError::hook`].
         detail: String,
     },
-    /// A block-structure hook asked for the body of a node that has no body
-    /// slot (the node slot marked by its body marker as the node's body, such
-    /// as an environment's body; see
-    /// [`FlmNodeExts`](crate::lang::flm::FlmNodeExts)), through
+    /// A block-structure hook called
     /// [`body_run`](super::hook::BlockStructurer::body_run) or
-    /// [`with_body`](super::hook::BlockStructurer::with_body). This is a
-    /// programming error in the hook. The diagnostic carries
-    /// [`StructureFailed`].
+    /// [`with_body`](super::hook::BlockStructurer::with_body) for a node that
+    /// has no body. The diagnostic of this error is [`StructureFailed`].
+    ///
+    /// The body of a node is the node slot that is marked as the body, such as
+    /// the body of an environment (see
+    /// [`FlmNodeExts`](crate::lang::flm::FlmNodeExts)). A node slot (techy's
+    /// `ParsedSlot`) is a part of the content of a node outside its arguments.
     NoBody {
-        /// The element of the node that has no body slot: the node the hook
-        /// passed to `body_run` or `with_body`, which is not always the node
-        /// the hook is attached to.
+        /// The type name of the element of the node that has no body. This node
+        /// is the node that the hook passed to `body_run` or `with_body`, which
+        /// is not always the node for which the hook was called.
         element: ElementName,
     },
-    /// An element's [`BlockTransparent`](super::transparent::BlockTransparent)
-    /// aspect reported a failure of its own ([`StructureError::cut`]), or
-    /// called an operation of [`BlockCutter`](super::transparent::BlockCutter)
-    /// wrongly, for example asked it to rebuild a part the node does not have.
-    /// The diagnostic carries [`StructureFailed`].
+    /// A [`BlockTransparent`](super::transparent::BlockTransparent) aspect
+    /// reported a failure of its own with [`StructureError::cut`]. This error
+    /// is also returned when the aspect calls an operation of
+    /// [`BlockCutter`](super::transparent::BlockCutter) with arguments that the
+    /// operation rejects, for instance a part to rebuild that the node does not
+    /// have. The diagnostic of this error is [`StructureFailed`].
     Cut {
-        /// The element whose aspect failed.
+        /// The type name of the element whose aspect failed.
         element: ElementName,
-        /// What failed.
+        /// The description of the failure.
         detail: String,
     },
 }
 
 impl StructureError {
-    /// Returns a [`StructureError::Hook`] for the element `element` whose
-    /// block-structure hook failed, with the hook's explanation `detail`. A hook
-    /// returns this to end the pass; a problem in the document is reported
-    /// through [`BlockStructurer::diagnose`](super::hook::BlockStructurer::diagnose)
+    /// Returns a [`StructureError::Hook`] error for the element `element`,
+    /// with the description `detail` of the failure.
+    ///
+    /// A block-structure hook returns this error to report a failure of its
+    /// own, which ends the pass with no tree. To report a problem in the
+    /// document and let the pass continue, a hook calls
+    /// [`BlockStructurer::diagnose`](super::hook::BlockStructurer::diagnose)
     /// instead.
+    ///
+    /// The message of the error consists of `detail` followed by the element in
+    /// brackets: `<detail> [in the block-structure hook of ‘<element>’]`.
+    /// Therefore, write `detail` as a complete message, with a capital letter
+    /// first and no final period, for instance `"Missing title argument"`.
     pub fn hook(element: ElementName, detail: impl Into<String>) -> StructureError {
         StructureError::Hook {
             element,
@@ -236,12 +272,20 @@ impl StructureError {
         }
     }
 
-    /// Returns a [`StructureError::Cut`] for the element `element` whose
-    /// [`BlockTransparent`](super::transparent::BlockTransparent) aspect
-    /// failed, with the aspect's explanation `detail`. An aspect returns this to
-    /// end the pass; a problem in the document is reported through
+    /// Returns a [`StructureError::Cut`] error for the element `element`, with
+    /// the description `detail` of the failure.
+    ///
+    /// A [`BlockTransparent`](super::transparent::BlockTransparent) aspect
+    /// returns this error to report a failure of its own, which ends the pass
+    /// with no tree. To report a problem in the document and let the pass
+    /// continue, an aspect calls
     /// [`BlockCutter::diagnose`](super::transparent::BlockCutter::diagnose)
     /// instead.
+    ///
+    /// The message of the error consists of `detail` followed by the element in
+    /// brackets: `<detail> [in the block-transparent aspect of ‘<element>’]`.
+    /// Therefore, write `detail` as a complete message, with a capital letter
+    /// first and no final period, for instance `"Missing content argument"`.
     pub fn cut(element: ElementName, detail: impl Into<String>) -> StructureError {
         StructureError::Cut {
             element,
@@ -249,14 +293,16 @@ impl StructureError {
         }
     }
 
-    /// Returns the Error diagnostic that explains the absent tree, positioned at
-    /// the root of `tree`, the tree the pass was called on. A rewrite stage
-    /// records it in place of that tree.
+    /// Returns the Error diagnostic that reports this error, at the position
+    /// of the root of `tree`, the tree that the pass was called on.
     ///
-    /// [`StructureError::NestingTooDeep`] gives the condition
-    /// [`NestingTooDeep`], and [`StructureError::WorkerThread`] the condition
-    /// [`NoWorkerThread`]; every other variant gives [`StructureFailed`], with
-    /// this error's [`Display`](fmt::Display) text as its detail.
+    /// The condition of the diagnostic is [`NestingTooDeep`] for
+    /// [`StructureError::NestingTooDeep`], [`NoWorkerThread`] for
+    /// [`StructureError::WorkerThread`], and [`StructureFailed`] for every
+    /// other variant. The message of [`StructureFailed`] is the
+    /// [`Display`](fmt::Display) text of this error.
+    ///
+    /// A rewrite stage records this diagnostic in place of the tree.
     pub fn diagnostic(&self, tree: &NodeTree<Flm>) -> FlmDiagnostic {
         let span = tree.root().span().clone();
         match self {
@@ -280,11 +326,11 @@ impl fmt::Display for StructureError {
             StructureError::WorkerThread { detail } => {
                 write!(f, "The operating system failed to create a thread with a sufficiently large stack: {detail}")
             }
-            StructureError::Restage(error) => write!(f, "Tree restaging failed: {error}"),
+            StructureError::Restage(error) => write!(f, "{error} [in the block-structure pass]"),
             StructureError::Hook { element, detail } => {
                 write!(
                     f,
-                    "The block-structure hook of ‘{element}’ failed: {detail}"
+                    "{detail} [in the block-structure hook of ‘{element}’]"
                 )
             }
             StructureError::NoBody { element } => {
@@ -294,7 +340,7 @@ impl fmt::Display for StructureError {
                 )
             }
             StructureError::Cut { element, detail } => {
-                write!(f, "Block and paragraph structure processing failed for ‘{element}’: {detail}")
+                write!(f, "{detail} [in the block-transparent aspect of ‘{element}’]")
             }
         }
     }
@@ -303,11 +349,13 @@ impl fmt::Display for StructureError {
 impl std::error::Error for StructureError {}
 
 impl From<RestageError<StructureError>> for StructureError {
-    /// Converts techy's restage error as techy documents it for a walk that
-    /// calls itself again: an error of the walk itself is returned unchanged,
-    /// a refusal of the recursion guard becomes
-    /// [`NestingTooDeep`](StructureError::NestingTooDeep), and any other error
-    /// is boxed as [`Restage`](StructureError::Restage).
+    /// Converts the error of a techy restage, the walk that builds a new tree
+    /// from an old one, into a `StructureError`.
+    ///
+    /// An error that the visitor of the walk returned
+    /// ([`RestageError::Visitor`]) is returned unchanged. A stop by the
+    /// recursion guard becomes [`StructureError::NestingTooDeep`]. Every other
+    /// error becomes [`StructureError::Restage`].
     fn from(error: RestageError<StructureError>) -> StructureError {
         match error {
             RestageError::Visitor(error) => error,

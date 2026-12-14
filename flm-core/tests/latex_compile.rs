@@ -117,14 +117,45 @@
 //! and the text such a reference contributes to a PDF bookmark is measured
 //! beside it.
 //!
+//! # References without the label hooks
+//!
+//! With the render option `label_hooks` off, a reference is a command
+//! followed by its keys, and its options select the command: `\ref` for
+//! `noprefix`, the capitalized command for `S` and `capital`, the reference
+//! command otherwise. `refs-no-hook.tex` writes `zref-clever`'s commands, the
+//! two options being unset, for references that carry `noprefix`, `S`,
+//! `capital`, `abbreviated` and a variant that a configuration declares,
+//! some to several targets. `refs-no-hook-cleveref.tex` writes `\cref` and
+//! `\Cref`, with the heading hook off too, and loads `cleveref` (after
+//! `hyperref`, which it must follow) through the style file's own requests.
+//! A test compiles both, reads what the references print, and reads from the
+//! log that the second never loads `zref-clever`.
+//!
+//! # Code blocks without the hook
+//!
+//! With the render option `code_block_hook` off, a code block is written in
+//! LaTeX's own `verbatim` (`verbatim-no-hook.tex`) or in `lstlisting` of the
+//! `listings` package (`verbatim-no-hook-lstlisting.tex`); each golden holds a
+//! block whose first line begins with a bracket and a block inside a
+//! footnote's argument, written through `\flmVerbatimBlock`. A test compiles
+//! the footnote's paragraph alone and reads that it prints the code and no
+//! bracket: `verbatim` takes no optional argument, and the call gives it none.
+//!
 //! # The heading hook's key-value argument
 //!
-//! `\flmHeading` takes a key-value argument of its own with two keys: `toc`,
-//! which the recomposed LaTeX writes on every heading, and `alt`, an alternative
+//! `\flmHeading` takes a key-value argument of its own with three keys: `toc`,
+//! which the recomposed LaTeX writes on every heading, `alt`, an alternative
 //! title for the table of contents and the PDF bookmark, which the recomposed
-//! LaTeX writes where a heading's options give `alt=`; one test compiles the
-//! golden `headings-alt` that holds it. The other tests at the end of this file
-//! write the argument by hand in a
+//! LaTeX writes where a heading's options give `alt=`, and `movable`, the title
+//! as shown again, which it writes where the title is not movable content (it
+//! holds a footnote, for instance); one test compiles the golden
+//! `headings-alt` that holds `alt`. Another compiles the goldens
+//! `xnotes-heading-titles*`, a heading of each form whose title holds a
+//! footnote, with and without the heading hook and the xnote hooks: no line
+//! of the table of contents, no bookmark and no running head holds a note,
+//! each note is printed once, numbered in order, and with the hook a
+//! reference to an unnumbered heading prints its title without a mark. The
+//! other tests at the end of this file write the argument by hand in a
 //! document of their own over the `headings` golden's style file. One pins the
 //! auxiliary file of a heading written *without* the argument against the bytes
 //! measured before the argument existed; the next pins the golden as the
@@ -149,9 +180,18 @@
 //! a footnote and a definition whose term holds one, each referred to twice,
 //! a second unnumbered float whose caption's alternative text leaves its
 //! footnote out, referred to twice, then a last footnote. What a reference
-//! prints is the display text of `\flmLabelsWithDisplayText`, the caption or
-//! the term as written: LaTeX sets the footnote again at each reference to the
-//! first two, and prints the alternative text alone for the third.
+//! prints is the display text of `\flmLabelsWithDisplayText`: for the first
+//! float, the caption as shown again, without its footnote, which a reference
+//! prints with no mark; for the term, the term as written, whose footnote
+//! LaTeX sets again at each reference; for the second float, the alternative
+//! text alone.
+//!
+//! The goldens `xnotes-float-captions*` hold a numbered float and an
+//! unnumbered labeled float, each with a caption that holds a footnote, each
+//! referred to, with and without the float hook and the xnote hooks. Their
+//! test compiles them with a list of figures: no line of the list holds a
+//! note, a reference to the unnumbered float prints its caption without a
+//! mark, and the footnote outside the floats is printed once.
 //!
 //! # A nested footnote
 //!
@@ -223,6 +263,10 @@
 //! uncompressed and counts the links to each definition's anchor: every
 //! `\flmTerm`, and none for `\flmTermInDefterm`; the hook in the title reaches
 //! the table of contents as its call and the bookmark as its text.
+//! `defterm-terms-no-hook.tex` holds the same document written with the
+//! render option `term_hooks` off: each term link as `\flmHyperref`, one in a
+//! heading's title, and the term inside its own definition as `\emph`; it
+//! compiles as every golden does.
 //!
 //! `defterm-unresolved.tex` holds references that resolve to nothing — a
 //! term, a term holding mathematics, an `\eqref` — each written under a key
@@ -264,6 +308,18 @@
 //! text of the references to the kinds of all six, each named with its
 //! kind's words — every kind declares a reference type of its own for
 //! `zref-clever` — and numbered in its kind's counter.
+//!
+//! `theorems-authored-no-title-hook.tex` and
+//! `theorems-resolved-no-title-hook.tex` hold proofs with a back-reference, a
+//! plain title, a title holding a command, a title that begins with a
+//! star and is not a back-reference, and a title that is one brace group
+//! beginning with a star, written with the render option
+//! `proof_title_hook` off: the title is the proof's optional argument itself,
+//! after an empty group where it begins with a star or is such a group in
+//! the authored form, and `\proofname\space (<title>)` in the resolved form.
+//! A test compiles both, plain and with `hyperref`, and reads the headings of
+//! the proofs: `phfthm` sets both star titles as titles, "Proof of *starred
+//! title" and "Proof of *grouped star title".
 //! `theorems-e2e-variants-authored.tex` and `theorems-e2e-variants-resolved.tex`
 //! reference a lemma in the wordings its kind declares and a host's kind in
 //! a variant of the host's own naming; a test reads what each reference
@@ -311,7 +367,9 @@
 //! height, over the packages `graphicx` and `adjustbox` (with `export`), whose
 //! key `max width` the hook's default gives. No image file is committed: every
 //! compilation writes a picture of one pixel at the plain relative path of each
-//! hook of its document ([`write_images`]).
+//! hook of its document ([`write_images`]). `graphics-no-hook.tex` is the same
+//! document with the render option `image_hook` off: each image is
+//! `\includegraphics` over `graphicx` alone.
 //!
 //! # Copies of shown content
 //!
@@ -329,12 +387,18 @@
 //! `cells-simple.tex`, `cells-tokens.tex`, `cells-content.tex`,
 //! `cells-float.tex`, `cells-wide.tex`, `cells-marks.tex` and
 //! `cells-host-styles.tex` hold tables of cells, each one call of the hook
-//! `\flmCellsTable` over `tabularray`: a header row, every style token, a cell
-//! holding a formula, a reference, a footnote, two paragraphs and a nested
-//! table, a table in a `table` float with a caption and references to it, a
-//! table wider than the line, which the hook sets again with the fitted
-//! columns, the comment lines of what the reader left out, and a host's
-//! custom styles. Their tests read the PDF's text: the float's caption and
+//! `\flmCellsTable` over `tabularray`, and `cells-no-hook.tex` tables
+//! written with the render option `cells_hook` off, each a `tblr`
+//! environment: a header row, every style token, a cell holding a formula,
+//! a reference, a footnote, two paragraphs and a nested table, a table in a
+//! `table` float with a caption and references to it, a table wider than
+//! the line, which the hook sets again with the fitted
+//! columns, the comment lines of what the reader left out, a host's custom
+//! styles, and, without the hook, a header row, a custom style, a nested
+//! table, two rows whose first cell begins with `[`, one in a `table`
+//! float, and a row whose first cell begins with `*`. Their tests read the
+//! PDF's text: the cells of the table without the hook, the brackets and the
+//! star included; the float's caption and
 //! the references to it, the two paragraphs of one cell, the wide table's
 //! text broken into lines; a cell's table commands composing with its entry
 //! and with one another, the later of two setting `cmd=` winning, and an
@@ -359,6 +423,14 @@
 //! PDF's text: `text [1]` for both spellings, the words of `\R`, and, where the
 //! page style sets the heading in the running head in capitals, the keys kept
 //! as written and the note uppercased.
+//!
+//! `citations-no-hook.tex` holds the same citations written with the render
+//! option `citation_hooks` off, as LaTeX's `\cite` with the default
+//! `citation_pre_space` before each chunk of `\cite` calls, an `\R` as its
+//! word followed by its calls, one of them in a heading's title. Its test
+//! compiles it the same way, plain and with `hyperref`, and reads the same
+//! text; `hyperref` warns that `\cite` is not allowed in the bookmark of that
+//! heading, which the render option's documentation states.
 //!
 //! # A style file named through the naming service
 //!
@@ -386,8 +458,10 @@ use std::sync::Arc;
 use flm_core::core::artifact::ArtifactNamer;
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::latex::escape_url;
-use flm_core::stdlib::backends::latex_recomposed;
+use flm_core::stdlib::backends::latex_recomposed::{self, LatexRecomposedRenderOptions};
+use flm_core::stdlib::backends::pres::{self, VerbatimDisplay, VerbatimKind, VerbatimPayload};
 use flm_core::stdlib::backends::lowering::NAMER_SLOT;
 use flm_core::stdlib::features::href::display;
 use flm_core::stdlib::{StdlibConfig, add_features};
@@ -395,6 +469,7 @@ use flm_core::stdlib::{StdlibConfig, add_features};
 mod common;
 
 use common::latex;
+use common::lowering::PresSite;
 use common::naming::JobNamer;
 use common::stdlib::run_workflow;
 
@@ -500,8 +575,8 @@ const NOT_COMPILED: &[(&str, &str)] = &[
     (
         "links-e2e-reported",
         "the document defines a term inside a heading's title, which FLM reports \
-         (`flm.blocks.block-in-inline`) and the recomposed LaTeX writes as the document wrote \
-         it, an environment inside the heading's argument; and its term links name terms \
+         (`flm.blocks.block-in-inline`); the heading's rule fails on the copy of the title \
+         and the recomposed LaTeX leaves the heading out; and its term links name terms \
          nothing defines, on purpose, so the undefined-reference check would reject the run",
     ),
     (
@@ -566,6 +641,11 @@ const NOT_COMPILED: &[(&str, &str)] = &[
     ),
     (
         "citations-e2e",
+        "the document cites keys no bibliography defines; compiled by its own test with a \
+         `thebibliography` appended",
+    ),
+    (
+        "citations-no-hook",
         "the document cites keys no bibliography defines; compiled by its own test with a \
          `thebibliography` appended",
     ),
@@ -806,13 +886,18 @@ const ONE_PIXEL_PNG: [u8; 67] = [
     0x42, 0x60, 0x82,
 ];
 
-/// Writes [`ONE_PIXEL_PNG`] into `dir` at the path of every image hook
-/// `\flmIncludeGraphics[…]{<path>}` of `body` whose path is a plain relative
-/// one — letters, digits, `/`, `.`, `-` and `_`, no `..` — so that the image a
+/// Writes [`ONE_PIXEL_PNG`] into `dir` at the path of every image of `body`,
+/// written as the hook `\flmIncludeGraphics[…]{<path>}` or as
+/// `\includegraphics[…]{<path>}`, whose path is a plain relative one —
+/// letters, digits, `/`, `.`, `-` and `_`, no `..` — so that the image a
 /// golden shows is there when it compiles.
 fn write_images(dir: &Path, body: &str) {
-    for (at, _) in body.match_indices("\\flmIncludeGraphics") {
-        let rest = &body[at + "\\flmIncludeGraphics".len()..];
+    let commands = ["\\flmIncludeGraphics", "\\includegraphics"];
+    let starts = commands
+        .iter()
+        .flat_map(|command| body.match_indices(command).map(move |(at, _)| at + command.len()));
+    for start in starts {
+        let rest = &body[start..];
         let rest = match rest.strip_prefix('[') {
             Some(keys) => keys.split_once(']').map_or("", |(_, after)| after),
             None => rest,
@@ -1595,6 +1680,44 @@ fn an_escaped_block_sets_what_a_block_written_out_in_full_sets_under() {
     assert_eq!(full, call, "{}", result.log);
     // The comparison says something only if the block was set at all.
     assert_ne!(full, "0.0pt/0.0pt/0.0pt", "{}", result.log);
+}
+
+#[test]
+fn a_block_of_verbatim_text_written_out_in_full_prints_its_text() {
+    under_each_engine(a_block_of_verbatim_text_written_out_in_full_prints_its_text_under);
+}
+
+fn a_block_of_verbatim_text_written_out_in_full_prints_its_text_under() {
+    // A block of verbatim text that no feature's rule handled, built by hand
+    // and emitted out in full: `\begin{flmVerbatimText}[]`, the brackets
+    // written so that LaTeX's lookahead for the optional argument does not
+    // swallow the line end, where `fancyvrb` would stop, nor read a first
+    // line beginning with `[` as the argument. The style file is that of a
+    // document holding inline verbatim content, which defines the
+    // environment.
+    let registry = common::stdlib::registry(StdlibConfig::new());
+    let mut site = PresSite::new(&registry);
+    let payload = VerbatimPayload { kind: VerbatimKind::Text, display: VerbatimDisplay::Block, lang: None };
+    let line = site.text("[x] = 1\n");
+    let block = site.pres(pres::VERBATIM, payload, vec![line]);
+    let tree = site.finish(vec![block]);
+    let emitted = latex_recomposed::emit_tree(&tree, &LatexRecomposedRenderOptions::default(), None);
+    let block = emitted.fragment.expect("the tree emits").text;
+    assert!(block.starts_with("\\begin{flmVerbatimText}[]\n[x] = 1\n"), "{block}");
+    let run = run_workflow(&registry, latex_recomposed::WORKFLOW, &["\\verbtext{v}\n"], &Overrides::none());
+    let style = latex::style(&run);
+    for hyperref in [false, true] {
+        let result = compile_document(
+            "verbatim-text-block",
+            if hyperref { "hyperref" } else { "plain" },
+            std::slice::from_ref(&style),
+            if hyperref { "\\usepackage{hyperref}\n" } else { "" },
+            &format!("Before.\n\n{block}\n\nAfter.\n"),
+        );
+        assert!(result.ok, "did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+        let text = pdf_text(&result.pdf);
+        assert!(text.contains("Before. [x] = 1 After."), "(hyperref: {hyperref}) {text}");
+    }
 }
 
 #[test]
@@ -3251,6 +3374,83 @@ fn an_alternative_title_flm_writes_titles_the_table_of_contents_starred_or_not_u
 }
 
 #[test]
+fn a_title_that_holds_a_note_is_set_once_and_shown_again_without_it() {
+    under_each_engine(a_title_that_holds_a_note_is_set_once_and_shown_again_without_it_under);
+}
+
+fn a_title_that_holds_a_note_is_set_once_and_shown_again_without_it_under() {
+    // The goldens `xnotes-heading-titles*` hold a numbered section, a starred
+    // one, a subsubsection with an alternative title and a paragraph, each
+    // with a footnote in its title, labeled and referred to, in the four
+    // combinations of the heading hook and the xnote hooks. Compiled with a
+    // table of contents and a running head without the page number,
+    // `secnumdepth` at 2 so that the class does not number the subsubsection,
+    // and a page break after the first section, so that the second page's
+    // head holds the first section's title.
+    let preamble = "\\pagestyle{headings}\n\\makeatletter\n\\renewcommand\\@oddhead{{\\slshape\\rightmark}\\hfil}\n\
+        \\makeatother\n\\setcounter{secnumdepth}{2}\n";
+    let notes = ["Note on the results.", "Note on the background.", "Note on the long title.", "Note on the method."];
+    for (name, heading_hook) in [
+        ("xnotes-heading-titles", true),
+        ("xnotes-heading-titles-no-heading-hook", false),
+        ("xnotes-heading-titles-no-xnote-hooks", true),
+        ("xnotes-heading-titles-no-hooks", false),
+    ] {
+        let golden = latex_golden(&format!("{name}.tex"));
+        let output = golden.output.replacen("The results.\n", "The results.\n\\clearpage\n", 1);
+        assert_ne!(output, golden.output, "{name}");
+        let body = format!("\\tableofcontents\n{output}");
+        for (variant, hyperref) in [("plain", ""), ("hyperref", "\\usepackage{hyperref}\n")] {
+            let result = compile_document(name, variant, golden.style.as_slice(), &format!("{preamble}{hyperref}"), &body);
+            assert!(result.ok, "{name}, {variant}: did not compile: {}", first_error(&result.log));
+            assert!(!result.log.contains("There were undefined references"), "{name}, {variant}");
+            // No contents line and no bookmark holds a note's words; the
+            // contents show the alternative title, not the title. `hyperref`
+            // writes a bookmark in UTF-16, each character an octal escape.
+            let bookmarks = result.bookmarks.replace("\\376\\377", "").replace("\\000", "").replace("\\040", " ");
+            for side in [&result.toc, &bookmarks] {
+                assert!(!side.contains("Note on"), "{name}, {variant}: {side}");
+                assert!(!side.contains("long title"), "{name}, {variant}: {side}");
+            }
+            assert!(result.toc.contains("Short title"), "{name}, {variant}: {}", result.toc);
+            assert!(result.toc.contains("Results"), "{name}, {variant}: {}", result.toc);
+            if !hyperref.is_empty() {
+                assert!(bookmarks.contains("Results"), "{name}, {variant}: {bookmarks}");
+                assert!(bookmarks.contains("Short title"), "{name}, {variant}: {bookmarks}");
+            }
+            let text = pdf_text(&result.pdf);
+            // The running head holds the title and no mark.
+            let words: Vec<&str> = text.split(' ').collect();
+            let heads: Vec<usize> =
+                words.iter().enumerate().filter(|(_, word)| **word == "RESULTS").map(|(at, _)| at).collect();
+            assert!(!heads.is_empty(), "{name}, {variant}: no running head: {text}");
+            for at in heads {
+                assert_eq!(words[at - 1], "1", "{name}, {variant}: {text}");
+                let next = words.get(at + 1).copied().unwrap_or_default();
+                assert!(!next.chars().all(|ch| ch.is_ascii_digit()), "{name}, {variant}: {text}");
+            }
+            assert!(!text.contains("RESULTS1"), "{name}, {variant}: {text}");
+            // Each note's text is printed once, and the notes are numbered 1
+            // to 4: no copy of a title stepped the footnote counter.
+            for (number, note) in notes.iter().enumerate() {
+                assert_eq!(text.matches(note).count(), 1, "{name}, {variant}: {note}: {text}");
+                let before = text.split(note).next().unwrap_or_default().trim_end();
+                let digits: String = before.chars().rev().take_while(char::is_ascii_digit).collect();
+                assert_eq!(digits, (number + 1).to_string(), "{name}, {variant}: {note}: {text}");
+            }
+            // With the hook, a reference to a heading the class did not number
+            // prints its title, without the note's mark.
+            if heading_hook {
+                assert!(
+                    text.contains("See section 1, Background, A long title and Method."),
+                    "{name}, {variant}: {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn two_recomposed_style_files_load_in_one_latex_job() {
     under_each_engine(two_recomposed_style_files_load_in_one_latex_job_under);
 }
@@ -3498,22 +3698,59 @@ fn a_footnote_in_what_a_reference_prints_is_set_at_each_reference() {
 
 fn a_footnote_in_what_a_reference_prints_is_set_at_each_reference_under() {
     // An unnumbered float's caption and a defined term each hold a footnote
-    // and are referred to twice; the display text is the caption or the term
-    // as written, so LaTeX sets the footnote again at each reference. A
-    // second float's caption writes an alternative text without its note,
-    // which a reference prints alone.
+    // and are referred to twice. The term's display text is the term as
+    // written, so LaTeX sets the footnote again at each reference; the
+    // float's is the caption as shown again, without the note, which a
+    // reference prints with no mark. A second float's caption writes an
+    // alternative text without its note, which a reference prints alone.
+    // Nothing is asserted of the text of the notes in the captions.
     let golden = latex_golden("xnotes-in-display-text.tex");
     for hyperref in [false, true] {
         let result = compile("xnotes-in-display-text", &golden, hyperref);
         assert!(result.ok, "did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
         let text = pdf_text(&result.pdf);
-        for expected in ["C plot4 and C plot5", "Entropy6 and Entropy7", "A photo and A photo.8", "8 Last note."] {
+        for expected in ["C plot and C plot;", "Entropy4 and Entropy5", "A photo and A photo.6", "6 Last note."] {
             assert!(text.contains(expected), "{expected} (hyperref: {hyperref}) {text}");
         }
-        // The caption's own note loses its text, as LaTeX sets a note in a
-        // caption; the term's is set where it was written.
-        assert_eq!(text.matches("Note C.").count(), 2, "(hyperref: {hyperref}) {text}");
+        // The term's note is set where it was written and at each reference.
         assert_eq!(text.matches("Note E.").count(), 3, "(hyperref: {hyperref}) {text}");
+    }
+}
+
+#[test]
+fn a_caption_that_holds_a_note_is_shown_again_without_it() {
+    under_each_engine(a_caption_that_holds_a_note_is_shown_again_without_it_under);
+}
+
+fn a_caption_that_holds_a_note_is_shown_again_without_it_under() {
+    // The goldens `xnotes-float-captions*` hold a numbered float and an
+    // unnumbered labeled float, each with a caption that holds a footnote,
+    // each referred to, then a footnote in the text, in the four combinations
+    // of the float hook and the xnote hooks. Compiled with a list of figures:
+    // no line of the list holds a note, a reference to the unnumbered float
+    // prints its caption without a mark, and the note outside the floats is
+    // printed once, after the two notes of the captions. Nothing is asserted
+    // of the text of the notes in the captions, which LaTeX may lose.
+    for name in [
+        "xnotes-float-captions",
+        "xnotes-float-captions-no-float-hook",
+        "xnotes-float-captions-no-xnote-hooks",
+        "xnotes-float-captions-no-hooks",
+    ] {
+        let golden = latex_golden(&format!("{name}.tex"));
+        let body = format!("\\listoffigures\n{}", golden.output);
+        for (variant, hyperref) in [("plain", ""), ("hyperref", "\\usepackage{hyperref}\n")] {
+            let result = compile_document(name, variant, golden.style.as_slice(), hyperref, &body);
+            assert!(result.ok, "{name}, {variant}: did not compile: {}", first_error(&result.log));
+            assert!(!result.log.contains("There were undefined references"), "{name}, {variant}");
+            assert!(result.lof.contains("A plot"), "{name}, {variant}: {}", result.lof);
+            assert!(!result.lof.contains("Note on"), "{name}, {variant}: {}", result.lof);
+            assert!(!result.lof.contains("footnote"), "{name}, {variant}: {}", result.lof);
+            let text = pdf_text(&result.pdf);
+            assert!(text.contains("See Fig. 1 and A photo.3"), "{name}, {variant}: {text}");
+            assert_eq!(text.matches("Note on the text.").count(), 1, "{name}, {variant}: {text}");
+            assert!(text.contains("3 Note on the text."), "{name}, {variant}: {text}");
+        }
     }
 }
 
@@ -3810,6 +4047,49 @@ fn the_hyperlink_hooks_link_to_exactly_the_addresses_written_under() {
     );
 }
 
+// --- references without the label hooks ---------------------------------------------------------
+
+#[test]
+fn references_without_the_label_hooks_print_what_their_commands_print() {
+    under_each_engine(references_without_the_label_hooks_print_what_their_commands_print_under);
+}
+
+fn references_without_the_label_hooks_print_what_their_commands_print_under() {
+    // `noprefix` prints the number alone, one `\ref` per target; `S` and
+    // `capital` the capitalized name; every other reference the package's
+    // plain name, its options left out (`zref-clever`'s plain name of a lemma
+    // is its lowercase word).
+    let cases = [
+        (
+            "refs-no-hook",
+            "See section 1, 1, 1, 1, Lemma 1, Lemma 1 and Exercise 2, lemma 1, Exercise 2 and Exercise 2.",
+            // `phfthm`, through `\autoref` with `hyperref` and `\ref` without.
+            "Proof of ",
+        ),
+        (
+            "refs-no-hook-cleveref",
+            "See section 1, 1, 1, 1, Lemma 1, Lemma 1 and exercise 2, lemma 1, Exercise 2 and exercise 2.",
+            // The resolved form, through `\cref`.
+            "Proof (lemma 1).",
+        ),
+    ];
+    for (name, references, proof) in cases {
+        let golden = latex_golden(&format!("{name}.tex"));
+        for hyperref in [false, true] {
+            let result = compile(name, &golden, hyperref);
+            let case = format!("{name} (hyperref: {hyperref})");
+            assert!(result.ok, "{case} did not compile: {}", first_error(&result.log));
+            assert!(!result.log.contains("There were undefined references"), "{case}");
+            let text = pdf_text(&result.pdf).split_whitespace().collect::<Vec<_>>().join(" ");
+            for expected in [references, proof] {
+                assert!(text.contains(expected), "{case}: {expected}: {text}");
+            }
+            let zref_clever_loaded = result.log.contains("zref-clever.sty");
+            assert_eq!(zref_clever_loaded, name == "refs-no-hook", "{case}");
+        }
+    }
+}
+
 // --- a reference to a definition's label -----------------------------------------------------
 
 #[test]
@@ -4065,6 +4345,93 @@ fn a_proofs_heading_names_the_statement_it_proves_under() {
         assert!(text.contains("Proof (theorem 1). By contradiction."), "(hyperref: {hyperref}) {text}");
         assert!(text.contains("Proof. Recorded only."), "(hyperref: {hyperref}) {text}");
         assert!(text.contains("Proof (Sketch). A sketch."), "(hyperref: {hyperref}) {text}");
+    }
+}
+
+#[test]
+fn a_proof_without_a_title_whose_body_begins_with_a_bracket_prints_the_bracket() {
+    under_each_engine(a_proof_without_a_title_whose_body_begins_with_a_bracket_prints_the_bracket_under);
+}
+
+fn a_proof_without_a_title_whose_body_begins_with_a_bracket_prints_the_bracket_under() {
+    // In the resolved form, a proof whose back-reference the proof does not
+    // show is written without an optional argument; its body begins with
+    // `[`, which LaTeX would read as the title past the line end. The body
+    // begins with `\relax`: the heading is LaTeX's own "Proof", and the
+    // bracket is printed as text.
+    let document = "\\begin{lemma}\\label{lem:b}\nA lemma.\n\\end{lemma}\n\n\
+                    \\begin{proof}[**lem:b]\n[a] holds.\n\\end{proof}\n";
+    let overrides = Overrides {
+        render_options: OptionValues::new()
+            .with(LatexRecomposedRenderOptions { resolved_proof_refs: true, ..Default::default() }),
+        ..Overrides::none()
+    };
+    let registry = common::stdlib::registry(StdlibConfig::new());
+    let run = run_workflow(&registry, latex_recomposed::WORKFLOW, &[document], &overrides);
+    let body = latex::body(&run);
+    assert!(body.contains("\\begin{proof}\\relax\n[a] holds."), "{body}");
+    let style = latex::style(&run);
+    for hyperref in [false, true] {
+        let result = compile_document(
+            "proof-bracket",
+            if hyperref { "hyperref" } else { "plain" },
+            std::slice::from_ref(&style),
+            if hyperref { "\\usepackage{hyperref}\n" } else { "" },
+            &body,
+        );
+        assert!(result.ok, "did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+        let text = pdf_text(&result.pdf);
+        assert!(text.contains("Proof. [a] holds."), "(hyperref: {hyperref}) {text}");
+    }
+}
+
+#[test]
+fn without_the_proof_title_hook_a_proofs_heading_sets_its_title() {
+    under_each_engine(without_the_proof_title_hook_a_proofs_heading_sets_its_title_under);
+}
+
+fn without_the_proof_title_hook_a_proofs_heading_sets_its_title_under() {
+    // The authored form: the title is the optional argument itself, which
+    // `phfthm` sets after its own "Proof of"; the title that begins with a
+    // star, and the title that is one group beginning with a star, whose
+    // braces LaTeX removes, follow an empty group, so that `phfthm` sets
+    // them as titles and does not read them as back-references.
+    let golden = latex_golden("theorems-authored-no-title-hook.tex");
+    assert!(golden.output.contains("\\begin{proof}[{}*starred title]"), "{}", golden.output);
+    assert!(golden.output.contains("\\begin{proof}[{}{*grouped \\emph{star} title}]"), "{}", golden.output);
+    for (hyperref, heading) in [(true, "Proof of Theorem 1."), (false, "Proof of 1.")] {
+        let result = compile("theorems-authored-no-title-hook", &golden, hyperref);
+        assert!(result.ok, "did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+        let text = pdf_text(&result.pdf);
+        // The proofs are short, and `pdftotext` may set a heading apart from
+        // its body: the headings are read alone.
+        for expected in [
+            format!("{heading} "),
+            String::from("Proof of Sketch. "),
+            String::from("Proof of A rich title. "),
+            String::from("Proof of *starred title. "),
+            String::from("Proof of *grouped star title. "),
+        ] {
+            assert!(text.contains(&expected), "(hyperref: {hyperref}) {expected}: {text}");
+        }
+        assert!(!result.log.contains("Reference `starred title' on page"), "(hyperref: {hyperref}) {}", result.log);
+    }
+    // The resolved form: `\proofname\space (<title>)`, which `amsthm` sets as
+    // the whole heading.
+    let golden = latex_golden("theorems-resolved-no-title-hook.tex");
+    for hyperref in [false, true] {
+        let result = compile("theorems-resolved-no-title-hook", &golden, hyperref);
+        assert!(result.ok, "did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+        let text = pdf_text(&result.pdf);
+        for expected in [
+            "Proof (theorem 1). ",
+            "Proof (Sketch). ",
+            "Proof (A rich title). ",
+            "Proof (*starred title). ",
+            "Proof (*grouped star title). ",
+        ] {
+            assert!(text.contains(expected), "(hyperref: {hyperref}) {expected}: {text}");
+        }
     }
 }
 
@@ -4327,8 +4694,9 @@ fn the_copies_end_to_end_document_compiles_with_only_its_references_to_nothing_u
         assert!(!result.log.contains("multiply defined"), "(hyperref: {hyperref})");
         let text = pdf_text(&result.pdf);
         // The reference to the footnote prints `footnote` and a number, but not
-        // which number: the heading's notes set again at each reference shift
-        // the footnote numbers from one LaTeX run to the next.
+        // which number: the note in the words of the defined term, set again
+        // at each reference to it, shifts the footnote numbers from one LaTeX
+        // run to the next.
         let note = text
             .split("its note is footnote ")
             .nth(1)
@@ -4369,13 +4737,31 @@ fn compile_with_bibliography(
     extra: &str,
     keys: &[&str],
 ) -> (String, String) {
+    compile_with_bibliography_checking(name, hyperref, document_preamble, extra, keys, true)
+}
+
+/// [`compile_with_bibliography`], the warning from `hyperref` about a PDF
+/// string checked only where `pdf_strings_checked` holds.
+fn compile_with_bibliography_checking(
+    name: &str,
+    hyperref: bool,
+    document_preamble: &str,
+    extra: &str,
+    keys: &[&str],
+    pdf_strings_checked: bool,
+) -> (String, String) {
     let golden = latex_golden(&format!("{name}.tex"));
     let preamble = format!("{document_preamble}{}", if hyperref { "\\usepackage{hyperref}\n" } else { "" });
     let body = format!("{}{extra}{}", golden.output, bibliography(keys));
     let variant = if hyperref { "hyperref" } else { "plain" };
     let result = compile_document(name, variant, golden.style.as_slice(), &preamble, &body);
     assert!(result.ok, "{name} ({variant}) did not compile: {}", first_error(&result.log));
-    for complaint in ["There were undefined references", "multiply defined", "Token not allowed"] {
+    let complaints: &[&str] = if pdf_strings_checked {
+        &["There were undefined references", "multiply defined", "Token not allowed"]
+    } else {
+        &["There were undefined references", "multiply defined"]
+    };
+    for complaint in complaints {
         assert!(!result.log.contains(complaint), "{name} ({variant}): {complaint}\n{}", result.log);
     }
     (pdf_text(&result.pdf), result.bookmarks)
@@ -4447,6 +4833,40 @@ fn a_citation_in_an_uppercased_heading_keeps_its_keys_and_its_note_is_uppercased
             for title in [escaped("Results"), format!("{}\\000\\040", escaped("Refs"))] {
                 assert!(bookmarks.contains(&format!("{{\\376\\377{title}}}")), "{title}: {bookmarks}");
             }
+        }
+    }
+}
+
+#[test]
+fn the_citations_without_the_hooks_compile_behind_a_bibliography() {
+    under_each_engine(the_citations_without_the_hooks_compile_behind_a_bibliography_under);
+}
+
+fn the_citations_without_the_hooks_compile_behind_a_bibliography_under() {
+    // With the render option `citation_hooks` off: LaTeX's `\cite`, the
+    // default `citation_pre_space` before each chunk of `\cite` calls, and
+    // an `\R` as its word followed by its calls. The heading's bookmark holds
+    // what `hyperref` makes of `\cite`, with its warning.
+    let golden = latex_golden("citations-no-hook.tex");
+    assert!(golden.output.contains("\\unskip~\\cite[Thm 4]{a,b}\\cite{c}"), "{}", golden.output);
+    assert!(!golden.output.contains("\\flmCite"), "{}", golden.output);
+    for hyperref in [false, true] {
+        let (text, _) = compile_with_bibliography_checking(
+            "citations-no-hook",
+            hyperref,
+            "",
+            "",
+            &["knuth_84", "a", "b", "c", "arxiv:1234_5"],
+            false,
+        );
+        for expected in [
+            "Results [1, Thm 4]",
+            "A chunk with notes [2, 3, Thm 4][4].",
+            "Written with no space: text [2]. Written with one: text [2].",
+            "Keys as typed [5, 1]; through a definition [1].",
+            "See refs. [2, 3, 4], Refs. [2][3], ref. [2], ([2, 3]) and Ref. [2, Thm 4].",
+        ] {
+            assert!(text.contains(expected), "(hyperref: {hyperref}) {expected}: {text}");
         }
     }
 }
@@ -4552,6 +4972,74 @@ fn the_four_cases_of_a_float_print_their_numbers_captions_and_references_under()
 }
 
 #[test]
+fn a_float_whose_content_begins_with_a_bracket_prints_it() {
+    under_each_engine(a_float_whose_content_begins_with_a_bracket_prints_it_under);
+}
+
+fn a_float_whose_content_begins_with_a_bracket_prints_it_under() {
+    // With an empty placement and an empty preamble, a float's content that
+    // begins with `[` is printed, not read as the float's placement: with the
+    // hook and without it, for a numbered float, an unnumbered one with a
+    // caption and a bare one.
+    for name in ["floats-bracketed-content", "floats-no-hook-bracketed-content"] {
+        let golden = latex_golden(&format!("{name}.tex"));
+        for hyperref in [false, true] {
+            let result = compile(name, &golden, hyperref);
+            assert!(result.ok, "{name} did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+            let text = pdf_text(&result.pdf);
+            for expected in [
+                "[A] opens the numbered table.",
+                "Table 1: Numbered",
+                "[B] opens the captioned table.",
+                "Unnumbered",
+                "[C] opens the bare table.",
+                "See Tab. 1.",
+            ] {
+                assert!(text.contains(expected), "{name} (hyperref: {hyperref}) {expected}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_code_block_in_an_argument_without_the_hook_prints_its_code_and_no_bracket() {
+    under_each_engine(a_code_block_in_an_argument_without_the_hook_prints_its_code_and_no_bracket_under);
+}
+
+fn a_code_block_in_an_argument_without_the_hook_prints_its_code_and_no_bracket_under() {
+    // A code block inside a footnote's argument, with `code_block_hook` off,
+    // is written through `\flmVerbatimBlock` with `verbatim`, which takes no
+    // optional argument and gets none, or with `lstlisting`, which gets
+    // `[language=c]`; either prints the code and no bracket. The paragraph
+    // holding the call is compiled alone, since the rest of the golden holds a
+    // block that begins with a bracket.
+    for name in ["verbatim-no-hook", "verbatim-no-hook-lstlisting"] {
+        let golden = latex_golden(&format!("{name}.tex"));
+        let paragraph = golden
+            .output
+            .split("\n\n")
+            .find(|paragraph| paragraph.contains("\\flmVerbatimBlock"))
+            .expect("a paragraph with the escaped call");
+        for hyperref in [false, true] {
+            let result = compile_document(
+                name,
+                if hyperref { "argument-hyperref" } else { "argument-plain" },
+                golden.style.as_slice(),
+                if hyperref { "\\usepackage{hyperref}\n" } else { "" },
+                paragraph,
+            );
+            assert!(result.ok, "{name} did not compile (hyperref: {hyperref}): {}", first_error(&result.log));
+            let text = pdf_text(&result.pdf);
+            // `listings` spaces the tokens of the code its own way.
+            let compact: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+            assert!(compact.contains("intx=1;"), "{name} (hyperref: {hyperref}): {text}");
+            assert!(compact.contains("Inanote:"), "{name} (hyperref: {hyperref}): {text}");
+            assert!(!text.contains('[') && !text.contains(']'), "{name} (hyperref: {hyperref}): {text}");
+        }
+    }
+}
+
+#[test]
 fn a_configured_float_type_compiles_behind_the_authors_float_environment() {
     under_each_engine(a_configured_float_type_compiles_behind_the_authors_float_environment_under);
 }
@@ -4634,6 +5122,26 @@ fn a_table_wider_than_the_line_is_set_again_with_the_fitted_columns_under() {
     // beyond the page and be cut; set with the fitted columns it wraps, and
     // its last words reach the page.
     assert!(text.contains("laid out as blocks."), "{text}");
+}
+
+#[test]
+fn a_table_without_the_hook_prints_its_cells_and_a_bracket_or_a_star_at_the_start_of_a_row() {
+    under_each_engine(a_table_without_the_hook_prints_its_cells_and_a_bracket_or_a_star_at_the_start_of_a_row_under);
+}
+
+fn a_table_without_the_hook_prints_its_cells_and_a_bracket_or_a_star_at_the_start_of_a_row_under() {
+    // With `cells_hook` off: a header row, a custom style, a nested table, two
+    // rows whose first cell begins with `[`, one in a `table` float, and a row
+    // whose first cell begins with `*`.
+    let golden = latex_golden("cells-no-hook.tex");
+    for hyperref in [false, true] {
+        let result = compile("cells-no-hook", &golden, hyperref);
+        assert!(result.ok, "did not compile (hyperref {hyperref}): {}", first_error(&result.log));
+        let text = pdf_text(&result.pdf);
+        for expected in ["Name City", "John Berlin", "[Anna] Rome", "* note", "a b", "[1] 2", "Numbers"] {
+            assert!(text.contains(expected), "{expected} (hyperref {hyperref}): {text}");
+        }
+    }
 }
 
 #[test]

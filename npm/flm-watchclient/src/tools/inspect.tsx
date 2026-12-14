@@ -89,7 +89,7 @@ export function frameClosed(): void {
   card.value = null;
 }
 
-/** The status bar's Inspect: a toggle, greyed out when the output is not an HTML page. */
+/** The status bar's Inspect: a toggle, an icon alone, greyed out when the output is not an HTML page. */
 export function InspectButton() {
   const html = view(preview.value).kind === 'frame';
   const pressed = html && inspecting.value;
@@ -97,15 +97,15 @@ export function InspectButton() {
     <button
       type="button"
       class="flm-inspect"
+      aria-label="Inspect"
       aria-pressed={pressed}
       aria-disabled={!html}
-      title={html ? 'Inspect' : 'Inspect works on an HTML page'}
+      title={html ? 'Inspect: click an element of the page to see its source' : 'Inspect works on an HTML page'}
       onClick={() => {
         if (html) setInspecting(!inspecting.value);
       }}
     >
       <Icon name="mouse-pointer-2" size={14} />
-      <span class="flm-words">Inspect</span>
     </button>
   );
 }

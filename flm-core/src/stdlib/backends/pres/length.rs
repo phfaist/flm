@@ -57,7 +57,15 @@
 //! so no size is itself rounded. A tab and an em have no fixed size and
 //! convert to nothing: a conversion involving one is refused with a
 //! [`LengthConversionError`], as is a result too large to hold.
+//!
+//! A **physical length** ([`PhysicalLength`]) is a length whose unit is
+//! physical, held as its own type where a value must have a fixed size. Two
+//! physical lengths compare by their sizes, exactly, whatever their units
+//! ([`PhysicalLength::cmp_size`]), and settings read one from its text
+//! ([`PhysicalLength::parse`]).
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt;
 
 pub use fixed::types::I48F16;
@@ -407,6 +415,156 @@ impl fmt::Display for Length {
     }
 }
 
+/// A **physical length**: a [`Length`] whose unit is physical (`pt`, `mm`,
+/// `cm` or `in`; [`LengthUnit::is_physical`]), so that it has a fixed size
+/// and converts to any other physical unit.
+///
+/// It is the value of a dimension that is known in absolute terms, such as
+/// the width at which a float's content is shown, which a length in tabs or
+/// ems cannot state. It is written as the length it holds.
+///
+/// Two physical lengths are equal when they hold the same amount of the same
+/// unit, as two [`Length`]s are; [`cmp_size`](Self::cmp_size) compares their
+/// sizes, so that `1in` and `72pt` are the same size and `1in` is larger than
+/// `2cm`.
+///
+/// The settings read a physical length from its text, as [`parse`](Self::parse)
+/// does, and refuse a length in tabs or ems ([`PhysicalLengthError`]).
+///
+/// # Examples
+///
+/// ```
+/// use std::cmp::Ordering;
+///
+/// use flm_core::stdlib::backends::pres::{Length, PhysicalLength};
+///
+/// let width = PhysicalLength::new(Length::parse("86mm")?).expect("a physical unit");
+/// assert_eq!(width.length(), Length::parse("86mm")?);
+/// assert_eq!(width.to_string(), "86mm");
+/// assert_eq!(PhysicalLength::new(Length::parse("2em")?), None);
+/// assert_eq!(width.cmp_size(&PhysicalLength::parse("3in")?), Ordering::Greater);
+/// assert!(PhysicalLength::parse("2em").is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct PhysicalLength(Length);
+
+impl PhysicalLength {
+    /// The physical length `length`, or `None` where its unit is not
+    /// physical.
+    pub fn new(length: Length) -> Option<PhysicalLength> {
+        length.unit.is_physical().then_some(PhysicalLength(length))
+    }
+
+    /// The physical length written as `text`, as [`Length::parse`] reads it:
+    /// `17cm`, `6.5in`, `400pt`.
+    ///
+    /// # Errors
+    ///
+    /// [`PhysicalLengthError::Length`] where `text` is not a length, and
+    /// [`PhysicalLengthError::NotPhysical`] where its unit is a tab or an em.
+    pub fn parse(text: &str) -> Result<PhysicalLength, PhysicalLengthError> {
+        let length = Length::parse(text).map_err(PhysicalLengthError::Length)?;
+        PhysicalLength::new(length).ok_or(PhysicalLengthError::NotPhysical { length })
+    }
+
+    /// The length, in the unit it was given in.
+    pub fn length(&self) -> Length {
+        self.0
+    }
+
+    /// Compares the sizes of this length and `other`, exactly, whatever their
+    /// units: `1in` and `72pt` are the same size, and `1in` is greater than
+    /// `2cm`.
+    pub fn cmp_size(&self, other: &PhysicalLength) -> Ordering {
+        self.size_in_units().cmp(&other.size_in_units())
+    }
+
+    /// The size, as a whole number of 1/65536 of 1/9144 inch: the amount's
+    /// scaled points times the unit's size in 1/9144 inch. Each unit's size is
+    /// a whole number of 1/9144 inch, so the product is exact and two products
+    /// compare as the sizes do.
+    fn size_in_units(&self) -> i128 {
+        // The unit is physical, so its size is known.
+        i128::from(self.0.amount.to_bits()) * self.0.unit.size().unwrap_or_default()
+    }
+}
+
+impl fmt::Display for PhysicalLength {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl TryFrom<String> for PhysicalLength {
+    type Error = PhysicalLengthError;
+
+    fn try_from(text: String) -> Result<PhysicalLength, PhysicalLengthError> {
+        PhysicalLength::parse(&text)
+    }
+}
+
+impl serde::Serialize for PhysicalLength {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// The pattern of the settings schema for [`PhysicalLength`]: the decimal
+/// amount [`Length::parse`] reads, then a physical unit.
+const PHYSICAL_LENGTH_PATTERN: &str = r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:pt|mm|cm|in)$";
+
+impl schemars::JsonSchema for PhysicalLength {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("PhysicalLength")
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "pattern": PHYSICAL_LENGTH_PATTERN })
+    }
+}
+
+/// Why a text is not a [`PhysicalLength`]: the error
+/// [`PhysicalLength::parse`] returns when it refuses the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhysicalLengthError {
+    /// The text is not a length.
+    Length(LengthError),
+    /// The length's unit is a tab or an em, which has no fixed size.
+    NotPhysical {
+        /// The length as read.
+        length: Length,
+    },
+}
+
+impl fmt::Display for PhysicalLengthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PhysicalLengthError::Length(error) => error.fmt(f),
+            PhysicalLengthError::NotPhysical { length } => {
+                let units: Vec<String> = LengthUnit::ALL
+                    .into_iter()
+                    .filter(|unit| unit.is_physical())
+                    .map(|unit| format!("‘{}’", unit.as_str()))
+                    .collect();
+                let (last, rest) = units.split_last().expect("some units are physical");
+                write!(
+                    f,
+                    "the length ‘{length}’ must have a fixed size (unit {} or {last})",
+                    rest.join(", ")
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for PhysicalLengthError {}
+
 /// The shortest decimal that [`Length::parse`] reads back to `amount`: the
 /// whole part, then as few fractional digits as that takes, none for a whole
 /// number, a minus sign before a negative amount.
@@ -573,6 +731,49 @@ mod tests {
         let mut hasher = DefaultHasher::new();
         length.hash(&mut hasher);
         hasher.finish()
+    }
+
+    #[test]
+    fn a_physical_length_holds_a_physical_unit_only() {
+        for unit in LengthUnit::ALL {
+            let length = Length::new(I48F16::from_num(3), unit);
+            let physical = PhysicalLength::new(length);
+            assert_eq!(physical.is_some(), unit.is_physical(), "{unit}");
+            if let Some(physical) = physical {
+                assert_eq!(physical.length(), length);
+                assert_eq!(physical.to_string(), length.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn physical_lengths_compare_by_their_sizes_whatever_their_units() {
+        let at = |text: &str| PhysicalLength::parse(text).unwrap();
+        assert_eq!(at("1in").cmp_size(&at("72pt")), Ordering::Equal);
+        assert_eq!(at("2.5cm").cmp_size(&at("25mm")), Ordering::Equal);
+        assert_eq!(at("1in").cmp_size(&at("2cm")), Ordering::Greater);
+        assert_eq!(at("10cm").cmp_size(&at("4in")), Ordering::Less);
+        assert_eq!(at("-1pt").cmp_size(&at("0mm")), Ordering::Less);
+        // One scaled point of a point apart.
+        let point = Length::new(I48F16::from_bits(72 << 16), LengthUnit::Points);
+        let above = Length::new(I48F16::from_bits((72 << 16) + 1), LengthUnit::Points);
+        let (point, above) = (PhysicalLength::new(point).unwrap(), PhysicalLength::new(above).unwrap());
+        assert_eq!(above.cmp_size(&at("1in")), Ordering::Greater);
+        assert_eq!(point.cmp_size(&at("1in")), Ordering::Equal);
+    }
+
+    #[test]
+    fn a_physical_length_is_read_from_its_text_and_refuses_a_tab_or_an_em() {
+        assert_eq!(PhysicalLength::parse("17cm").unwrap().to_string(), "17cm");
+        assert_eq!(
+            PhysicalLength::parse("2em"),
+            Err(PhysicalLengthError::NotPhysical { length: Length::parse("2em").unwrap() })
+        );
+        assert!(matches!(PhysicalLength::parse("17"), Err(PhysicalLengthError::Length(_))));
+        let pattern = regex::Regex::new(PHYSICAL_LENGTH_PATTERN).unwrap();
+        for text in ["17cm", "-2pt", "+.5in", "3.mm", "1tab", "2em", "17", "cm", ".cm", "1.2.3pt", "1e3pt", " 1pt"] {
+            assert_eq!(pattern.is_match(text), PhysicalLength::parse(text).is_ok(), "{text:?}");
+        }
     }
 
     #[test]

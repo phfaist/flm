@@ -54,6 +54,10 @@ pub const SECTION: &str = "flmextensions";
 /// that [`read_section`] reads.
 pub const VERSION: u32 = 1;
 
+/// The bytes that a record of every format version begins with: its length
+/// and its version, two numbers of four bytes.
+const PREFIX_LEN: usize = 8;
+
 /// The bytes of a record before its texts: five numbers of four bytes.
 const HEADER_LEN: usize = 20;
 
@@ -104,7 +108,8 @@ pub enum SectionErrorKind {
     },
     /// The record is of a format version that the reader does not read.
     Version(u32),
-    /// The record's texts do not fit in the length that it states.
+    /// The length that the record states does not hold its length and
+    /// version, its header, or its texts.
     Length(u32),
     /// A text of the record (`folder`, `stem` or `path`) is not UTF-8.
     NotText(&'static str),
@@ -161,19 +166,24 @@ impl std::error::Error for SectionError {}
 ///
 /// # Errors
 ///
-/// A record that the section cuts short, a record of a format version other
-/// than [`VERSION`], a record whose texts do not fit in its length or are not
-/// UTF-8, and two records of the same file of the same extension.
+/// A record that the section cuts short, a record whose stated length is below
+/// 8 bytes (its length and its version), a record of a format version other
+/// than [`VERSION`], a record whose length is too short for its header (20
+/// bytes) or whose texts do not fit in its length or are not UTF-8, and two
+/// records of the same file of the same extension.
 pub fn read_section(section: &[u8]) -> Result<Vec<SectionExtension<'_>>, SectionError> {
     let mut extensions: BTreeMap<(&str, &str), BTreeMap<&str, &[u8]>> = BTreeMap::new();
     let mut offset = 0;
     while offset < section.len() {
         let error = |kind| SectionError { offset, kind };
         let rest = &section[offset..];
-        if rest.len() < 8 {
-            return Err(error(SectionErrorKind::Truncated { needed: 8, remaining: rest.len() }));
+        if rest.len() < PREFIX_LEN {
+            return Err(error(SectionErrorKind::Truncated { needed: PREFIX_LEN, remaining: rest.len() }));
         }
         let length = number(rest, 0);
+        if (length as usize) < PREFIX_LEN {
+            return Err(error(SectionErrorKind::Length(length)));
+        }
         if length as usize > rest.len() {
             return Err(error(SectionErrorKind::Truncated { needed: length as usize, remaining: rest.len() }));
         }

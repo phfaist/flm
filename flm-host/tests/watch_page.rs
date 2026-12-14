@@ -41,7 +41,8 @@ use flm_host::stdpkg::preview::{SCRIPT_TEXT, STYLE_TEXT};
 use flm_host::watch::editor::Editors;
 use flm_host::watch::server::{Opening, Port, Server};
 use flm_host::watch::settings::DocumentSettings;
-use flm_host::watch::{Event, Handle, Watch};
+use flm_host::watch::viewer::{SharedViewer, ViewerFile};
+use flm_host::watch::{Event, Handle, Watch, build_settings};
 use serde_json::{Value, json};
 
 // --- the real loop and server ---------------------------------------------------------------
@@ -115,7 +116,9 @@ impl Preview {
         let mut request = Request::new(Input::File(String::from("doc/paper.flm")));
         request.default_math = flm_host::seed::MathChoice::processor("passthrough");
         request.naming = Naming::Folder;
-        let watch = Watch::new(request, Arc::new(files.clone()), Vec::new());
+        request.continue_with_errors = true;
+        let watch = Watch::new(request, Arc::new(files.clone()), Vec::new())
+            .preview_settings(build_settings());
         let handle = watch.handle();
         let (tell, openings) = channel();
         let server = wait_until("the port is free", || {
@@ -125,6 +128,7 @@ impl Preview {
                 "doc/paper.flm",
                 handle.clone(),
                 editors.clone(),
+                &SharedViewer::new(ViewerFile::in_memory()),
                 move |opening| {
                     let _ = tell.send(opening);
                 },
@@ -748,13 +752,14 @@ fn the_errors_and_the_warnings_mark_the_innermost_elements_they_lie_in() {
     let marks = "Array.from(document.querySelectorAll('[data-flm-preview-problem]')).map(e => [e.id, e.getAttribute('data-flm-preview-problem')])";
     page.wait(&format!("{marks}.length === 2"));
     assert_eq!(page.eval(marks), json!([["second", "warning"], ["inner", "error"]]));
-    // The stylesheet outlines each mark, dashed, in the color of its severity.
+    // The stylesheet outlines the mark of an error, dashed, in the color of errors, and
+    // gives the mark of a warning no outline.
     assert_eq!(
         page.eval(
             "['second', 'inner'].map(id => { const style = getComputedStyle(document.getElementById(id));
-               return [style.outlineStyle, style.outlineColor]; })"
+               return style.outlineStyle === 'none' ? ['none'] : [style.outlineStyle, style.outlineColor]; })"
         ),
-        json!([["dashed", "rgb(138, 90, 0)"], ["dashed", "rgb(179, 38, 30)"]]),
+        json!([["none"], ["dashed", "rgb(179, 38, 30)"]]),
     );
     // An update brings the marks of its build.
     stage.send("update", &content_update(2, content, json!([problem("warning", Some(2002))])));
@@ -1136,7 +1141,7 @@ fn a_gesture_sends_the_place_and_the_editor_opens_it() {
     let folder = folder("page_gestures");
     let record = folder.join("record");
     fake_editor(&folder, "code", &record);
-    let editors = Editors::find(None, Some(folder.as_os_str()), &[]).unwrap();
+    let editors = Editors::find(None, Some(folder.as_os_str()), &[]);
     let files = Shared::with("doc/paper.flm", "---\ntitle: Notes\n---\nÇa été \\emph{ici}.\n\nThe end.\n");
     let preview = Preview::start_with(&files, Port::Exactly(0), editors);
     assert_eq!(preview.built(), 1);

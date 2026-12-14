@@ -118,6 +118,8 @@ export interface Hello {
   labels: LabelEntry[] | null;
   /** Whether the program gives the help pages. */
   help: boolean;
+  /** Whether the program gives a place chooser for an export (the action `save_as`, *Export as…*). */
+  exportAs: boolean;
   /** The media type of the file served at `/`, or `null` while the server holds no output. */
   mediaType: string | null;
   /** Whether the output served is from an earlier build than the last one that finished. */
@@ -130,6 +132,8 @@ export interface Hello {
   defaultProfile: string | null;
   /** The build types available, in name order. */
   profiles: string[];
+  /** The build types among `profiles` that extensions provide, in name order. */
+  extensionProfiles: string[];
   /** The digest of the document's environment, or `null` before a preparation has succeeded. */
   environment: string | null;
   /** The counter of the settings state: it changes whenever the settings state may have changed. */
@@ -173,6 +177,8 @@ export interface Update {
   defaultProfile: string | null;
   /** The build types available, as in `Hello`. */
   profiles: string[];
+  /** The build types that extensions provide, as in `Hello`. */
+  extensionProfiles: string[];
   /** The digest of the document's environment, as in `Hello`. */
   environment: string | null;
   /** The counter of the settings state, as in `Hello`. */
@@ -386,6 +392,7 @@ export function readHello(message: Fields): Hello | null {
     problems: readProblems(message.problems),
     references: readReferences(message.references),
     help: message.help === true,
+    exportAs: message.export_as === true,
     ...readOutput(message),
   };
 }
@@ -394,7 +401,15 @@ export function readHello(message: Fields): Hello | null {
  * The fields of `hello` and `update` that describe the document that the output shows, the
  * output served, the build types, the environment and the counter of the settings state.
  */
-type Output = Pick<Hello, 'outline' | 'labels' | 'mediaType' | 'earlierOutput' | 'durationMs' | 'profile' | 'defaultProfile' | 'profiles' | 'environment' | 'settings'>;
+type Output = Pick<
+  Hello,
+  'outline' | 'labels' | 'mediaType' | 'earlierOutput' | 'durationMs' | 'profile' | 'defaultProfile' | 'profiles' | 'extensionProfiles' | 'environment' | 'settings'
+>;
+
+/** The names of a list of build types, without the entries that are not names. */
+function names(list: unknown): string[] {
+  return Array.isArray(list) ? list.filter((name): name is string => typeof name === 'string' && name !== '') : [];
+}
 
 function readOutput(message: Fields): Output {
   const duration = numberOrNull(message.duration_ms);
@@ -409,8 +424,8 @@ function readOutput(message: Fields): Output {
     durationMs: duration !== null && duration >= 0 ? duration : null,
     profile: profile !== '' ? profile : null,
     defaultProfile: defaultProfile !== '' ? defaultProfile : null,
-    profiles: Array.isArray(message.profiles)
-      ? message.profiles.filter((name): name is string => typeof name === 'string' && name !== '') : [],
+    profiles: names(message.profiles),
+    extensionProfiles: names(message.extension_profiles),
     environment: environment !== '' ? environment : null,
     settings: numberOrNull(message.settings) ?? 0,
   };

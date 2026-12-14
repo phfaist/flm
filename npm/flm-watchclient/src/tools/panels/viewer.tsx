@@ -10,6 +10,7 @@ import { Row, useSaved } from '../controls/row';
 import { changeViewer } from '../requests';
 import type { Option } from '../state/settings';
 import { preview, viewer } from '../state/store';
+import { CUSTOM } from '../state/viewer';
 import type { ViewerChange } from '../../shared/viewer';
 
 /** The themes, as the choice names them. */
@@ -81,11 +82,11 @@ export function ViewerTab() {
         options={editorOptions}
         disabled={disabled}
         change={(name) => ({ editor: name as string })}
-        below={settings.editor === 'custom' && (
-          <p class="flm-viewer-hint">Configure your custom editor command in <code>~/.flm/watch.json</code></p>
+        below={settings.editor === CUSTOM && (
+          <p class="flm-viewer-hint">Configure your custom editor command in <code>~/.flm/settings.json</code></p>
         )}
       />
-      <p class="flm-viewer-file">Edit viewer settings in <code>~/.flm/watch.json</code>.</p>
+      <p class="flm-viewer-file">Edit viewer settings in <code>~/.flm/settings.json</code>.</p>
     </div>
   );
 }

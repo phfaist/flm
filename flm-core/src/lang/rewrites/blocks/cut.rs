@@ -254,7 +254,7 @@ impl Cut<'_> {
         let Some(record) = node.arguments().and_then(|arguments| arguments.get(index)) else {
             return Err(StructureError::cut(
                 element_of(&node).name.clone(),
-                format!("the node has no argument at position {index}"),
+                format!("The node has no argument at position {index}"),
             ));
         };
         if !record.is_provided() {
@@ -344,7 +344,7 @@ impl BlockCutter for Cut<'_> {
     ) -> Result<BuildId, StructureError> {
         let fail = |detail: String| StructureError::cut(element_of(node).name.clone(), detail);
         let Some(data) = node.callable() else {
-            return Err(fail("the node to rebuild is not a callable".to_string()));
+            return Err(fail("The node to rebuild is not a callable".to_string()));
         };
         let records: Vec<&ParsedArgument<Flm>> = data.arguments.iter().collect();
         let mut contents: Vec<Option<Vec<BuildId>>> = vec![None; records.len()];
@@ -354,30 +354,30 @@ impl BlockCutter for Cut<'_> {
                 CutPart::Body => {
                     let has_body = data.slots.iter().any(|slot| slot.ext.is_body());
                     if !has_body {
-                        return Err(fail("the node has no body slot to rebuild".to_string()));
+                        return Err(fail("The node has no body slot to rebuild".to_string()));
                     }
                     if body.replace(content).is_some() {
-                        return Err(fail("the body is replaced twice".to_string()));
+                        return Err(fail("The body is replaced twice".to_string()));
                     }
                     continue;
                 }
                 CutPart::Argument(index) if *index < records.len() => *index,
                 CutPart::Argument(index) => {
-                    return Err(fail(format!("the node has no argument at position {index}")));
+                    return Err(fail(format!("The node has no argument at position {index}")));
                 }
                 CutPart::ArgumentNamed(name) => records
                     .iter()
                     .position(|record| record.name() == Some(name.as_str()))
-                    .ok_or_else(|| fail(format!("the node has no argument named ‘{name}’")))?,
+                    .ok_or_else(|| fail(format!("The node has no argument named ‘{name}’")))?,
             };
             if !records[index].is_provided() {
                 return Err(fail(format!(
-                    "the argument at position {index} was not written, so it has no \
+                    "The argument at position {index} was not written, so it has no \
                      delimiters to hold new content"
                 )));
             }
             if contents[index].replace(content).is_some() {
-                return Err(fail(format!("the argument at position {index} is replaced twice")));
+                return Err(fail(format!("The argument at position {index} is replaced twice")));
             }
         }
         let mut arguments = Vec::with_capacity(records.len());
@@ -405,7 +405,7 @@ impl BlockCutter for Cut<'_> {
             (Some(id), true) => Ok(id),
             _ => Err(StructureError::cut(
                 element_of(node).name.clone(),
-                "an unchanged copy did not stage exactly one node",
+                "An unchanged copy did not stage exactly one node",
             )),
         }
     }

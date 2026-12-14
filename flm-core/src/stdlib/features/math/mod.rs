@@ -1,268 +1,228 @@
-//! The `math` feature: mathematics written in LaTeX notation, its
-//! display-math environments, its equation lines and their numbers.
+//! This module defines the `math` feature, which adds mathematics in LaTeX
+//! notation to the FLM language. The feature provides the display-math
+//! environments (such as `align`), the commands that divide their bodies into
+//! numbered equation lines, the commands that place text inside a formula, and
+//! references to equations. The feature is [`Math`], configured with
+//! [`MathConfig`]; [`feature`] returns it with the default configuration.
 //!
-//! This feature introduces mathematics into the language and nothing more. It
-//! declares the few things FLM reads inside mathematics: the display-math
-//! environments and the lines they are made of, the commands that put document
-//! text inside a formula, and references to equations. It checks no formula
-//! and processes none: a *processing feature* does, a feature that reads the
-//! mathematical content and gives every formula its lowering rules (*Processing
-//! mathematics*, below). Its one rule on a formula is the rule of last resort
-//! of the display-math environments, which reports an environment that no
-//! processing feature lowers ([`unprocessed`]). The guide to the language
-//! describes mathematics for authors
-//! ([mathematics](crate::guide::language_syntax#mathematics)).
+//! The `math` feature does not check or lower formulas. Formulas are checked
+//! and lowered by a *processing feature*, a separate feature that reads the
+//! mathematical content of formulas and registers their lowering rules, such
+//! as the feature of the package [`math-passthrough`](crate::math_passthrough).
+//! See [Processing mathematics](#processing-mathematics) below.
+//!
+//! The [language guide](crate::guide::language_syntax#mathematics) describes
+//! mathematics for authors.
 //!
 //! # What an author writes
 //!
-//! - **Inline and displayed mathematics**, `\(…\)` and `\[…\]` (and `$…$`,
-//!   `$$…$$` when the parsing option
-//!   [`FlmParsing::dollar_math`](crate::lang::FlmParsing::dollar_math) is on). The language
-//!   layer reads these as math groups, nodes of the element `flm.math`
+//! - Inline mathematics `\(…\)` and display mathematics `\[…\]`, and also `$…$`
+//!   and `$$…$$` when the parsing option
+//!   [`FlmParsing::dollar_math`](crate::lang::FlmParsing::dollar_math) is on.
+//!   The parser reads these delimiters itself: each formula becomes a *math
+//!   group*, a node of the structural element `flm.math`
 //!   ([`MATH`](crate::lang::structural::MATH)).
-//! - **Six display-math environments**: `equation`, `align`, `gather` and their
-//!   starred forms `equation*`, `align*`, `gather*`. The unstarred forms number
-//!   their lines.
-//! - **Inside a display-math environment's body**, the four commands `\\`,
-//!   `\label{eq:…}`, `\tag{…}` (or `\tag*{…}`) and `\nonumber`, which divide the
-//!   body into equation lines and say how each line is labeled and numbered
+//! - Six display-math environments: `equation`, `align`, `gather`, and their
+//!   starred forms `equation*`, `align*` and `gather*`. The lines of the
+//!   unstarred environments are numbered by default.
+//! - In the body of a display-math environment, the commands `\\`,
+//!   `\label{eq:…}`, `\tag{…}` (or `\tag*{…}`) and `\nonumber`. They divide the
+//!   body into equation lines, and set the label and the number of each line
 //!   ([`lines`]).
-//! - **Text inside a formula**: `\text{…}`, `\textbf{…}`, `\mbox{…}` and the other
-//!   text commands of math mode, whose argument is document content ([`text`]).
-//! - **`\ensuremath{…}`**, in both modes ([`ensuremath`]): in text, an inline
-//!   formula, read as `\(…\)` is (its braces delimit a math group, a node of
-//!   `flm.math`); inside a formula, its argument, as if written in its place.
-//! - **References to equations**: `\eqref{eq:…}`, which shows an equation line's
-//!   number without a word before it ([`eqref`]).
+//! - Inside a formula, `\text{…}`, `\textbf{…}`, `\mbox{…}` and the other text
+//!   commands of math mode. The argument of a text command is document content,
+//!   parsed in text mode ([`text`]).
+//! - `\ensuremath{…}`, in both modes ([`ensuremath`]). In text mode, it is an
+//!   inline formula, parsed as a math group like `\(…\)`. Inside a formula, it
+//!   stands for its argument.
+//! - `\eqref{eq:…}`, a reference to an equation line that displays the number
+//!   of the line in parentheses, without a prefix such as "Eq." ([`eqref`]).
 //!
-//! Displayed mathematics, a group `\[…\]` or `$$…$$` and a display-math
-//! environment alike, is a [displayed item](BlockRole::Displayed): it stands
-//! inside the paragraph it is written in, set on lines of its own, and the
-//! text that follows it with no blank line between continues that paragraph.
-//! The environments declare that role here; the group's element answers it
-//! from the group's form
-//! ([`StructuralElementSpecs::math`](crate::lang::structural::StructuralElementSpecs::math)).
+//! Displayed mathematics, whether written as `\[…\]`, as `$$…$$` or as a
+//! display-math environment, is a [displayed item](BlockRole::Displayed). It
+//! is set on lines of its own, but it is part of the paragraph in which it is
+//! written: text that follows it without a blank line continues the paragraph.
 //!
-//! Every other command of mathematics (`\alpha`, `\frac`, a `cases`
-//! environment) is the processing feature's to declare or accept.
-//!
-//! A processing feature needs to know nothing of `\ensuremath` written in text:
-//! the formula is a math group like any other, the content of the command's
-//! argument, which the feature's own rule ([`ensuremath::RULE`]) lowers. On the
-//! recomposed LaTeX, [`latex::group_opening`] and [`latex::group_closing`],
-//! which the feature's rule for `flm.math` calls, write that formula
-//! `\ensuremath{…}` as written. Inside a formula, a writer of the formula's TeX
-//! for a renderer writes the argument's content in place of the command
-//! ([`ensuremath`], *In mathematics*).
+//! All other commands of mathematics, such as `\alpha`, `\frac` or a `cases`
+//! environment, are defined in the processing feature.
 //!
 //! # Processing mathematics
 //!
-//! A processing feature does four things, which this feature leaves to it:
+//! A processing feature does the following four things, which the `math`
+//! feature leaves to it:
 //!
-//! - it says what a command of mathematics is, for instance with a *fallback*
-//!   ([`FallbackDef`](crate::lang::mint::FallbackDef)) for macros and
-//!   environments in math mode, or with declared elements in math mode;
-//! - it provides the capability [`CONTENT`] (`flm.math.content`) with a check
-//!   stage of its own, and adds its check to the collection
-//!   [`flm.validated`](crate::stdlib::VALIDATED): [`CONTENT`] itself, or, for
-//!   an extension, which adds to a collection only a capability named under
-//!   its own stem, a capability of its own that the stage provides beside
-//!   [`CONTENT`];
-//! - it registers the lowering rules of `flm.math` and of
-//!   [`ENVIRONMENT`] (`flm.math.environment`) on the backends it serves;
-//! - on the HTML backend, it marks the outermost element it writes for each
-//!   formula with the class of the role [`html::FORMULA_ROLE`]
-//!   (`flm-math-formula`) and the attributes `data-flm-display` and, for an
-//!   environment, `data-flm-env` ([`html`]), whatever element it chooses, so
-//!   that a stylesheet or a script of the page finds every formula alike.
+//! 1. It registers the commands of mathematics: a *fallback*
+//!    ([`FallbackDef`](crate::lang::mint::FallbackDef)) that accepts the macros
+//!    and environments of math mode, elements declared for math mode, or both.
+//! 2. It provides the capability [`CONTENT`] (`flm.math.content`) with a check
+//!    stage of its own, and adds its check to the collection
+//!    [`flm.validated`](crate::stdlib::VALIDATED), which every standard
+//!    workflow demands. A feature written in Rust adds [`CONTENT`] itself to the
+//!    collection. An extension can add to a collection only a capability whose
+//!    name begins with the name of the extension. The check stage of an
+//!    extension therefore provides a capability of its own beside [`CONTENT`],
+//!    and the extension adds that capability to the collection.
+//! 3. It registers lowering rules for `flm.math` and for [`ENVIRONMENT`]
+//!    (`flm.math.environment`) on the backends that it supports.
+//! 4. On the HTML backend, it marks the outermost element of each formula with
+//!    the class `flm-math-formula` and the attribute `data-flm-display`, and the
+//!    outermost element of a display-math environment also with the attribute
+//!    `data-flm-env` ([`html`]). A stylesheet or a script of the page can then
+//!    find every formula in the same way, whichever processing feature wrote it.
 //!
-//! The rules may be the library's own: a processing feature that writes its
-//! formulas as LaTeX on a backend registers there the rules of
-//! [`math-passthrough`](crate::math_passthrough) under rule names of its own
-//! ([`math_rule_named`](crate::math_passthrough::math_rule_named) and the other
-//! constructors; that module's documentation, *The rules under another
-//! feature's names*), as the `math-techxt` extension does on the two LaTeX
-//! backends. A feature that hands its formulas to a typesetter of TeX notation
-//! reads each formula's TeX with the writer of [`tex`], which leaves a hole for
-//! each text command for the feature to lower.
+//! The extension guide describes these four tasks in detail ([a feature that
+//! processes mathematics](crate::guide::extending#a-feature-that-processes-mathematics)).
 //!
-//! No standard feature processes mathematics: a registry adds such a feature
-//! from another package, for example the feature of the package
-//! [`math-passthrough`](crate::math_passthrough), which accepts every formula
-//! and carries its source to the output as written, or an extension that
-//! typesets formulas. Every standard workflow demands the collection
-//! [`flm.validated`](crate::stdlib::VALIDATED), which holds the check of the
-//! mathematics exactly when a processing feature is registered. A registry that holds
-//! this feature and no processing feature therefore builds, and so does the
-//! plan of every standard workflow: a document without formulas renders
-//! without error, and each formula is an Error
+//! The following modules provide functions for the rules of a processing
+//! feature:
+//!
+//! - [`frame`]: functions that compute whether a math group is displayed, and
+//!   the anchor and the number or tag of each equation line.
+//! - [`latex`]: functions that write the delimiters of a formula and the lines
+//!   of a display-math environment as LaTeX, for the `latex-recomposed`
+//!   backend.
+//! - [`tex`]: functions that write the TeX source of a formula from its nodes,
+//!   with a *hole* for each text command. A processing feature that passes its
+//!   formulas to a TeX typesetter, such as MathJax, needs this TeX source.
+//!
+//! A processing feature that writes its formulas as LaTeX can also register
+//! the rules of [`math-passthrough`](crate::math_passthrough) under rule names
+//! of its own ([`math_rule_named`](crate::math_passthrough::math_rule_named) and
+//! the related functions). The `math-techxt` extension does so on the two LaTeX
+//! backends.
+//!
+//! No standard feature processes mathematics. A program adds a processing
+//! feature to the registry from another package, for example the feature of
+//! the package [`math-passthrough`](crate::math_passthrough), which copies
+//! the source of every formula into the output, or a feature of an extension
+//! that typesets formulas. A registry contains one processing
+//! feature at most. Two processing features would both provide [`CONTENT`],
+//! and a plan that needs [`CONTENT`] would fail to build
+//! ([`PlanError::Contested`](crate::core::plan::PlanError::Contested)) unless
+//! the plan request prefers the check stage of one of them.
+//!
+//! A registry that contains the `math` feature and no processing feature still
+//! builds, and so does the plan of every standard workflow. A document without
+//! formulas renders without errors. Each formula of a document is reported as
+//! an error
 //! ([`MathUnprocessed`](crate::stdlib::backends::lowering::MathUnprocessed),
-//! `flm.math.unprocessed`), reported where a backend lowers it through a rule
-//! of last resort: the `lowering` feature's for a math group
-//! ([`MathGroupRule`](crate::stdlib::backends::lowering::MathGroupRule)),
-//! this feature's for a display-math environment ([`unprocessed::RULE`]).
+//! `flm.math.unprocessed`) by a *rule of last resort*, a lowering rule that is
+//! chosen only where no other rule lowers the element:
+//! [`MathGroupRule`](crate::stdlib::backends::lowering::MathGroupRule) of the
+//! `lowering` feature for a math group, and [`unprocessed::RULE`] of the `math`
+//! feature for a display-math environment.
 //!
-//! # Equation lines, reference points and numbers
+//! # Equation lines and their numbers
 //!
 //! The body of a display-math environment is an [opaque
 //! region](crate::guide::concepts_overview#opaque-regions) in math mode: the
-//! rewrite passes leave it untouched. The feature reads it once as a list of
-//! [equation lines](crate::guide::concepts_overview#equation-lines), the parts of
-//! the body between two `\\`, with their labels, tags and no-number marks
-//! ([`lines::equation_lines`]).
+//! rewrite passes do not change it. The function [`lines::equation_lines`]
+//! reads the body as a list of [equation
+//! lines](crate::guide::concepts_overview#equation-lines), the parts of the body
+//! separated by `\\`, and returns the labels, the tag and the `\nonumber` mark
+//! of each line.
 //!
-//! Each equation line is a reference point
-//! ([`RefPoint`]; see [reference points, labels
-//! and anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors)):
-//! a place in the document that can be referred to, numbered and given an anchor.
-//! The environment declares one point per line ([`MathEnvironment`] implements
-//! [`Referenceable`]), of the reference kind [`KIND`] (`equation`).
+//! Each equation line is a [reference point](RefPoint): a place in the document
+//! that a reference can refer to, and that can be numbered and given an anchor
+//! ([reference points, labels and
+//! anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors)).
+//! [`MathEnvironment`] implements the [`Referenceable`] aspect of the
+//! display-math environments. Its method [`points`](Referenceable::points)
+//! returns one reference point of the kind [`KIND`] (`equation`) for each
+//! line.
 //!
-//! - A line **can be numbered** when its environment is unstarred and the line
-//!   carries no `\nonumber`. It keeps the labels written on it and accepts labels
-//!   of the type [`LABEL_TYPES`] (`eq`), so `\ref{eq:name}` refers to the line
-//!   that carries `\label{eq:name}`.
-//! - A line that can be numbered and carries no `\tag` is numbered, unless the
-//!   feature's configuration numbers no equations
-//!   ([`MathConfig::numbered_equations`]). It counts in the counter [`COUNTER`]
-//!   (`flm.math.equation`) and its number is shown in the counter style
-//!   [`COUNTER_STYLE`] (`flm.math.style.equation`): `(1)`, and `Eq.~(1)` in a
-//!   reference ([counters and counter
+//! - A line *can be numbered* if its environment is unstarred and the line has
+//!   no `\nonumber`. Such a line accepts labels of the type `eq`
+//!   ([`LABEL_TYPES`]), so that `\ref{eq:euler}` refers to the line on which
+//!   `\label{eq:euler}` is written.
+//! - A line that can be numbered and has no `\tag` is numbered, unless the
+//!   numbering is turned off with [`MathConfig::numbered_equations`]. The
+//!   number of the line is the value of the counter [`COUNTER`]
+//!   (`flm.math.equation`), displayed in the counter style [`COUNTER_STYLE`]
+//!   (`flm.math.style.equation`): the line displays `(1)`, and a reference to
+//!   it displays `Eq. (1)` ([counters and counter
 //!   styles](crate::guide::concepts_overview#counters-and-counter-styles)).
-//! - A line with a `\tag` counts in nothing: a reference to it shows the tag
-//!   instead of a number.
-//! - A line that **cannot be numbered** (every line of a starred environment,
-//!   and a line marked `\nonumber`) keeps no label and accepts no label type, so
-//!   nothing can refer to it. A `\label` or `\tag` written on such a line is an
-//!   Error ([`lines::LabelWithoutNumber`]).
-//! - **Every line has an anchor**, the identifier a link points at: for a
-//!   labeled line, the anchor of its first label (`eq-euler` for
-//!   `\label{eq:euler}`), and otherwise [`ANCHOR_PREFIX`] (`eq`), a
-//!   double hyphen, the line's position among the document's equation lines and
-//!   four letters, as in `eq--8kqzt`
-//!   ([`auto_anchor`](crate::stdlib::features::refs::auto_anchor)).
+//! - A line with a `\tag` displays its tag in place of a number, and so does a
+//!   reference to the line. The line does not increment the counter.
+//! - A line that cannot be numbered accepts no label, so no reference can refer
+//!   to it. A `\label` or a `\tag` on such a line is reported as an error
+//!   ([`lines::LabelWithoutNumber`]).
+//! - Every line has an *anchor*, the identifier that a link points to. The
+//!   anchor of a labeled line is derived from its first label, as `eq-euler` for
+//!   `\label{eq:euler}`. The anchor of a line without a label is derived from
+//!   the position of the line among the equation lines of the document, as in
+//!   `eq--8otbc` ([`ANCHOR_PREFIX`]).
 //!
-//! A **copy shown again** of an environment, such as an equation in a
-//! heading's title shown in the table of contents or in the text of a
-//! reference ([`crate::lang::copy`]), shows the number or the tag of each line
-//! it copies ([`frame::line_frames`]), and no anchor. It holds no `\label` of
-//! the lines: the element's [`InCopy`] aspect leaves them out of the copy
-//! (see [`MathEnvironment`]), so the copy declares no label, and a reference to
-//! a label resolves to the line where the author wrote it.
+//! The counter and the counter style belong to the
+//! [`numbering`](crate::stdlib::features::numbering) feature. The `math` feature
+//! contributes their declarations ([`counter_decl`], [`counter_style`]) to
+//! service slots of the numbering feature, as *peer contributions*
+//! ([`services`](crate::core::services)). If the registry does not contain the
+//! numbering feature, these declarations are dropped with a note
+//! (`flm.registry.unresolved-peer`), and no line is numbered.
 //!
-//! The counter and the counter style belong to the numbering feature
-//! ([`numbering`](crate::stdlib::features::numbering)): this feature contributes
-//! their declarations ([`counter_decl`], [`counter_style`]) to that feature's
-//! service slots as peer contributions, contributions to a service slot that
-//! another feature owns, which the registry build drops with one Note when that
-//! feature is not registered ([`services`](crate::core::services)). The numbers
-//! are then not computed, and no line shows one.
+//! A processing feature reads the anchor and the number of each line from two
+//! tables: [`ANCHORS`](crate::stdlib::features::refs::ANCHORS) of the
+//! references feature and [`COUNTERS`] of the numbering feature. The function
+//! [`frame::line_frames`] reads both tables and returns the anchor and the
+//! number or tag of each line.
 //!
-//! The table references [`ANCHORS`](crate::stdlib::features::refs::ANCHORS) (the anchors table of the references
-//! feature) and [`COUNTERS`] (the counter table of the numbering feature) are
-//! where a processing feature's rules read each line's anchor and number; the
-//! library of [`frame`] reads them for it ([`frame::line_frames`]).
+//! # Lowering rules of the feature
 //!
-//! # What the feature's own elements become on each backend
+//! The feature registers lowering rules for its own commands: the text
+//! commands, `\ensuremath` and `\eqref`. The default rules are the following:
 //!
-//! The feature's rules lower the commands it declares outside the formulas
-//! themselves: a text command, `\ensuremath` and `\eqref`. Each stages (builds
-//! into the lowered tree; see [`Lowerer`](crate::core::lowering::Lowerer))
-//! presentation nodes, except the rule of `\ensuremath`, which lowers its
-//! argument through the rules and stages nothing of its own.
+//! - For a text command (`flm.math.text`), [`text::RULE`] on every backend
+//!   except `latex-recomposed`, where [`latex::TEXT_LATEX_RULE`] applies.
+//!   [`text::RULE`] lowers the argument as inline content, inside a
+//!   [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT) node: a
+//!   reference in the argument becomes a link, and characters are escaped as
+//!   the output format requires.
+//! - For `\ensuremath` (`flm.math.ensuremath`), [`ensuremath::RULE`] on every
+//!   backend. It lowers the argument of the command.
+//! - For `\eqref` (`flm.math.eqref`), [`eqref::RULE`] on every backend except
+//!   `latex-recomposed`, where [`eqref::LATEX_RULE`] applies.
 //!
-//! | element | `text` | `html` | `latex-recomposed` |
-//! |---|---|---|---|
-//! | `flm.math.text` | [`text::RULE`] | [`text::RULE`] | [`latex::TEXT_LATEX_RULE`] |
-//! | `flm.math.ensuremath` | [`ensuremath::RULE`] | [`ensuremath::RULE`] | [`ensuremath::RULE`] |
-//! | `flm.math.eqref` | [`eqref::RULE`] | [`eqref::RULE`] | [`eqref::LATEX_RULE`] |
+//! Whether the text commands inside a formula are lowered with these rules
+//! depends on the processing feature. `math-passthrough` lowers them with these
+//! rules.
 //!
-//! The feature also registers, on every backend, the rule of last resort of
-//! the display-math environments, [`unprocessed::RULE`], which is chosen only
-//! where no processing feature has a rule for [`ENVIRONMENT`] on the backend
-//! ([`unprocessed`]).
+//! The feature also registers [`unprocessed::RULE`] on every backend, the rule
+//! of last resort for the display-math environments (see [Processing
+//! mathematics](#processing-mathematics)).
 //!
-//! **A text command becomes content**: its argument is document text, so
-//! [`text::RULE`] lowers it like inline content anywhere else, into a
-//! [`flm.pres.math-text`](crate::stdlib::backends::pres::MATH_TEXT) node; a
-//! reference in it is a link, and a character the output format must escape is
-//! escaped. A processing feature decides whether a text command inside a
-//! formula is lowered through these rules (`math-passthrough` does).
-//!
-//! The rendering guide describes the result under [mathematics in
+//! The rendering guide describes the output under [mathematics in
 //! HTML](crate::guide::rendering#mathematics-in-html) and [mathematics in the
 //! recomposed LaTeX](crate::guide::rendering#mathematics-in-the-recomposed-latex).
 //!
-//! # The capabilities
+//! # Capabilities
 //!
-//! A capability is a registered dotted name for a state of processing that a
-//! stage brings about ([`CapabilityDef`]). The feature registers two:
+//! A *capability* is a registered name for a state of processing that a stage
+//! brings about ([`CapabilityDef`]). Two capabilities are declared in the
+//! `math` feature, and no stage of the feature provides them:
 //!
 //! - [`CONTENT`] (`flm.math.content`): the mathematics of the document has been
-//!   checked. No stage of this feature provides it: a processing feature
-//!   provides it with a check of its own (the feature of the package
-//!   `math-passthrough` accepts every formula) and adds its check to the
-//!   collection [`flm.validated`](crate::stdlib::VALIDATED) (*Processing
-//!   mathematics*, above), so that every workflow that validates a document,
-//!   the [`check` workflow](crate::stdlib::CHECK_WORKFLOW) among them, runs
-//!   that check exactly when a processing feature is registered. Where two
-//!   registered features provide it, a plan request prefers one of their two
-//!   stages; otherwise the plan build fails
-//!   ([`PlanError::Contested`](crate::core::plan::PlanError::Contested)), so a
-//!   registry usually holds one processing feature.
-//! - [`RENDERED`] (`flm.math.rendered`): some rendered form of the mathematics
-//!   exists. No standard feature provides it. An extension that renders
-//!   mathematics provides a refinement of it, named in the extension's own
-//!   namespace (the `math-mathjax` extension's table `math-mathjax.rendered`,
-//!   the MathML of each formula, in its `mathml` mode; the `math-techxt`
-//!   extension's table `math-techxt.rendered`, each formula as Unicode text),
-//!   and a rule that needs rendered mathematics of any kind requires
-//!   `flm.math.rendered`. A plan that demands it cannot be built until such an
-//!   extension is registered.
+//!   checked. The processing feature provides this capability.
+//! - [`RENDERED`] (`flm.math.rendered`): a rendered form of the mathematics
+//!   exists. An extension that renders mathematics provides a refinement of
+//!   this capability.
 //!
 //! # Settings
 //!
-//! - [`MathConfig`], the feature's configuration (fixed when the registry is
-//!   built; see [settings, options and
-//!   configuration](crate::guide::concepts_overview#settings-options-and-configuration)):
-//!   whether the lines of the unstarred environments are numbered.
-//! - [`MathRecomposeOptions`], an option type set per render request: what the
-//!   recomposed LaTeX writes around a display-math environment, and whether it
-//!   writes the environment through the LaTeX hook `\flmMathEnvironment`. The
-//!   rules of a processing feature on the `latex-recomposed` backend read it.
+//! The settings keys of the `math` feature are the fields of two types
+//! ([`crate::core::settings`]):
 //!
-//! Each field of the two types is a settings key under its own name
-//! ([`crate::core::settings`]).
-//!
-//! # Map of the module
-//!
-//! - [`Math`] — the feature, configured by [`MathConfig`]; [`feature`] returns it
-//!   with the default configuration.
-//! - [`ENVIRONMENT`], [`MathEnvironment`], [`ENVIRONMENTS`] — the element and the
-//!   data of an environment's element values.
-//! - [`KIND`], [`LABEL_TYPES`], [`ANCHOR_PREFIX`], [`COUNTER`],
-//!   [`COUNTER_STYLE`], [`counter_decl`], [`counter_style`] — the reference points
-//!   of the equation lines and their numbering.
-//! - [`CONTENT`], [`RENDERED`] — the capabilities.
-//! - [`lines`] — the four commands of an environment's body and the reader of
-//!   equation lines.
-//! - [`text`] — the text commands of math mode.
-//! - [`ensuremath`] — `\ensuremath`, an inline formula in text and its
-//!   argument inside a formula.
-//! - [`eqref`] — `\eqref`.
-//! - [`unprocessed`] — the rule of last resort of the display-math
-//!   environments.
-//! - [`frame`] — the library a processing feature computes a formula's frame
-//!   with: whether a math group is displayed, and each equation line's anchor
-//!   and number or tag.
-//! - [`latex`] — the recomposition rule of the text commands, the LaTeX names
-//!   of the environments, [`MathRecomposeOptions`], the library a processing
-//!   feature writes a formula's frame and an environment's lines as LaTeX
-//!   with, and the newline rule that every LaTeX writer of the lines applies.
-//! - [`tex`] — the writer of a formula's TeX with a hole for each text
-//!   command, for a processing feature that hands its formulas to a
-//!   typesetter: a math group's content, an equation line's content under the
-//!   newline rule.
+//! - [`MathConfig`] is the configuration of the feature, which is fixed when the
+//!   registry is built ([settings, options and
+//!   configuration](crate::guide::concepts_overview#settings-options-and-configuration)).
+//!   The numbering of equation lines is turned on or off with its field
+//!   [`numbered_equations`](MathConfig::numbered_equations).
+//! - [`MathRecomposeOptions`] is an option type that is set on a render request.
+//!   Its fields contain the LaTeX code written before and after displayed
+//!   mathematics in the recomposed LaTeX, and a switch: when it is on, each
+//!   display-math environment is written as a call of the LaTeX macro
+//!   `\flmMathEnvironment`. The rules of the processing feature on the
+//!   `latex-recomposed` backend read these options.
 
 // `flm.math.rendered` has no provider in the standard library, which renders no
 // mathematics: it gives the extensions that do one name to refine and hosts one
@@ -307,21 +267,22 @@ use crate::stdlib::features::refs;
 /// The feature's registered name, `math`.
 pub const FEATURE: &str = "math";
 
-/// The declaration of the feature's settings: the fields of [`MathConfig`] and
-/// of [`MathRecomposeOptions`] are its settings keys. See
-/// [`crate::core::settings`].
+/// Returns the declaration of the settings of the `math` feature. The settings
+/// keys are the fields of [`MathConfig`] and of [`MathRecomposeOptions`]
+/// ([`crate::core::settings`]).
 fn settings() -> SettingsDecl {
     SettingsDecl::new(FEATURE)
         .config::<MathConfig>(
-            "Whether the lines of `equation`, `align` and `gather` are numbered (`true` by \
-            default). Fixed when the registry is built: it cannot vary per document or per \
-            render.",
+            "Whether the lines of the environments `equation`, `align` and `gather` are \
+            numbered (`true` by default). This value is fixed when the registry is built and \
+            cannot vary per document or per render.",
         )
         .options::<MathRecomposeOptions>(
             Bind::Render,
-            "How the recomposed LaTeX writes a display-math environment: the LaTeX written \
-            before and after it, and whether the environment is written through the command \
-            `\\flmMathEnvironment`. Set per render request.",
+            "How displayed mathematics is written in the recomposed LaTeX: the LaTeX code \
+            written before and after each displayed formula, and whether each display-math \
+            environment is written as a call of the macro `\\flmMathEnvironment`. These values \
+            are set per render.",
         )
 }
 
@@ -331,78 +292,88 @@ fn settings() -> SettingsDecl {
 /// [`MathEnvironment`].
 pub const ENVIRONMENT: &str = "flm.math.environment";
 
-/// The name of the capability `flm.math.content`: the mathematics of the
-/// document has been checked. No stage of this feature provides it: a feature
-/// that processes mathematics provides it with a check of its own and adds that
-/// check to the collection [`flm.validated`](crate::stdlib::VALIDATED), so that
-/// a workflow that validates a document runs it exactly when such a feature is
-/// registered (the feature of the package
-/// [`math-passthrough`](crate::math_passthrough) accepts every formula). See
-/// the module documentation, *The capabilities*.
+/// The name of the capability `flm.math.content`. A stage provides this
+/// capability once it has checked the mathematics of the document.
+///
+/// No stage of the `math` feature provides this capability. The feature that
+/// processes mathematics provides it with a check stage of its own, and adds
+/// its check to the collection [`flm.validated`](crate::stdlib::VALIDATED).
+/// Every standard workflow demands this collection, so the check runs in every
+/// standard workflow when a processing feature is registered. See [Processing
+/// mathematics](crate::stdlib::features::math#processing-mathematics) in the
+/// module documentation.
 pub const CONTENT: &str = "flm.math.content";
 
-/// The name of the capability `flm.math.rendered`: some rendered form of the
-/// mathematics exists.
+/// The name of the capability `flm.math.rendered`. A stage provides this
+/// capability once a rendered form of the mathematics of the document exists.
 ///
-/// No standard feature provides it or a refinement of it. An extension that
-/// renders mathematics provides a refinement named in its own namespace, and a
-/// rule that needs rendered mathematics of any kind requires
-/// `flm.math.rendered`. A plan that demands it fails to build when no
-/// registered feature provides a refinement.
+/// No standard feature provides this capability. An extension that renders
+/// mathematics provides a [refinement](crate::guide::pipeline#refinement) of
+/// it, a capability whose name begins with the name of the extension, such as
+/// `math-techxt.rendered`. A lowering rule that needs rendered mathematics of
+/// any kind requires `flm.math.rendered`. A plan that demands
+/// `flm.math.rendered` fails to build unless a registered feature provides a
+/// refinement of it.
+///
+/// The capability is declared in the standard library so that every extension
+/// that renders mathematics refines the same capability. An extension cannot
+/// declare it itself, because every name that an extension declares begins
+/// with the name of the extension.
 pub const RENDERED: &str = "flm.math.rendered";
 
 
-/// The reference kind of every equation line's reference point, `equation`:
-/// the name that says what sort of place a reference point is
-/// ([`RefPoint`]).
+/// The reference kind of the reference point of an equation line, `equation`.
+///
+/// The reference kind of a reference point is a name for the sort of construct
+/// that the point belongs to, such as a section or an equation line
+/// ([`RefPoint::kind`]).
 pub const KIND: &str = "equation";
 
-/// The label types that an equation line that can be numbered accepts: `eq`.
+/// The label types accepted on an equation line that can be numbered: `eq`.
 ///
-/// A label is written `\label{type:label}`, and its type, the part before the
-/// colon, says what sort of place it marks ([reference points, labels and
+/// The type of a label is the part before the colon in `\label{type:label}`
+/// ([reference points, labels and
 /// anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors)).
-/// An equation line takes `\label{eq:euler}`; a label of any other type on
-/// that line is reported by the label check of the references feature
-/// ([`CHECK_LABELS`](crate::stdlib::features::refs::CHECK_LABELS)) as
-/// `flm.refs.label-type-not-accepted`.
+/// An equation line is therefore labeled as in `\label{eq:euler}`. The label
+/// check of the references feature
+/// ([`CHECK_LABELS`](crate::stdlib::features::refs::CHECK_LABELS)) reports a
+/// label of another type on an equation line as an error
+/// (`flm.refs.label-type-not-accepted`).
 pub const LABEL_TYPES: [&str; 1] = ["eq"];
 
-/// The name of the counter that a numbered equation line counts in,
-/// `flm.math.equation`: its counter value at the line is the line's number
-/// ([`CounterDecl`]).
+/// The name of the counter of equation lines, `flm.math.equation`.
 ///
-/// This feature declares the counter ([`counter_decl`]). Every line that can
-/// be numbered and carries no `\tag` counts in it, unless the feature's
-/// configuration numbers no equations ([`MathConfig`]). The counter is not
-/// numbered within another counter; a document that wants equations numbered
-/// within sections, `(1.1)`, `(1.2)`, sets that in its numbering options
-/// ([`NumberingOptions`](crate::stdlib::features::numbering::NumberingOptions)).
+/// Each numbered equation line increments this counter, and the value of the
+/// counter at the line is the number of the line. A line is numbered when its
+/// environment is unstarred, the line has neither `\nonumber` nor `\tag`, and
+/// [`MathConfig::numbered_equations`] is `true`. [`counter_decl`] returns the
+/// declaration of the counter.
 pub const COUNTER: &str = "flm.math.equation";
 
-/// The name of the counter style that an equation line's number is shown in,
-/// `flm.math.style.equation` ([`CounterStyleDecl`]): the number format, the
-/// words a reference writes before the number and the parentheses around it.
+/// The name of the counter style of equation numbers,
+/// `flm.math.style.equation`.
 ///
-/// This feature declares the counter style; [`counter_style`] says what it
-/// writes. See [`COUNTER`].
+/// A counter style defines how the value of a counter is written: the number
+/// format, the delimiters around the number, and the words that a reference
+/// writes before the number ([`CounterStyleDecl`]). [`counter_style`] returns
+/// the declaration of this counter style.
 pub const COUNTER_STYLE: &str = "flm.math.style.equation";
 
-/// The text that the anchor of an equation line without a label begins with,
-/// `eq`: the first of the [`LABEL_TYPES`].
+/// The prefix of the anchor of an equation line without a label, `eq`.
 ///
-/// Every equation line has an anchor, the identifier a link points at
-/// ([`ANCHORS`](crate::stdlib::features::refs::ANCHORS)), so that a link from
-/// a table of contents, another page or a script can lead to any line. A line
-/// labeled `eq:euler` has the anchor `eq-euler`; a line without a label has
-/// the anchor `eq--`, its position among the document's equation lines and
-/// four letters, as in `eq--8kqzt`
+/// An anchor is the identifier that a link points to, such as the `id`
+/// attribute of an HTML element. Every equation line has an anchor, so that a
+/// link can point to any line. A line labeled `eq:euler` has the anchor
+/// `eq-euler`. The anchor of a line without a label consists of this prefix,
+/// two hyphens, the position of the line among the equation lines of the
+/// document, and four letters, as in `eq--8otbc`
 /// ([`auto_anchor`](crate::stdlib::features::refs::auto_anchor)).
 pub const ANCHOR_PREFIX: &str = LABEL_TYPES[0];
 
 
-/// The display-math environments the feature declares, as `(name, numbered)`,
-/// where `numbered` is the value of [`MathEnvironment::numbered`].
+/// The six display-math environments of the `math` feature, as pairs
+/// `(name, numbered)`. `numbered` is `true` for the unstarred environments,
+/// whose lines can be numbered ([`MathEnvironment::numbered`]).
 pub const ENVIRONMENTS: [(&str, bool); 6] = [
     ("equation", true),
     ("equation*", false),
@@ -412,49 +383,55 @@ pub const ENVIRONMENTS: [(&str, bool); 6] = [
     ("gather*", false),
 ];
 
-/// The data of one element value of `flm.math.environment`: which display-math
-/// environment was written, and whether its lines are numbered.
+/// The data of an element value of [`ENVIRONMENT`] (`flm.math.environment`):
+/// the name of the display-math environment and whether its lines can be
+/// numbered.
 ///
-/// The value is also the element's [`Referenceable`] aspect: it reads the
-/// environment's body as equation lines and declares one reference point per
-/// line (see the module documentation, *Equation lines, reference points and
-/// numbers*). It is also the element's [`InCopy`] aspect: a copy shown again
-/// holds the environment without the `\label` fields of its lines.
+/// `MathEnvironment` also implements two aspects of the element:
 ///
-/// A lowering rule or a stage reads it from a node with
+/// - [`Referenceable`]: its method [`points`](Referenceable::points) reads the
+///   body of the environment as equation lines and returns one reference point
+///   for each line (see [Equation lines and
+///   their numbers](crate::stdlib::features::math#equation-lines-and-their-numbers)
+///   in the module documentation).
+/// - [`InCopy`]: it leaves the `\label` commands of the lines out of a copy of
+///   the environment that is displayed elsewhere, for instance in the title of
+///   a heading in the table of contents.
+///
+/// A lowering rule or a stage obtains the `MathEnvironment` of a node with
 /// [`element_value`](crate::model::element::element_value).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathEnvironment {
     /// The environment's name as written (`align*`).
     pub name: Name,
-    /// Whether the environment is an unstarred form, whose lines can be
-    /// numbered. Such a line states a [number
-    /// source](crate::model::aspects::NumberSource) unless `\nonumber` or a
-    /// `\tag` is written on it, or the configuration numbers no equations.
+    /// Whether the environment is unstarred, as `align` and not `align*`. The
+    /// lines of an unstarred environment can be numbered: a line is numbered
+    /// unless it has `\nonumber` or `\tag`, or
+    /// [`numbered_equations`](MathEnvironment::numbered_equations) is `false`.
     pub numbered: bool,
-    /// Whether the registry numbers equations at all
-    /// ([`MathConfig::numbered_equations`]), as the configuration was when the
-    /// registry was built. A line states a number source only when this and
-    /// [`numbered`](MathEnvironment::numbered) are both `true`; a line of an
-    /// unstarred environment keeps its labels in either case.
+    /// The value of [`MathConfig::numbered_equations`] in the configuration of
+    /// the registry. A line is numbered only if both this field and
+    /// [`numbered`](MathEnvironment::numbered) are `true`. The lines of an
+    /// unstarred environment that have no `\nonumber` accept labels, whatever
+    /// the value of this field.
     pub numbered_equations: bool,
 }
 
-/// The configuration of the [`math`](self) feature: whether the lines of the
-/// unstarred display-math environments are numbered.
+/// The configuration of the [`math`](crate::stdlib::features::math) feature.
+/// With its one field, [`numbered_equations`](MathConfig::numbered_equations),
+/// the numbering of the lines of the unstarred display-math environments is
+/// turned on or off.
 ///
-/// A feature's configuration is the plain Rust value the feature is
-/// constructed from; it is fixed when the registry is built ([settings,
-/// options and
+/// The configuration of a feature is the Rust value from which the feature is
+/// constructed, and it is fixed when the registry is built ([settings, options
+/// and
 /// configuration](crate::guide::concepts_overview#settings-options-and-configuration)).
-/// This setting must be fixed when the registry is built, because the
-/// reference points that an environment declares depend on it, and the code
-/// that declares them (the element's [`Referenceable`] aspect; see [elements
-/// and aspects](crate::guide::concepts_overview#elements-and-aspects)) cannot
-/// read an option set per document or per render. The feature adds
-/// [`digest_bytes`](MathConfig::digest_bytes) to the registry digest, so that
-/// two registries built with different configurations have different
-/// digests.
+/// The numbering of equation lines is part of the configuration, and not an
+/// option set per document or per render, because the reference points of an
+/// environment depend on it. These reference points are declared by the
+/// [`Referenceable`] aspect of the element ([elements and
+/// aspects](crate::guide::concepts_overview#elements-and-aspects)), which
+/// cannot read options.
 ///
 /// # Examples
 ///
@@ -469,9 +446,15 @@ pub struct MathEnvironment {
 #[derive(schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MathConfig {
-    /// Whether the lines of `equation`, `align` and `gather` that carry no
-    /// `\nonumber` and no `\tag` are numbered. `true` by default. The lines
-    /// of `equation*`, `align*` and `gather*` are never numbered.
+    /// Whether the lines of the environments `equation`, `align` and `gather`
+    /// are numbered (`true` by default). A line with `\nonumber` or `\tag` is
+    /// never numbered, and neither are the lines of `equation*`, `align*` and
+    /// `gather*`.
+    ///
+    /// When this field is `false`, a reference to an equation line without
+    /// `\tag` has neither a number nor a tag to display. The reference is
+    /// reported as an error (`flm.refs.nothing-to-show`) and displays its label
+    /// as written.
     pub numbered_equations: bool,
 }
 
@@ -482,20 +465,23 @@ impl Default for MathConfig {
 }
 
 impl MathConfig {
-    /// The default configuration: the lines of the unstarred environments are
-    /// numbered.
+    /// Returns the default configuration, in which the lines of the unstarred
+    /// environments are numbered.
     pub fn new() -> MathConfig {
         MathConfig::default()
     }
 
-    /// Builder: sets [`numbered_equations`](MathConfig::numbered_equations).
+    /// Sets [`numbered_equations`](MathConfig::numbered_equations) to
+    /// `numbered`, and returns the configuration.
     pub fn numbered_equations(mut self, numbered: bool) -> MathConfig {
         self.numbered_equations = numbered;
         self
     }
 
-    /// The bytes this configuration adds to the [registry
-    /// digest](crate::model::digest), one per field.
+    /// Returns the bytes that represent this configuration in the [registry
+    /// digest](crate::model::digest), one byte per field. The `math` feature
+    /// adds these bytes to the digest, so that two registries built with
+    /// different configurations of the feature have different digests.
     pub fn digest_bytes(&self) -> Vec<u8> {
         let MathConfig { numbered_equations } = self;
         vec![u8::from(*numbered_equations)]
@@ -508,39 +494,35 @@ impl std::hash::Hash for MathConfig {
     }
 }
 
-/// The reference points of a display-math environment: one per equation line,
-/// in the order the lines are written ([`lines::equation_lines`]), including
-/// the lines that cannot be numbered.
+/// Declares the reference points of a display-math environment: one point for
+/// each equation line, in the order of the lines ([`lines::equation_lines`]).
 ///
-/// **A line that can be numbered** (a line of an unstarred environment with no
-/// `\nonumber`) keeps the labels written on it and accepts the
-/// [`LABEL_TYPES`]. It states:
+/// A line *can be numbered* if its environment is unstarred and the line has
+/// no `\nonumber`. The point of such a line contains the labels written on the
+/// line, and accepts the label types [`LABEL_TYPES`]. What a reference to the
+/// line displays depends on the point:
 ///
-/// - a [number source](NumberSource) when it carries no `\tag` and the
-///   feature's configuration numbers equations
-///   ([`MathConfig::numbered_equations`]): the [`COUNTER`], the
-///   [`COUNTER_STYLE`] and one level to advance, so that a reference to the
-///   line shows its number;
-/// - the content of its `\tag` when it carries one, and no number source: a
-///   reference to the line shows the tag as the author wrote it, formatting
-///   included, and the line counts in nothing.
+/// - If the line has no `\tag` and [`MathConfig::numbered_equations`] is
+///   `true`, the point has a [number source](NumberSource) with the counter
+///   [`COUNTER`] and the counter style [`COUNTER_STYLE`]. A reference displays
+///   the number of the line.
+/// - If the line has a `\tag`, the point has no number source, and its
+///   content is the argument of `\tag`. A reference displays the tag as the
+///   author wrote it, and the line does not increment the counter.
+/// - Otherwise, the point has neither a number source nor content.
 ///
-/// A line with a `\tag` therefore states no number source and still keeps its
-/// labels, because a reference to it shows the tag.
+/// The point of a line that cannot be numbered contains no label and accepts
+/// no label type, so no reference can refer to the line. A `\label` or `\tag`
+/// on such a line is reported as an error when the body is parsed
+/// ([`lines::LabelWithoutNumber`]). The line is still a reference point, so
+/// that a program can list every line of every environment, and the line
+/// still has an anchor.
 ///
-/// **A line that cannot be numbered** (every line of `equation*`, `align*` and
-/// `gather*`, and a line marked `\nonumber`) keeps no label and accepts no
-/// label type, so no reference resolves to it and no safe label is assigned
-/// for a `\label` written on it. Such a `\label` or `\tag` is reported once,
-/// when the body is parsed, as `flm.math.label-without-number`
-/// ([`lines::LabelWithoutNumber`]); a `\ref` to that label is then
-/// unresolved. The line is still a reference point, so that a tool can walk
-/// every line of every environment, and it still has an anchor.
-///
-/// Every line's anchor follows [`AnchorPolicy::Auto`] with the prefix
-/// [`ANCHOR_PREFIX`]: the anchor of its first label, or one derived from its
-/// position. A line's mathematics is never stated as content, because a
-/// reference shows a number or a tag, never a formula.
+/// The anchor of every line follows [`AnchorPolicy::Auto`] with the prefix
+/// [`ANCHOR_PREFIX`]: the anchor is derived from the first label of the line,
+/// or from the position of the line. The content of a point is never the
+/// mathematics of the line, because a reference displays a number or a tag,
+/// never a formula.
 impl Referenceable for MathEnvironment {
     fn points(&self, node: &NodeRef<'_, Flm>) -> Vec<RefPoint> {
         lines::equation_lines(node)
@@ -581,19 +563,20 @@ impl Referenceable for MathEnvironment {
     }
 }
 
-/// What a copy holds of a display-math environment
+/// Returns what a copy of a display-math environment contains
 /// ([`crate::lang::copy`]).
 ///
-/// A copy shown again ([`ValueContent::Shown`]), such as a heading's title in
-/// the table of contents, holds the environment as written without the
-/// `\label` fields of its lines ([`CopiedAs::VerbatimWithout`]), and
-/// [`CopiedAs::Verbatim`] where it has none. Each line of the copy shows the
-/// number or the tag of the line it copies (see the module documentation,
-/// *Equation lines, reference points and numbers*), and declares no label: a
-/// reference to a label resolves to the line where the author wrote it.
+/// A copy that displays the environment again elsewhere
+/// ([`ValueContent::Shown`]), for instance in the title of a heading in the
+/// table of contents, contains the environment as written without the
+/// `\label` commands of its lines ([`CopiedAs::VerbatimWithout`], or
+/// [`CopiedAs::Verbatim`] when the lines have no `\label`). The copy therefore
+/// defines no label, and a reference to a label refers to the line on which
+/// the author wrote the label. Each line of the copy displays the number or
+/// the tag of the line that it copies.
 ///
-/// Content that a value holds as its own ([`ValueContent::Own`]) is copied as
-/// written, labels included.
+/// Content that a value contains as its own ([`ValueContent::Own`]) is copied
+/// as written, with its labels.
 impl InCopy for MathEnvironment {
     fn in_copy(&self, node: &NodeRef<'_, Flm>, purpose: ValueContent) -> CopiedAs {
         match purpose {
@@ -610,11 +593,12 @@ impl InCopy for MathEnvironment {
     }
 }
 
-/// The element value of one display-math environment, `name`: a [displayed
-/// item](BlockRole::Displayed) whose [`MathEnvironment`] value records the
-/// name, declares the reference points of its lines, numbered where
-/// `numbered` and `numbered_equations` are both `true`, and leaves the labels
-/// of its lines out of a copy shown again.
+/// Returns the element value of the display-math environment `name`.
+///
+/// The element has the block role [`BlockRole::Displayed`]. Its data is a
+/// [`MathEnvironment`] with the values `name`, `numbered` and
+/// `numbered_equations`, which also implements the [`Referenceable`] and
+/// [`InCopy`] aspects of the element.
 fn environment_element(name: &str, numbered: bool, numbered_equations: bool) -> Arc<ElementSpec> {
     let value = Arc::new(MathEnvironment { name: Name::from(name), numbered, numbered_equations });
     Arc::new(
@@ -627,21 +611,21 @@ fn environment_element(name: &str, numbered: bool, numbered_equations: bool) -> 
     )
 }
 
-/// The declaration of the counter [`COUNTER`] (`flm.math.equation`), shown by
-/// default in the counter style [`COUNTER_STYLE`] and numbered within no other
-/// counter.
+/// Returns the declaration of the counter [`COUNTER`] (`flm.math.equation`).
 ///
-/// Numbered within no other counter means that the counter never restarts and
-/// that no other counter's number is written before its own. A document that
-/// wants equations numbered within sections, `(1.1)`, `(1.2)`, `(2.1)`, sets
-/// that in its numbering options
+/// The counter is displayed in the counter style [`COUNTER_STYLE`] by default.
+/// The counter is not numbered within another counter: it is never reset, and
+/// the number of another counter is not written before its own number. To
+/// number equations within sections, as in `(1.1)`, `(1.2)`, `(2.1)`, set the
+/// numbering options of the document
 /// ([`NumberingOptions`](crate::stdlib::features::numbering::NumberingOptions)).
 ///
-/// The [`Math`] feature contributes this declaration to the numbering
-/// feature's service slot of counters as a peer contribution, a contribution to
-/// a service slot that another feature owns ([`services`](crate::core::services)):
-/// where the numbering feature is not registered, the contribution is dropped
-/// with one Note and no equation is numbered.
+/// The [`Math`] feature contributes this declaration to the service slot of
+/// counters of the [`numbering`](crate::stdlib::features::numbering) feature,
+/// as a *peer contribution*: a contribution to a service slot that is declared
+/// in another feature ([`services`](crate::core::services)). If the registry
+/// does not contain the numbering feature, the contribution is dropped with a
+/// note (`flm.registry.unresolved-peer`), and no equation line is numbered.
 ///
 /// # Examples
 ///
@@ -655,32 +639,30 @@ fn environment_element(name: &str, numbered: bool, numbered_equations: bool) -> 
 /// ```
 pub fn counter_decl() -> CounterDecl {
     CounterDecl::new(COUNTER, COUNTER_STYLE).docs(
-        "The equation counter: every numbered line of a display-math environment counts in \
-         it, in the order of the document.",
+        "The numbered lines of the display-math environments of the document, in document \
+         order.",
     )
 }
 
-/// The declaration of the counter style [`COUNTER_STYLE`]
-/// (`flm.math.style.equation`): the number in decimal digits between
-/// parentheses, `(3)`; the prefix words `Eq.~` before one number and `Eqs.~`
-/// before several, and `Equation~` and `Equations~` in the variant `capital`;
-/// several numbers joined compactly (`(1,2)`, `(1–3)`).
+/// Returns the declaration of the counter style [`COUNTER_STYLE`]
+/// (`flm.math.style.equation`).
 ///
-/// A counter style says how a counter value is shown ([`CounterStyleDecl`];
-/// see [counters and counter
-/// styles](crate::guide::concepts_overview#counters-and-counter-styles)). A
-/// `\ref` to an equation writes the prefix words before the number, and
-/// `\ref[noprefix]` and `\eqref` leave them out; the parentheses are written in
-/// every case. The option `S` of a `\ref` selects the variant `capital`, for a
-/// reference at the start of a sentence.
+/// A counter style defines how the value of a counter is displayed
+/// ([`CounterStyleDecl`]; see [counters and counter
+/// styles](crate::guide::concepts_overview#counters-and-counter-styles)). This
+/// counter style writes the number in decimal digits between parentheses, as
+/// in `(3)`. Several numbers are joined compactly, as in `(1,2)` and `(1–3)`.
 ///
-/// Every text of the counter style is written in the template language and
-/// compiled once when the registry is built: the `~` of `Eq.~` is FLM's
-/// non-breaking space.
+/// A `\ref` to an equation line writes the prefix `Eq.~` before one number and
+/// `Eqs.~` before several numbers, as in `Eq.~(3)`. The texts of a counter
+/// style are written in FLM, so `~` is a non-breaking space. With the option
+/// `S`, as in `\ref[S]{eq:euler}` at the start of a sentence, the prefixes are
+/// `Equation~` and `Equations~` (the variant `capital`). `\ref[noprefix]{…}`
+/// and `\eqref` write the number in parentheses without a prefix.
 ///
-/// The [`Math`] feature contributes this declaration to the numbering
-/// feature's service slot of counter styles as a peer contribution, like
-/// [`counter_decl`].
+/// The [`Math`] feature contributes this declaration to the service slot of
+/// counter styles of the numbering feature, as a peer contribution in the same
+/// way as [`counter_decl`].
 ///
 /// # Examples
 ///
@@ -703,20 +685,28 @@ pub fn counter_style() -> CounterStyleDecl {
     style
 }
 
-/// The `math` feature: it registers the six display-math environments and the
-/// commands of their bodies, the text commands of math mode, `\ensuremath`,
-/// `\eqref`, the counter and counter style of equations, and the two
-/// capabilities. It
-/// registers no fallback, no check and no rule on a formula: a feature that
-/// processes mathematics does (the module documentation, *Processing
-/// mathematics*).
+/// The `math` feature, which adds mathematics in LaTeX notation to the FLM
+/// language.
+///
+/// The feature registers the six display-math environments, the commands `\\`,
+/// `\label`, `\tag` and `\nonumber` of their bodies, the text commands of math
+/// mode, `\ensuremath`, `\eqref`, the counter and the counter style of equation
+/// lines, and the capabilities [`CONTENT`] and [`RENDERED`]. It registers no
+/// fallback, no check stage, and no lowering rule for formulas other than the
+/// rule of last resort [`unprocessed::RULE`]. A feature that processes
+/// mathematics registers these (see [Processing
+/// mathematics](crate::stdlib::features::math#processing-mathematics) in the
+/// module documentation).
+///
+/// [`Math::new`] constructs the feature from a [`MathConfig`]. [`feature`]
+/// returns the feature with the default configuration.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Math {
     config: MathConfig,
 }
 
 impl Math {
-    /// The feature with the configuration `config`.
+    /// Returns the `math` feature with the configuration `config`.
     pub fn new(config: MathConfig) -> Math {
         Math { config }
     }
@@ -725,10 +715,10 @@ impl Math {
 impl FlmFeature for Math {
     fn info(&self) -> FeatureInfo {
         FeatureInfo::new(FEATURE, "Math").docs(
-            "Mathematics: the display-math environments and their equation lines, the text \
-             commands of math mode, `\\ensuremath`, `\\eqref`, equation numbering, and the capabilities \
-             `flm.math.content` and `flm.math.rendered`. A feature that processes mathematics \
-             (`math-passthrough`) checks and lowers the formulas.",
+            "Mathematics in LaTeX notation: the display-math environments and the numbering of \
+             their equation lines, the text commands of math mode, `\\ensuremath` and `\\eqref`. \
+             The formulas are checked and lowered by a separate feature that processes \
+             mathematics, such as `math-passthrough`.",
         )
     }
 
@@ -758,16 +748,20 @@ impl FlmFeature for Math {
                          is numbered unless it is marked `\\nonumber` or given a `\\tag`."
                     )
                 } else {
-                    format!("Displays mathematics as the LaTeX environment `{name}` does, unnumbered.")
+                    format!(
+                        "Displays mathematics as the LaTeX environment `{name}` does, without \
+                         line numbers."
+                    )
                 }),
             )?;
         }
         b.element_type_text(
             ENVIRONMENT,
-            "Displayed mathematics written as an environment (`equation`, `align`, `gather` and \
-             their starred forms): lines of mathematics set apart from the text. Whether a line \
-             is numbered depends on the environment, on the line (`\\nonumber`, `\\tag`) and on \
-             the feature's setting `numbered_equations`.",
+            "A display-math environment: `equation`, `align`, `gather` or one of their starred \
+             forms. Its body consists of lines of mathematics, set apart from the surrounding \
+             text. Whether a line is numbered depends on the environment, on the commands \
+             `\\nonumber` and `\\tag` on the line, and on the setting `numbered_equations` of \
+             the `math` feature.",
         )?;
         text::register(b)?;
         ensuremath::register(b)?;
@@ -786,14 +780,14 @@ impl FlmFeature for Math {
         // processing feature is the one that knows what it accepts, and a
         // registry without one still runs every standard workflow.
         b.capability(CapabilityDef::new(CONTENT).docs(
-            "The mathematics of the document has been checked. No stage of the `math` feature \
-             provides it: a feature that processes mathematics provides it with a check of its \
-             own and adds that check to the collection `flm.validated` (the feature of the \
-             package `math-passthrough` accepts every formula).",
+            "The mathematics of the document has been checked. The feature that processes \
+             mathematics, such as `math-passthrough`, provides this capability with a check \
+             stage of its own, and adds its check to the collection `flm.validated`.",
         ))?;
         b.capability(CapabilityDef::new(RENDERED).docs(
-            "Some rendered form of the mathematics exists. No standard feature provides it; \
-             an extension that renders mathematics provides a refinement.",
+            "A rendered form of the mathematics of the document exists. No standard feature \
+             provides this capability. An extension that renders mathematics provides a \
+             refinement of it, such as `math-techxt.rendered`.",
         ))?;
         // The counter table belongs to the feature that numbers; a registry
         // need not hold it, so the `\eqref` rule reads it optionally, under
@@ -811,8 +805,9 @@ impl FlmFeature for Math {
     }
 }
 
-/// The [`Math`] feature with the default configuration, as a shared value
-/// ready to be listed in a package entry.
+/// Returns the [`Math`] feature with the default configuration as a shared
+/// feature object, for instance to list it in a
+/// [`PackageEntry`](crate::core::registry::PackageEntry).
 pub fn feature() -> Arc<dyn FlmFeature> {
     Arc::new(Math::default())
 }
@@ -823,9 +818,31 @@ mod tests {
 
     #[test]
     fn an_environment_value_is_a_displayed_item_carrying_its_name() {
+        use crate::lang::{FlmSource, LangInputs, ParseOptions, build_language, parse_fragment};
+        use crate::model::aspects::block_role_of;
+        use crate::model::doc::FragmentLayout;
+
         let element = environment_element("align*", false, true);
         assert_eq!(element.name, ENVIRONMENT);
-        assert!(element.has_aspect::<dyn BlockRoleAspect>());
+        let mut inputs = LangInputs::new();
+        inputs.elements.push(ElementDef::new(
+            "t",
+            ["align*"],
+            SyntaxDef::Environment { args: Vec::new(), body: BodyDef::new().mode(Mode::Math) },
+            element.clone(),
+        ));
+        let lang = build_language(inputs);
+        let source = Arc::new(FlmSource::new(r"\begin{align*}a\end{align*}"));
+        let fragment = parse_fragment(&lang, source, FragmentLayout::Blocks, &ParseOptions::default())
+            .expect("a parse");
+        let roles: Vec<BlockRole> = fragment
+            .tree()
+            .root()
+            .descendants()
+            .filter(|node| node.ext().element.name == ENVIRONMENT)
+            .map(|node| block_role_of(&node))
+            .collect();
+        assert_eq!(roles, [BlockRole::Displayed]);
         let value = element.value_as::<MathEnvironment>().expect("valued");
         assert_eq!(value.name, "align*");
         assert!(!value.numbered);

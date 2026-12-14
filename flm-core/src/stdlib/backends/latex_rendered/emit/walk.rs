@@ -40,7 +40,7 @@ impl Emitter<'_> {
             _ => {}
         }
         let Some(row) = row(name.as_str()) else {
-            return self.unexpected(node, "the element");
+            return self.unexpected(node, "Unsupported element");
         };
         match name.as_str() {
             pres::PAR => self.par(node, row),
@@ -63,7 +63,7 @@ impl Emitter<'_> {
             pres::DECO_RUNIN | pres::DECO_FINAL | pres::DECO_MARGIN => self.decoration(node, row),
             pres::DECO_MARK => self.deco_mark(carrier, node),
             pres::SUBTREE => self.subtree(node),
-            _ => self.unexpected(node, "the element"),
+            _ => self.unexpected(node, "Unsupported element"),
         }
     }
 

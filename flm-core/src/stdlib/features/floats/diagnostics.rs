@@ -258,7 +258,7 @@ pub struct MissingHandler {
 /// Reported with no position in the source. The check stage then stops, and
 /// reports no [`MissingHandler`] for the document.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(id = "flm.floats.stage-failed", message = "Stage ‘{stage}’ failed: {detail}")]
+#[diagnostic(id = "flm.floats.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
     /// The name of the stage, `flm.floats.check-handlers`.
     pub stage: String,

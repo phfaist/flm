@@ -21,7 +21,7 @@ use flm_core::progress::Scope;
 use flm_host::files::{FileError, Files, MemoryFiles};
 use flm_host::output::{Naming, OutputError};
 use flm_host::session::{Input, Prepared, Request};
-use flm_host::watch::editor::{CUSTOM, EDITORS, Editors};
+use flm_host::watch::editor::{CUSTOM, EDITORS, EditorName, Editors};
 use flate2::read::GzDecoder;
 use flm_host::watch::server::{
     ASSETS, AT, EVENTS, FRONT_MATTER, HELP, HELP_INDEX, HELP_PAGE, OPEN, Port, REBUILD, SETTINGS, SETTINGS_SOURCES, SETTINGS_YAML, ServeError,
@@ -32,7 +32,9 @@ use flm_host::watch::services::{Help, HelpEntry, HelpError, HelpPage, HelpSegmen
 use flm_host::watch::snapshot::Construct;
 use flm_host::watch::settings::DocumentSettings;
 use flm_host::watch::update::BuildOutput;
-use flm_host::watch::{Event, Handle, Watch};
+use flm_host::author_settings::path_in;
+use flm_host::watch::viewer::{SharedViewer, ViewerFile};
+use flm_host::watch::{Event, Handle, Watch, build_settings};
 use flm_core::core::registry::PackageFactory;
 use waiting::{Waiting, waiting_package};
 use serde_json::{Value, json};
@@ -93,39 +95,45 @@ impl Preview {
 
     /// The preview of `request` over `files`, the settings read and saved by `settings`.
     fn start_with(request: Request, files: &Shared, settings: DocumentSettings) -> Preview {
-        Preview::serve(request, files, settings, Editors::none(), NoServices, Vec::new())
+        Preview::serve(request, files, settings, Editors::none(), &in_memory(), NoServices, Vec::new())
     }
 
     /// The preview of `request` over `files`, with the compiled packages `compiled`.
     fn start_compiled(request: Request, files: &Shared, compiled: Vec<PackageFactory>) -> Preview {
-        Preview::serve(request, files, settings(files, schema()), Editors::none(), NoServices, compiled)
+        Preview::serve(request, files, settings(files, schema()), Editors::none(), &in_memory(), NoServices, compiled)
     }
 
     /// The preview of `request` over `files`, the program's services given by `services`.
     fn start_with_services(request: Request, files: &Shared, services: impl Services + 'static) -> Preview {
-        Preview::serve(request, files, settings(files, schema()), Editors::none(), services, Vec::new())
+        Preview::serve(request, files, settings(files, schema()), Editors::none(), &in_memory(), services, Vec::new())
+    }
+
+    /// The preview of `request` over `files`, with the viewer settings `viewer`.
+    fn start_with_viewer(request: Request, files: &Shared, viewer: &SharedViewer) -> Preview {
+        Preview::serve(request, files, settings(files, schema()), Editors::none(), viewer, NoServices, Vec::new())
     }
 
     /// The preview of `request` over `files`, a place opened in one of `editors`.
     #[cfg(unix)]
     fn start_with_editors(request: Request, files: &Shared, editors: Editors) -> Preview {
-        Preview::serve(request, files, settings(files, schema()), editors, NoServices, Vec::new())
+        Preview::serve(request, files, settings(files, schema()), editors, &in_memory(), NoServices, Vec::new())
     }
 
     /// The preview of `request` over `files`, the settings read and saved by `settings`, a
-    /// place opened in one of `editors`, the program's services given by `services`, with the
-    /// compiled packages `compiled`.
+    /// place opened in one of `editors`, the viewer settings `viewer`, the program's services
+    /// given by `services`, with the compiled packages `compiled`.
     fn serve(
         request: Request,
         files: &Shared,
         settings: DocumentSettings,
         editors: Editors,
+        viewer: &SharedViewer,
         services: impl Services + 'static,
         compiled: Vec<PackageFactory>,
     ) -> Preview {
-        let watch = Watch::new(request, Arc::new(files.clone()), compiled);
+        let watch = Watch::new(request, Arc::new(files.clone()), compiled).preview_settings(build_settings());
         let handle = watch.handle();
-        let server = Arc::new(Server::start(Port::Exactly(0), "doc/paper.flm", handle.clone(), editors, |_| {}, settings, services)
+        let server = Arc::new(Server::start(Port::Exactly(0), "doc/paper.flm", handle.clone(), editors, viewer, |_| {}, settings, services)
                 .expect("the server starts"));
         let (send, built) = channel();
         let (done, ended) = channel();
@@ -159,6 +167,11 @@ impl Preview {
     }
 }
 
+/// Viewer settings of their own, in memory.
+fn in_memory() -> SharedViewer {
+    SharedViewer::new(ViewerFile::in_memory())
+}
+
 /// The schema the server is started with, standing for the schema of a front matter; the
 /// first build that prepares the document replaces it ([`prepared_schema`]).
 fn schema() -> Value {
@@ -178,6 +191,7 @@ fn request() -> Request {
     let mut request = Request::new(Input::File(String::from("doc/paper.flm")));
     request.default_math = flm_host::seed::MathChoice::processor("passthrough");
     request.naming = Naming::Folder;
+    request.continue_with_errors = true;
     request
 }
 
@@ -494,7 +508,7 @@ fn the_first_message_lists_every_editor_those_found_available_and_the_default() 
     for name in ["code", "emacsclient", "gvim"] {
         editor::fake_editor(&folder, name, &record);
     }
-    let editors = Editors::find(Some("emacsclient"), Some(folder.as_os_str()), &[]).unwrap();
+    let editors = Editors::find(Some(EditorName::parse("emacsclient").unwrap()), Some(folder.as_os_str()), &[]);
     let files = Shared::with("doc/paper.flm", DOC);
     let preview = Preview::start_with_editors(request(), &files, editors);
     preview.built();
@@ -515,15 +529,6 @@ fn the_first_message_lists_every_editor_those_found_available_and_the_default() 
     preview.stop();
 }
 
-/// The program's services that give the home folder `home` alone.
-struct Home(std::path::PathBuf);
-
-impl Services for Home {
-    fn home_folder(&self) -> Option<std::path::PathBuf> {
-        Some(self.0.clone())
-    }
-}
-
 /// A home folder of its own for the test `name`, empty, under the build's folder for tests.
 fn home(name: &str) -> std::path::PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("viewer").join(name);
@@ -538,13 +543,13 @@ fn change_viewer(address: SocketAddr, changes: Value) -> Answer {
 }
 
 #[test]
-fn the_viewer_settings_are_read_from_the_home_folder_and_a_change_writes_them_for_every_page() {
+fn the_viewer_settings_are_read_from_their_file_and_a_change_writes_them_for_every_page() {
     let home = home("read_and_written");
-    let file = home.join(".flm/watch.json");
+    let file = path_in(&home);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, r#"{"theme": "dark", "later": {"kept": true}}"#).unwrap();
     let files = Shared::with("doc/paper.flm", DOC);
-    let preview = Preview::start_with_services(request(), &files, Home(home.clone()));
+    let preview = Preview::start_with_viewer(request(), &files, &SharedViewer::new(ViewerFile::read(Some(file.clone()))));
     preview.built();
     assert_eq!(preview.server.viewer_unreadable(), None);
     let mut client = Client::connect(preview.address());
@@ -565,6 +570,33 @@ fn the_viewer_settings_are_read_from_the_home_folder_and_a_change_writes_them_fo
     assert_eq!(&Client::connect(preview.address()).next_named("hello")["viewer"], viewer);
     assert_eq!(send(preview.address(), "GET", VIEWER, &[], b"").status, 405);
     preview.stop();
+}
+
+#[test]
+fn a_change_through_one_server_reaches_the_pages_of_every_server_given_the_same_viewer_settings() {
+    let home = home("shared");
+    let file = path_in(&home);
+    let viewer = SharedViewer::new(ViewerFile::read(Some(file.clone())));
+    let (first_files, second_files) = (Shared::with("doc/paper.flm", DOC), Shared::with("doc/paper.flm", DOC));
+    let first = Preview::start_with_viewer(request(), &first_files, &viewer);
+    let second = Preview::start_with_viewer(request(), &second_files, &viewer);
+    first.built();
+    second.built();
+    let mut client = Client::connect(second.address());
+    assert_eq!(client.next_named("hello")["viewer"]["theme"], "system");
+    let answer = change_viewer(first.address(), json!({ "theme": "dark" }));
+    assert_eq!(answer.status, 204, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(client.next_named("viewer")["viewer"]["theme"], "dark");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written, json!({ "theme": "dark" }));
+    // Once the first server stops, a change through the second still reaches its pages.
+    first.stop();
+    let answer = change_viewer(second.address(), json!({ "wrap_lines": false }));
+    assert_eq!(answer.status, 204, "{}", String::from_utf8_lossy(&answer.body));
+    let viewer = client.next_named("viewer");
+    assert_eq!((&viewer["viewer"]["theme"], &viewer["viewer"]["wrap_lines"]), (&json!("dark"), &json!(false)));
+    assert_eq!(&Client::connect(second.address()).next_named("hello")["viewer"], &viewer["viewer"]);
+    second.stop();
 }
 
 #[test]
@@ -639,14 +671,14 @@ fn the_server_listens_on_this_machine_alone_and_takes_the_next_port_when_one_is_
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
     let files = Shared::with("doc/paper.flm", DOC);
-    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new());
-    let server = Server::start(Port::From(port), "doc/paper.flm", watch.handle(), Editors::none(), |_| {}, settings(&files, Value::Null), NoServices)
+    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new()).preview_settings(build_settings());
+    let server = Server::start(Port::From(port), "doc/paper.flm", watch.handle(), Editors::none(), &in_memory(), |_| {}, settings(&files, Value::Null), NoServices)
         .expect("a free port after it");
     assert!(server.address().ip().is_loopback());
     assert!(server.address().port() > port);
     assert_eq!(server.url(), format!("http://127.0.0.1:{}/", server.address().port()));
     // A port named exactly is that one or none.
-    match Server::start(Port::Exactly(port), "doc/paper.flm", watch.handle(), Editors::none(), |_| {}, settings(&files, Value::Null), NoServices) {
+    match Server::start(Port::Exactly(port), "doc/paper.flm", watch.handle(), Editors::none(), &in_memory(), |_| {}, settings(&files, Value::Null), NoServices) {
         Err(ServeError::Port { port: refused, .. }) => assert_eq!(refused, port),
         other => panic!("{other:?}"),
     }
@@ -827,6 +859,9 @@ fn a_request_to_change_the_build_type_builds_the_other_profile_and_the_stream_te
     assert_eq!(hello["profile"], "html", "{hello}");
     let profiles = hello["profiles"].as_array().expect("a list of profiles");
     assert!(profiles.iter().any(|profile| profile == "html") && profiles.iter().any(|profile| profile == "text"), "{hello}");
+    // The program provides `html` and `text` itself.
+    let from_extensions = hello["extension_profiles"].as_array().expect("a list of profiles");
+    assert!(from_extensions.iter().all(|profile| profiles.contains(profile) && profile != "html" && profile != "text"), "{hello}");
     let changed = send(preview.address(), "POST", "/.flm-preview/profile", &[], br#"{"profile": "text"}"#);
     assert_eq!(changed.status, 204);
     preview.built();
@@ -890,8 +925,8 @@ fn the_default_build_type_is_the_one_asked_for_at_start_else_the_front_matter_s_
 #[test]
 fn before_any_build_the_first_message_tells_no_output_and_no_duration() {
     let files = Shared::with("doc/paper.flm", DOC);
-    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new());
-    let server = Server::start(Port::Exactly(0), "doc/paper.flm", watch.handle(), Editors::none(), |_| {}, settings(&files, Value::Null), NoServices)
+    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new()).preview_settings(build_settings());
+    let server = Server::start(Port::Exactly(0), "doc/paper.flm", watch.handle(), Editors::none(), &in_memory(), |_| {}, settings(&files, Value::Null), NoServices)
         .expect("the server starts");
     let hello = Client::connect(server.address()).next_named("hello");
     assert_eq!(hello["media_type"], Value::Null, "{hello}");
@@ -900,6 +935,7 @@ fn before_any_build_the_first_message_tells_no_output_and_no_duration() {
     assert_eq!(hello["profile"], Value::Null, "{hello}");
     assert_eq!(hello["default_profile"], Value::Null, "{hello}");
     assert_eq!(hello["profiles"], json!([]), "{hello}");
+    assert_eq!(hello["extension_profiles"], json!([]), "{hello}");
     for field in ["references", "outline", "labels"] {
         assert_eq!(hello[field], Value::Null, "{field}: {hello}");
     }
@@ -1080,9 +1116,9 @@ fn the_help_pages_are_the_program_s_for_the_last_preparation() {
 #[test]
 fn before_a_preparation_succeeds_the_help_pages_are_not_found() {
     let files = Shared::with("doc/paper.flm", DOC);
-    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new());
+    let watch = Watch::new(request(), Arc::new(files.clone()), Vec::new()).preview_settings(build_settings());
     let services = OnePage { asked: Arc::new(Mutex::new(Vec::new())) };
-    let server = Server::start(Port::Exactly(0), "doc/paper.flm", watch.handle(), Editors::none(), |_| {}, settings(&files, Value::Null), services)
+    let server = Server::start(Port::Exactly(0), "doc/paper.flm", watch.handle(), Editors::none(), &in_memory(), |_| {}, settings(&files, Value::Null), services)
         .expect("the server starts");
     let answer = get(server.address(), HELP_INDEX);
     assert_eq!(answer.status, 404);

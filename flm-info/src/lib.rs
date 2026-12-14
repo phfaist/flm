@@ -1,69 +1,81 @@
-//! Introspection of an FLM environment: a query API over a registry, a plan and the package
-//! factories, a typed description of the environment that serializes to JSON, a generator
-//! of documentation pages as FLM source, and the engine of the command `flm dump`.
+//! This crate provides introspection of an FLM *environment*: its functions return
+//! descriptions of the packages, features, commands, settings and workflows that are
+//! available to a document. The command `flm info` of the `flm` program is built on this
+//! crate. A program that embeds FLM can use it, for instance, to list the commands that a
+//! document may contain, to show the arguments of a command, to list the settings of a
+//! feature, or to show the stages that run for a workflow.
 //!
-//! FLM is a LaTeX-like markup language. Its library, [`flm_core`], processes a document with
-//! a [registry](flm_core::core::registry): the frozen record of every command an author may
-//! write, every stage of the processing, every table, setting, workflow and output, each
-//! declared by a *feature*. Features come in *packages*, which a document or a program
-//! chooses to use. The registry, the [plan](flm_core::core::plan::Plan) that a workflow
-//! gives (the stages that run, in order) and the [package
-//! factories](flm_core::core::registry::PackageFactory) (each package's features with the
-//! declarations of their settings) together make up an *environment*. This crate answers
-//! questions about an environment: which packages and features it holds, how each command
-//! is written and what its arguments hold, which settings each feature takes, what each
-//! workflow produces and how its plan runs, and which names each namespace of the registry
-//! holds.
+//! An environment consists of three parts:
 //!
-//! # Layers
+//! - A [registry](flm_core::core::registry), which contains every definition that a
+//!   document processed by [`flm_core`] can use: commands and environments, the stages of
+//!   the processing, tables, settings, workflows and outputs. Each definition is declared
+//!   in a *feature*, and features are grouped in *packages*.
+//! - Optionally, a [plan](flm_core::core::plan::Plan): the list of the stages that run for
+//!   one workflow, in order.
+//! - The [package factories](flm_core::core::registry::PackageFactory) from which the
+//!   registry was built. A package factory contains the list of the features of its
+//!   package, with the settings declared for each feature.
 //!
-//! The crate is built in layers, each using the one before it:
+//! # Modules
 //!
-//! 1. [`env`](mod@env) holds the queries. An [`Environment`] is made from a registry, an
-//!    optional plan and the package factories ([`Environment::new`]); its methods answer typed
-//!    values (the *views*: [`env::FeatureView`], [`env::CommandView`],
-//!    [`env::WorkflowView`] and the others), which are the primary API of the crate.
-//! 2. [`describe`] treats those views as the *description* of the environment: every view
-//!    serializes to JSON (`serde::Serialize`) and has a JSON Schema
-//!    (`schemars::JsonSchema`); [`describe::schema`] returns the schema of the whole
-//!    description. The rules of the JSON form are stated in the [`describe`] module.
-//! 3. [`pages`] arranges the description in a tree of pages of documentation: each
-//!    [`pages::Page`] has a path (`features/headings/macros/section`), shows one view, and
-//!    lists the pages below it; [`pages::source`] writes a page as an FLM document in the
-//!    markup of the extension `flmdoc`, for a program to render.
+//! The crate is built in three layers, each of which uses the one before it:
 //!
-//! Beside these layers, [`dump`] is the engine of the command `flm dump`, which processes
-//! one file with the library alone and prints one view of what the run holds (a tree at a
-//! chosen point of the processing, a computed table, the files of an output). The command
-//! `flm dump` of the `flm` program is the program's view of this engine: the program parses
-//! the command line, reads the file and prints what the engine gives it.
+//! 1. The module [`env`](mod@env) contains the queries. [`Environment::new`] creates an
+//!    [`Environment`] from a registry, an optional plan and the package factories. The
+//!    methods of [`Environment`] return *views*: plain values that each describe one part
+//!    of the environment, such as [`env::FeatureView`], [`env::CommandView`] and
+//!    [`env::WorkflowView`]. The views are the main interface of this crate.
+//! 2. The module [`describe`] defines the JSON form of the views. Every view implements
+//!    `serde::Serialize` and `schemars::JsonSchema`, and [`describe::schema`] returns a
+//!    JSON Schema that accepts every view.
+//! 3. The module [`pages`] arranges the views in a tree of documentation pages
+//!    ([`pages::Tree`]). Each [`pages::Page`] has a path, such as
+//!    `features/headings/macros/section`, and shows one view. [`pages::source`] writes a
+//!    page as an FLM document in the documentation markup of the extension `flmdoc`, so
+//!    that a program can render the page like any other FLM document.
 //!
-//! # The layer over the host library (cargo feature `flm-host`)
+//! The module [`dump`] is the engine of the command `flm dump`. It processes the text of a
+//! single document with `flm_core` alone, and passes one view of the result to the caller
+//! as JSON: the document tree at a chosen point of the processing, a computed table, or the
+//! artifacts of an output. The engine reads no front matter and no settings: it builds the
+//! registry from the standard features of `flm_core` in their default configuration.
 //!
-//! A document processed by the host library `flm-host` has an environment that its front
-//! matter shapes: the packages it uses, the settings it writes, the profile it builds with.
-//! Under the cargo feature `flm-host`, `Environment::of_prepared` makes the environment of
-//! a document that the host prepared (`flm_host::session::prepare`), and
-//! `Environment::of_request` the environment of a request without a document; the module
-//! `host` holds what the host adds (`host::HostInfo`: the profile in view, the math
-//! processor, where each package comes from with the description, the author and the
-//! engine of an extension's manifest, the settings in effect with where they were written,
-//! the front matter, the search path), and the views gain fields that only a prepared
-//! document gives; the [`pages`] show them, and the page of the keys of a front matter
-//! (`settings/front-matter`) exists only under the feature. Without the feature the crate depends on `flm-core` alone and builds for
-//! WebAssembly, as `flm-core` does.
+//! # Environments of documents prepared by the host library (cargo feature `flm-host`)
 //!
-//! # The documentation texts
+//! The host library `flm-host` prepares a document stored in files: it reads the front
+//! matter of the document, finds the packages that the document uses, and combines the
+//! settings from all their sources. With the cargo feature `flm-host`, this crate also
+//! describes the environment of such a document:
 //!
-//! The views show the documentation text (`docs`) of each declaration, with its first
-//! paragraph as a summary ([`summary_of`]). `flm-core` keeps these texts under its cargo
-//! feature `docs`, which is among its default features. This crate depends on `flm-core`
-//! without its default features, so that a program chooses them: a program that embeds the
-//! crate keeps `flm-core`'s feature `docs` on, through its own dependency on `flm-core`, to
-//! see the documentation texts. Without it, the texts of the declarations and their
-//! summaries are empty, and the description of a feature's settings as a whole
-//! ([`env::SettingsView::description`]) is dropped; the descriptions of the individual
-//! settings keys stay, being part of the settings' JSON Schemas.
+//! - `Environment::of_prepared` creates the environment of a document prepared by
+//!   `flm_host::session::prepare`.
+//! - `Environment::of_request` creates the environment of a request of the host library
+//!   that has no document.
+//! - The module `host` defines `host::HostInfo`, which contains the information that only
+//!   the host library provides, such as the profile, the math processor and the search
+//!   path for extensions.
+//!
+//! In such an environment, the views contain additional fields: where each package comes
+//! from, with the description, the author and the engine given in the manifest of an
+//! extension, and the value in effect of each settings key, with the place where the value
+//! was written. With the feature `flm-host`, the tree of pages also contains the page
+//! `settings/front-matter`, which lists the keys allowed in a front matter.
+//!
+//! Without the feature `flm-host`, the only crate of FLM that this crate depends on is
+//! `flm-core`, and this crate compiles for WebAssembly.
+//!
+//! # Documentation texts
+//!
+//! The views contain the documentation text of each declaration, and its first paragraph
+//! as a summary ([`summary_of`]). The declarations in the registry contain their
+//! documentation texts only when the cargo feature `docs` of `flm-core` is turned on;
+//! otherwise, the texts and the summaries are empty. The feature `docs` is a default
+//! feature of `flm-core`. However, this crate depends on `flm-core` without its default
+//! features, so that the features of `flm-core` are selected in the program that uses this
+//! crate. To show the documentation texts in a program, turn on the feature `docs` in the
+//! dependency of the program on `flm-core`, for instance by keeping the default features,
+//! or through the feature `docs` of `flm-host`.
 //!
 //! # Example
 //!
@@ -89,7 +101,7 @@
 //!
 //! let env = Environment::new(registry, Some(Arc::new(plan)), factories);
 //!
-//! // A query: the declarations of `\section`, and the feature that makes each.
+//! // Every declaration of the macro `\section`, with the feature in which it is declared.
 //! let section = env.command(CallableKind::Macro, "section");
 //! assert_eq!(section.last().map(|view| view.feature.as_str()), Some("headings"));
 //! assert!(env.workflow("text").and_then(|view| view.plan).is_some());
@@ -97,7 +109,7 @@
 //! let json = serde_json::to_value(&section)?;
 //! assert!(json.is_array());
 //!
-//! // A page, as JSON and as FLM source in the markup of the extension `flmdoc`.
+//! // The page of `\section`, written as JSON and as FLM source.
 //! let tree = Tree::new(&env, None);
 //! let page = tree.page("features/headings/macros/section").expect("the page of `\\section`");
 //! assert_eq!(page.to_json(false)["path"], "features/headings/macros/section");

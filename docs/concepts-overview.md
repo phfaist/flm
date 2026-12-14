@@ -1868,9 +1868,10 @@ definitions are in the style file exactly when the document holds the feature's 
 The recomposed LaTeX does not read `delivers`: its own lowering rules require their
 pieces by name.
 
-A LaTeX hook is a macro that the recomposed LaTeX writes and the style file defines
-with a plain default (`\flmHeading`, `\flmLabels`, `\flmRef`, `\flmHyperref`, and one
-or more per feature such as `\flmXN<kind>`), which a user redefines in the document's
+A LaTeX hook is a macro, or an environment such as `flmFloat`, that the recomposed LaTeX
+writes and the style file defines with a plain default (`\flmHeading`, `\flmLabels`,
+`\flmRef`, `\flmHyperref`, and one or more per feature such as `\flmXN<kind>`), which a
+user redefines in the document's
 preamble to change what the recomposed LaTeX does at that point
 ([`crate::stdlib::backends::latex::preamble`]). The four hooks of the LaTeX family
 serve these purposes:
@@ -1885,12 +1886,14 @@ serve these purposes:
   those words through the `hyperref` package where the document loaded it and prints
   them alone where it did not, so the recomposed document compiles either way.
 
-A user may redefine a LaTeX hook in the preamble, or turn the heading hook and the
-label hooks off with the render options
-[`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::heading_hook)
-and
+A user may redefine a LaTeX hook in the preamble, or turn the hooks of a construct off
+with its switch, a render option of
+[`LatexRecomposedRenderOptions`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions)
+named `<construct>_hook` or `<construct>_hooks`
+([`heading_hook`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::heading_hook),
 [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks),
-to get plain LaTeX back.
+`float_hook`, `image_hook` and others), to get ordinary LaTeX for that construct ([the
+switches of the LaTeX hooks](crate::guide::rendering#the-switches-of-the-latex-hooks)).
 
 - [`crate::stdlib::backends::latex`] — the LaTeX family.
 - [`crate::stdlib::backends::latex::packages`] — package requests.

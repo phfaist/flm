@@ -86,12 +86,15 @@ stages and output formats of your own.
 
 ### Running the `flm` program
 
-The `flm` program has seven commands:
+The `flm` program has eight commands:
 
 - `flm render INPUT` renders the document in the file `INPUT` and writes the output.
 - `flm check INPUT` checks the document and reports its problems. It writes no output.
-- `flm watch INPUT`, or `flm INPUT`, opens a live preview of the document in a web
-  browser, and renders the document again whenever one of its files changes.
+- `flm watch INPUT` opens a live preview of the document in a web browser, and renders
+  the document again whenever one of its files changes. With `-o OUTPUT`, it also writes
+  the files of each build at OUTPUT.
+- `flm app INPUT` opens the document in FLM's desktop application, which shows the same
+  live preview in a window of its own.
 - `flm schema` prints the JSON Schema of the settings files. A text editor can check a
   settings file against this schema.
 - `flm info` describes the packages, the commands, the settings and the workflows that
@@ -104,6 +107,11 @@ The `flm` program has seven commands:
   cache, the folder in which `flm render`, `flm check` and `flm watch` keep the results
   of costly work from one run to the next ([The
   cache](crate::guide::command_line#the-cache)).
+
+The shortest command, `flm INPUT`, opens the document in the desktop application or in
+the live preview, as your settings file asks; with `-o OUTPUT`, it renders the document
+as `flm render` does ([the short
+form](crate::guide::command_line#the-short-form-flm-input)).
 
 ```text
 $ flm render paper.flm > paper.html

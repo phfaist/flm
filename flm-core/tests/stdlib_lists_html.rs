@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::FlmRegistry;
-use flm_core::core::run::Run;
+use flm_core::core::run::{MissingEntry, Run};
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::{html, pres, text};
 use flm_core::stdlib::features::lists::{ListKind, ListsConfig};
@@ -274,11 +274,7 @@ fn missing_tables(run: &Run) -> Vec<String> {
     run.diagnostics()
         .iter()
         .filter(|d| d.identifier() == "flm.run.missing-entry")
-        .map(|d| {
-            let message = d.to_string();
-            let table = message.split("in table `").nth(1).expect("a table named");
-            table.split('`').next().expect("the table's name").to_string()
-        })
+        .map(|d| d.data().downcast_ref::<MissingEntry>().expect("the condition").table.clone())
         .collect()
 }
 

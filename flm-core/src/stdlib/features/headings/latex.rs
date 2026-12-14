@@ -1,6 +1,7 @@
 //! The headings on the `latex-recomposed` backend: each heading written back as the
 //! LaTeX sectioning command its heading kind maps to, starred when the heading is not
-//! numbered, inside the LaTeX hook `\flmHeading`, with the heading's labels after it.
+//! numbered, inside the LaTeX hook `\flmHeading` (on its own with the render option
+//! `heading_hook` off), with the heading's labels after it.
 //!
 //! A *LaTeX hook* is a macro that the recomposed LaTeX writes and the style file (the
 //! `.sty` file written beside the recomposed LaTeX;
@@ -58,8 +59,33 @@
 //! sectioning command as its own optional argument on an unstarred heading, and adds it
 //! as the starred heading's table-of-contents line where that heading is listed; LaTeX
 //! builds its table of contents and its PDF bookmarks from it. With the render option
-//! `heading_hook` off, nothing carries the key and nothing is written for it, as for
-//! `toc`.
+//! `heading_hook` off, the alternative title of an unstarred heading is the sectioning
+//! command's own optional argument, `\section[Short title]{…}`, and a starred heading
+//! has none (see [below](#the-two-render-options-of-the-recomposed-latex)).
+//!
+//! A title that is not [movable content](crate::lang::movable), that is, one
+//! that holds a node tied to its place
+//! ([`tied_nodes`](crate::lang::movable::tied_nodes)) such as a footnote, is
+//! written again as the hook's key `movable`, after `toc` and `alt`: the title
+//! as shown again, the copy of the title's content that the other outputs show
+//! away from the heading ([`ValueContent::Shown`](crate::lang::copy::ValueContent::Shown)),
+//! in which each element stands as what it says stands in its place in a copy
+//! and a footnote stands as nothing on this backend. For
+//! `\section{Results\footnote{Joint work.}}`:
+//!
+//! ```text
+//! \flmHeading[toc=true,movable={Results}]
+//! \section{Results\flmXNfootnote{Joint work.}}{\flmLabels{}}
+//! ```
+//!
+//! The title itself is written as the document wrote it. The hook takes the
+//! key's value, where `alt` is not written, for the table of contents, the
+//! running head and the PDF bookmark, and in every case for what a reference
+//! to a heading the class did not number prints, so that the footnote is set
+//! once, on the page. The rule knows nothing of footnotes: it asks whether the
+//! title is movable and makes the copy. Where the copy cannot be made, the rule
+//! fails and the heading is not written (see [the lowering
+//! rules](super#the-lowering-rules)).
 //!
 //! The heading's bracket of options is never written back. The rule reports what that
 //! bracket holds that it cannot read, as the default rule does (see the [feature's
@@ -91,7 +117,9 @@
 //! thing that was numbered before it, which is wrong and not reported. `\flmHeading`
 //! corrects this without modifying any LaTeX command: it runs the sectioning command as
 //! written, asks the LaTeX kernel whether a counter was advanced, and where none was,
-//! makes the labels refer to the heading with its **title** as what a reference prints
+//! makes the labels refer to the heading with its **title** as what a reference prints,
+//! the title as shown again where the rule writes the key `movable` (see
+//! [below](#the-hooks-key-value-argument))
 //! ([`heading_piece`](crate::stdlib::backends::latex::preamble::heading_piece) says
 //! how). A `\ref` to a starred heading therefore prints "Introduction".
 //!
@@ -101,7 +129,7 @@
 //!
 //! # The hook's key-value argument
 //!
-//! `\flmHeading` takes an optional key-value argument with two keys
+//! `\flmHeading` takes an optional key-value argument with three keys
 //! ([`heading_piece`](crate::stdlib::backends::latex::preamble::heading_piece) says
 //! what each does):
 //!
@@ -112,6 +140,9 @@
 //!   own optional argument, for the table of contents and the PDF bookmark. This rule
 //!   writes it where the heading's options give an alternative title with the key
 //!   `alt` ([`heading_alt`]), and nowhere else.
+//! - `movable={Title}`, the title as shown again, for the places where the title
+//!   is set a second time. This rule writes it where the title is not movable, and
+//!   nowhere else.
 //!
 //! # The two render options of the recomposed LaTeX
 //!
@@ -120,8 +151,19 @@
 //! the labels, and the labels group is written only where the heading has a label.
 //! The hook's test then does not run and nothing replaces it: a reference to an
 //! unnumbered heading prints what LaTeX recorded last, and giving it a display text
-//! is the user's responsibility. Nothing carries the keys `toc` and `alt` either, so
-//! nothing is written for them.
+//! is the user's responsibility. The key `toc` is not written. An alternative title
+//! written with the key `alt` ([`heading_alt`]) is the optional argument of the
+//! sectioning command, its pieces lowered as for the hook's key `alt`:
+//! `\section[Short \emph{title}]{A long title}` (braced whole,
+//! `\section[{Short \emph{title}}]{…}`, where it holds a command). An unstarred
+//! heading written without `alt` whose title is not movable has the title as shown
+//! again as its optional argument, `\section[Results]{Results\footnote{Joint work.}}`,
+//! for every sectioning command, `\paragraph` included, so that the footnote does not
+//! reach the table of contents, the running head or the PDF bookmark (and LaTeX does
+//! not stop on it there). A starred heading (one that is not numbered), and an
+//! unstarred heading written without `alt` whose title is movable, have no optional
+//! argument: LaTeX's starred sectioning commands take none, so a starred heading's
+//! alternative title is not written.
 //!
 //! With [`label_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::label_hooks)
 //! off, `\flmLabels` is left out of the group, which then holds plain `\label`
@@ -163,7 +205,10 @@ use crate::stdlib::backends::lowering::{lower_arg_named_or_nothing, lower_writte
 use crate::stdlib::features::refs::{self, SAFE_LABELS, SafeLabels, stage_label_group};
 
 use super::title::NUMBER_ELEMENT;
-use super::{HEADING, HeadingElement, TITLE_ARG, heading_alt, report_option_problems};
+use super::{
+    HEADING, HeadingElement, TITLE_ARG, heading_alt, report_option_problems, title_is_movable,
+    title_shown_again,
+};
 
 /// The name of the recomposition rule, `flm.heading.lower.latex-recomposed`.
 pub const LATEX_RULE: &str = "flm.heading.lower.latex-recomposed";
@@ -231,12 +276,16 @@ impl HeadingsLatexOptions {
 }
 
 /// The implementation of the lowering rule [`LATEX_RULE`]: it stages the hook
-/// `\flmHeading` with its key `toc`, and its key `alt` where the heading has an
-/// alternative title, a newline, the sectioning command the
+/// `\flmHeading` with its key `toc`, its key `alt` where the heading has an
+/// alternative title, and its key `movable`, the title as shown again, where the
+/// title is not movable content; a newline, the sectioning command the
 /// heading's kind maps to ([`HeadingsLatexOptions`]) as a LaTeX macro construct,
 /// starred when the heading is not numbered, and a group holding the labels the
-/// heading read from its `\label` fields, each written as its safe label. See the
-/// [module documentation](self).
+/// heading read from its `\label` fields, each written as its safe label. Without
+/// the hook, it stages the sectioning command and the labels; an unstarred
+/// heading's optional argument is its alternative title where it has one, else
+/// the title as shown again where the title is not movable.
+/// See the [module documentation](self).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HeadingLatexRule;
 
@@ -257,15 +306,27 @@ impl Lower for HeadingLatexRule {
         if !occurrence.numbered {
             args.push(LatexArgShape::Star);
         }
-        args.push(LatexArgShape::Mandatory);
         let title = lower_arg_named_or_nothing(cx, lw, &node, TITLE_ARG)?;
+        let movable = title_is_movable(&node);
+        let mut slots = Vec::new();
+        // Without the hook, the alternative title is the sectioning command's
+        // own optional argument, lowered as the hook's key `alt` is; where the
+        // author wrote none and the title is not movable, the title as shown
+        // again is. LaTeX's starred sectioning commands take no optional
+        // argument, so it is written on an unstarred heading only.
+        if !hook && occurrence.numbered {
+            if let Some(alt) = heading_alt(&node) {
+                args.push(LatexArgShape::Optional);
+                slots.push((String::from(ARG_SLOT), lower_written_pieces(cx, lw, &alt)?));
+            } else if !movable {
+                args.push(LatexArgShape::Optional);
+                slots.push((String::from(ARG_SLOT), lw.splice(cx, &title_shown_again(&node)?)?));
+            }
+        }
+        args.push(LatexArgShape::Mandatory);
+        slots.push((String::from(ARG_SLOT), title));
         let payload = LatexMacroPayload::new(command, args);
-        let heading = lw.pres_slots_with(
-            cx,
-            &ElementName::from(MACRO),
-            payload,
-            vec![(String::from(ARG_SLOT), title)],
-        )?;
+        let heading = lw.pres_slots_with(cx, &ElementName::from(MACRO), payload, slots)?;
         // With the hook, every heading carries the group, empty or not; it
         // is the hook's fourth argument, and one shape means a user who
         // redefines `\flmHeading` can count on four arguments always being
@@ -297,6 +358,14 @@ impl Lower for HeadingLatexRule {
             keys.extend(lower_written_pieces(cx, lw, &alt)?);
             keys.push(raw(cx, lw, "}")?);
         }
+        // A title that is not movable travels again as the hook's key
+        // `movable`, as shown again, for every place the hook sets the title
+        // a second time.
+        if !movable {
+            keys.push(raw(cx, lw, ",movable={")?);
+            keys.extend(lw.splice(cx, &title_shown_again(&node)?)?);
+            keys.push(raw(cx, lw, "}")?);
+        }
         let token = lw.pres_slots_with(
             cx,
             &ElementName::from(MACRO),
@@ -318,8 +387,8 @@ impl Lower for HeadingLatexRule {
 }
 
 /// Stages one raw node (`flm.pres.latex.raw`, LaTeX text written as it is)
-/// holding `text`: the hook's keys, the braces around the value of its key
-/// `alt`, the newline after the hook and the braces of the hook's label group.
+/// holding `text`: the hook's keys, the braces around the values of its keys
+/// `alt` and `movable`, the newline after the hook and the braces of the hook's label group.
 fn raw(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
@@ -346,7 +415,8 @@ pub fn latex_rule() -> LoweringRule {
     )
     .docs(
         "a heading lowers to the LaTeX hook `\\flmHeading[toc=…]` (with `alt={…}` where the \
-         heading has an alternative title), a newline, the LaTeX \
+         heading has an alternative title, and `movable={…}`, the title as shown again, where \
+         the title holds something tied to its place, such as a footnote), a newline, the LaTeX \
          sectioning command its heading kind maps to, starred when not numbered, and a group \
          holding the labels it read from its `\\label` fields",
     )

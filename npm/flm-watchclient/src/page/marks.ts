@@ -1,6 +1,6 @@
 // The marks of the last build's problems: the elements each error or warning lies in
-// carry the attribute `MARK`, whose value is the worst severity among them, and the
-// stylesheet outlines them.
+// carry the attribute `MARK`, whose value is the worst severity among them. The stylesheet
+// outlines the elements whose value is an error.
 
 import type { Problem, Severity } from '../shared/protocol';
 import { SEVERITIES, partOf } from '../shared/protocol';

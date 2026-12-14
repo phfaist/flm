@@ -364,8 +364,8 @@ impl WasmEngine {
         if module.custom_sections().any(|custom| custom.name() == SECTION) {
             return Err(vec![LoadError::Load {
                 detail: format!(
-                    "unexpected section ‘{SECTION}’ in the module ‘{path}’ of the extension ‘{stem}’: the module that \
-                     ‘extension.wasm.module’ names may not be a collection"
+                    "unexpected section ‘{SECTION}’ in the module ‘{path}’ of the extension ‘{stem}’: a module named in \
+                     ‘extension.wasm.module’ may not be a collection"
                 ),
             }]);
         }

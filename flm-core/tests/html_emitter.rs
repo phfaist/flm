@@ -219,9 +219,10 @@ fn a_paragraph_is_a_div_exactly_where_a_p_cannot_hold_its_content() {
     // construct nodes of flow and of phrasing content, a block-level `<math>`
     // among the second. The paragraph's HTML parses with no error; where the
     // paragraph is a `<div>`, the same HTML with a `<p>` in the `<div>`'s
-    // place does not, so the `<div>` is written exactly where HTML needs it. A placed tree is the exception: the regions stage
-    // writes it after the emitter is done, so what it holds is not known when
-    // the paragraph is opened, and its paragraph is a `<div>` regardless.
+    // place does not, so the `<div>` is written exactly where HTML needs it.
+    // A placed tree is the exception: the regions stage writes it after the
+    // emitter is done, so what it holds is not known when the paragraph is
+    // opened, and its paragraph is a `<div>` regardless.
     let mut cases: Vec<(&str, Arc<dyn PresPayload>)> = populated_payloads();
     cases.extend([
         (

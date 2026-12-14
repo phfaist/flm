@@ -30,6 +30,7 @@ import search from 'lucide-static/icons/search.svg';
 import settings from 'lucide-static/icons/settings.svg';
 import slidersHorizontal from 'lucide-static/icons/sliders-horizontal.svg';
 import squareArrowOutUpRight from 'lucide-static/icons/square-arrow-out-up-right.svg';
+import squarePen from 'lucide-static/icons/square-pen.svg';
 import tag from 'lucide-static/icons/tag.svg';
 import trash from 'lucide-static/icons/trash-2.svg';
 import triangleAlert from 'lucide-static/icons/triangle-alert.svg';
@@ -68,6 +69,7 @@ const ICONS = {
   settings,
   'sliders-horizontal': slidersHorizontal,
   'square-arrow-out-up-right': squareArrowOutUpRight,
+  'square-pen': squarePen,
   tag,
   'trash-2': trash,
   'triangle-alert': triangleAlert,

@@ -1,165 +1,218 @@
-//! The command line of FLM: the library behind the `flm` program. It turns the program's
-//! arguments into calls of the host library [`flm_host`], and turns what the host returns
-//! into text on the standard streams and an exit status.
+//! This crate provides `flm`, the command-line program of FLM. The library of the crate
+//! contains the whole command line, so that you can build a program of your own that runs
+//! the same commands with additional compiled packages.
 //!
-//! FLM is a LaTeX-like markup language. The library [`flm_core`] turns the text of a
-//! document into outputs and reads or writes no file; the host library [`flm_host`] reads
-//! the files, combines the settings and writes the outputs. This crate adds what only an
-//! executable has: the process (its arguments, its standard streams, its exit status) and
-//! what the executable carries ([`Carried`]): its compiled packages, and the tables of the
-//! extensions compiled into it that it offers. The `flm` binary is one call of [`run`]. A
-//! program that carries other compiled packages is a `main` function of the same shape
-//! that passes its own list to [`run`]; the example `own_package` of this crate
-//! does so for a package that the example writes itself, `shout`, which declares the macro
-//! `\shout`.
+//! FLM is a LaTeX-like markup language. The library [`flm_core`] transforms the text of a
+//! document into outputs, such as an HTML page, plain text or a LaTeX document. The host
+//! library [`flm_host`] reads the document and its settings from files, runs `flm_core`,
+//! and writes the outputs to files. This crate parses the command line, calls `flm_host`,
+//! writes the results and the problems found on the standard streams, and returns the exit
+//! status of the process.
+//!
+//! The guide chapter "The flm command-line tool", in the documentation of `flm_core`,
+//! describes every command and option of the program, with examples.
+//!
+//! # Commands
+//!
+//! The program has eight commands, and a short form. For each command except `flm dump`,
+//! the arguments are parsed into the type given in parentheses below, and [`Cli`] is the
+//! whole parsed command line.
+//!
+//! - `flm render INPUT` renders a document and writes its outputs to standard output, or
+//!   to the file or the folder given with `-o` ([`RenderArgs`]).
+//! - `flm check INPUT` reports the problems of a document and writes no output
+//!   ([`BuildArgs`]).
+//! - `flm app [INPUT…]` opens documents in the desktop app of FLM, with the options `-p`
+//!   and `-O` ([`DocumentOptions`]) given, and ends once the app is started; with no
+//!   document, it opens the app ([`AppArgs`]). The environment variable `FLM_APP` gives the
+//!   app's program, in place of the app installed on this system.
+//! - `flm watch INPUT` starts the live preview ([`WatchArgs`]). By
+//!   default, the preview builds the document with the profile `html`, into an HTML page;
+//!   another profile can be selected with `-p` or with the key `default_profile` of the
+//!   front matter. The program opens the preview in a browser, unless `--no-browser` is
+//!   given, and builds the document again whenever a file that the document reads changes.
+//!   With `--no-server`, no preview is served: the program builds the document after each
+//!   change and prints the outcome of each build. With `-o OUTPUT`, with a server or
+//!   without one, the files of each build are written at OUTPUT, as `flm render -o OUTPUT`
+//!   writes them. With `--final`, the program builds final files, with the defaults of
+//!   `flm render`: no preview is served, the pages carry no place in the source unless the
+//!   document's own settings ask for it, and each build stops at the document's errors.
+//! - `flm schema` prints the JSON Schema of the manifest of an extension or of the front
+//!   matter of a document, with which a text editor can check these files ([`SchemaArgs`]).
+//! - `flm info [PATH…]` describes the environment in which a document is processed (the
+//!   packages, the features and the commands defined in them, the settings and the
+//!   workflows) as pages of documentation, printed as text or as JSON ([`InfoArgs`]).
+//! - `flm cache list` and `flm cache clean` list and remove the data of the program's
+//!   cache, in which `flm render`, `flm check` and `flm watch` keep the results of costly
+//!   work ([`CacheArgs`]).
+//! - `flm dump FILE` processes one file with `flm_core` alone and prints one view of the
+//!   result as JSON, for inspection. The module [`dump`] describes its arguments and exit
+//!   statuses.
+//!
+//! The short form `flm [--json-messages] INPUT [-p PROFILE] [-O FEATURE.KEY=VALUE]… [-o
+//! OUTPUT]` is a command line whose first argument is not a command name. It accepts these
+//! options alone, and refuses every other one with status 2. With `-o`, it runs `flm render
+//! INPUT -o OUTPUT`. Without `-o`, the input must be a file that can be read, and the key
+//! `open_in` of the author's settings file, `~/.flm/settings.json`, chooses: with `"watch"`,
+//! `flm watch INPUT` runs; with `"app"`, the document is handed to the desktop app, as `flm
+//! app INPUT` does, and when the app is not available, an error says why and `flm watch
+//! INPUT` runs; without the key, the document is handed to the app when it is available,
+//! else a warning says why it is not used and `flm watch INPUT` runs. The `-p` and `-O` given
+//! go to the command or to the app. The app is available when the program works with it
+//! ([`Carried::works_with_app`]), the app is found and starts, and a screen can be reached:
+//! the process does not run in an SSH session and, on Linux, the variable `DISPLAY` or
+//! `WAYLAND_DISPLAY` is set. A program that does not work with the app runs `flm watch
+//! INPUT`, with no warning and no error.
+//!
+//! # Running the command line from a program of your own
+//!
+//! [`run`] runs the program on a list of command-line arguments and returns the exit
+//! status. Its second argument, a [`Carried`] value, lists what the executable carries:
+//!
+//! - [`Carried::packages`] contains the compiled packages ([`PackageFactory`] values) that
+//!   the program carries in addition to the packages `std` and `math-passthrough`, which
+//!   `flm_host` always provides. A document uses such a package when it lists the name of
+//!   the package under `use` in its front matter.
+//! - [`Carried::bundled`] contains the extensions that are compiled into the program.
+//!   [`shipped_extensions`] returns the extensions shipped with FLM.
+//! - [`Carried::works_with_app`] tells whether the program works with the desktop app,
+//!   which carries the packages of the host and the extensions shipped with FLM alone. The
+//!   command `flm app` needs it, and the short form `flm INPUT` opens a document in the app
+//!   only with it.
+//!
+//! The `main` function of the `flm` binary calls `run` with no additional package, and
+//! works with the desktop app. A program that carries packages of its own has the same
+//! form, and does not work with the app:
+//!
+//! ```no_run
+//! use std::process::ExitCode;
+//!
+//! fn main() -> ExitCode {
+//!     // The factories of the program's own packages.
+//!     let packages = Vec::new();
+//!     let carried = flm::Carried { packages, bundled: flm::shipped_extensions(), works_with_app: false };
+//!     flm::run(std::env::args_os().skip(1), carried)
+//! }
+//! ```
+//!
+//! The example `own_package` of this crate is such a program: it carries the package
+//! `shout`, which defines the macro `\shout`.
+//!
+//! # Showing the live preview in a program of your own
+//!
+//! The module [`preview`] holds the live preview of one document as `flm watch` runs it:
+//! the watch loop, which builds the document after each change of its files, and the
+//! server, which serves the builds and the preview's pages on this machine.
+//! [`preview::Preview`] starts it from build arguments ([`BuildArgs`], which a program
+//! makes from its default value) and runs it on the calling thread until its handle stops
+//! it. It prints none of the lines of `flm watch` and handles no signal: `flm watch` runs
+//! on it and prints what the terminal shows, and a program that shows the preview in
+//! windows of its own runs one preview per document, each on a thread of its own. The log
+//! lines of a build and of the cache are written on standard error, as `flm watch` writes
+//! them.
 //!
 //! # Installing the program, and its cargo features
 //!
 //! `cargo install flm` installs the program from the crates.io registry, once the crate is
-//! published there, and `cargo install --path flm` from a checkout of the repository. The
-//! crate's cargo features choose what the program carries; all three are on by default:
+//! published there, and `cargo install --path flm` installs it from a checkout of the
+//! repository.
 //!
-//! - `js`: the program runs extensions written in JavaScript;
-//! - `wasm`: the program runs extensions compiled to WebAssembly;
-//! - `bundled-extensions`: the program carries every extension shipped with FLM, from the
-//!   crate `flm-extensions`, those written in Rust compiled in ([`shipped_extensions`]).
+//! The crate has three cargo features, all on by default:
 //!
-//! A program built without one of the first two refuses an extension of the engine it
-//! lacks. A program built without `bundled-extensions` offers no extension of its own: a
-//! document finds an extension only in the folders of the search path.
+//! - `js`: the program runs extensions written in JavaScript.
+//! - `wasm`: the program runs extensions compiled to WebAssembly.
+//! - `bundled-extensions`: the program includes the extensions shipped with FLM, from the
+//!   crate `flm-extensions`, so that a document can use them without installing them.
 //!
-//! # The commands
+//! A program built without `js` or `wasm` refuses an extension that needs the missing
+//! engine. Without `bundled-extensions`, [`shipped_extensions`] returns no extension, and
+//! a document can use only the extensions installed in the folders in which the program
+//! looks for extensions, such as the sibling folder `_flmextensions` of the document.
 //!
-//! - `flm watch INPUT`, or `flm INPUT`, is the live preview. It builds the document into an
-//!   HTML page, serves the page to a browser on this machine and opens the browser on it.
-//!   Whenever a file that the document reads changes, it builds the document again, and the
-//!   open page updates itself. It runs until Ctrl+C. A click on the page with modifier keys
-//!   opens the clicked element's place in an editor ([`WatchArgs`]).
-//! - `flm render INPUT` renders a document into every output of the workflow that runs (the
-//!   workflow of the profile that `-p` gives, else of the front matter's `default_profile`,
-//!   else `html`), or the one output `-f` names, and writes the files to standard output,
-//!   which receives one file only, or to the file or the folder given with `-o`, whose name
-//!   gives every file's stem; with `-V`, it then opens the written main file of the leading
-//!   output (the output `-f` names, else the workflow's first) ([`RenderArgs`]).
-//! - `flm check INPUT` reports the problems of a document and writes no output
-//!   ([`BuildArgs`]).
-//! - `flm schema` prints the JSON Schema of the settings files, an extension's manifest or a
-//!   front matter, or writes it to the file given with `-o`; given a document, the schema
-//!   covers the packages that the document uses ([`SchemaArgs`]).
-//! - `flm info [PATH…]` describes the environment in which a document is processed: the
-//!   packages, the features and the commands they declare, the settings, the workflows, the
-//!   names the registry holds and the program itself, as pages of documentation, each with
-//!   a path (`features/headings`); a name that is no page's path is looked up
-//!   (`flm info '\section'`). It prints the pages as text, or as JSON with `--json`
-//!   ([`InfoArgs`]).
-//! - `flm cache list` prints the folder of the program's cache, in which `flm render`,
-//!   `flm check` and `flm watch` keep the results of costly work, and one line per instance
-//!   of a cache in it; `flm cache clean NAME…` removes the instances of the caches named,
-//!   and `flm cache clean --all` every instance ([`CacheArgs`]).
-//! - `flm dump FILE` prints, as JSON, what one run of the library holds over one file, for
-//!   inspection; its arguments and exit statuses are its own ([`dump`]).
+//! # Standard output and standard error
 //!
-//! While `flm render` or `flm check` builds a document and standard error is a terminal,
-//! the program shows the build's progress there on one line, redrawn in place, from half a
-//! second into the build until it ends: a bar that fills as the build advances, then the
-//! percentage and what is being done (`42% Converting graphics figure-3.pdf`), at most 80
-//! columns in all. The line is removed before any other line is written, and drawn again
-//! after; it is removed for good before a document is written on standard output.
+//! The program writes on standard output only what the command produces: the output of
+//! `flm render`, a schema, the pages of `flm info`, or the help text requested with
+//! `--help`. It writes on standard error the problems found, the usage text for an invalid
+//! command line, and, under `-v`, log lines that describe what the program does.
 //!
-//! [`Cli`] is the whole command line of the first six commands as the parser reads it. The
-//! chapter "The flm command-line tool" of the guide, in the documentation of `flm-core`,
-//! explains every command and option with examples.
+//! While `flm render` or `flm check` builds a document, and standard error is a terminal,
+//! the program shows the progress of the build on one line of standard error, which is
+//! redrawn in place, as in `[########------------] 42% Converting graphics figure-3.pdf`.
+//! The other lines written on standard error appear above this progress line.
 //!
-//! # Messages as JSON records
-//!
-//! The option `--json-messages`, accepted before or after the name of any command but
-//! `flm dump`, makes the program write on standard error one JSON object per line instead
-//! of text for a person: first a header (`{"kind": "messages", "flm": VERSION,
-//! "format": 1}`), then one record per thing it reports: a problem in the document
-//! (`diagnostic`, with the identifier and data of its condition and its places, each a file,
-//! a line, a column and, in a file's content, a byte offset from the top of the file), a
-//! problem outside the document's diagnostics (`problem`: one that stopped the work, an
-//! error of the program or of its arguments, or a warning of the program that does not stop
-//! it, such as the warning of `flm info` about a documentation text it prints as plain
-//! text), the counts that end a report (`summary`), the link at which the preview is
-//! viewed (`preview-link`, with the link as `url`), the start of a build of the preview
-//! (`build`), a line that tells what the program does (`log`, with its level and its
-//! source), such as the files `-v` lists, a request of a fetch of cited works, or a line
-//! that an extension writes on its console, whose source is the extension's name, and the
-//! state of a build of `flm render` or `flm check` (`progress`: the fraction done, the text
-//! of the progress line and the row of the build it shows), every 500 ms from half a second
-//! into the build when it differs from the last one written; and, every 500 ms, that of the
-//! build under way of `flm watch`, when it differs from the last one written for that build.
-//! A line at the level `info` is
-//! written under `-v` only. Under the option, no progress line is drawn. The records are those of
-//! [`flm_host::report::Record`]. The usage text that the parser prints for a command line
-//! it rejects stays text, and so does everything `flm dump` prints. One more line stays
-//! text: the message for a compiled package that cannot be made, which the program prints
-//! before it reads its arguments.
+//! With the option `--json-messages`, the program writes JSON objects on standard error,
+//! one per line, in place of text. These objects are called *records*
+//! ([`flm_host::report::Record`]). The records contain the problems, the numbers of errors
+//! and warnings, the log lines, the address of the live preview, the start of each build of
+//! `flm watch` (`build`, with the build's number), the files of a build of `flm watch -o`
+//! written to disk (`written`, with the build's number, the folder written into and the
+//! files written in it, once they are written), and the progress of a build. Under this
+//! option, no progress line is drawn. The option is accepted before or
+//! after the name of every command except `flm dump`. The usage text for an invalid command
+//! line, and everything that `flm dump` prints, are written as text in all cases.
 //!
 //! # Exit statuses
 //!
-//! `flm watch` exits with status 0 when Ctrl+C ends it, and with status 2 when it cannot
-//! start (wrong arguments, an unknown editor, a port that cannot be used, or files that
-//! cannot be watched) or when watching the files fails while it runs.
+//! `flm render`, `flm check`, `flm schema`, `flm info` and `flm cache` exit with these
+//! statuses:
 //!
-//! `flm render` and `flm check` exit with:
+//! - 0: the command did what was asked, possibly with warnings.
+//! - 1: the command ran and reported errors. For `flm render` and `flm check`, the errors
+//!   are errors in the document, an output that cannot be written, or a written output
+//!   that `-V` cannot open. The status is 1 even when `--continue-with-errors` wrote the
+//!   output. For `flm schema`, the file given with `-o` cannot be written. For
+//!   `flm cache`, the cache cannot be read or cleaned.
+//! - 2: the command could not start its work, for instance because an argument is
+//!   invalid, the document cannot be read, or a name matches no package, profile or
+//!   output.
+//! - 3: the program itself failed. `flm schema`, `flm info` and `flm cache` also exit with
+//!   3 when they cannot write on standard output.
 //!
-//! - 0 when the command did what was asked, with or without warnings;
-//! - 1 when the run reported errors: errors in the document, an output that could not be
-//!   written (more than one file sent to standard output, two outputs writing different
-//!   files at one path, or a file the disk refuses), or a written output that `-V` could
-//!   not open; the status is 1 whether or not `--continue-with-errors` wrote the output;
-//! - 2 when the command could not start the work: wrong arguments, an input that cannot be
-//!   read, a front matter that cannot be read, a name that matches no package, profile,
-//!   output or template, a setting that cannot be read, or a registry or plan that cannot
-//!   be built;
-//! - 3 on a failure of the program itself.
+//! `flm watch` exits with 0 when Ctrl+C ends it. It exits with 2 when it cannot start, for
+//! instance when the system cannot set up the watching of the files. An error in watching
+//! the files while the preview runs is reported on standard error, and the preview
+//! continues.
 //!
-//! On Unix, a signal that asks the program to end (the interrupt that Ctrl+C sends, the
-//! quit signal that `Ctrl+\` sends, the hang-up sent when the terminal closes, or `SIGTERM`)
-//! first stops the programs that extensions run through the host service `programs`, such
-//! as `latexmk` under `-p pdf-latex`, and then ends `flm render` and `flm check` by that
-//! signal, as it ends a program that does not handle it: a shell reports 128 plus the
-//! signal's number, 130 for Ctrl+C. It ends `flm watch` in the same way, the interrupt
-//! aside, which ends it with status 0. A signal that the program's parent left ignored stays
-//! ignored (`nohup` ignores the hang-up).
+//! The short form exits as the command it runs, and with 0 once it has handed the document
+//! to the app. Without `-o`, it exits with 2 when the input is not a file that can be read.
 //!
-//! `flm schema` exits with 0 when the schema was printed or written, 1 when the file given
-//! with `-o` cannot be written, 2 when the document given cannot be read or the packages
-//! it uses cannot be found, and 3 on a failure of the program itself.
+//! `flm app` exits with 0 once the program of the app is started, without waiting for it.
+//! It exits with 2 when an input is not a readable file, when the app is not found or
+//! cannot be started, or when the program does not work with the app
+//! ([`Carried::works_with_app`]).
 //!
-//! `flm info` exits with 0 when every page asked for was shown, with or without warnings (a
-//! documentation text that does not parse, shown as plain text, is one); 1 is a reserved
-//! error exit status; 2 when the arguments are wrong, the document given with `-d` cannot
-//! be read or prepared, the environment cannot be prepared, or a path is no page's path and
-//! no name it looks up; and 3 on a failure of the program itself, such as a page that does
-//! not render.
+//! `flm --help` and `flm --version` exit with 0. An invalid command line, including an
+//! empty one, exits with 2.
 //!
-//! `flm cache` exits with 0 when it did what was asked, also when it left in place an
-//! instance that a running program uses; 1 when the cache cannot be read, an instance
-//! cannot be removed, or another program is cleaning the cache or doing its maintenance;
-//! 2 when no folder of the cache is given or found, the folder's path is not valid Unicode
-//! text, or a name given to `flm cache clean` is not a cache's name; and 3 when standard
-//! output cannot be written.
-//!
-//! `flm --help` and `flm --version` exit with 0; a command line that the parser rejects, an
-//! empty one included, exits with 2.
+//! On Unix, when a signal asks the program to end (the interrupt sent by Ctrl+C, the quit
+//! signal sent by `Ctrl+\`, the hang-up sent when the terminal closes, or `SIGTERM`), the
+//! program first stops the programs that extensions started, such as `latexmk` under
+//! `-p pdf-latex`. Then `flm render`, `flm check` and `flm watch` end by this signal, in
+//! the same way as a program that does not handle it: a shell reports the status 128 plus
+//! the number of the signal, for instance 130 for Ctrl+C. For `flm watch`, the interrupt
+//! is an exception: it ends `flm watch` with status 0. A signal that is ignored when the
+//! program starts stays ignored, for instance the hang-up under `nohup`.
 
+mod app;
 mod args;
 mod cache;
 mod cache_command;
 pub mod dump;
 mod info;
 mod opener;
+pub mod preview;
 mod progress;
 mod schema;
 mod services;
+mod settings;
+mod short_form;
 mod signals;
 mod watch;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -175,55 +228,60 @@ use flm_host::files::{BuildFiles, DiskFiles, FileRead};
 use flm_host::output::{NamedFile, OutputError, Sink};
 use flm_host::report::{self, ContentOffsets, Record, RecordSeverity};
 use flm_host::session::{Built, PrepareError, PrepareErrorKind, Prepared, Problem, build, prepare};
+use flm_host::watch::written::Written;
 
-pub use args::{BuildArgs, Cli, Command, InfoArgs, RenderArgs, WatchArgs, default_math};
+pub use args::{AppArgs, BuildArgs, Cli, Command, DocumentOptions, InfoArgs, RenderArgs, WatchArgs, default_math};
 pub use cache_command::{CacheAction, CacheArgs, CacheCleanArgs, CacheListArgs};
 pub use info::text_problems;
 pub use opener::BROWSER_VARIABLE;
 pub use schema::{SchemaArgs, SchemaOf};
 
-/// The exit status of a command that did what was asked: 0.
+/// Exit status 0: the command did what was asked.
 const DONE: u8 = 0;
-/// The exit status of a run that reported errors, 1: errors in the document, an output
-/// that the writing stage could not write, or a written output that `-V` could not open.
-/// `flm schema` also returns it when the schema file cannot be written.
+/// Exit status 1: the command ran and reported errors, for instance errors in the document,
+/// an output file that cannot be written, or a written output that `-V` cannot open.
 const DOCUMENT_ERRORS: u8 = 1;
-/// The exit status of a command that could not start the work, 2.
+/// Exit status 2: the command could not start its work, for instance because an argument
+/// is invalid or the document cannot be read.
 const CANNOT_START: u8 = 2;
-/// The exit status of a failure of the program itself, 3.
+/// Exit status 3: the program itself failed.
 const PROGRAM_FAILURE: u8 = 3;
 
-/// The first arguments that [`run`] hands to the parser unchanged: the command names and
-/// the options of the whole program. Before any other first argument, `run` inserts
-/// `watch`, so that `flm INPUT` runs the preview; the option [`JSON_MESSAGES`] may come
-/// first, and `run` then looks at the argument after it.
-const LEADING_NAMES: [&str; 10] =
-    ["watch", "render", "check", "schema", "info", "cache", "help", "--help", "-h", "--version"];
+/// The command names and the options of the whole program. When the first argument is not
+/// one of these, [`run`] parses the command line as the short form `flm INPUT`
+/// ([`short_form`]). A leading `--json-messages` ([`JSON_MESSAGES`]) is skipped when `run`
+/// looks for the first argument.
+const LEADING_NAMES: [&str; 11] =
+    ["watch", "render", "check", "app", "schema", "info", "cache", "help", "--help", "-h", "--version"];
 
 /// The option that makes the program write JSON records on standard error
 /// ([`Reporter::Json`]), accepted before or after the command's name.
 const JSON_MESSAGES: &str = "--json-messages";
 
-/// How the program writes on standard error what it reports: the problems it found, the
-/// counts that end a report, the lines that tell what it does (`-v`, the preview), and the
-/// errors that stop a command. [`run`] chooses it once from the command line, and every
-/// command writes through [`reporter`], from whichever thread prints (the preview's server
-/// tells the outcome of each request to open an editor from its own thread). It is the one
-/// writer of standard error while a build shows its progress: each line of text goes through
-/// [`progress::write_line`], which removes the progress line before the text and draws it
-/// again after.
+/// The form in which the program writes its messages on standard error: text for a person,
+/// or JSON records. The messages are the problems found in a document, the numbers of
+/// errors and warnings that end a report, the log lines, and the errors and warnings of the
+/// program itself.
 ///
-/// The usage text of a command line that the parser rejects, and everything `flm dump`
-/// prints, are written as they are, outside the reporter.
+/// [`run`] selects the form once, from the option `--json-messages`, and every command
+/// obtains it with [`reporter`]. The methods can be called from any thread. For instance,
+/// the server of the live preview reports from its own thread the outcome of each request
+/// to open the source of the document in an editor.
+///
+/// In the text form, each line goes through [`progress::write_line`], which removes the
+/// progress line before writing the line and draws the progress line again after it.
+///
+/// The usage text that the parser prints for an invalid command line, and everything that
+/// `flm dump` prints, are written directly, without a `Reporter`.
 // One record per line on standard error, chosen by a global option: an editor or a script
 // reads the problems from the stream it already captures, with no text written for a person
 // to parse, standard output stays the document's, and one option serves every command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reporter {
-    /// Text for a person, as each command has always printed it.
+    /// Text for a person.
     Text,
-    /// One JSON record per line ([`Record`]), after a header written once per process, before
-    /// the first record (`--json-messages`).
+    /// One JSON record ([`Record`]) per line, selected with `--json-messages`. The first
+    /// line that the process writes is a header ([`Record::meta`]).
     Json,
 }
 
@@ -233,16 +291,17 @@ static JSON_RECORDS: AtomicBool = AtomicBool::new(false);
 /// Whether the header of the JSON records ([`Record::meta`]) was written.
 static HEADER_WRITTEN: AtomicBool = AtomicBool::new(false);
 
-/// The reporter that [`run`] chose: [`Reporter::Text`] unless the command line holds
-/// `--json-messages`.
+/// Returns the reporter selected by [`run`]: [`Reporter::Json`] when the command line
+/// contains `--json-messages`, and [`Reporter::Text`] otherwise.
 fn reporter() -> Reporter {
     if JSON_RECORDS.load(Ordering::Relaxed) { Reporter::Json } else { Reporter::Text }
 }
 
 impl Reporter {
-    /// Writes one record on standard error, as one line of JSON, after the header when it
-    /// was not written yet. The header is checked and written while standard error is
-    /// locked, so that it comes first whichever thread writes first.
+    /// Writes `record` as one line of JSON on standard error. Before the first record of the
+    /// process, writes the header ([`Record::meta`]). Standard error stays locked while the
+    /// header and the record are written, so that the header is the first line even when
+    /// several threads write records.
     fn record(record: &Record) {
         let mut stderr = std::io::stderr().lock();
         if !HEADER_WRITTEN.swap(true, Ordering::Relaxed)
@@ -255,10 +314,13 @@ impl Reporter {
         }
     }
 
-    /// Reports the diagnostics of a document's run, then the counts of its Errors and
-    /// Warnings: as text ([`report::report`]), or as one record for each diagnostic
-    /// ([`Record::of_diagnostic`], with the byte offsets that `offsets` gives) followed by
-    /// the counts ([`Record::summary`]).
+    /// Reports `diagnostics`, the diagnostics of a document's run, followed by the numbers of
+    /// errors and warnings among them.
+    ///
+    /// In the text form, writes the text of [`report::report`]. In the JSON form, writes one
+    /// record for each diagnostic ([`Record::of_diagnostic`]), and then the numbers of errors
+    /// and warnings as a `summary` record ([`Record::summary`]). The places in the records
+    /// contain the byte offsets given by `offsets`.
     fn diagnostics(self, diagnostics: &[FlmDiagnostic], offsets: &ContentOffsets) {
         match self {
             Reporter::Text => progress::write_line(&report::report(diagnostics)),
@@ -271,8 +333,9 @@ impl Reporter {
         }
     }
 
-    /// Reports one diagnostic found before the work stopped, without counts: as text
-    /// ([`report::diagnostic`]) or as a record with no byte offset.
+    /// Reports one diagnostic found before the work stopped, without the numbers of errors
+    /// and warnings. In the text form, writes the text of [`report::diagnostic`]. In the
+    /// JSON form, writes a `diagnostic` record whose places contain no byte offset.
     fn diagnostic(self, diagnostic: &FlmDiagnostic) {
         match self {
             Reporter::Text => progress::write_line(&report::diagnostic(diagnostic)),
@@ -289,8 +352,9 @@ impl Reporter {
         }
     }
 
-    /// Reports a line that tells what the program does: as `flm: TEXT`, or as a record of
-    /// the kind `log` holding `text`, with the level `info` and the source `flm`.
+    /// Reports `text`, a log line that describes what the program does. In the text form,
+    /// writes `flm: TEXT`. In the JSON form, writes a `log` record with the level `info` and
+    /// the source `flm`.
     fn log(self, text: &str) {
         match self {
             Reporter::Text => progress::write_line(&format!("flm: {text}")),
@@ -302,10 +366,11 @@ impl Reporter {
         }
     }
 
-    /// Reports a line of the log ([`ProgramLog`]), written by the work of a build or by an
-    /// extension on its console: as `SOURCE: TEXT`, with `warning: ` or `error: ` before
-    /// the text for a line at that level, or as a record of the kind `log` holding the
-    /// line's level, source and text.
+    /// Reports `record`, a log line written during a build or by an extension on its
+    /// console ([`ProgramLog`]). In the text form, writes `SOURCE: TEXT` for the level
+    /// `Info`, `SOURCE: warning: TEXT` for the level `Warn`, and `SOURCE: error: TEXT` for
+    /// the level `Error`. In the JSON form, writes a `log` record with the level, the source
+    /// and the text of the line.
     fn log_line(self, record: &LogRecord<'_>) {
         let LogRecord { level, source, text, .. } = *record;
         match self {
@@ -320,9 +385,9 @@ impl Reporter {
         }
     }
 
-    /// Reports a warning of the program that does not stop the command: as
-    /// `warning: MESSAGE`, or as a record of the kind `problem` with the severity `warning`
-    /// and no place.
+    /// Reports `message`, a warning of the program that does not stop the command. In the
+    /// text form, writes `warning: MESSAGE`. In the JSON form, writes a `problem` record
+    /// with the severity `warning` and no place.
     fn warning(self, message: &str) {
         match self {
             Reporter::Text => progress::write_line(&format!("warning: {message}")),
@@ -334,8 +399,9 @@ impl Reporter {
         }
     }
 
-    /// Reports an error of the program or of its arguments: as `error: MESSAGE`, or as a
-    /// record of the kind `problem` with the severity `error` and no place.
+    /// Reports `message`, an error of the program or of its arguments. In the text form,
+    /// writes `error: MESSAGE`. In the JSON form, writes a `problem` record with the
+    /// severity `error` and no place.
     fn error(self, message: &str) {
         match self {
             Reporter::Text => progress::write_line(&format!("error: {message}")),
@@ -347,9 +413,9 @@ impl Reporter {
         }
     }
 
-    /// Reports the link at which the live preview is viewed, when the preview starts: as a
-    /// box around the link ([`watch::link_box`]), or as a record of the kind
-    /// `preview-link` holding the link as `url`.
+    /// Reports `url`, the address of the tools page of the live preview, when the preview
+    /// starts. In the text form, writes the address in a box ([`watch::link_box`]). In the
+    /// JSON form, writes a `preview-link` record.
     fn preview_link(self, url: &str) {
         match self {
             Reporter::Text => progress::write_line(&watch::link_box(url)),
@@ -357,9 +423,18 @@ impl Reporter {
         }
     }
 
-    /// Reports the start of the preview's build numbered `number`: a record of the kind
-    /// `build` with the time it started; nothing as text, where the files that changed are
-    /// a line of their own.
+    /// Reports the files of build number `number` of `flm watch -o`, once they are written
+    /// (`written`). In the JSON form, writes a `written` record with the number, the folder
+    /// and the files. In the text form, writes nothing.
+    fn written(self, number: u64, written: &Written) {
+        if self == Reporter::Json {
+            let Written { folder, files } = written;
+            Reporter::record(&Record::Written { number, folder: folder.clone(), files: files.clone() });
+        }
+    }
+
+    /// Reports the start of build number `number` of the live preview. In the JSON form,
+    /// writes a `build` record with the current time. In the text form, writes nothing.
     fn build(self, number: u64) {
         if self == Reporter::Json {
             Reporter::record(&Record::build(number, std::time::SystemTime::now()));
@@ -367,12 +442,15 @@ impl Reporter {
     }
 }
 
-/// The log sink of the program: the sink of the progress sheet of each build of
-/// `flm render` and `flm check` ([`start_sheet`]), and of the engines that load the
-/// extensions ([`Request::log_sink`](flm_host::session::Request::log_sink)), for every
-/// command that prepares a document. It writes through the reporter
-/// ([`Reporter::log_line`]) every line at the levels `Error` and `Warn`, and the lines at
-/// the level `Info` under `-v` only.
+/// The log sink of the program, which writes log lines on standard error with
+/// [`Reporter::log_line`]. The lines at the levels `Error` and `Warn` are always written,
+/// and the lines at the level `Info` only under `-v`.
+///
+/// Every command that prepares a document sets this sink as the log sink of its request
+/// ([`Request::log_sink`](flm_host::session::Request::log_sink)). The sink then receives
+/// the log lines of the extensions and, for `flm render` and `flm check`, the log lines of
+/// the build ([`start_sheet`]). The maintenance of the program's cache also writes its log
+/// lines to this sink.
 pub(crate) struct ProgramLog {
     /// Whether `-v` was given.
     pub(crate) verbose: bool,
@@ -394,9 +472,10 @@ impl LogSink for ProgramLog {
 /// `flm check`.
 const ROOT_KIND: Kind = Kind::new("flm.cli.build");
 
-/// Starts the progress sheet of one build of `flm render` or `flm check`, whose log lines go
-/// to `log_sink`, and returns the sheet and its root row. The observer stamps each row, when
-/// it starts and when it ends, with the time elapsed since `origin`.
+/// Starts the progress sheet of one build of `flm render` or `flm check`, and returns the
+/// sheet and its root row. The log lines written on the sheet go to `log_sink`. Each row of
+/// the sheet is stamped, when it starts and when it ends, with the time elapsed since
+/// `origin`.
 fn start_sheet(origin: Instant, log_sink: Option<Arc<dyn LogSink>>) -> (Sheet, Task) {
     let observer = Observer {
         row_started: Some(Box::new(move |_row| Some(origin.elapsed()))),
@@ -406,29 +485,40 @@ fn start_sheet(origin: Instant, log_sink: Option<Arc<dyn LogSink>>) -> (Sheet, T
     Sheet::start(&ROOT_KIND, None, observer, log_sink)
 }
 
-/// What an executable carries, which [`run`] receives: its compiled packages, and the
-/// extensions compiled into it that it offers.
+/// The compiled packages and the extensions that an executable carries, and whether it works
+/// with the desktop app of FLM. The executable passes this value to [`run`].
+///
+/// The default value contains no compiled package and no extension, and does not work with
+/// the desktop app.
 #[derive(Clone, Default)]
 pub struct Carried {
-    /// The compiled packages that the executable carries in addition to the host's package
-    /// `std` and the library's package `math-passthrough`; a document uses the packages of
-    /// its initial list (`std`, unless the front matter's `initial_use` or `--initial-use`
-    /// gives another), then the package of its math processor (the program's,
-    /// [`default_math`], unless the front matter's `math` or `--math` chooses another), and
-    /// one of these by listing its name under `use` in its front matter or by `--use`.
+    /// The compiled packages that the executable carries in addition to the packages `std`
+    /// and `math-passthrough`, which `flm_host` always provides. A document uses one of
+    /// these packages when it lists the name of the package under `use` in its front
+    /// matter, or when the command line gives the name with `--use`.
     pub packages: Vec<PackageFactory>,
-    /// The tables of the extensions compiled into the executable that it offers
-    /// ([`Bundled`]), put in every request the program makes
-    /// ([`Request::bundled`](flm_host::session::Request::bundled)): found by their stems
-    /// after every folder of the search path. They also decide the program's math processor
-    /// ([`default_math`]), the profile with which `flm info` prints its pages on a
-    /// terminal, and the bundled extensions that the page of the program lists.
+    /// The tables of the extensions compiled into the executable ([`Bundled`]).
+    /// [`shipped_extensions`] returns the tables of the extensions shipped with FLM.
+    ///
+    /// When a document uses an extension, the extension is looked for in the folders of the
+    /// [search path](flm_host::session::Request::extension_folders) first, and in these
+    /// tables after them. The program also checks these
+    /// tables for the extensions `math-mathjax`, its default math processor
+    /// ([`default_math`]), and `profile-tty`, with which `flm info` prints its pages on a
+    /// terminal.
     pub bundled: Bundled,
+    /// Whether the executable works with the desktop app of FLM: whether a document that
+    /// the executable builds builds the same in the app, which carries the packages of the
+    /// host and the extensions shipped with FLM. Without it, the command `flm app` is an
+    /// error with status 2, and the short form `flm INPUT` never opens a document in the app.
+    /// The binary `flm` sets it; an executable that carries packages or extensions of its own
+    /// leaves it `false`.
+    pub works_with_app: bool,
 }
 
-/// Returns the tables of the extensions shipped with FLM, which the `flm` program offers:
-/// those of the crate `flm-extensions` under the cargo feature `bundled-extensions`, and
-/// empty tables without it.
+/// Returns the tables of the extensions shipped with FLM, from the crate `flm-extensions`,
+/// for [`Carried::bundled`]. Without the cargo feature `bundled-extensions`, returns empty
+/// tables.
 pub fn shipped_extensions() -> Bundled {
     #[cfg(feature = "bundled-extensions")]
     return Bundled::new(flm_extensions::EXTENSIONS).with_code(flm_extensions::COMPILED_EXTENSIONS);
@@ -436,18 +526,26 @@ pub fn shipped_extensions() -> Bundled {
     Bundled::default()
 }
 
-/// Runs the `flm` program over `args`, the command-line arguments that follow the
-/// program's name, with what the executable carries (`carried`: [`Carried`]), and returns
-/// the process's exit status (listed in the [crate documentation](crate#exit-statuses)).
+/// Runs the `flm` program on `args`, the command-line arguments that follow the name of the
+/// program, and returns the exit status of the process (see [Exit
+/// statuses](crate#exit-statuses)). `carried` contains the compiled packages and the
+/// extensions that the program carries, and whether the program works with the desktop app
+/// of FLM ([`Carried::works_with_app`]).
 ///
-/// When the first argument is `dump`, `run` hands the arguments that follow it to
-/// [`dump`]. Otherwise it parses the arguments as [`Cli`], inserting `watch` before the
-/// first argument when it is not a command name (looking past a leading
-/// `--json-messages`), and runs the command. On standard output it prints only what the
-/// command produces (an output, a schema, pages, the help asked for); on standard error it
-/// prints the problems found, the usage when the arguments are wrong, and, under `-v`, what
-/// the program does, as text or, under `--json-messages`, as JSON records (see the
-/// [crate documentation](crate#messages-as-json-records)).
+/// When the first argument is `dump`, `run` passes the remaining arguments to the command
+/// `flm dump` ([`dump`]). Otherwise, `run` parses the arguments as a [`Cli`] and runs the
+/// command. When the first argument is neither a command name nor an option of the whole
+/// program, such as `--help`, the arguments are the short form `flm INPUT` (see
+/// [Commands](crate#commands)): `run` parses them apart and runs the command that the short
+/// form chooses, or hands the document to the desktop app. A leading `--json-messages` is
+/// skipped when `run` looks for the first argument.
+///
+/// The command writes its results on standard output, and its messages on standard error,
+/// as text or, under `--json-messages`, as JSON records (see [Standard output and standard
+/// error](crate#standard-output-and-standard-error)).
+///
+/// For `flm render`, `flm check` and `flm watch`, `run` sets up the handling of the signals
+/// that ask the program to end, for the whole process.
 pub fn run(args: impl IntoIterator<Item = OsString>, carried: Carried) -> ExitCode {
     let args: Vec<OsString> = args.into_iter().collect();
     if args.first().is_some_and(|first| first == "dump") {
@@ -457,45 +555,61 @@ pub fn run(args: impl IntoIterator<Item = OsString>, carried: Carried) -> ExitCo
     let leading = args.iter().position(|arg| arg != JSON_MESSAGES).unwrap_or(args.len());
     if args.get(leading).is_some_and(|first| first == "dump") {
         // `flm dump` prints text only; its own parser refuses the option after its name.
-        eprintln!("error: `flm dump` does not accept `{JSON_MESSAGES}`");
+        eprintln!("error: Option ‘{JSON_MESSAGES}’ may not be used with ‘flm dump’");
         return ExitCode::from(CANNOT_START);
     }
     let mut line: Vec<OsString> = vec![OsString::from("flm")];
-    line.extend(args[..leading].iter().cloned());
-    match args.get(leading).and_then(|first| first.to_str()) {
-        None if leading == args.len() => {}
-        Some(first) if LEADING_NAMES.contains(&first) => {}
-        _ => line.push(OsString::from("watch")),
-    }
-    line.extend(args[leading..].iter().cloned());
-    let cli = match Cli::parse_line(line) {
-        Ok(cli) => cli,
-        Err(error) => {
-            let _ = error.print();
-            return ExitCode::from(if error.use_stderr() { CANNOT_START } else { DONE });
-        }
+    line.extend(args.iter().cloned());
+    let short_form = match args.get(leading).and_then(|first| first.to_str()) {
+        None => leading < args.len(),
+        Some(first) => !LEADING_NAMES.contains(&first),
     };
-    JSON_RECORDS.store(cli.json_messages, Ordering::Relaxed);
-    if matches!(cli.command, Command::Render(_) | Command::Check(_))
+    let command = if short_form {
+        let short = match short_form::parse(line) {
+            Ok(short) => short,
+            Err(error) => return invalid_line(&error),
+        };
+        JSON_RECORDS.store(short.json_messages, Ordering::Relaxed);
+        match short_form::open(short, &carried) {
+            ControlFlow::Continue(command) => command,
+            ControlFlow::Break(status) => return ExitCode::from(status),
+        }
+    } else {
+        let cli = match Cli::parse_line(line) {
+            Ok(cli) => cli,
+            Err(error) => return invalid_line(&error),
+        };
+        JSON_RECORDS.store(cli.json_messages, Ordering::Relaxed);
+        cli.command
+    };
+    if matches!(command, Command::Render(_) | Command::Check(_))
         && let Err(error) = signals::stop_programs_on_signals(signals::OnInterrupt::EndBySignal)
     {
-        reporter().error(&format!(
-            "the command cannot be set to stop the programs that extensions run when a signal ends it: {error}"
-        ));
+        reporter().error(&format!("Failed to set up signal handling: {error}"));
         return ExitCode::from(CANNOT_START);
     }
-    ExitCode::from(match cli.command {
+    ExitCode::from(match command {
         Command::Watch(watch_args) => watch::watch(&watch_args, &carried),
         Command::Render(render_args) => render(&render_args, &carried, &opener::open_file),
         Command::Check(build_args) => check(&build_args, &carried),
+        Command::App(app_args) => app::app(&app_args, &carried),
         Command::Schema(schema_args) => schema::run(&schema_args, &carried),
         Command::Info(info_args) => info::run(&info_args, &carried),
         Command::Cache(cache_args) => cache_command::run(&cache_args),
     })
 }
 
-/// Prints on standard error what stopped the work ([`stopped`]), and returns the exit
-/// status: 3 when the run itself failed (a failure of the program), 2 otherwise.
+/// Prints `error`, the error of the parser for a command line, and returns the exit status:
+/// 2 for an invalid command line, and 0 for `--help` and `--version`, whose help or version
+/// the error prints.
+fn invalid_line(error: &clap::Error) -> ExitCode {
+    let _ = error.print();
+    ExitCode::from(if error.use_stderr() { CANNOT_START } else { DONE })
+}
+
+/// Reports the contents of `error` with [`stopped`], and returns the exit status: 3
+/// ([`PROGRAM_FAILURE`]) when the error is of the kind [`PrepareErrorKind::Run`], and 2
+/// ([`CANNOT_START`]) otherwise.
 fn cannot_start(error: &PrepareError) -> u8 {
     stopped(error);
     // `Cancelled` gets the status 2 with the other kinds: no caller cancels a build of
@@ -503,9 +617,9 @@ fn cannot_start(error: &PrepareError) -> u8 {
     if error.kind == PrepareErrorKind::Run { PROGRAM_FAILURE } else { CANNOT_START }
 }
 
-/// Prints on standard error the diagnostics found before the work stopped (a warning about
-/// a setting, for example; [`PrepareError::diagnostics`]), then each problem that stopped
-/// it.
+/// Reports the contents of `error` on standard error: first the diagnostics found before
+/// the work stopped ([`PrepareError::diagnostics`]), such as a warning about a setting, and
+/// then each problem that stopped the work ([`PrepareError::problems`]).
 fn stopped(error: &PrepareError) {
     for diagnostic in &error.diagnostics {
         reporter().diagnostic(diagnostic);
@@ -515,18 +629,19 @@ fn stopped(error: &PrepareError) {
     }
 }
 
-/// Prints on standard error, for `-v`, each path of `reads` in order, one line per read
-/// (a path read twice is printed twice), with ` (not found)` after a path that was looked
-/// for and not found.
+/// Writes the log line `read PATH` for each entry of `reads`, in order, for `-v`. A path
+/// that was looked for and not found is followed by ` (not found)`. A path read twice is
+/// written twice.
 fn tell_read(reads: &[FileRead]) {
     for read in reads {
         reporter().log(&format!("read {}{}", read.path, if read.found { "" } else { " (not found)" }));
     }
 }
 
-/// Prints on standard error, for `-v`, the files that the host's preparation
-/// ([`prepare`]) read and what it chose: the profile, with the package of its extension
-/// when it was used, then what [`tell_chosen`] prints.
+/// Writes the log lines of `-v` for `prepared`, the result of [`prepare`]: the files read
+/// ([`tell_read`]), the profile, and the lines of [`tell_chosen`]. When the profile is
+/// defined in a package (`profile-NAME`) that is in use, the line of the profile also
+/// gives the name of this package.
 fn tell_prepared(prepared: &Prepared) {
     tell_read(&prepared.files_read());
     match prepared.profile_package() {
@@ -536,8 +651,8 @@ fn tell_prepared(prepared: &Prepared) {
     tell_chosen(prepared.packages(), prepared.workflow(), prepared.outputs());
 }
 
-/// Prints on standard error, for `-v`, what the host's preparation chose: the packages in
-/// use, the workflow, and the outputs it produces, when it produces any.
+/// Writes the log lines of `-v` that list `packages`, the packages in use, and then
+/// `workflow`, the workflow that runs, with its `outputs` when there are any.
 fn tell_chosen(packages: &[String], workflow: &str, outputs: &[String]) {
     reporter().log(&format!("packages {}", packages.join(", ")));
     if outputs.is_empty() {
@@ -547,22 +662,26 @@ fn tell_chosen(packages: &[String], workflow: &str, outputs: &[String]) {
     }
 }
 
-/// Prepares and builds `request` with the host library ([`prepare`], then [`build`]) on a
-/// progress sheet ([`start_sheet`]) whose log sink is the request's ([`ProgramLog`]):
-/// `prepare` reports under the scope of the root row, and `build` under the scope of a row
-/// of the kind [`BUILD_KIND`](flm_host::session::BUILD_KIND), declared under the root
-/// before `prepare` runs so that the estimate counts the build's work from the start. It
-/// prints under `-v` (from `args`) what they read and chose, and prints the document's
-/// diagnostics on standard error. While the two run, it shows
-/// their progress ([`progress::Display`]): as the progress line when standard error is a
-/// terminal and the program writes text, as `progress` records under `--json-messages`.
-/// Returns the build and the outputs the preparation chose ([`Prepared::outputs`]), the
-/// leading one first.
+/// Prepares and builds the document of `request` with the host library ([`prepare`], then
+/// [`build`]), and reports the diagnostics of the build. Returns the build and the names of
+/// the outputs selected during the preparation ([`Prepared::outputs`]); the first name is
+/// that of the leading output. `packages` are the compiled packages that the program
+/// carries.
+///
+/// The progress of both steps is recorded on a progress sheet ([`start_sheet`]), whose log
+/// lines go to the log sink of `request`. The progress is shown with [`progress::Display`]:
+/// as the progress line when standard error is a terminal and the program writes text, and
+/// as `progress` records under `--json-messages`. The row of the build, of the kind
+/// [`BUILD_KIND`](flm_host::session::BUILD_KIND), is declared before `prepare` runs, so
+/// that the estimate of the progress includes the work of the build from the start.
+///
+/// Under `-v` (`args.verbose`), also writes the files read and the choices made during the
+/// preparation ([`tell_prepared`], [`tell_read`]).
 ///
 /// # Errors
 ///
-/// The exit status, once the problems are printed, when the work could not start
-/// ([`cannot_start`]).
+/// When the work cannot start, reports the problems and returns the exit status given by
+/// [`cannot_start`].
 fn prepare_and_build(
     args: &BuildArgs,
     request: flm_host::session::Request,
@@ -606,17 +725,21 @@ fn prepare_and_build(
     Ok((built, prepared.outputs().to_vec()))
 }
 
-/// Runs `flm render`: builds the document and writes the files of its outputs to standard
-/// output, or to the file or the folder of `-o`; under `-v`, prints the paths of the files written;
-/// under `-V`, opens the written entry file of the leading output with `view`. The program passes
-/// [`opener::open_file`] as `view` (the system's default application); a test passes a
-/// function that records the path. After the build, whatever its outcome, it carries out
-/// the maintenance of the program's cache ([`cache::maintain`]). Returns the exit status.
+/// Runs `flm render` with `args`, and returns the exit status.
+///
+/// It builds the document and writes the files of its outputs to standard output, or to the
+/// file or the folder given with `-o`. Under `-v`, it lists the files written. Under `-V`,
+/// it calls `view` with the path of the main file of the leading output. [`run`] passes
+/// [`opener::open_file`], which opens the file with the system's default application; the
+/// tests pass a function that records the path.
+///
+/// After the build, whether or not it succeeded, it carries out the maintenance of the
+/// program's cache ([`cache::maintain`]).
 fn render(args: &RenderArgs, carried: &Carried, view: &dyn Fn(&Path) -> Result<(), String>) -> u8 {
     // `-o -` names standard output, as no `-o` does.
     let output = args.output.as_deref().filter(|path| path.as_os_str() != "-");
     if args.view && output.is_none() {
-        reporter().error("`-V` requires `-o` with a file or a folder, since it opens the written output");
+        reporter().error("Option ‘-V’ must be used with ‘-o FILE’ or ‘-o FOLDER/’");
         return CANNOT_START;
     }
     let mut request = match args.build.request(carried.bundled) {
@@ -652,6 +775,11 @@ fn render(args: &RenderArgs, carried: &Carried, view: &dyn Fn(&Path) -> Result<(
     request.naming = naming;
     request.sink = Some(sink);
     request.continue_with_errors = args.continue_with_errors;
+    // `--source-spans` is the assignment of one `-O`, written before every other, so that an
+    // `-O` of the same key wins over it.
+    if let Some(setting) = args.source_spans_setting() {
+        request.options.insert(0, setting);
+    }
     let cache = request.cache.manager.clone();
     let done = prepare_and_build(&args.build, request, &carried.packages);
     cache::maintain(&cache, &ProgramLog { verbose: args.build.verbose });
@@ -673,16 +801,18 @@ fn render(args: &RenderArgs, carried: &Carried, view: &dyn Fn(&Path) -> Result<(
     if let (true, Some(entry)) = (args.view, written_entry)
         && let Err(error) = to_system(&entry).map_err(|reason| reason.to_string()).and_then(|system| view(&system))
     {
-        reporter().error(&format!("`{entry}` cannot be opened with the system's default application: {error}"));
+        reporter().error(&format!("‘{entry}’ cannot be opened with the system's default application: {error}"));
         return DOCUMENT_ERRORS;
     }
     if built.has_errors() { DOCUMENT_ERRORS } else { DONE }
 }
 
-/// Runs `flm check`: builds the document with the profile `check`, unless `-p` gives
-/// another profile, and prints its problems; writes no output. After the build, whatever
-/// its outcome, it carries out the maintenance of the program's cache
-/// ([`cache::maintain`]). Returns the exit status.
+/// Runs `flm check` with `args`, and returns the exit status.
+///
+/// It builds the document with the profile `check`, or with the profile given with `-p`,
+/// reports the problems of the document, and writes no output. After the build, whether or
+/// not it succeeded, it carries out the maintenance of the program's cache
+/// ([`cache::maintain`]).
 fn check(args: &BuildArgs, carried: &Carried) -> u8 {
     let mut request = match args.request(carried.bundled) {
         Ok(request) => request,
@@ -704,11 +834,11 @@ fn check(args: &BuildArgs, carried: &Carried) -> u8 {
     }
 }
 
-/// The sink of `flm render -o`: it writes the files of the command's outputs to the disk
-/// through [`DiskSink`](flm_host::output::DiskSink), and notes the distinct paths of the
-/// files written, for `-v`, and the path of each output's main file (its entry), by output
-/// name, for `-V`. It notes the files of a delivery only when the delivery wrote them all
-/// without a problem.
+/// The sink of `flm render -o`. It writes the files of the outputs to the disk with a
+/// [`DiskSink`](flm_host::output::DiskSink), and records two lists: the distinct paths of
+/// the files written, which `-v` lists, and, for each output, the path of its main file
+/// (its entry), which `-V` opens. The files of a call to [`receive`](Sink::receive) are
+/// recorded only when all of them were written.
 struct NotingSink {
     sink: flm_host::output::DiskSink,
     written: Mutex<Vec<String>>,
@@ -732,13 +862,14 @@ impl Sink for NotingSink {
     }
 }
 
-/// The sink of `flm render` without `-o` (or with `-o -`): it accepts a delivery of one
-/// file only (one distinct path, whatever the number of outputs), and prints that file on
-/// standard output with the line endings at its end replaced by exactly one newline, or by
-/// none under `-n`.
+/// The sink of `flm render` without `-o`, or with `-o -`. It prints one file on standard
+/// output. The line endings at the end of the file are replaced by one newline, or removed
+/// under `-n` (when `newline` is `false`).
 ///
-/// A delivery of any other number of files is refused with an [`OutputError`], which the
-/// host reports as an error of the document's run.
+/// A call to [`receive`](Sink::receive) must give files at exactly one path. Several files
+/// at this path, from several outputs, are printed once. When the files are at more than
+/// one path, `receive` returns an [`OutputError`], which the host reports as an error of the
+/// document's run.
 struct StdoutSink {
     newline: bool,
 }
@@ -756,17 +887,17 @@ impl Sink for StdoutSink {
             }
         }
         let [_] = paths.as_slice() else {
-            let held = if outputs.len() == 1 {
-                format!("this command's output (`{}`) holds {} files", outputs[0], paths.len())
+            let via = if outputs.len() == 1 {
+                format!("output ‘{}’", outputs[0])
             } else {
-                format!("this command's outputs (`{}`) hold {} files", outputs.join("`, `"), paths.len())
+                format!("outputs ‘{}’", outputs.join("’, ‘"))
             };
             return Err(vec![OutputError {
                 path: None,
                 detail: format!(
-                    "standard output can receive one file, and {held} (`{}`): write them with `-o FILE` or \
-                     `-o FOLDER/`",
-                    paths.join("`, `")
+                    "Multiple outputs (‘{}’ via {via}) cannot be sent simultaneously to stdout; use \
+                     ‘-o FILE’ or ‘-o FOLDER/’",
+                    paths.join("’, ‘")
                 ),
             }]);
         };
@@ -780,7 +911,7 @@ impl Sink for StdoutSink {
             .and_then(|()| if self.newline { stdout.write_all(b"\n") } else { Ok(()) })
             .and_then(|()| stdout.flush());
         written.map_err(|error| {
-            vec![OutputError { path: None, detail: format!("standard output cannot be written: {error}") }]
+            vec![OutputError { path: None, detail: format!("Standard output cannot be written: {error}") }]
         })
     }
 }
@@ -790,9 +921,9 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// `flm render -V` hands the opener the written entry — the file, not the folder `-o`
-    /// names — and nothing when the run cannot start. In process, with an opener that notes
-    /// what it was given, so that no window opens.
+    /// Checks that `flm render -V -o FOLDER/` passes the written main file
+    /// `FOLDER/index.html` to the opener, and not the folder. The test calls [`render`] with
+    /// an opener that records its argument, so that no window opens.
     #[test]
     fn view_hands_over_the_written_entry() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/flm-unit/view");
@@ -816,9 +947,10 @@ mod tests {
         assert!(entry.is_file());
     }
 
-    /// Under a workflow of two outputs, `flm render -V` hands the opener the entry of the
-    /// leading output: the workflow's first, `paper.html`, or the one `-f` names,
-    /// `paper.txt` (`-o paper` names both).
+    /// Checks that, for a workflow with the outputs `html` and `text`,
+    /// `flm render -V -o paper` passes the main file of the leading output to the opener:
+    /// `paper.html` by default, since `html` is the first output of the workflow, and
+    /// `paper.txt` with `-f text`.
     #[test]
     fn view_hands_over_the_leading_output_s_entry() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/flm-unit/view-leading");

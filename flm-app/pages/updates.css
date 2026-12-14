@@ -1,0 +1,88 @@
+/* The page of the updates window. The colors, the text and the buttons are those of
+   `base.css`. */
+
+:root {
+  --page-padding: 24px 28px 22px;
+  --primary-text: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary-text: #10151c;
+  }
+}
+
+/* An element that the page's script hides stays hidden whatever its `display`. */
+[hidden] {
+  display: none !important;
+}
+
+/* The texts stand at the top of the window, and the buttons at its lower edge. A text too
+   long for the window, such as the reason of a failed check, scrolls. */
+main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: none;
+  padding: var(--page-padding);
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+#release {
+  color: var(--quiet-text);
+}
+
+a:not(.button) {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:not(.button):hover,
+a:not(.button):focus-visible {
+  text-decoration: underline;
+}
+
+.frequency {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+select {
+  font: inherit;
+}
+
+/* The buttons stand at the right, the one that the Enter key presses last. */
+.buttons {
+  justify-content: flex-end;
+  margin-top: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.button.primary {
+  color: var(--primary-text);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.button.primary:hover {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+.button.primary:focus-visible {
+  box-shadow: 0 0 0 1px var(--background), 0 0 0 var(--focus-ring) var(--accent);
+}

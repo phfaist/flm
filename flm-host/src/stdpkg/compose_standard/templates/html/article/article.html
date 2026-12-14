@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+{% if "lang" in regions %}
+<html lang="{{ regions.lang }}">
+{% else %}
+<html>
+{% endif %}
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ regions.title }}</title>
+{% if regions.styles %}
+{{ regions.styles }}
+{% endif %}
+{# The width of the text, in rem (the page's font size), of each name of the setting
+   text_width; another value is a CSS length. In the condition of the column of notes, the
+   width is written as a multiple of the font size, because a rem in a media condition is
+   the browser's font size, not the page's. #}
+{% set widths = {"narrow": 34, "medium": 40, "wide": 48, "xwide": 58} %}
+{% if config.text_width in widths %}
+{% set text_width = widths[config.text_width] ~ "rem" %}
+{% set condition_width = widths[config.text_width] ~ " * " ~ config.font_size %}
+{% else %}
+{% set text_width = config.text_width %}
+{% set condition_width = config.text_width %}
+{% endif %}
+    <style>
+{{ include_raw("latin-modern/latin-modern.css") }}
+    </style>
+    <style>
+{{ include_raw("style.css") }}
+      /* The lengths that the settings give. */
+      @layer flm {
+        :root {
+          --flm-page-size: {{ config.font_size | escape_for("html-style") }};
+          --flm-page-measure: calc({{ text_width | escape_for("html-style") }} + 2 * var(--flm-page-padding));
+        }
+        /* The column of notes beside the text, in place of
+           flm.html.style.page's, whose condition holds for its own width of
+           the text only: the notes stay at their marks, and stand in the
+           column once the window is as wide as the text, the side padding,
+           the column (8rem), the gap before it (1rem) and 1rem more. */
+        .flm-content {
+          --flm-margin-note-column: initial;
+          max-width: var(--flm-page-measure);
+          padding-right: var(--flm-page-padding);
+        }
+        @media (min-width: calc({{ condition_width | escape_for("html-style") }} + 12 * {{ config.font_size | escape_for("html-style") }})) {
+          .flm-content {
+            --flm-margin-note-column: ;
+            max-width: calc(var(--flm-page-measure) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+            padding-right: calc(var(--flm-page-padding) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="flm-content" id="flm-content">
+{% for name, piece in pieces|items if piece.place == "before-content" and name != "flm.toc" %}
+{% if loop.first %}
+    <header>
+{% endif %}
+{{ piece.text }}
+{% if loop.last %}
+    </header>
+{% endif %}
+{% endfor %}
+{% if "flm.toc" in pieces %}
+    <div class="article-contents">
+{% if config.contents_title %}
+      <p class="article-contents-title">{{ config.contents_title }}</p>
+{% endif %}
+{{ pieces["flm.toc"].text }}
+    </div>
+{% endif %}
+{{ regions.content }}
+{% for name, piece in pieces|items if piece.place == "after-content" %}
+{{ piece.text }}
+{% endfor %}
+    </main>
+{% if regions.scripts %}
+{{ regions.scripts }}
+{% endif %}
+  </body>
+</html>
