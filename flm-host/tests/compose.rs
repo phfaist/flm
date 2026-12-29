@@ -1,8 +1,12 @@
 //! The composer and the templates, in memory: the templates `simple` and `none` on the three
 //! outputs, the identifiers and the table of the regions on HTML, the pieces a template
-//! accepts, a template chosen by each source of settings, a template's own settings and
-//! those it declares, a template another package contributes, and the table of contents
-//! placed by `simple`. No test touches the disk.
+//! accepts, the lowering rules a template prefers, a rule or a piece that a template lists
+//! and no package declares, the tables a template module reads, a template chosen by each
+//! source of settings, a template's own settings and those it declares, a template another
+//! package contributes, the table of contents placed by `simple` and its title under each
+//! HTML template, the abstract placed by each template that writes a page or a document, and
+//! the title block and the headings of the templates `technical-record`. No test touches the
+//! disk.
 
 use std::sync::Arc;
 
@@ -11,12 +15,14 @@ use flm_core::core::settings::{MARKS_KEYWORD, SettingsDecl};
 use flm_core::techy::error::DiagnosticInfo;
 use flm_core::model::names::Name;
 use flm_core::progress::Scope;
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::MemoryFiles;
 use flm_host::output::{MemorySink, NamedFile, Sink};
-use flm_host::packages::ExtensionFolder;
-use flm_host::report::{ContentOffsets, Record};
+use flm_host::place::ContentOffsets;
+use flm_host::report::Record;
+use flm_core::stdlib::features::metadata::DeclaredFields;
 use flm_host::seed::front_matter_schema;
-use flm_host::session::{Built, Input, PrepareErrorKind, Request, build, prepare};
+use flm_host::session::{Built, Input, PrepareError, PrepareErrorKind, Prepared, Request, build, prepare};
 use flm_host::settings::{CommandLineSetting, UnknownSetting};
 use flm_core::stdlib::features::compose::{
     self, Accepts, ComposedKind, ComposedRegions, HTML_REGIONS, TEMPLATES_SLOT, Template, region_id,
@@ -151,18 +157,18 @@ fn a_formula_s_script_changes_the_skeleton() {
 // --- test 21, the part that needs no TeX: `none` on the recomposed LaTeX ------------------------
 
 #[test]
-fn the_none_template_of_the_recomposed_latex_is_the_body_the_library_makes() {
+fn the_none_template_of_the_recomposed_latex_is_the_metadata_and_the_body_the_library_makes() {
     let (_, simple) = render(PAPER, "latex-recomposed", &[]);
     let (_, none) = render(PAPER, "latex-recomposed", &["compose.template=none"]);
     assert!(simple.starts_with("\\documentclass{article}"), "{simple}");
     assert!(simple.contains("\\title{A \\emph{fine} paper}") && simple.contains("\\author{Ann \\and Bob}"), "{simple}");
     // The library's fixed skeleton writes the body after one comment line naming the style
-    // file; `none` is that body.
+    // file; `none` is the title, the authors and the date, each on a line, then that body.
     let fixed = format!("---\nflm: {{features: {{compose: false}}}}\n{}", &PAPER[4..]);
     let (_, skeleton) = render(&fixed, "latex-recomposed", &[]);
     let (comment, body) = skeleton.split_once('\n').unwrap();
     assert!(comment.starts_with("% flm: style file "), "{skeleton}");
-    assert_eq!(none, body);
+    assert_eq!(none, format!("A \\emph{{fine}} paper\nAnn \\and Bob\nToday\n{body}"));
     assert!(simple.contains(body), "{simple}");
 }
 
@@ -181,15 +187,19 @@ fn simple_and_none_on_plain_text_are_the_backend_s_text() {
 
 #[test]
 fn a_piece_the_template_does_not_accept_is_not_built() {
-    let stages = |format: &str| {
-        let files = MemoryFiles::new().with("doc/paper.flm", PAPER);
-        let prepared = prepare(request(format, &[]), Arc::new(files), &[], &Scope::none()).expect("prepared");
-        prepared.plan().stage_names().iter().map(|name| name.to_string()).collect::<Vec<_>>()
+    // The abstract is a value, which this stage builds. The template `worded` accepts the
+    // title alone, and `none` accepts every piece.
+    let builder = "flm.metadata.build-piece.abstract";
+    let text = "---\ntitle: A paper\nabstract: The abstract.\nflm: {use: [worded]}\n---\nHello.\n";
+    let builds = |template: &str| {
+        let files = MemoryFiles::new().with("doc/paper.flm", text);
+        let option = format!("compose.template={template}");
+        let request = request("html", &[option.as_str()]);
+        let prepared = prepare(request, Arc::new(files), &[worded_package()], &Scope::none()).expect("prepared");
+        prepared.plan().stage_names().iter().any(|name| name == builder)
     };
-    let builder = "flm.xnotes.build-list.footnote";
-    // The recomposed LaTeX's `simple` accepts the pieces of the metadata alone.
-    assert!(!stages("latex-recomposed").iter().any(|name| name == builder));
-    assert!(stages("text").iter().any(|name| name == builder));
+    assert!(!builds("worded"));
+    assert!(builds("none"));
 }
 
 // --- tests 24 and 27: a template another package contributes ---------------------------------
@@ -216,6 +226,8 @@ fn marked_package() -> PackageFactory {
                     source: None,
                     accepts: Accepts::All,
                     requires: vec![Name::from("flm.metadata.title")],
+                    lowering: Vec::new(),
+                    reads: Vec::new(),
                     config: Map::new(),
                     settings: None,
                     delimiters: None,
@@ -243,9 +255,12 @@ fn a_template_printing_each_region_between_markers_shows_the_regions() {
         // The text backend lays the pieces out in its one region, the content.
         if format != "text" {
             assert!(text.contains("=== begin flm.metadata.title ==="), "{format}: {text}");
-            assert!(text.contains("=== begin flm.xnotes.list.footnote ==="), "{format}: {text}");
-            assert!(text.contains("=== begin flm.citations.bibliography ==="), "{format}: {text}");
         }
+        // A piece whose content lowers to nothing has no region: the recomposed LaTeX
+        // writes neither list.
+        let lists = format == "html";
+        assert_eq!(text.contains("=== begin flm.xnotes.list.footnote ==="), lists, "{format}: {text}");
+        assert_eq!(text.contains("=== begin flm.citations.bibliography ==="), lists, "{format}: {text}");
     }
 }
 
@@ -276,6 +291,8 @@ fn worded_package() -> PackageFactory {
                 source: None,
                 accepts: Accepts::Only(vec![Name::from("flm.metadata.title")]),
                 requires: vec![Name::from("flm.metadata.title")],
+                lowering: Vec::new(),
+                reads: Vec::new(),
                 settings: None,
                 config: Map::new(),
                 delimiters: None,
@@ -328,6 +345,52 @@ fn the_template_is_chosen_by_the_command_line_over_the_front_matter() {
     assert!(!simple(&chosen("", &["compose.template={html: none}"])));
 }
 
+/// The names of the templates chosen for `html`, `text`, `latex-recomposed` and
+/// `latex-rendered`, in this order, for a document whose front matter writes `block` under
+/// `flm`, with the command-line settings `options`, as its preparation for `html` gives
+/// them. The package `chooser`, which the front matter may use, writes `template: article`.
+fn names_by_output(block: &str, options: &[&str]) -> [String; 4] {
+    let mut request = request("html", options);
+    request.extension_folders = vec![ExtensionFolder { path: String::from("defs"), required: false }];
+    let files = MemoryFiles::new()
+        .with("doc/paper.flm", &format!("---\nflm: {block}\n---\nHello.\n"))
+        .with("defs/chooser/flmextension.yaml", "flm: {features: {compose: {template: article}}}\n");
+    let prepared = prepare(request, Arc::new(files), &[], &Scope::none()).expect("prepared");
+    let in_effect = prepared.settings_in_effect();
+    let template = in_effect["compose"].keys["template"].value.clone();
+    let template: compose::TemplateChoice = serde_json::from_value(template).unwrap();
+    ["html", "text", "latex-recomposed", "latex-rendered"].map(|output| template.for_output(output).to_string())
+}
+
+#[test]
+fn an_output_uses_simple_when_no_source_chooses_a_template() {
+    assert_eq!(names_by_output("{}", &[]), ["simple"; 4]);
+}
+
+#[test]
+fn a_map_in_the_front_matter_keeps_simple_for_the_other_outputs() {
+    let names = names_by_output("{features: {compose: {template: {html: article}}}}", &[]);
+    assert_eq!(names, ["article", "simple", "simple", "simple"]);
+}
+
+#[test]
+fn one_name_is_the_template_of_every_output() {
+    assert_eq!(names_by_output("{features: {compose: {template: article}}}", &[]), ["article"; 4]);
+    assert_eq!(names_by_output("{}", &["compose.template=article"]), ["article"; 4]);
+}
+
+#[test]
+fn none_chosen_for_html_is_the_template_of_the_library() {
+    let names = names_by_output("{features: {compose: {template: {html: none}}}}", &[]);
+    assert_eq!(names, ["none", "simple", "simple", "simple"]);
+}
+
+#[test]
+fn a_map_over_the_one_name_of_a_package_leaves_the_other_outputs_at_none() {
+    let names = names_by_output("{use: [chooser], features: {compose: {template: {html: simple}}}}", &[]);
+    assert_eq!(names, ["simple", "none", "none", "none"]);
+}
+
 #[test]
 fn a_template_no_name_matches_stops_the_work() {
     let files = MemoryFiles::new().with("doc/paper.flm", "Hello.\n");
@@ -337,10 +400,11 @@ fn a_template_no_name_matches_stops_the_work() {
 }
 
 #[test]
-fn switching_compose_standard_off_leaves_no_template_of_std() {
-    // `compose` stays, with its engine `content-only`; `std`'s templates and `minijinja`
-    // are gone, so the default choice `simple` names no template for the output.
-    let text = "---\nflm: {features: {compose-standard: false}}\n---\nHello.\n";
+fn switching_compose_minijinja_off_leaves_no_default_template() {
+    // `compose` stays, with its engine `content-only` and its templates `none`; the host's
+    // own templates and `minijinja` are gone, so `simple`, which the program's
+    // defaults give the output, names no template.
+    let text = "---\nflm: {features: {compose-minijinja: false}}\n---\nHello.\n";
     let files = MemoryFiles::new().with("doc/paper.flm", text);
     let error = prepare(request("html", &[]), Arc::new(files), &[], &Scope::none()).err().unwrap();
     assert_eq!(error.kind, PrepareErrorKind::Template);
@@ -361,13 +425,29 @@ fn a_problem_with_a_command_line_setting_names_the_words_the_user_wrote() {
 }
 
 #[test]
-fn a_required_piece_nobody_provides_fails_the_plan() {
-    let text = "---\nflm: {use: [marked], features: {metadata: false}}\n---\nHello.\n";
+fn a_problem_with_the_template_of_an_output_is_placed_where_its_name_is_written() {
+    // The command line writes the setting for another output only.
+    let text = "---\nflm:\n  features:\n    compose: {template: {text: nosuch}}\n---\nHello.\n";
     let files = MemoryFiles::new().with("doc/paper.flm", text);
-    let error = prepare(request("text", &["compose.template=marked"]), Arc::new(files), &[marked_package()], &Scope::none())
-        .err()
-        .unwrap();
-    assert_eq!(error.kind, PrepareErrorKind::Plan);
+    let error = prepare(request("text", &["compose.template={html: none}"]), Arc::new(files), &[], &Scope::none())
+        .err().unwrap();
+    assert_eq!(error.kind, PrepareErrorKind::Template);
+    let [problem] = error.problems.as_slice() else { panic!("{:?}", error.problems) };
+    assert!(problem.detail.contains("nosuch"), "{}", problem.detail);
+    assert_eq!((problem.file.as_deref(), problem.place.map(|place| place.line)), (Some("doc/paper.flm"), Some(4)));
+}
+
+#[test]
+fn a_problem_with_a_template_of_the_program_s_defaults_is_not_placed_in_the_front_matter() {
+    // `simple`, which the program's defaults give to `html`, is gone with `compose-minijinja`;
+    // the front matter names the template of `text` only.
+    let text = "---\nflm: {features: {compose-minijinja: false, compose: {template: {text: none}}}}\n---\nHello.\n";
+    let files = MemoryFiles::new().with("doc/paper.flm", text);
+    let error = prepare(request("html", &[]), Arc::new(files), &[], &Scope::none()).err().unwrap();
+    assert_eq!(error.kind, PrepareErrorKind::Template);
+    let [problem] = error.problems.as_slice() else { panic!("{:?}", error.problems) };
+    assert!(problem.detail.contains("simple"), "{}", problem.detail);
+    assert_eq!((problem.file.as_deref(), problem.place), (None, None));
 }
 
 // --- test 26: a template's own settings --------------------------------------------------------
@@ -394,6 +474,8 @@ fn greeting_package() -> PackageFactory {
                 accepts: Accepts::All,
                 settings: None,
                 requires: Vec::new(),
+                lowering: Vec::new(),
+                reads: Vec::new(),
                 config,
                 delimiters: None,
                 artifacts: Vec::new(),
@@ -442,13 +524,17 @@ fn the_document_s_title_is_the_page_s_title_under_both_assemblers() {
     }
 }
 
-// --- the table of contents under the simple template -----------------------------------------
+// --- the table of contents and its title under the HTML templates ----------------------------
 
 /// A document with a title, a section holding a subsection holding a subsubsection, and a
 /// second section, whose front matter places the table of contents `flm.toc` with the
 /// depth 2.
 const TOC_PAPER: &str = "---\ntitle: A paper\nflm: {features: {pieces: {include: [flm.toc]}, toc: {depth: 2}}}\n---\n\
 \\section{One}\n\nHello.\n\n\\subsection{Two}\n\nMore.\n\n\\subsubsection{Three}\n\nDeeper.\n\n\\section{Four}\n\nEnd.\n";
+
+/// A document that places the table of contents and has no heading to list.
+const TOC_PAPER_WITHOUT_HEADINGS: &str =
+    "---\ntitle: A paper\nflm: {features: {pieces: {include: [flm.toc]}}}\n---\nHello.\n";
 
 /// `TOC_PAPER` without the include: the same settings otherwise, no table of contents.
 fn toc_paper_without_the_include() -> String {
@@ -472,8 +558,8 @@ fn the_simple_page_places_the_table_of_contents_between_the_header_and_the_conte
     assert!(header_end < region && region < nav && nav < content, "{page}");
     assert_eq!(page.matches("<nav").count(), 1, "{page}");
     let nav_text = &page[nav..page.find("</nav>").unwrap()];
-    assert!(nav_text.contains("href=\"#sec--One\"") && nav_text.contains(">One</a>"), "{nav_text}");
-    assert!(nav_text.contains("href=\"#sec--Two\"") && nav_text.contains(">Two</a>"), "{nav_text}");
+    assert!(nav_text.contains("href=\"#sec--One\"") && nav_text.contains(">One</span></a>"), "{nav_text}");
+    assert!(nav_text.contains("href=\"#sec--Two\"") && nav_text.contains(">Two</span></a>"), "{nav_text}");
     assert!(nav_text.contains("href=\"#sec--Four\""), "{nav_text}");
     // The depth 2 of the front matter leaves the subsubsection out.
     assert!(!nav_text.contains("Three"), "{nav_text}");
@@ -487,7 +573,7 @@ fn without_the_include_the_simple_page_has_no_table_of_contents_and_is_otherwise
     let (_, without) = render(&toc_paper_without_the_include(), "html", &[]);
     assert!(!without.contains("<nav") && !without.contains("flm-region-flm.toc"), "{without}");
     // The body of the page with the table of contents, its region taken out, is the body of
-    // the page without it. (The head differs by the table of contents' stylesheet.)
+    // the page without it. (The head differs by the table of contents' stylesheets.)
     let region_start = with.find("<div id=\"flm-region-flm.toc\">").unwrap();
     let region_end = region_start + with[region_start..].find("</nav>\n</div>\n").unwrap() + "</nav>\n</div>\n".len();
     let taken_out = format!("{}{}", &with[..region_start], &with[region_end..]);
@@ -502,6 +588,150 @@ fn the_render_request_s_depth_replaces_the_document_s() {
     assert!(nav_text.contains("href=\"#sec--One\"") && nav_text.contains("href=\"#sec--Four\""), "{nav_text}");
     assert!(!nav_text.contains("Two") && !nav_text.contains("Three"), "{nav_text}");
     assert_eq!(nav_text.matches("<ul").count(), 1, "{nav_text}");
+}
+
+#[test]
+fn an_html_template_writes_the_title_of_the_table_of_contents_as_its_heading_or_leaves_it_out() {
+    // The templates `blogpost`, `notebook` and `technical-record` show the table of contents
+    // in a place of its own, and leave the title out.
+    let templates = [("simple", true), ("article", true), ("blogpost", false), ("notebook", false), ("technical-record", false)];
+    for (template, titled) in templates {
+        let choice = format!("compose.template={template}");
+        let (_, page) = render(TOC_PAPER, "html", &[&choice]);
+        let body = &page[page.find("<body").unwrap()..];
+        let nav = &body[body.find("<nav class=\"flm-pres-block flm-toc\"").unwrap_or_else(|| panic!("{template}: {body}"))..];
+        let nav = &nav[..nav.find("</nav>").unwrap()];
+        assert_eq!(nav.matches("flm-pres-block--heading").count(), usize::from(titled), "{template}: {nav}");
+        assert_eq!(nav.matches("Contents").count(), usize::from(titled), "{template}: {nav}");
+        if titled {
+            assert_eq!(body.matches("Contents").count(), 1, "{template}: {body}");
+            // No title in a render that does not place the table of contents, nor in a
+            // document without headings.
+            for text in [toc_paper_without_the_include(), TOC_PAPER_WITHOUT_HEADINGS.to_string()] {
+                let (_, page) = render(&text, "html", &[&choice]);
+                let body = &page[page.find("<body").unwrap()..];
+                assert!(!body.contains("Contents") && !body.contains("<nav"), "{template}: {body}");
+            }
+        }
+    }
+}
+
+// --- the abstract under the host's templates ---------------------------------------------------
+
+/// A document with an abstract of two paragraphs, a piece of the settings after it, and a
+/// table of contents.
+const ABSTRACT_PAPER: &str = "---\ntitle: A paper\nauthor: Ann\ndate: Today\n\
+abstract: \"The first \\\\emph{part}.\\n\\nThe second part.\"\nvenue: The Workshop\n\
+flm: {features: {pieces: {include: [flm.toc]}, metadata: {fields: {venue: {type: string}}, \
+pieces: {venue: {content: '#{venue}'}}}}}\n---\n\\section{One}\n\nHello.\n";
+
+/// Asserts that `output` holds each of `parts` once, in the order given.
+fn assert_once_in_order(output: &str, parts: &[&str]) {
+    let mut end = 0;
+    for part in parts {
+        assert_eq!(output.matches(part).count(), 1, "{part} in {output}");
+        let start = output.find(part).unwrap();
+        assert!(end <= start, "the place of {part} in {output}");
+        end = start + part.len();
+    }
+}
+
+#[test]
+fn each_html_template_places_the_abstract_after_the_date_under_its_title() {
+    for (template, class) in [("simple", "simple"), ("article", "article"), ("notebook", "nb"), ("blogpost", "bp")] {
+        let choice = format!("compose.template={template}");
+        let (_, page) = render(ABSTRACT_PAPER, "html", &[&choice]);
+        let body = &page[page.find("<body").unwrap()..];
+        let title = format!("<p class=\"{class}-abstract-title\">Abstract</p>");
+        let region = "<div id=\"flm-region-flm.metadata.abstract\">";
+        let date = "<div id=\"flm-region-flm.metadata.date\">";
+        let content = "<div id=\"flm-region-content\">";
+        assert_once_in_order(body, &[date, &title, region, "The second part.", "The Workshop", content]);
+        // The sidebar of `notebook`, which holds the table of contents, comes first in the page.
+        let toc = body.find("<div id=\"flm-region-flm.toc\">").expect("the table of contents");
+        assert!(template == "notebook" || body.find("The second part.").unwrap() < toc, "{body}");
+
+        let untitled = format!("compose.template_config={{html: {{{template}: {{abstract_title: ''}}}}}}");
+        let (_, page) = render(ABSTRACT_PAPER, "html", &[&choice, &untitled]);
+        let body = &page[page.find("<body").unwrap()..];
+        assert!(body.contains(region) && !body.contains("abstract-title"), "{body}");
+    }
+}
+
+#[test]
+fn each_rendered_latex_template_places_the_abstract_after_the_date_and_gives_its_look_the_title() {
+    for template in ["simple", "article"] {
+        let choice = format!("compose.template={template}");
+        let (_, document) = render(ABSTRACT_PAPER, "latex-rendered", &[&choice]);
+        let (preamble, body) = document.split_once("\\begin{document}").expect("a document");
+        assert_once_in_order(body, &["role=flm.metadata.date", "role=flm.metadata.abstract", "The second part.", "Hello."]);
+        assert_once_in_order(preamble, &["\\flmxDefineBlock{flm.metadata.abstract}", "Abstract"]);
+
+        let titled = format!("compose.template_config={{latex-rendered: {{{template}: {{abstract_title: Summary}}}}}}");
+        let (_, document) = render(ABSTRACT_PAPER, "latex-rendered", &[&choice, &titled]);
+        assert_once_in_order(&document, &["\\flmxDefineBlock{flm.metadata.abstract}", "Summary", "\\begin{document}"]);
+        assert!(!document.contains("Abstract"), "{document}");
+    }
+}
+
+#[test]
+fn the_simple_recomposed_document_holds_the_abstract_in_latex_s_environment() {
+    let environment = ["\\begin{abstract}", "The first \\emph{part}.", "The second part.", "\\end{abstract}", "\\section{One}"];
+    let (_, document) = render(ABSTRACT_PAPER, "latex-recomposed", &[]);
+    assert_once_in_order(&document, &[&["\\date{Today}", "\\maketitle"], &environment[..]].concat());
+    // Without a title, the abstract begins the body.
+    let (_, document) = render(&ABSTRACT_PAPER.replace("title: A paper\n", ""), "latex-recomposed", &[]);
+    assert!(!document.contains("\\maketitle"), "{document}");
+    assert_once_in_order(&document, &[&["\\begin{document}"], &environment[..]].concat());
+}
+
+// --- the templates `technical-record` ----------------------------------------------------------
+
+/// A record whose value `method` has a piece and whose value `review` has none, both listed
+/// in the table of labeled values, with a root heading level of 0 in place of 1.
+const RECORD: &str = "---\ntitle: A record\nauthor: [{name: Ann, affiliation: An Institute}, Bob]\ndate: Today\n\
+abstract: The abstract.\nmethod: By \\emph{hand}\nreview: \\emph{none}\nflm:\n  features:\n    \
+metadata: {fields: {method: {type: string, x-flm-marks: [markup]}}, pieces: {method: {content: '#{method}'}}}\n    \
+headings: {numbering: all-numbered}\n    html: {root_heading_level: 0}\n    \
+compose:\n      template: {html: technical-record, latex-rendered: technical-record}\n      template_config:\n        \
+html: {technical-record: &record {metadata_fields: [method, review, {field: date, label: Updated}]}}\n        \
+latex-rendered: {technical-record: *record}\n---\n\\section{First}\n\nHello.\n";
+
+#[test]
+fn the_page_of_a_record_holds_its_title_block_and_counts_the_headings_from_the_root_level() {
+    let (_, page) = render(RECORD, "html", &[]);
+    let body = &page[page.find("<body").unwrap()..];
+    let title_block = [
+        "A record", "Ann", "An Institute", "Bob",
+        "<dt>Method</dt>", "<div id=\"flm-region-flm.metadata.method\">", "By <em",
+        "<dt>Review</dt>", "<dd>\\emph{none}</dd>",
+        "<dt>Updated</dt>", "<div id=\"flm-region-flm.metadata.date\">", "Today",
+        "<dt>Abstract</dt>", "The abstract.",
+    ];
+    let heading = "<span class=\"flm-pres-span flm-heading-number\">1</span><span class=\"flm-pres-span flm-heading-title\">First</span>";
+    assert_once_in_order(body, &[&title_block[..], &["<div id=\"flm-region-content\">", heading, "Hello."]].concat());
+    // The first look of the headings is that of the root heading level.
+    let first = |level: u8| format!("[data-flm-level=\"{level}\"] {{\n    font-size: var(--record-heading-size);");
+    assert!(page.contains(&first(0)) && !page.contains(&first(1)), "{page}");
+}
+
+#[test]
+fn the_latex_document_of_a_record_holds_its_title_block_and_counts_the_headings_from_the_root_level() {
+    let (_, document) = render(RECORD, "latex-rendered", &[]);
+    let (preamble, body) = document.split_once("\\begin{document}").expect("a document");
+    let title_block = [
+        "\\RecordTitle\\par", "]{Ann}", "]{Bob}",
+        "\\RecordField{Method}", "[role=flm.metadata.method", "\\flmxSpan[style=emph]{hand}",
+        "\\RecordField{Review}", "\\textbackslash{}emph\\{none\\}",
+        "\\RecordField{Updated}", "[role=flm.metadata.date", "Today",
+        "[role=flm.metadata.abstract", "The abstract.",
+    ];
+    let heading = "]{\\flmxSpan[role=flm.heading.number]{1}\\flmxSpan[role=flm.heading.title]{First}}";
+    assert_once_in_order(body, &[&title_block[..], &[heading, "Hello."]].concat());
+    assert_once_in_order(preamble, &["[role=flm.metadata.title", "A record"]);
+    // The first look of the headings is that of the root heading level.
+    let looks: Vec<&str> = preamble.lines().filter(|line| line.starts_with("\\flmxDefineHeading{")).collect();
+    assert!(looks[0].starts_with("\\flmxDefineHeading{0}") && looks[0].contains("\\RecordSectionStyle"), "{looks:?}");
 }
 
 // --- the fixed skeleton stays the library's -------------------------------------------------
@@ -644,6 +874,8 @@ fn copied_package() -> PackageFactory {
                 settings: None,
                 accepts: Accepts::All,
                 requires: Vec::new(),
+                lowering: Vec::new(),
+                reads: Vec::new(),
                 config: Map::new(),
                 delimiters: None,
                 artifacts: Vec::new(),
@@ -666,7 +898,7 @@ fn the_compose_template_applies_to_the_output_the_requested_output_is_made_from(
         assert!(!built.has_errors(), "{:?}", built.diagnostics);
         text
     };
-    // The default compose template, `simple`, makes a whole LaTeX document.
+    // The compose template of the program's defaults, `simple`, makes a whole LaTeX document.
     let simple = copied(&[]);
     assert!(simple.contains("\\documentclass") && !simple.contains("%% marked"), "{simple}");
     // One name for every output, as `-t marked` gives it, and a map by output.
@@ -812,6 +1044,177 @@ fn a_compose_template_extends_a_text_of_another_extension_read_in_that_text_s_fo
     assert_eq!(page, "<header>the parent's top</header>[the child's part]");
 }
 
+// --- the lowering rules a compose template prefers -------------------------------------------
+
+/// Builds a document with one numbered section to HTML through the compose template
+/// `template` of the extension `layout`, whose files are `extension` (each by its path in
+/// the extension's folder), and gives the page.
+fn section_page(extension: &[(&str, &str)], template: &str) -> String {
+    let doc = format!(
+        "---\nflm:\n  use: [layout]\n  features:\n    headings: {{numbering: all-numbered}}\n    \
+         compose: {{template: {{html: {template}}}}}\n---\n\\section{{Introduction}}\n"
+    );
+    let mut files = MemoryFiles::new().with("doc/paper.flm", doc.as_str());
+    for (path, text) in extension {
+        files = files.with(format!("defs/layout/{path}"), text);
+    }
+    render_with_extensions(files).0
+}
+
+/// The text inside the `<h1>` of the section on the page of [`section_page`].
+fn section_heading(extension: &[(&str, &str)], template: &str) -> String {
+    let page = section_page(extension, template);
+    let heading = page.split_once("<h1").and_then(|(_, rest)| rest.split_once("</h1>"));
+    let inside = heading.and_then(|(heading, _)| heading.split_once('>'));
+    inside.map(|(_, inside)| inside.to_string()).unwrap_or_else(|| panic!("{page}"))
+}
+
+/// What the rule `flm.heading.lower.parts` writes for the section of [`section_heading`]:
+/// the number and the title, with nothing between them.
+const HEADING_IN_PARTS: &str = "<span class=\"flm-pres-span flm-heading-number\">1</span>\
+                                <span class=\"flm-pres-span flm-heading-title\">Introduction</span>";
+
+#[test]
+fn the_rules_a_compose_template_prefers_write_the_page_of_that_template_alone() {
+    let template = |name: &str| format!("name: {name}\noutput: html\nengine: content-only\naccepts: all\n");
+    let parts = format!("{}lowering: [flm.heading.lower.parts]\n", template("parts"));
+    let plain = template("plain");
+    let extension = [
+        ("flmextension.yaml", "flm: {}\n"),
+        ("templates/html/parts.yaml", parts.as_str()),
+        ("templates/html/plain.yaml", plain.as_str()),
+    ];
+    assert_eq!(section_heading(&extension, "parts"), HEADING_IN_PARTS);
+    // The default rule joins the number and the title with the heading's title template.
+    assert_eq!(section_heading(&extension, "plain"), HEADING_IN_PARTS.replace("</span><span", "</span>. <span"));
+}
+
+#[cfg(feature = "js")]
+#[test]
+fn the_rules_a_template_module_prefers_write_its_page() {
+    let main = r#"
+        import { TEMPLATES_SLOT } from "flm:stdlib/features/compose";
+        const parts = {
+          name: "parts",
+          describe(settings) { return { accepts: "all", lowering: ["flm.heading.lower.parts"] }; },
+          render(data, cx) { return Object.fromEntries(data.regions).content; },
+        };
+        const settings = { type: "object", properties: {} };
+        export default function (ext) {
+          ext.package("_", {
+            features: {
+              layout: {
+                title: "Headings in parts",
+                templates: { parts: { output: "html", settings } },
+                register(b) { b.peer_slot(TEMPLATES_SLOT, parts); },
+              },
+            },
+          });
+        }
+    "#;
+    let manifest = "extension:\n  engine: js\n  js:\n    main: main.js\n";
+    let extension = [("flmextension.yaml", manifest), ("main.js", main)];
+    assert_eq!(section_heading(&extension, "parts"), HEADING_IN_PARTS);
+}
+
+// --- the names a compose template lists that no package declares ------------------------------
+
+/// Prepares the workflow `workflow` for a document whose front matter chooses, for HTML, the
+/// compose template `listing` of the extension `layout`. The description of this compose
+/// template contains the line `list`.
+fn prepare_listing(list: &str, workflow: &str) -> Result<Prepared, PrepareError> {
+    let doc = "---\nflm:\n  use: [layout]\n  features:\n    \
+               compose: {template: {html: listing}}\n---\nHello.\n";
+    let description = format!("name: listing\noutput: html\nengine: content-only\naccepts: all\n{list}\n");
+    let files = MemoryFiles::new()
+        .with("doc/paper.flm", doc)
+        .with("defs/layout/flmextension.yaml", "flm: {}\n")
+        .with("defs/layout/templates/html/listing.yaml", &description);
+    let mut request = request(workflow, &[]);
+    request.extension_folders = vec![ExtensionFolder { path: String::from("defs"), required: false }];
+    prepare(request, Arc::new(files), &[], &Scope::none())
+}
+
+/// Asserts that the HTML render of [`prepare_listing`] fails with one problem about the
+/// compose template `listing`, which contains the name `name` and is placed where the front
+/// matter chooses the compose template.
+fn assert_undeclared(list: &str, name: &str) {
+    let error = prepare_listing(list, "html").err().unwrap();
+    assert_eq!(error.kind, PrepareErrorKind::Template);
+    let [problem] = error.problems.as_slice() else { panic!("{:?}", error.problems) };
+    assert!(problem.detail.contains("listing") && problem.detail.contains(name), "{}", problem.detail);
+    assert_eq!((problem.file.as_deref(), problem.place.map(|place| place.line)), (Some("doc/paper.flm"), Some(5)));
+}
+
+const UNDECLARED_RULE: &str = "lowering: [flm.heading.lower.nosuch]";
+const UNDECLARED_PIECE: &str = "requires: [layout.nosuch-piece]";
+
+#[test]
+fn a_preferred_rule_that_no_package_declares_stops_the_work_with_the_template() {
+    assert_undeclared(UNDECLARED_RULE, "flm.heading.lower.nosuch");
+}
+
+#[test]
+fn a_required_piece_that_no_package_declares_stops_the_work_with_the_template() {
+    assert_undeclared(UNDECLARED_PIECE, "layout.nosuch-piece");
+}
+
+#[test]
+fn a_render_that_does_not_use_the_template_accepts_its_undeclared_names() {
+    for list in [UNDECLARED_RULE, UNDECLARED_PIECE] {
+        let prepared = prepare_listing(list, "text").expect("prepared");
+        let built = build(&prepared, &Scope::none()).expect("built");
+        assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    }
+}
+
+// --- the tables a compose template reads -----------------------------------------------------
+
+#[cfg(feature = "js")]
+#[test]
+fn a_template_module_receives_the_tables_that_a_template_in_text_receives() {
+    let main = r#"
+        import { TEMPLATES_SLOT } from "flm:stdlib/features/compose";
+        const outline = {
+          name: "outline",
+          describe(settings) { return { accepts: "all", reads: ["flm.toc.entries", "layout.none"] }; },
+          render(data, cx) { return JSON.stringify(data.tables); },
+        };
+        const settings = { type: "object", properties: {} };
+        export default function (ext) {
+          ext.package("_", {
+            features: {
+              layout: {
+                title: "The outline as data",
+                templates: { outline: { output: "html", settings } },
+                register(b) { b.peer_slot(TEMPLATES_SLOT, outline); },
+              },
+            },
+          });
+        }
+    "#;
+    let module = [
+        ("flmextension.yaml", "extension:\n  engine: js\n  js:\n    main: main.js\n"),
+        ("main.js", main),
+    ];
+    let text = [
+        ("flmextension.yaml", "flm: {}\n"),
+        (
+            "templates/html/outline.yaml",
+            "name: outline\noutput: html\nengine: minijinja\nmain: outline.html\naccepts: all\n\
+             reads: [flm.toc.entries, layout.none]\n",
+        ),
+        ("templates/html/outline.html", "{{ tables | tojson }}"),
+    ];
+    let tables = |extension: &[(&str, &str)]| -> Value {
+        let page = section_page(extension, "outline");
+        serde_json::from_str(&page).unwrap_or_else(|error| panic!("{error}: {page}"))
+    };
+    let received = tables(&module);
+    assert_eq!(received["flm.toc.entries"][0]["level"], 1);
+    assert_eq!(received, tables(&text));
+}
+
 // --- the settings a compose template declares -------------------------------------------------
 
 /// The extension `basetemplate`, whose compose template `base` for HTML declares the
@@ -892,6 +1295,8 @@ fn the_schema_of_a_front_matter_holds_the_settings_of_the_compose_templates_with
             source: None,
             accepts: Accepts::All,
             requires: Vec::new(),
+            lowering: Vec::new(),
+            reads: Vec::new(),
             config,
             settings: Some(settings),
             delimiters: None,
@@ -900,7 +1305,7 @@ fn the_schema_of_a_front_matter_holds_the_settings_of_the_compose_templates_with
     }
     let shipping = PackageFactory::new("shipping", |_| Ok(PackageEntry::new("shipping").feature(Arc::new(Shipping)))).unwrap();
     let std = flm_host::stdpkg::factory(flm_host::stdpkg::StdParts::new(Arc::new(flm_host::output::Naming::Folder))).unwrap();
-    let schema = front_matter_schema(&[&std, &shipping], &[]);
+    let schema = front_matter_schema(&DeclaredFields::defaults(), &[&std, &shipping], &[]);
     let outputs = &schema["$defs"]["compose"]["properties"]["template_config"]["properties"];
     let shipped = &outputs["html"]["properties"]["shipped"]["properties"];
     assert_eq!(shipped["logo"][MARKS_KEYWORD], serde_json::json!(["path"]));

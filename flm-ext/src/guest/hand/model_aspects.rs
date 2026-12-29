@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::{get, not_shape, object, single};
 #[cfg(feature = "native")]
-use crate::adapter::dispatch::extra::PointArg;
+use crate::adapter::dispatch::extra::KeyArg;
 #[cfg(feature = "native")]
 use crate::adapter::handles::CallTable;
 #[cfg(feature = "native")]
@@ -100,14 +100,15 @@ impl<'c> FromApi<'c, flm_core::model::aspects::PointId> for PointId {
 }
 
 /// The point by its parts (its tree's identifier, its node's index, its
-/// index), which a table's façade reads back against the trees its reader
-/// sees, as it reads the parts of the JSON form (`point_from_value`).
+/// index), which a table's façade reads back in the frozen trees that its
+/// reader can reach, as it reads the parts of the JSON form
+/// (`point_from_value`).
 #[cfg(feature = "native")]
 impl<'c> IntoApi<'c> for PointId {
-    type Api = PointArg<'static>;
+    type Api = KeyArg<'static>;
 
     fn into_api(self, _: &mut CallTable<'c>) -> Result<Self::Api, ExtError> {
-        Ok(PointArg::Parts { tree: self.addr.tree, node: self.addr.node, index: self.index })
+        Ok(KeyArg::Parts { tree: self.addr.tree, node: self.addr.node, index: self.index })
     }
 }
 
@@ -175,6 +176,22 @@ impl<'c> IntoApi<'c> for ContentRef {
     }
 }
 
+/// The api's `ContentRef`, its node or its tree lent; the host's
+/// `content_ref_to_value`.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::model::aspects::ContentRef<'c>> for ContentRef {
+    fn from_api(api: api::model::aspects::ContentRef<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        use api::model::aspects::ContentRef as Api;
+        Ok(match api {
+            Api::Argument(position) => ContentRef::Argument(position),
+            Api::ArgumentNamed(name) => ContentRef::ArgumentNamed(name),
+            Api::Body => ContentRef::Body,
+            Api::Node(node) => ContentRef::Node(FromApi::from_api(node, table)?),
+            Api::Synthesized(tree) => ContentRef::Synthesized(FromApi::from_api(tree, table)?),
+        })
+    }
+}
+
 /// Mirrors [`AnchorPolicy`](crate::api::model::aspects::AnchorPolicy): how a
 /// point's anchor is made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +207,8 @@ pub enum AnchorPolicy {
         /// The content.
         content: ContentRef,
     },
-    /// From the element's value, after a prefix.
+    /// From the point's first label, else from the point's number, after a
+    /// prefix.
     FromValue {
         /// The prefix.
         prefix: String,
@@ -256,6 +274,22 @@ impl<'c> IntoApi<'c> for AnchorPolicy {
     }
 }
 
+/// The api's `AnchorPolicy`, a slug's content converted; part of the host's
+/// `ref_point_to_value`.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::model::aspects::AnchorPolicy<'c>> for AnchorPolicy {
+    fn from_api(api: api::model::aspects::AnchorPolicy<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        use api::model::aspects::AnchorPolicy as Api;
+        Ok(match api {
+            Api::FromFirstLabel => AnchorPolicy::FromFirstLabel,
+            Api::Explicit(id) => AnchorPolicy::Explicit(id),
+            Api::Slug { prefix, content } => AnchorPolicy::Slug { prefix, content: FromApi::from_api(content, table)? },
+            Api::FromValue { prefix } => AnchorPolicy::FromValue { prefix },
+            Api::Auto { prefix } => AnchorPolicy::Auto { prefix },
+        })
+    }
+}
+
 /// Mirrors [`NumberSource`](crate::api::model::aspects::NumberSource): where
 /// a point's number comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,7 +307,8 @@ pub struct NumberSource {
 }
 
 /// `{"counter", "instances", "style", "advance", "number_format"}`; read by
-/// the host's reader of reference points.
+/// the host's reader of reference points, and written by its
+/// `number_source_to_value`.
 impl JsonForm for NumberSource {
     fn to_value(&self) -> Value {
         json!({
@@ -316,6 +351,21 @@ impl<'c> IntoApi<'c> for NumberSource {
     }
 }
 
+/// The api's `NumberSource`, its instances lent as one sequence; the host's
+/// `number_source_to_value`.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::model::aspects::NumberSource<'c>> for NumberSource {
+    fn from_api(api: api::model::aspects::NumberSource<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        Ok(NumberSource {
+            counter: api.counter.to_string(),
+            instances: FromApi::from_api(api.instances, table)?,
+            style: api.style.to_string(),
+            advance: api.advance,
+            number_format: api.number_format,
+        })
+    }
+}
+
 /// Mirrors [`RefPoint`](crate::api::model::aspects::RefPoint): a point a
 /// reference can target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,7 +389,8 @@ pub struct RefPoint {
 }
 
 /// `{"kind", "labels", "computed", "malformed", "anchor", "number",
-/// "content", "accepts"}`; read by the host's `ref_point_from_value`.
+/// "content", "accepts"}`; read by the host's `ref_point_from_value`, and
+/// written by its `ref_point_to_value`.
 impl JsonForm for RefPoint {
     fn to_value(&self) -> Value {
         json!({
@@ -387,6 +438,24 @@ impl<'c> IntoApi<'c> for RefPoint {
             number: number.into_api(table)?,
             content: content.into_api(table)?,
             accepts,
+        })
+    }
+}
+
+/// The api's `RefPoint`, its anchor, number source and content converted; the
+/// host's `ref_point_to_value`.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::model::aspects::RefPoint<'c>> for RefPoint {
+    fn from_api(api: api::model::aspects::RefPoint<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        Ok(RefPoint {
+            kind: api.kind.to_string(),
+            labels: api.labels,
+            computed: api.computed,
+            malformed: api.malformed,
+            anchor: FromApi::from_api(api.anchor, table)?,
+            number: FromApi::from_api(api.number, table)?,
+            content: FromApi::from_api(api.content, table)?,
+            accepts: api.accepts,
         })
     }
 }

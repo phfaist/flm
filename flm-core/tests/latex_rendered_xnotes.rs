@@ -29,7 +29,7 @@ fn registry(xnotes: XnotesConfig) -> Arc<FlmRegistry> {
 
 /// The configuration whose `footnote` kind is placed in place.
 fn in_place() -> XnotesConfig {
-    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)] }
+    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)], ..XnotesConfig::empty() }
 }
 
 /// The worked example of the HTML tests: a note of one paragraph and a note
@@ -59,6 +59,24 @@ fn a_listed_kind_writes_the_mark_and_the_list_and_the_style_file_holds_the_piece
     let (text, _) = style(&run);
     assert!(text.contains(&format!("% {PIECE} --")), "{text}");
     assert_golden("xnotes-list.tex", &run);
+}
+
+#[test]
+fn each_list_wraps_its_displayed_and_alternate_title() {
+    let endnote = XnoteKind::numbered("endnote", PrefixWords::new("Endnote~", "Endnotes~"))
+        .commands(["endnote"])
+        .label_type("en")
+        .heading_title("\\emph{Notes}");
+    let run = render(
+        &registry(XnotesConfig::new().kind(endnote)),
+        &["A\\footnote{First.} B\\endnote{Second.}"],
+        &Overrides::none(),
+    );
+    let written = document(&run);
+    for (plain, content) in [("Footnotes", "Footnotes"), ("Notes", "\\flmxSpan[style=emph]{Notes}")] {
+        let title = format!("\\flmxSpan[role=flm.heading.title]{{{content}}}");
+        assert!(written.contains(&format!("plain={{{plain}}}, alternate={{{title}}}]{{{title}}}")), "{written}");
+    }
 }
 
 #[test]

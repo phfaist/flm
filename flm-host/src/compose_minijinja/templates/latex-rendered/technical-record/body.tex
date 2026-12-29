@@ -1,0 +1,71 @@
+% The heading is the span of its number followed by the span of its title, with
+% nothing between them: the number keeps the distance.
+\newcommand\RecordHeadingMarginNumberSpace{.7em}
+\newcommand\RecordHeadingMarginNumberTypeset[1]{\textcolor{Accent}{\sffamily #1}}
+% The number of a heading on a line of its own.
+\newcommand{\RecordHeadingNumber}[1]{%
+<<* if config.margin_numbers *>>
+  \llap{\RecordHeadingMarginNumberTypeset{#1}\hspace{\RecordHeadingMarginNumberSpace}}}
+<<* else *>>
+  \RecordHeadingMarginNumberTypeset{#1}\hspace*{\RecordHeadingMarginNumberSpace}}
+<<* endif *>>
+% The number of a heading that runs into its paragraph. LaTeX typesets such a
+% heading at the start of the paragraph, where a definition made in the look of
+% the heading does not hold, so this one holds for the whole document.
+\flmxDefineSpan{flm.heading.number}{#1\hspace*{.5em}}
+% A heading on a line of its own: the space above, the space below, the font,
+% the title.
+\newcommand{\RecordHeading}[4]{%
+  \flmxDefineSpan{flm.heading.number}{\RecordHeadingNumber{##1}}%
+  \flmxTypesetHeading[above=#1\RecordLine,below=#2\RecordLine,
+    indent=0pt,indent-next=false,font=#3]{#4}}
+<<* set top = tables["flm.html.effective-settings"].root_heading_level *>>
+\flmxDefineHeading{<<< top >>>}{\RecordHeading{1.5}{.6}{\RecordSectionStyle}{#1}}
+\flmxDefineHeading{<<< top + 1 >>>}{\RecordHeading{1.2}{.45}{\RecordSubsectionStyle}{#1}}
+\flmxDefineHeading{<<< top + 2 >>>}{\RecordHeading{1}{.4}{\RecordSubsubsectionStyle}{#1}}
+\flmxDefineHeading{<<< top + 3 >>>+}{\flmxTypesetHeading[above=.45\RecordLine,
+  runin=.5em,indent=0pt,indent-next=true,font=\RecordParagraphStyle]{#1}}
+\flmxDefineRuninHeading{<<< top + 3 >>>+}{{\RecordParagraphStyle #1}}
+
+\renewcommand{\contentsname}{Contents}
+<<* if titleblock_toc *>>
+% Put the label on the first entry's baseline. Nested lists inherit the
+% text column and add one indent at each depth.
+\flmxDefineBlock{flm.toc}{%
+  \par\RecordSmallStyle\RecordAbstractStyle
+  \setlength{\leftskip}{\RecordLabelWidth}%
+  \def\RecordTocLabel{\llap{\RecordLabel{\contentsname}}}%
+  \RecordTitleblockTocStart
+}{\RecordTitleblockTocEnd\par}
+\flmxDefineList{toc}{%
+  \par
+  \ifnum\flmxListDepth>1\relax
+    \addtolength{\leftskip}{\flmxTocIndent}%
+  \fi
+}{\par}
+\flmxDefineItem{toc}{%
+  \par\noindent\RecordTocLabel\let\RecordTocLabel\empty\ignorespaces}
+<<* else *>>
+\flmxDefineBlock{flm.toc}{%
+  \par
+  \flmxHeading
+    [level=<<< top >>>, toc=false, plain={\contentsname}, alternate={\contentsname}]%
+    {\flmxSpan[role=flm.heading.title]{\contentsname}}%
+}
+{\par}
+<<* endif *>>
+
+% FLM owns the theorem counters, cross-references, titles and final marks.
+\setlength{\flmxRuninSep}{.5em}
+\flmxDefineSpan{flm.theorems.name}{{\RecordStatementName #1}}
+\newcommand{\RecordBlockBegin}[1]{\par\addvspace{.5\RecordLine}#1\noindent\ignorespaces}
+\newcommand{\RecordBlockEnd}{\par\addvspace{.3\RecordLine}}
+\flmxDefineBlock{theoremlike}{\RecordBlockBegin{\RecordStatementStyle}}{\RecordBlockEnd}
+\flmxDefineBlock{definitionlike}{\RecordBlockBegin{\RecordBodyStyle}}{\RecordBlockEnd}
+\flmxDefineBlock{prooflike}
+  {\let\RecordStatementName\RecordProofName\RecordBlockBegin{\RecordBodyStyle}}
+  {\RecordBlockEnd}
+\flmxDefineDecoFinal{flm.theorems.theorem.closing-mark}
+  {\leavevmode\unskip\nobreak\hfill\mbox{\textcolor{Accent}{#1}}}
+\flmxDefineBlock{flm.citations.bibliography}{\par\RecordSmallStyle}{\par}
+\flmxDefineBlock{xnotes}{\par\RecordSmallStyle}{\par}

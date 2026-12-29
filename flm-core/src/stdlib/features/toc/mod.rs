@@ -32,16 +32,51 @@
 //!   tables at the point of use, as the heading's own lowering rule does, so
 //!   that every output and the table agree. A program demands the table by its
 //!   name and reads it without rendering anything.
-//! - [`PIECE`] (`flm.toc`, a [`Piece`]): the table of contents as content, one
-//!   synthesized value of nested lists. A *piece* is a document-level
-//!   synthesized value that a backend places beside the document's content
-//!   (see [pieces](crate::guide::concepts_overview#pieces)).
+//! - [`PIECE`] (`flm.toc`, a [`Piece`]): the entries as content, one
+//!   synthesized value of nested lists.
 //!
-//! The piece is declared before the content and **off by default**
-//! ([`PieceDecl::default_on`]): a render places it only when its pieces
+//! The table of contents is a *piece*, a part of the output that a backend
+//! places beside the document's content (see
+//! [pieces](crate::guide::concepts_overview#pieces)). The piece is a tree of
+//! the document ([`PieceForm::Tree`](crate::core::piece::PieceForm::Tree)),
+//! whose piece element is the **marker** [`MARKER`] (`flm.toc.marker`; see
+//! [`pieces::marker`]): the `pieces` feature adds a tree holding the marker to
+//! every document, before the author's trees. The marker's rule
+//! ([`MARKER_RULE`]) writes, where the marker stands, the block of the table of
+//! contents, which holds the marker's own content, then the value read from
+//! the table [`PIECE`].
+//!
+//! The piece is placed before the content and **off by default**
+//! ([`MarkerDecl::default_on`]): a render places it only when its pieces
 //! option includes it (`pieces.include: [flm.toc]`), or when the compose
 //! template of the output requires it. Among the pieces placed before the
-//! content, it comes after the metadata's.
+//! content, it comes after the metadata's. The marker's tree is lowered as
+//! every tree of the document is, also in a render that does not place the
+//! piece: the stage runs, and its diagnostics are reported, in such a render
+//! too. The recomposed LaTeX is the exception ([below](#the-shape-of-the-piece)).
+//!
+//! # The heading
+//!
+//! The feature writes the heading of the table of contents on every output but
+//! the recomposed LaTeX, the title `Contents` by default. The heading has the
+//! four settings of the heading of a generated list
+//! ([`ListHeading`]), which are the feature's configuration ([`TocConfig`]),
+//! and one of two forms:
+//!
+//! - With [`document_heading`](TocConfig::document_heading) false, the default,
+//!   the heading is a title written above the entries, when a heading is
+//!   listed. It has the level of its heading kind, no number and no anchor,
+//!   and the table of contents does not list it.
+//! - With `document_heading` true, the heading is a heading of the document,
+//!   which the marker holds. It is numbered, labeled and listed as its heading
+//!   kind says, in the table of contents itself too, where the marker stands:
+//!   before the content. It is always present, also when no other heading is
+//!   listed, and is a part of the document also in a render that does not place
+//!   the piece.
+//!
+//! A compose template that shows the table of contents under a label of its own
+//! prefers the rule [`UNTITLED_RULE`] (`flm.toc.lower.untitled`), which writes
+//! the entries without the title.
 //!
 //! # The shape of the piece
 //!
@@ -57,23 +92,31 @@
 //! (too deep, or not listed) is skipped: its listed sub-headings are nested
 //! among the headings kept.
 //!
-//! The lowering rules ([`rules`]) stage, on every backend:
+//! The lowering rules ([`MARKER_RULE`] and those of [`rules`]) stage, on every
+//! backend but the recomposed LaTeX:
 //!
 //! ```text
 //! flm.pres.block { role: flm.toc, kinds: [toc], doc_role: Toc }
+//!   ├ the marker's own content: the heading of the document, with `document_heading`
+//!   ├ flm.pres.block-heading { name: <heading kind>, level: <its level>, in_toc: false }
+//!   │                        the title, without `document_heading`
 //!   └ flm.pres.list { kinds: [unnumbered, toc], entry_levels: [<each entry's level>] }
 //!       per entry:  label ⇒ nothing
 //!                   item  ⇒ flm.pres.link { href: "#<anchor>", kind: toc }
 //!                             ├ flm.pres.span { role: flm.toc.entry.number }  the number
 //!                             ├ " "
-//!                             └ the title
+//!                             └ flm.pres.span { role: flm.toc.entry.title }  the title
 //!                           the sub-list, where there is one
 //! ```
+//!
+//! With no heading to list, the value is empty: the block then holds the
+//! heading of the document alone, or there is no block.
 //!
 //! Each entry's level is its heading's level, from its [`TocEntryPayload`].
 //! The number is the heading's number alone, without the word and the
 //! delimiters a reference writes. An entry without a number has no number
-//! span and no space; an entry whose heading has no anchor has no link.
+//! span and no space; an entry whose title is empty has no title span; an
+//! entry whose heading has no anchor has no link.
 //!
 //! On the HTML page ([`html`]), the block is a `<nav>` with the role
 //! `doc-toc`, and the page carries the feature's stylesheet [`STYLE`]
@@ -82,17 +125,23 @@
 //! the left margin, so the nesting shows only through the numbers. In the
 //! rendered LaTeX the block is written through the backend's contract and the
 //! requirement brings in the feature's definition piece
-//! ([`latex_rendered`]): the title, the entries linked to the headings, and
-//! each entry's page number as LaTeX gives it. In the
-//! recomposed LaTeX the three elements write nothing ([`latex`]): LaTeX builds
-//! its own table of contents, and the piece is not placed on that output
-//! unless a render names it for that backend.
+//! ([`latex_rendered`]): the entries linked to the headings, and each entry's
+//! page number as LaTeX gives it. In the recomposed LaTeX the marker and the
+//! three elements write nothing and read nothing ([`latex`]): LaTeX builds its
+//! own table of contents, the heading of the document is not written, and the
+//! piece is not placed on that output unless a render names it for that
+//! backend.
 //!
 //! # Settings
 //!
-//! The option type [`TocOptions`] (`depth`), bound on the document or on the
-//! render request ([`Bind::Either`]): `flm: {features: {toc: {depth: 2}}}` in
-//! a front matter, `-O toc.depth=2` on the command line.
+//! - The configuration [`TocConfig`], fixed when the registry is built: the
+//!   heading of the table of contents (`heading_title`, `heading_kind`,
+//!   `heading_labels`, `document_heading`).
+//! - The option type [`TocOptions`] (`depth`), bound on the document or on the
+//!   render request ([`Bind::Either`]).
+//!
+//! For instance, `flm: {features: {toc: {heading_title: Outline, depth: 2}}}`
+//! in a front matter, `-O toc.depth=2` on the command line.
 //!
 //! # Interactions with other features
 //!
@@ -103,19 +152,24 @@
 //!   where they are computed, under peer declarations
 //!   ([`PeerName`](crate::core::registry::PeerName)), so the feature builds in
 //!   a registry without either.
+//! - `headings`: the title requires the `headings` feature, which declares its
+//!   heading kind; a registry without that feature sets `heading_title` to
+//!   `null`.
 //! - `pieces`: the piece declaration is a peer contribution to the slot
-//!   [`pieces::SLOT`]; without the `pieces` feature no backend places it.
+//!   [`pieces::SLOT`]; without the `pieces` feature, no document holds the
+//!   marker, and no backend places the piece.
 //!
 //! # Items
 //!
-//! - The feature: [`Toc`], [`feature`], [`FEATURE`], [`TocOptions`].
+//! - The feature: [`Toc`], [`feature`], [`FEATURE`], [`TocConfig`],
+//!   [`TocOptions`].
 //! - The table: [`ENTRIES`], [`TocEntries`], [`TocEntry`].
 //! - The stage: [`BUILD`], [`BuildToc`], [`TocFailed`].
-//! - The piece and its elements: [`PIECE`], [`LIST`], [`ENTRY`],
-//!   [`TocEntryPayload`], [`KIND_TOC`], [`NUMBER_ROLE`].
-//! - The rules: [`rules`], [`latex`]. The style identifier, the stylesheet
-//!   and the rendered LaTeX's definition piece: [`STYLE`], [`html`],
-//!   [`latex_rendered`].
+//! - The piece and its elements: [`PIECE`], [`MARKER`], [`LIST`], [`ENTRY`],
+//!   [`TocEntryPayload`], [`KIND_TOC`], [`NUMBER_ROLE`], [`TITLE_ROLE`].
+//! - The rules: [`MARKER_RULE`], [`UNTITLED_RULE`], [`rules`], [`latex`]. The
+//!   style identifier, the stylesheet and the rendered LaTeX's definition
+//!   piece: [`STYLE`], [`html`], [`latex_rendered`].
 
 pub mod html;
 pub mod latex;
@@ -123,22 +177,28 @@ pub mod latex_rendered;
 pub mod rules;
 pub mod stage;
 
+mod config;
+
 use std::sync::Arc;
 
 use techy::core::node::NodeRef;
 use techy::serialize::SerialValue;
 
-use crate::core::data::table::{PieceClass, ProjectCx, SingletonTable, Table, TableName};
-use crate::core::piece::{Piece, PieceDecl, PiecePlace};
+use crate::core::data::table::{PieceClass, ProjectCx, SingletonTable, Table, TableHandle, TableName};
+use crate::core::piece::{Piece, PiecePlace};
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::settings::SettingsDecl;
 use crate::lang::{Flm, PresPayload};
 use crate::model::addr::NodeAddr;
 use crate::model::aspects::{ContentRef, PointId};
+use crate::model::names::{ElementName, Name, RuleName};
 use crate::model::options::Bind;
-use crate::stdlib::backends::pieces;
+use crate::stdlib::backends::pieces::{self, MarkerDecl};
+use crate::stdlib::backends::pres::{BlockPayload, DocRole};
+use crate::stdlib::features::headings::ListHeading;
 use crate::stdlib::features::refpoints::{content_text, point_key};
 
+pub use config::TocConfig;
 pub use stage::{BuildToc, TocFailed};
 
 /// The feature's registered name, `toc`; also its settings key.
@@ -149,10 +209,60 @@ pub const FEATURE: &str = "toc";
 /// it computed.
 pub const ENTRIES: TableName<TocEntries> = TableName::new("flm.toc.entries");
 
-/// The name of the piece `flm.toc`: the name of its table (of type
-/// [`Piece`]), of its declaration, and of the synthesized element at the root
-/// of its content.
+/// The name of the piece `flm.toc`: the name of its declaration, of the table
+/// that holds its entries as content (of type [`Piece`]), and of the
+/// synthesized element at the root of that content.
 pub const PIECE: &str = "flm.toc";
+
+/// The name of the marker of the table of contents, `flm.toc.marker`: a
+/// synthesized element, which no document can write, and the piece element of
+/// the piece [`PIECE`].
+///
+/// The `pieces` feature adds a tree holding one marker to every document,
+/// before the author's trees. The marker holds the heading of the document
+/// where [`document_heading`](TocConfig::document_heading) is on, and is empty
+/// otherwise. The marker's rule ([`MARKER_RULE`]) writes the table of contents
+/// where the marker stands.
+pub const MARKER: &str = "flm.toc.marker";
+
+/// The name of the general lowering rule of the marker ([`MARKER`]),
+/// `flm.toc.marker.lower.default`, the default on every backend; the
+/// recomposed LaTeX uses [`NothingRule`](latex::NothingRule), which writes
+/// nothing.
+///
+/// Its body is the rule of a marker of the `pieces` feature
+/// ([`MarkerRule`](pieces::MarkerRule)), which stages
+///
+/// ```text
+/// flm.pres.block { role: flm.toc, kinds: [toc], doc_role: Toc }
+///   ├ the marker's own content, lowered
+///   └ the entries, spliced from the table flm.toc
+/// ```
+///
+/// The entries are the synthesized value that the stage [`BUILD`] wrote to the
+/// table [`PIECE`], lowered through the rules of its elements (the title, then
+/// the lists; see [`RootRule`](rules::RootRule)). The rule stages nothing when
+/// the marker has no content and the table holds none.
+///
+/// The rule reads the table [`PIECE`], so the stage is scheduled wherever the
+/// marker is lowered.
+pub const MARKER_RULE: &str = "flm.toc.marker.lower.default";
+
+/// The name of the lowering rule that writes the entries of the table of
+/// contents without the title, `flm.toc.lower.untitled`, implemented by
+/// [`UntitledRule`](rules::UntitledRule).
+///
+/// The rule lowers the element [`PIECE`] as its general rule does
+/// ([`RootRule`](rules::RootRule)), except that it writes no title. A compose
+/// template that shows the table of contents under a label of its own prefers
+/// it ([`Template::lowering`](crate::stdlib::features::compose::Template::lowering)).
+/// The rule leaves a heading of the document
+/// ([`document_heading`](TocConfig::document_heading)) in place: that heading
+/// is content of the document, and the target of its labels.
+///
+/// The rule is marked [`DefaultMark::Never`](crate::core::lowering::DefaultMark::Never),
+/// so it is used only where a plan request prefers it by name.
+pub const UNTITLED_RULE: &str = "flm.toc.lower.untitled";
 
 /// The name of the synthesized element of a list of entries, `flm.toc.list`.
 pub const LIST: &str = "flm.toc.list";
@@ -165,9 +275,9 @@ pub const ENTRY: &str = "flm.toc.entry";
 /// `flm.toc.build` ([`BuildToc`]).
 pub const BUILD: &str = "flm.toc.build";
 
-/// The feature's style identifier, `flm.toc.style`, which the general rule
-/// of the root ([`RootRule`](rules::RootRule)) requires: the stylesheet on the
-/// HTML page ([`html::stylesheet`]).
+/// The feature's style identifier, `flm.toc.style`, which the rules of the root
+/// ([`RootRule`](rules::RootRule), [`UntitledRule`](rules::UntitledRule))
+/// require: the stylesheet on the HTML page ([`html::stylesheet`]).
 pub const STYLE: &str = "flm.toc.style";
 
 /// The kind token of the block and of the lists the rules stage, `toc`: a
@@ -176,6 +286,9 @@ pub const KIND_TOC: &str = "toc";
 
 /// The role of the span holding an entry's number, `flm.toc.entry.number`.
 pub const NUMBER_ROLE: &str = "flm.toc.entry.number";
+
+/// The role of the span holding an entry's title, `flm.toc.entry.title`.
+pub const TITLE_ROLE: &str = "flm.toc.entry.title";
 
 /// The default of [`TocOptions::depth`], 3.
 pub const DEFAULT_DEPTH: u32 = 3;
@@ -304,31 +417,58 @@ impl TocEntryPayload {
     }
 }
 
-/// The declaration of the feature's settings: the field of [`TocOptions`]
-/// (`depth`) is its settings key.
+/// The declaration of the feature's settings: the fields of [`TocConfig`] and
+/// the field of [`TocOptions`] (`depth`) are its settings keys, and the title
+/// of the heading is FLM markup.
 fn settings() -> SettingsDecl {
-    SettingsDecl::new(FEATURE).options::<TocOptions>(
-        Bind::Either,
-        "The deepest heading level the table of contents lists (`depth`, 3 by default). Set on \
-         the document; a render request may set it again, and its value then replaces the \
-         document's for that render.",
-    )
+    SettingsDecl::new(FEATURE)
+        .config::<TocConfig>(
+            "The heading of the table of contents (`heading_title`, or null for no heading, \
+             `heading_kind`, `heading_labels` and `document_heading`). Fixed when the registry is \
+             built: it cannot vary per document or per render.",
+        )
+        .options::<TocOptions>(
+            Bind::Either,
+            "The deepest heading level the table of contents lists (`depth`, 3 by default). Set on \
+             the document; a render request may set it again, and its value then replaces the \
+             document's for that render.",
+        )
+        .markup("heading_title")
 }
 
-/// The `toc` feature: the option type [`TocOptions`], the table [`ENTRIES`],
-/// the stage [`BUILD`], the piece [`PIECE`] with its elements, lowering rules
-/// and stylesheet (see the [module documentation](self)).
+/// The `toc` feature: the configuration [`TocConfig`], the option type
+/// [`TocOptions`], the table [`ENTRIES`], the stage [`BUILD`], the piece
+/// [`PIECE`] with its elements, lowering rules and stylesheet (see the [module
+/// documentation](self)).
 ///
-/// Use [`feature()`] to obtain it as a value a package entry can list.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Toc;
+/// Construct it with [`Toc::new`] from a [`TocConfig`], or take the default
+/// configuration with [`feature()`];
+/// [`stdlib::add_features`](crate::stdlib::add_features) constructs it from
+/// [`StdlibConfig::toc`](crate::stdlib::StdlibConfig::toc).
+#[derive(Debug, Default, Clone)]
+pub struct Toc {
+    config: TocConfig,
+}
+
+impl Toc {
+    /// The feature constructed from `config`, which stays fixed for the life
+    /// of every registry the feature is built into.
+    pub fn new(config: TocConfig) -> Toc {
+        Toc { config }
+    }
+
+    /// The configuration this feature was constructed with.
+    pub fn config(&self) -> &TocConfig {
+        &self.config
+    }
+}
 
 impl FlmFeature for Toc {
     fn info(&self) -> FeatureInfo {
         FeatureInfo::new(FEATURE, "Table of contents").docs(
             "The document's table of contents: the table `flm.toc.entries` of the listed \
-             headings, and the piece `flm.toc` (off by default) that shows them as nested lists \
-             before the content.",
+             headings, and the piece `flm.toc` (off by default) that shows them before the \
+             content, as nested lists under a title.",
         )
     }
 
@@ -344,24 +484,50 @@ impl FlmFeature for Toc {
         )?;
         b.table_named::<Piece>(PIECE, "The table of contents as nested lists, or nothing to place.")?;
         b.stage(Arc::new(BuildToc))?;
-        rules::declare(b)?;
+        let heading = ListHeading::declare(b, self.config.heading_settings())?;
+        rules::declare(b, &heading)?;
         html::register(b)?;
         latex_rendered::register(b)?;
         latex::register(b)?;
-        // The pieces feature owns the slot, and may be absent: the table of
-        // contents is then placed by no backend.
-        b.peer_slot(
-            pieces::SLOT,
-            Arc::new(
-                PieceDecl::new(PIECE, PiecePlace::BeforeContent, "the table of contents, before the content")
-                    .default_on(false),
-            ),
-        )?;
+        declare_marker(b, heading)?;
+        b.digest_input(&self.config.digest_bytes())?;
         Ok(())
     }
 }
 
-/// Returns the [`Toc`] feature, ready to be listed in a package entry.
+/// Declares, for the feature that `b` registers, through
+/// [`pieces::declare_marker`]: the marker [`MARKER`], with its element type's
+/// text; the declaration of the piece [`PIECE`], a tree of the document whose
+/// piece element is the marker, placed before the content and off by default,
+/// whose marker holds the heading of the document of `heading`, if there is
+/// one; and the marker's general rule ([`MARKER_RULE`]), which stages the block
+/// of the table of contents.
+fn declare_marker(b: &mut FeatureBuilder<'_>, heading: Arc<ListHeading>) -> Result<(), BuildError> {
+    let block = BlockPayload {
+        role: Some(Name::from(PIECE)),
+        kinds: vec![Name::from(KIND_TOC)],
+        anchor: None,
+        doc_role: Some(DocRole::Toc),
+    };
+    pieces::declare_marker(
+        b,
+        MarkerDecl {
+            piece: Name::from(PIECE),
+            place: PiecePlace::BeforeContent,
+            table: TableHandle::new(PIECE),
+            element: ElementName::from(MARKER),
+            rule: RuleName::from(MARKER_RULE),
+            block,
+            holds: String::from("the table of contents"),
+            label: String::from("table of contents"),
+            content: heading,
+            default_on: false,
+        },
+    )
+}
+
+/// Returns the [`Toc`] feature with the default configuration
+/// ([`TocConfig::new`]), ready to be listed in a package entry.
 ///
 /// # Examples
 ///
@@ -371,5 +537,5 @@ impl FlmFeature for Toc {
 /// assert_eq!(toc::feature().info().name.as_str(), toc::FEATURE);
 /// ```
 pub fn feature() -> Arc<dyn FlmFeature> {
-    Arc::new(Toc)
+    Arc::new(Toc::default())
 }

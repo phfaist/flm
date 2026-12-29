@@ -33,6 +33,12 @@
 //!   number `level` and adds `checked`, and fails at `level` for a value of
 //!   another type; its `register` declares the stage `rows.see`, which pushes
 //!   the configuration `register` received into the table `rows.seen`.
+//! - `rows#keyvals`: `\rowsplot[alt={…}]` (the element `rows.plot`), whose
+//!   argument is a key-value argument with the declared key `alt`, lowered to
+//!   the content of the value of `alt`.
+//! - `rows#tables`: the stage `rows.ask`, which pushes into `rows.asked` what
+//!   the table of the resolved references answers for each `\ref`, and what
+//!   the table of the reference points answers for the point it resolved to.
 
 use std::sync::Arc;
 
@@ -51,10 +57,12 @@ use flm_ext::guest::core::services::Arity;
 use flm_ext::guest::core::settings::ReadError;
 use flm_ext::guest::core::stage::{Effect, Needs, RewriteDecl, RewriteStage, Scope, Stage, StageDecl};
 use flm_ext::guest::lang::mint::{
-    ArgDef, BodyDef, ElementDef, FallbackDef, FallbackKind, FlmEvent, Mode, ScopedPackageDef, SyntaxDef,
+    key_vals_argument, ArgDef, ArgStdKind, BodyDef, ElementDef, FallbackDef, FallbackKind, FlmEvent, KeyValsKey, Mode,
+    ScopedPackageDef, SyntaxDef,
 };
 use flm_ext::guest::lang::rewrites::userdefs::{Definition, StagedNodes, UserDefinition};
 use flm_ext::guest::lang::structural::{COMMENT, CONTAINER, GROUP, OPAQUE_WRAPPER, PARBREAK, TEXT};
+use flm_ext::guest::lang::text::chars_text;
 use flm_ext::guest::lang::{BuiltLang, FlmDiagnostics};
 use flm_ext::guest::model::aspects::{
     AcceptedRefTypes, AnchorPolicy, ContentRef, RefPoint, Referenceable, Sectioning,
@@ -68,9 +76,13 @@ use flm_ext::guest::stdlib::features::citations::{
 use flm_ext::guest::stdlib::features::compose::{
     Accepts, TemplateContext, TemplateCx, TemplateDescription, TemplateFile, TemplateModule,
 };
-use flm_ext::guest::stdlib::features::refs::{label_fields_arg, label_uses, point_labels};
+use flm_ext::guest::stdlib::features::refpoints::REFPOINTS;
+use flm_ext::guest::stdlib::features::refs::{
+    label_fields_arg, label_uses, point_labels, Resolution, SiteId, REF_RESOLUTIONS,
+};
 use flm_ext::guest::stdlib::features::userdefs::{element_name_under, expand_in_tree_rule_for};
 use flm_ext::guest::techy::error::Diagnostic;
+use flm_ext::guest::techy::extract::KeyValsArgument;
 use flm_ext::guest::techy::node::Node;
 use flm_ext::guest::techy::transform::{Restage, Restager};
 use flm_ext::guest::{Extension, Feature, Package};
@@ -94,6 +106,9 @@ pub const NO_ENTRY: &str = "the guest holds no entry";
 /// The table of the configuration `register` of `rows#read` received.
 pub const SEEN: &str = "rows.seen";
 
+/// The table of what the stage of `rows#tables` asked.
+pub const ASKED: &str = "rows.asked";
+
 flm_ext::guest::extension!(extension);
 
 fn extension(ext: &mut Extension) {
@@ -112,6 +127,8 @@ fn extension(ext: &mut Extension) {
     let settings = json!({ "config": { "schema": { "type": "object", "properties": { "level": { "type": "integer" } } } } });
     let read = Feature::new().title("read").settings(settings).read(read_level).register(register_read);
     ext.package("read", Package::new().feature("read", read));
+    ext.package("keyvals", package("keyvals", register_keyvals));
+    ext.package("tables", package("tables", register_tables));
 }
 
 // --- rows#box: a rule's body, `points` and the sectioning ------------------------------------------
@@ -159,6 +176,32 @@ impl Sectioning for Section {
     fn toc_title(&self, _: &Node) -> Result<Option<ContentRef>, ExtError> {
         Ok(self.titled.then_some(ContentRef::Argument(0)))
     }
+}
+
+/// The rule's body of `\rowsplot`: the content of the value of the key `alt`.
+struct AltContent;
+
+impl Lower for AltContent {
+    fn lower(&self, node: &Node, cx: &mut LowerCx, lw: &mut Lowerer) -> Result<Lowering, ExtError> {
+        let Some(KeyValsArgument::List(list)) = key_vals_argument(node, "options")? else { return Ok(Lowering::Emit(StagedNodes::default())) };
+        let value = match list.get("alt")? {
+            Some(entry) => entry.value()?,
+            None => None,
+        };
+        let content = match value {
+            Some(value) => value.content()?.unwrap_or_default(),
+            None => Default::default(),
+        };
+        Ok(Lowering::Emit(lw.lower_nodes(cx, &content)?))
+    }
+}
+
+fn register_keyvals(b: &mut FeatureBuilder, _: &Value) -> Result<(), ExtError> {
+    let keys = vec![KeyValsKey::new("alt").docs("The text of the plot."), KeyValsKey::new("draft")];
+    let options = ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false };
+    let syntax = SyntaxDef::Macro { args: vec![ArgDef::named("options", options)] };
+    b.element(ElementDef::new(b.feature()?, ["rowsplot"], syntax, ElementSpec::new("rows.plot")))?;
+    b.lowering_rule(LoweringRule::new("rows.plot.lower", "rows.plot", LoweringDecl::new(), Arc::new(AltContent), DefaultMark::Everywhere)?)
 }
 
 /// Declares the macro `name` of the arguments `args`, the element `spec`, lowered to its
@@ -241,7 +284,7 @@ impl TemplateModule for Tiny {
     }
 
     fn describe(&self, _: &Value) -> Result<TemplateDescription, ExtError> {
-        Ok(TemplateDescription { accepts: Accepts::All, requires: Vec::new(), config: Map::new() })
+        Ok(TemplateDescription { accepts: Accepts::All, requires: Vec::new(), lowering: Vec::new(), reads: Vec::new(), config: Map::new() })
     }
 
     fn files(&self, _: &TemplateContext, _: &TemplateCx) -> Result<Vec<TemplateFile>, ExtError> {
@@ -447,4 +490,49 @@ fn read_level(settings: Value) -> Result<Value, ReadError> {
 fn register_read(b: &mut FeatureBuilder, settings: &Value) -> Result<(), ExtError> {
     b.table(SEEN, "the configuration `register` received")?;
     b.stage(Arc::new(Push { name: "rows.see", table: SEEN, item: settings.clone() }))
+}
+
+// --- rows#tables: a table asked by the address of a node ---------------------------------------------
+
+/// For each `\ref`, pushes the address it links to, the text of the content it may show, the
+/// counter of its number with the count of its instances, and the construct, the labels and the
+/// counter of the record of its point; for an unresolved one, its label.
+struct Ask;
+
+impl Stage for Ask {
+    fn decl(&self) -> StageDecl {
+        StageDecl::new("rows.ask", Effect::Compute, Scope::Document).writes(ASKED)
+    }
+
+    fn needs(&self) -> Needs {
+        Needs::new().reads(REF_RESOLUTIONS).reads(REFPOINTS)
+    }
+
+    fn run(&self, cx: &StageCx, out: &mut StageOut) -> Result<(), ExtError> {
+        let Some(TableValue::Resolutions(resolutions)) = cx.get(REF_RESOLUTIONS)? else { return Ok(()) };
+        let Some(TableValue::RefPoints(points)) = cx.get(REFPOINTS)? else { return Ok(()) };
+        for entry in cx.walk()?.elements(["flm.ref"])? {
+            let asked = match resolutions.site(SiteId { addr: entry?.addr, index: 0 })? {
+                None => Value::Null,
+                Some(Resolution::Unresolved { target }) => json!({ "unresolved": target.ref_label }),
+                Some(Resolution::Resolved { point, href, display }) => {
+                    let content = display.content.map(|tree| chars_text(&tree.root()?.children()?)).transpose()?;
+                    let number = display.number.map(|number| (number.counter, number.instances.len()));
+                    let record = point.map(|point| points.point(point)).transpose()?.flatten();
+                    let record = record.map(|record| {
+                        let labels: Vec<String> = record.point.labels.iter().map(ToString::to_string).collect();
+                        (record.construct, labels, record.point.number.map(|number| number.counter))
+                    });
+                    json!({ "href": href, "content": content, "number": number, "record": record })
+                }
+            };
+            out.table(ASKED)?.push(asked)?;
+        }
+        Ok(())
+    }
+}
+
+fn register_tables(b: &mut FeatureBuilder, _: &Value) -> Result<(), ExtError> {
+    b.table(ASKED, "what the stage `rows.ask` asked")?;
+    b.stage(Arc::new(Ask))
 }

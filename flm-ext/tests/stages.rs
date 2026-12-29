@@ -7,13 +7,15 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_ext::adapter::table::ExtTable;
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::pres;
 use flm_ext::api::core::data::table::TableValue;
 use flm_ext::api::core::lowering::{DefaultMark, Lower, LowerCx, Lowerer, Lowering, LoweringDecl, LoweringRule};
@@ -43,7 +45,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], texts: &[&str]) 
     }
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -108,7 +110,18 @@ fn a_per_tree_stage_counts_words_into_its_table() {
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let mut found = items(&run, "wc.words");
     found.sort_by_key(|item| item["tree"].as_str().map(str::to_string));
-    assert_eq!(found, [json!({ "tree": "tree#0", "words": 3 }), json!({ "tree": "tree#1", "words": 2 })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold no words.
+    assert_eq!(
+        found,
+        [
+            json!({ "tree": "tree#0", "words": 3 }),
+            json!({ "tree": "tree#1", "words": 2 }),
+            json!({ "tree": "tree#2", "words": 0 }),
+            json!({ "tree": "tree#3", "words": 0 }),
+            json!({ "tree": "tree#4", "words": 0 }),
+        ]
+    );
 }
 
 /// The package `wc` of case 1's marker: `\todo{text}` expands to nothing, and
@@ -215,8 +228,9 @@ fn a_stage_reads_a_standard_table_as_its_projection() {
     assert_eq!(found.len(), 2, "{found:?}");
     let labels = found[0].to_string();
     assert!(labels.contains("sec:intro"), "{labels}");
-    // A node address renders as `elem@line:col`, through the stage's context.
-    assert!(labels.contains("@1:"), "{labels}");
+    // The node is found through the stage's context: its text has a description beside the
+    // address.
+    assert!(labels.contains("flm.heading@1:1 tree#0/"), "{labels}");
     assert_eq!(found[1], json!({ "always-expanded is trees": true }));
 }
 
@@ -251,7 +265,8 @@ fn a_document_stage_walks_every_tree() {
     assert_eq!(
         items(&run, "wc.words"),
         [
-            json!(["tree#0", "tree#1"]),
+            // The tree of the table of contents, which every document has, comes first.
+            json!(["tree#2", "tree#0", "tree#1", "tree#3", "tree#4"]),
             json!({ "tree": "tree#0", "chars": "One " }),
             json!({ "tree": "tree#0", "chars": "two" }),
             json!({ "tree": "tree#0", "chars": "." }),
@@ -278,9 +293,17 @@ fn a_stage_reads_a_tree_by_id() {
     });
     let run = run_demanding(&registry, &["wc.words"], &["First.", "Second."]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
+    // The trees of the table of contents and of the two lists each stand on a source of
+    // their own, which is empty.
     assert_eq!(
         items(&run, "wc.words"),
-        [json!({ "tree": "tree#0", "text": "First." }), json!({ "tree": "tree#1", "text": "Second." })]
+        [
+            json!({ "tree": "tree#2", "text": "" }),
+            json!({ "tree": "tree#0", "text": "First." }),
+            json!({ "tree": "tree#1", "text": "Second." }),
+            json!({ "tree": "tree#3", "text": "" }),
+            json!({ "tree": "tree#4", "text": "" }),
+        ]
     );
 }
 
@@ -302,12 +325,12 @@ fn a_failing_run_handler_is_an_error_at_the_stage_and_the_run_completes() {
     let placed = placed(&run);
     assert_eq!(
         placed.iter().map(|(id, _, range)| (id.as_str(), range.clone())).collect::<Vec<_>>(),
-        [("flm.ext.handler-failed", 0..11), ("flm.ext.handler-failed", 0..7)]
+        [0..0, 0..11, 0..7, 0..0, 0..0].map(|range| ("flm.ext.handler-failed", range))
     );
     assert!(placed.iter().all(|(_, message, _)| message.ends_with("TypeError: x is undefined")), "{placed:?}");
     assert!(run.diagnostics().iter().all(|d| d.severity() == flm_ext::api::techy::error::Severity::Error));
     // What the handler pushed before failing stays pushed.
-    assert_eq!(items(&run, "wc.words"), [json!("tree#0"), json!("tree#1")]);
+    assert_eq!(items(&run, "wc.words"), ["tree#2", "tree#0", "tree#1", "tree#3", "tree#4"].map(|tree| json!(tree)));
 }
 
 #[test]
@@ -315,7 +338,9 @@ fn a_write_to_an_undeclared_table_is_the_handler_s_failure() {
     let registry = one_stage(count_decl(Scope::PerTree), Needs::new(), |_, out| out.table("wc.other")?.push(json!(1)));
     let run = run_demanding(&registry, &["wc.words"], &["Text."]);
     let diagnostics = common::diagnostics(&run);
-    assert_eq!(common::ids(&diagnostics), ["flm.ext.handler-failed"]);
+    // One failure for each tree: the author's, and the trees of the table of contents and
+    // of the two lists.
+    assert_eq!(common::ids(&diagnostics), ["flm.ext.handler-failed"; 4]);
     assert_eq!(common::data_json(&run, "flm.ext.handler-failed")[0]["core_kind"], "access");
 }
 
@@ -335,9 +360,12 @@ fn a_diagnostic_at_a_node_carries_that_node_s_span() {
     assert_eq!(
         placed(&run),
         [
+            ("wc.tree".to_string(), "a tree was counted".to_string(), 0..0),
             ("wc.emphasis".to_string(), "emphasis is used".to_string(), 4..14),
             ("wc.tree".to_string(), "a tree was counted".to_string(), 0..15),
             ("wc.tree".to_string(), "a tree was counted".to_string(), 0..6),
+            ("wc.tree".to_string(), "a tree was counted".to_string(), 0..0),
+            ("wc.tree".to_string(), "a tree was counted".to_string(), 0..0),
         ]
     );
 }
@@ -354,14 +382,16 @@ fn a_diagnostic_of_a_document_stage_stands_at_the_first_tree() {
 #[test]
 fn a_pushed_float_is_refused() {
     let registry = one_stage(count_decl(Scope::PerTree), Needs::new(), |_, out| {
-        let piece = out.table("wc.words")?;
+        let mut piece = out.table("wc.words")?;
         let refused = piece.push(json!({ "ratio": 0.5 })).expect_err("a float does not cross");
         piece.push(json!(refused.kind()))?;
         piece.push(json!([1.5]))
     });
     let run = run_demanding(&registry, &["wc.words"], &["Text."]);
-    assert_eq!(items(&run, "wc.words"), [json!("value")]);
-    assert_eq!(common::identifiers(&run), ["flm.ext.handler-failed"]);
+    // The stage runs for each tree: the author's, and the trees of the table of contents
+    // and of the two lists.
+    assert_eq!(items(&run, "wc.words"), ["value"; 4]);
+    assert_eq!(common::identifiers(&run), ["flm.ext.handler-failed"; 4]);
     assert_eq!(common::data_json(&run, "flm.ext.handler-failed")[0]["kind"], "value");
 }
 

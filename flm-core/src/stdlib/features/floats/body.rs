@@ -48,19 +48,19 @@
 use std::sync::Arc;
 
 use techy::core::node::{NodeRef, NodeTree};
-use techy::extract::parse_keyval_drop_annotations;
+use techy::extract::KeyValsArgument;
 
 use crate::core::lowering::{LowerError, Lowerer};
 use crate::lang::copy::{
-    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value, key_value_pieces,
+    ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value, trim_pieces,
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
-use crate::lang::mint::field_name;
+use crate::lang::mint::{field_name, key_vals_argument};
 use crate::lang::movable::{CommandPart, tied_nodes};
 use crate::lang::{Flm, FlmGroupType};
 use crate::model::aspects::ContentRef;
 use crate::lang::structural::PARBREAK;
-use crate::lang::text::{is_blank, is_space};
+use crate::lang::text::is_blank;
 use crate::model::element::{element_of, element_value};
 use crate::stdlib::features::numbering::COUNTERS;
 use crate::stdlib::features::refs::{self, ANCHORS, LABEL_FIELD};
@@ -68,7 +68,7 @@ use crate::stdlib::features::refs::{self, ANCHORS, LABEL_FIELD};
 use super::config::{FloatNumbering, FloatType};
 use super::content::{Handlers, Verdict};
 use super::diagnostics::{
-    CaptionMissingValue, CaptionRepeated, CaptionRepeatedKey, CaptionUnknownKey, ContentRefused,
+    CaptionMissingValue, CaptionRepeated, ContentRefused,
     LabelWithoutRefs, NoNumbering, NonumberWithoutEffect,
 };
 use super::elements::FloatElement;
@@ -158,13 +158,8 @@ pub fn float_body<'t>(node: &NodeRef<'t, Flm>) -> FloatBody<'t> {
 /// One problem of a caption's optional argument, in the order written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CaptionProblem {
-    /// A key other than `alt`, as written, or the whole argument as written
-    /// where it is not key-value pairs.
-    UnknownKey(String),
     /// `alt` written with no value.
     MissingValue,
-    /// `alt=` written a second time.
-    RepeatedKey,
 }
 
 /// A float's caption, read from its first `\caption` command
@@ -278,46 +273,25 @@ impl<'t> Caption<'t> {
 /// argument and the argument's problems. Reports nothing; [`read_float`]
 /// reports the problems.
 ///
-/// The optional argument holds key-value pairs, read by techy's key-value
-/// reader ([`parse_keyval_drop_annotations`]), with the only key [`ALT_KEY`]
-/// (`alt`), whose value is content: `alt=Short`, `alt={Short, with a
-/// comma}`. An argument holding nothing but whitespace (`~` and `\ `
-/// included) and comments is read as if it were not written. These are
-/// recorded as problems: any other key; an argument that is not key-value
-/// pairs, or that holds no `=` at all (`\caption[Short]{…}` is read as the
-/// key `Short`); `alt` with no value; and a second `alt=`, the first being
-/// kept.
+/// The optional argument is a key-value argument, read as the parser
+/// recorded it ([`key_vals_argument`]), with the only key [`ALT_KEY`] (`alt`),
+/// whose value is content: `alt=Short`, `alt={Short, with a comma}`. The last
+/// `alt=` counts. An `alt` with no value is recorded as a problem. An entry with
+/// another key is skipped: the [check of the
+/// keys](crate::lang::mint::keyvals#the-check-of-the-keys) reports it
+/// (`\caption[Short]{…}` writes the key `Short`).
 pub fn read_caption<'t>(node: NodeRef<'t, Flm>) -> Caption<'t> {
     let mut caption = Caption { node, alt: None, problems: Vec::new() };
-    let Some(content) = node.argument_content_nodes_named(CAPTION_OPTIONS_ARG).ok().flatten() else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(&node, CAPTION_OPTIONS_ARG) else {
         return caption;
     };
-    if content.iter().all(|child| child.is_comment() || is_blank(&child)) {
-        return caption;
-    }
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        let written: String = content.iter().map(|node| node.span_content().to_string()).collect();
-        caption.problems.push(CaptionProblem::UnknownKey(written.trim_matches(is_space).to_string()));
-        return caption;
-    };
-    for entry in keyvals.iter() {
-        let key = entry.key();
-        if key.is_empty() {
-            continue;
-        }
-        if key != ALT_KEY {
-            caption.problems.push(CaptionProblem::UnknownKey(key.to_string()));
-            continue;
-        }
-        let Some(value) = entry.value() else {
+    // An entry with another key is reported by the check of the keys.
+    for entry in list.iter().filter(|entry| entry.key().is_ok_and(|key| key == ALT_KEY)) {
+        let Some(content) = entry.value().and_then(|value| value.content()) else {
             caption.problems.push(CaptionProblem::MissingValue);
             continue;
         };
-        if caption.alt.is_some() {
-            caption.problems.push(CaptionProblem::RepeatedKey);
-            continue;
-        }
-        caption.alt = Some(key_value_pieces(&content, value));
+        caption.alt = Some(trim_pieces(content.iter().map(WrittenPiece::Node).collect()));
     }
     caption
 }
@@ -374,10 +348,8 @@ pub struct FloatReading<'t> {
 ///
 /// - each `\caption` after the first, an Error ([`CaptionRepeated`]) at that
 ///   caption; the first is the float's caption;
-/// - the problems of the first caption's optional argument, each an Error at
-///   the caption: a key other than `alt` ([`CaptionUnknownKey`]), `alt` with
-///   no value ([`CaptionMissingValue`]), a second `alt=`
-///   ([`CaptionRepeatedKey`]);
+/// - an `alt` with no value in the first caption's optional argument, an Error
+///   at the caption ([`CaptionMissingValue`]);
 /// - each node of the first caption's alternative text that is tied to its
 ///   place ([`tied_nodes`]), such as a footnote or a numbered equation, an
 ///   Error ([`TiedToPlace`](crate::lang::movable::TiedToPlace)) at that node,
@@ -427,11 +399,7 @@ pub fn read_float<'t>(
         let span = caption.node.span().clone();
         for problem in &caption.problems {
             match problem {
-                CaptionProblem::UnknownKey(key) => {
-                    lw.error(CaptionUnknownKey { key: key.clone() }, span.clone())
-                }
                 CaptionProblem::MissingValue => lw.error(CaptionMissingValue, span.clone()),
-                CaptionProblem::RepeatedKey => lw.error(CaptionRepeatedKey, span.clone()),
             }
         }
         for tied in tied_nodes(caption.alt.iter().flatten().filter_map(WrittenPiece::node)) {

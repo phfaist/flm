@@ -1,23 +1,23 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.cbb2dc49.sty
+% flm: latex-rendered; style file flmx.1b04fa13.sty
 \documentclass{article}
-\usepackage{flmx.cbb2dc49}
+\usepackage{flmx.1b04fa13}
 \begin{document}
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-plot]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[width=4.5cm, height=3cm, alt={A plot}, display=block]{figures/plot.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-\flmxSpan[role=flm.floats.float.number]{Figure 1}: A plot.
+\flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A plot.}
 \end{flmxBlock}
 \end{flmxBlock}
 
 An icon \flmxImage[height=4mm, display=inline]{icon.png} inline, and \flmxImage[width=12bp, display=inline]{figures/plot.png}
 again.
 \end{document}
-% ===== latex-rendered:style flmx.cbb2dc49.sty =====
+% ===== latex-rendered:style flmx.1b04fa13.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.cbb2dc49}
+\ProvidesPackage{flmx.1b04fa13}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -443,13 +443,14 @@ again.
 % a block of role flm.floats.float.content and, where the float is numbered
 % or has a caption, the line under the content in a block of role
 % flm.floats.float.caption (same kind tokens), its number in a span of role
-% flm.floats.float.number:
-%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+% flm.floats.float.number and the caption's text in a span of role
+% flm.floats.float.text:
+%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-photo]
 %   \begin{flmxBlock}[role=flm.floats.float.content]
 %   \flmxImage[...]{...}
 %   \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: A photo
+%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A photo}
 %   \end{flmxBlock}
 %   \end{flmxBlock}
 %
@@ -459,7 +460,8 @@ again.
 %   the content    as it stands;
 %   the caption    a paragraph in \small, \abovecaptionskip below the
 %                  content;
-%   the number     in \bfseries.
+%   the number     in \bfseries;
+%   the text       as it stands.
 % A float of a type the document configures has no registration: it is
 % written with the block's default, where it stands. LaTeX's own \caption
 % is not used: FLM writes the number and the caption itself, and LaTeX's
@@ -472,6 +474,7 @@ again.
 %   \flmxDefineBlock{flm.floats.float.content}{<begin code>}{<end code>}
 %   \flmxDefineBlock{flm.floats.float.caption}{<begin code>}{<end code>}
 %   \flmxDefineSpan{flm.floats.float.number}{<code over #1>}
+%   \flmxDefineSpan{flm.floats.float.text}{<code over #1>}
 % for instance \flmxDefineBlock{video}{\begin{figure}[htbp]\centering}%
 % {\end{figure}} for a configured type video.
 
@@ -489,6 +492,7 @@ again.
   {\par}
 \flmxDefineSpan{flm.floats.float.number}%
   {\textbf{#1}}
+\flmxDefineSpan{flm.floats.float.text}{#1}
 % flm.latex.def.flmx.images
 % flm.latex.def.flmx.images -- images.
 %

@@ -1,9 +1,9 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.0c00eaf7.sty
+% flm: latex-rendered; style file flmx.3ed74ee0.sty
 \documentclass{article}
-\usepackage{flmx.0c00eaf7}
+\usepackage{flmx.3ed74ee0}
 \begin{document}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-n, plain={Numbers}, alternate={Numbers}]{Numbers}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-n, plain={Numbers}, alternate={\flmxSpan[role=flm.heading.title]{Numbers}}]{\flmxSpan[role=flm.heading.title]{Numbers}}
 \begin{flmxCells}[rows=2, cols=2, cells={{row=1, col=1}, {row=1, col=2}, {row=2, col=2}}]
 {\(x^2\), see \flmxLink[kind=ref, href={\#sec-n}, target=sec-n]{Numbers}\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}} & {First
 paragraph.\par Second paragraph.} \\
@@ -15,7 +15,7 @@ paragraph.\par Second paragraph.} \\
 \end{flmxCells}
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 A note.
@@ -23,9 +23,9 @@ A note.
 \end{flmxBlock}
 
 \end{document}
-% ===== latex-rendered:style flmx.0c00eaf7.sty =====
+% ===== latex-rendered:style flmx.3ed74ee0.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.0c00eaf7}
+\ProvidesPackage{flmx.3ed74ee0}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -443,21 +443,27 @@ A note.
 
 \ExplSyntaxOff
 % flm.latex.def.flmx.headings.number
-% flm.latex.def.flmx.headings.number -- the number of a heading.
+% flm.latex.def.flmx.headings.number -- the number and the title of a heading.
 %
-% The headings feature writes a numbered heading's number inside its title,
-% in a span of role flm.heading.number, the title template supplying the
-% separator after it:
-%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. Results}
-% The headings feature's rule requires the style identifier
-% flm.headings.style at every heading it stages, and this piece delivers it,
-% so that it is in every style file that holds a heading.
+% The headings feature writes the number of a numbered heading in a span of
+% role flm.heading.number, and the title of every heading in a span of role
+% flm.heading.title. By default, the title template of the heading kind
+% supplies what stands between the two spans:
+%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. \flmxSpan[role=flm.heading.title]{Results}}
+% Under the lowering rule flm.heading.lower.parts, nothing stands between
+% them, and a template that prefers this rule joins them itself.
+% The two rules of the headings feature that write a heading with these spans
+% require the style identifier flm.headings.style at every heading they stage,
+% and this piece delivers it, so that it is in the style file of every
+% document that holds such a heading.
 %
-% Default: the number as it stands.
-% A template changes it with
+% Default: the number and the title as they stand.
+% A template changes them with
 %   \flmxDefineSpan{flm.heading.number}{<code over #1, the number>}
+%   \flmxDefineSpan{flm.heading.title}{<code over #1, the title>}
 
 \flmxDefineSpan{flm.heading.number}{#1}
+\flmxDefineSpan{flm.heading.title}{#1}
 % flm.latex.def.flmx.xnotes
 % flm.latex.def.flmx.xnotes -- notes: footnotes, endnotes and the other kinds.
 %
@@ -467,16 +473,16 @@ A note.
 % note's mark in the running text, a superscript span of role
 % flm.xnotes.xnote.mark holding a link of kind xnote to the note; the notes
 % are a block of role flm.xnotes.<kind>.list, kind tokens xnotes and the
-% kind's name, holding the kind's title as an unnumbered heading and a
-% labeled list, each item's label a superscript span of role
-% flm.xnotes.entry.mark:
+% kind's name, holding the heading of the list (by default its title, an
+% unnumbered heading of the heading kind backmatter) and a labeled list,
+% each item's label a superscript span of role flm.xnotes.entry.mark:
 %   Text.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark,
 %     anchor=fnref-1]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1,
 %     doc-role=noteref, label={Footnote 1}]{1}}
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
@@ -607,7 +613,8 @@ A note.
 %   number    the heading's number as plain text, where the document numbered
 %             it (it also stands in the title);
 %   plain     the alternate title's characters as plain text, the number
-%             included;
+%             included, with one space between the number and the title where
+%             nothing stands between their two spans;
 %   alternate the alternate title: the title as it is shown away from the
 %             heading, composed as the title is, the number included, from
 %             the author's alt text where there is one, else from the title.

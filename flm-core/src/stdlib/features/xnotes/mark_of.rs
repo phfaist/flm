@@ -237,8 +237,14 @@ impl Lower for MarkOfRule {
         found.sort_by_key(|(_, record)| record.point);
         let mut marks = Vec::with_capacity(found.len());
         for (kind, record) in &found {
-            // No identifier, which is the mark's where the xnote stands.
-            marks.push(write_mark(cx, lw, kind, record, Mark { anchored: false, linked: true })?);
+            // The xnote is another node's point: its anchor is read from the
+            // table. No identifier, which is the mark's where the xnote stands.
+            let anchor = match lw.get(refs::ANCHORS)? {
+                Some(anchors) => anchors.lookup(record.point).flatten().map(String::from),
+                None => None,
+            };
+            let mark = Mark { anchored: false, linked: true };
+            marks.push(write_mark(cx, lw, kind, record, None, anchor.as_deref(), mark)?);
         }
         Ok(Lowering::Emit(marks))
     }

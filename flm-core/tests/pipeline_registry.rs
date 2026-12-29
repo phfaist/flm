@@ -1909,7 +1909,7 @@ fn the_standard_package_resolves_every_peer_declaration() {
     // every kind's list read, declared by `contribute_kind` on behalf of
     // whichever feature contributes the kind; and the artifact tables of the
     // HTML output and the two LaTeX outputs, which the `graphics` feature's
-    // publish stages write the copies of images into. The `toc` feature's rules read the counter and anchors tables too. All thirty-five resolve here. The list is in declaration order, which is the feature
+    // publish stages write the copies of images into. The `toc` feature's rules read the counter and anchors tables too. All thirty-eight resolve here. The list is in declaration order, which is the feature
     // order: the package's, then the feature of the package `math-passthrough`.
     let tables: Vec<(&str, &str, bool)> = registry
         .peer_tables()
@@ -1936,6 +1936,9 @@ fn the_standard_package_resolves_every_peer_declaration() {
             ("xnotes", "flm.labels.safe", true),
             ("defterm", "flm.anchors", true),
             ("defterm", "flm.refs.resolutions", true),
+            ("defterm", "flm.refs.target-identities", true),
+            ("defterm", "flm.refs.target-places", true),
+            ("defterm", "flm.refs.label-identities", true),
             ("defterm", "flm.labels.safe", true),
             ("defterm", "flm.labels.safe.value", true),
             ("theorems", "flm.counters", true),

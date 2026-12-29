@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::FlmRegistry;
-use flm_core::core::run::{MissingEntry, Run};
+use flm_core::core::run::Run;
+use flm_core::stdlib::features::numbering::OutsideDocument;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::{html, pres, text};
 use flm_core::stdlib::features::lists::{ListKind, ListsConfig};
@@ -269,31 +270,31 @@ fn html_and_text(document: &str) -> (Run, Run) {
     (render_with(&std(), &[document]), text)
 }
 
-/// The tables the run's `flm.run.missing-entry` reports name, in order.
-fn missing_tables(run: &Run) -> Vec<String> {
+/// The reference kinds the run's `flm.numbering.outside-document` reports
+/// name, in order.
+fn outside_kinds(run: &Run) -> Vec<String> {
     run.diagnostics()
         .iter()
-        .filter(|d| d.identifier() == "flm.run.missing-entry")
-        .map(|d| d.data().downcast_ref::<MissingEntry>().expect("the condition").table.clone())
+        .filter_map(|d| d.data().downcast_ref::<OutsideDocument>())
+        .map(|condition| condition.kind.clone())
         .collect()
 }
 
 #[test]
-fn a_list_inside_a_label_template_is_written_and_reported_once() {
+fn a_list_inside_a_label_template_is_written_without_a_report() {
     // A label template holding a list: the list stands inside a value the
-    // lowering synthesized, whose items no anchors stage saw. The list is
-    // reported once and written, its items with no identifier.
+    // lowering synthesized, whose items have no anchor, and nothing reports
+    // it. The list is written, its items with no identifier.
     let document = "\\begin{itemize}[label={\\begin{itemize}\\item x\\end{itemize}}]\\item y\\end{itemize}";
     let (html, text) = html_and_text(document);
     // The page's formulas are unchecked.
     for (run, unchecked) in [(&html, &[UNCHECKED_OUTPUT][..]), (&text, &[][..])] {
         assert_eq!(
             identifiers(run),
-            [unchecked, &["flm.blocks.block-in-inline", "flm.run.missing-entry"]].concat(),
+            [unchecked, &["flm.blocks.block-in-inline"]].concat(),
             "{}",
             run.diagnostics().render_all()
         );
-        assert_eq!(missing_tables(run), ["flm.anchors"]);
     }
     let out = fragment(&html);
     assert_eq!(out.matches("class=\"flm-pres-list\"").count(), 2, "{out}");
@@ -304,10 +305,10 @@ fn a_list_inside_a_label_template_is_written_and_reported_once() {
 }
 
 #[test]
-fn a_numbered_list_inside_a_label_template_shows_no_number_and_is_reported_once_per_table() {
-    // The items of a numbered list inside a synthesized value were seen
-    // neither by the numbering stage nor by the anchors stage: the list is
-    // reported once for each table, and its items show no number.
+fn a_numbered_list_inside_a_label_template_shows_no_number_and_reports_each_item() {
+    // The items of a numbered list inside a synthesized value were not seen
+    // by the numbering stage, and have no anchor: each item is reported as a
+    // numbered item outside the document, and shows no number.
     let document = "\\begin{enumerate}[label={\\begin{enumerate}\\item x\\item z\\end{enumerate}#{arabic}}]\
                     \\item y\\end{enumerate}";
     let (html, text) = html_and_text(document);
@@ -315,11 +316,14 @@ fn a_numbered_list_inside_a_label_template_shows_no_number_and_is_reported_once_
     for (run, unchecked) in [(&html, &[UNCHECKED_OUTPUT][..]), (&text, &[][..])] {
         assert_eq!(
             identifiers(run),
-            [unchecked, &["flm.blocks.block-in-inline", "flm.run.missing-entry", "flm.run.missing-entry"]].concat(),
+            [unchecked, &["flm.blocks.block-in-inline", "flm.numbering.outside-document", "flm.numbering.outside-document"]]
+                .concat(),
             "{}",
             run.diagnostics().render_all()
         );
-        assert_eq!(missing_tables(run), ["flm.counters", "flm.anchors"]);
+        let kinds = outside_kinds(run);
+        assert_eq!(kinds.len(), 2, "{kinds:?}");
+        assert!(kinds.iter().all(|kind| kind == &kinds[0]), "{kinds:?}");
     }
     // The inner items carry neither a label nor an identifier; the outer
     // item's label, the only one, holds them and its number.

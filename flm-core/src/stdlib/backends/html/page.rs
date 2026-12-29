@@ -14,9 +14,9 @@
 //!    into the table `flm.output.<backend>.regions` ([`Regions`]). On this
 //!    backend the regions are the document's content (with every tree placed in
 //!    another tree written where it was placed), each piece the render places (a
-//!    [piece](crate::core::piece::Piece) is a document-level value a backend
-//!    places beside the content, such as the title), the stylesheets, the
-//!    scripts, the words of the page's title and its language. The stage `flm.html.regions`
+//!    [piece](crate::core::piece) is a part of the output a backend places
+//!    beside the content, such as the title), the stylesheets, the scripts, the
+//!    words of the page's title and its language. The stage `flm.html.regions`
 //!    ([`HtmlRegionsStage`](super::stages::HtmlRegionsStage)) calls it and
 //!    writes the result into the table `flm.output.html.regions`.
 //! 2. [`assemble`] writes the page from those regions; the backend's final
@@ -226,7 +226,10 @@ pub struct HtmlRegions {
 ///   Trees that are placed only by one another, in a cycle, and by no other
 ///   tree, are written at the top level after the other trees, so that their
 ///   content still reaches the page.
-/// - One region per piece of `pieces`, with the piece's place and words.
+/// - One region per piece of `pieces`, with the piece's place and words. A
+///   tree that the piece's own tree places is written where it was placed, as
+///   in the content; the regions stage leaves such a tree out of `order`
+///   ([`trees_placed_in_pieces`](crate::stdlib::backends::pieces::trees_placed_in_pieces)).
 /// - [`STYLES`] and [`SCRIPTS`], from `definitions`: one part per element
 ///   written for a part of a definition (a `<style>`, a `<link>` or a
 ///   `<script>`).
@@ -276,17 +279,13 @@ pub fn regions(
     let scripts = definition_parts(definitions, DefinitionKind::Script, &mut not_inlinable);
     let mut regions =
         Regions::new(ArtifactId::new(ARTIFACT_OWNER, ARTIFACT_NAME), MEDIA_TYPE);
-    regions.regions.push(Region::new(CONTENT, content.parts));
+    let mut piece_parts: Vec<Vec<String>> = Vec::with_capacity(pieces.pieces.len());
     for piece in &pieces.pieces {
-        let parts = piece
-            .fragment
-            .segments
-            .iter()
-            .filter_map(|segment| match segment {
-                HtmlSegment::Html(html) => Some(html.clone()),
-                HtmlSegment::Tree(_) => None,
-            })
-            .collect();
+        piece_parts.push(content.piece(&piece.fragment.segments));
+    }
+    let Content { parts, missing, cycles, .. } = content;
+    regions.regions.push(Region::new(CONTENT, parts));
+    for (piece, parts) in pieces.pieces.iter().zip(piece_parts) {
         regions.regions.push(Region::piece(
             piece.name.clone(),
             piece.place,
@@ -309,7 +308,6 @@ pub fn regions(
         escape_attr_into(&mut part, lang);
         regions.regions.push(Region::with_words(LANG, part, lang.clone()));
     }
-    let Content { missing, cycles, .. } = content;
     HtmlRegions { regions, missing, cycles, not_inlinable }
 }
 
@@ -487,7 +485,8 @@ fn placed_trees(fragments: &HtmlFragments) -> BTreeSet<TreeId> {
     placed
 }
 
-/// The content region while it is being made.
+/// The content region while it is being made, and what the placed trees
+/// report, in the content and in the pieces.
 struct Content<'f> {
     parts: Vec<String>,
     fragments: &'f HtmlFragments,
@@ -535,12 +534,27 @@ impl Content<'_> {
         let Some(fragment) = self.fragments.trees.get(&id) else { return };
         self.writing.push(id);
         self.written.insert(id);
-        for segment in &fragment.segments {
+        self.segments(&fragment.segments);
+        self.writing.pop();
+    }
+
+    /// The parts of `segments`, with the trees they place written where they
+    /// are placed.
+    fn segments(&mut self, segments: &[HtmlSegment]) {
+        for segment in segments {
             match segment {
                 HtmlSegment::Html(html) => self.parts.push(html.clone()),
                 HtmlSegment::Tree(placed) => self.placed(*placed),
             }
         }
-        self.writing.pop();
+    }
+
+    /// The parts of a piece's region, from the piece's segments: the trees
+    /// that the piece's own tree places are written where they are placed, as
+    /// in the content.
+    fn piece(&mut self, segments: &[HtmlSegment]) -> Vec<String> {
+        let content = std::mem::take(&mut self.parts);
+        self.segments(segments);
+        std::mem::replace(&mut self.parts, content)
     }
 }

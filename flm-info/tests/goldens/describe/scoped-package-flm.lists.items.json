@@ -15,11 +15,29 @@
         "arguments": [
           {
             "syntax": {
-              "syntax": "key-vals"
+              "syntax": "key-vals",
+              "plain_form": true,
+              "keys": [
+                {
+                  "name": "tag"
+                }
+              ]
             },
             "written": "[options]",
             "name": "options",
-            "layout": "inline"
+            "layout": "inline",
+            "keys": [
+              {
+                "name": "tag",
+                "value": {
+                  "syntax": {
+                    "syntax": "key-value"
+                  },
+                  "written": "{…}",
+                  "layout": "inline"
+                }
+              }
+            ]
           },
           {
             "syntax": {
@@ -72,7 +90,7 @@
             "flm_core::model::aspects::BlockRoleAspect",
             "flm_core::model::aspects::Referenceable"
           ],
-          "number": 114
+          "number": 124
         },
         "within": "flm.lists.items",
         "available_in": [

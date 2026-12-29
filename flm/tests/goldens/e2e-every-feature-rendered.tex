@@ -1,5 +1,5 @@
 \documentclass{article}
-\usepackage{index-flmx.f97bc842}
+\usepackage{index-flmx.0c209222}
 
 % Sizes. The body is set at the font size font_size, its baselines
 % line_spacing times the font size apart; \simpleLine, that distance, is the
@@ -174,9 +174,11 @@
     \leftskip=2em\relax}
   {\par}
 
-% The look of each heading level, the titles of the lists of notes and of
-% the bibliography included. FLM attaches the heading's anchor, PDF
-% bookmark and running head to #1, the title.
+% The look of each heading level. The titles of the lists of notes, of the
+% bibliography and of the table of contents are headings of the kind
+% backmatter, at level 1 by default, and take the look of their level. FLM
+% attaches the heading's anchor, PDF bookmark and running head to #1, the
+% title.
 \flmxDefineHeading{0}{\flmxTypesetHeading[above=1.4\simpleLine plus .6\simpleLine minus .12\simpleLine,
   below=.55\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\huge\color{simpleHeading}]{#1}}
 \flmxDefineHeading{1}{\flmxTypesetHeading[above=1.05\simpleLine plus .6\simpleLine minus .12\simpleLine,
@@ -262,7 +264,7 @@ Writer}}
 {\color{simpleTitleblockRule}\hrule height 0.8pt\relax}\par
 \end{minipage}\par}
 \vspace{.25\simpleLine}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, plain={Introduction}, alternate={Introduction}]{Introduction}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, plain={Introduction}, alternate={\flmxSpan[role=flm.heading.title]{Introduction}}]{\flmxSpan[role=flm.heading.title]{Introduction}}
 
 A paragraph with \flmxSpan[style=emph]{emphasis}, \flmxSpan[style=bold]{bold text}, a literal dash –
 and a tie here, a footnote\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote a}]{a}},
@@ -275,17 +277,17 @@ this}.
   a + b = c\tag*{(1)}
 \end{equation*}
 
-\flmxHeading[kind=subsection, level=2, toc=true, anchor=sec--Definitions_and_results, plain={Definitions and results}, alternate={Definitions and results}]{Definitions
-and results}
+\flmxHeading[kind=subsection, level=2, toc=true, anchor=sec--Definitions_and_results, plain={Definitions and results}, alternate={\flmxSpan[role=flm.heading.title]{Definitions and results}}]{\flmxSpan[role=flm.heading.title]{Definitions
+and results}}
 \begin{flmxBlock}[role=flm.defterm, anchor=defterm-Entropy]
 \flmxDecoRunin[role=flm.defterm.heading]{\flmxSpan[role=flm.defterm.leadin]{Entropy: }}A measure of uncertainty.
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=theorem-1]
+\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=thm-main]
 \flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1}
 (\flmxSpan[role=flm.theorems.title]{Main})}Every code is a code.
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={prooflike proof}]
-\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}Obvious.\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#thm-main}, target=thm-main]{Theorem 1}})}Obvious.\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}
 \end{flmxBlock}
 \begin{flmxList}[kinds={unnumbered itemize labeled}, depth=1]
 \flmxItem[label={•}, anchor=item-one]
@@ -310,33 +312,33 @@ To be or not to be.
 Shakespeare
 \end{flmxBlock}
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-plot]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[width=0.74988bp, height=0.74988bp, display=block]{../figures/plot.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-\flmxSpan[role=flm.floats.float.number]{Fig. I}: A plot
+\flmxSpan[role=flm.floats.float.number]{Fig. I}: \flmxSpan[role=flm.floats.float.text]{A plot}
 \end{flmxBlock}
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.floats.float, kinds={table numbered}, anchor=table-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={table numbered}, anchor=table-cells]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \begin{flmxCells}[rows=1, cols=2, cells={{row=1, col=1}, {row=1, col=2}}]
 {A} & {B} \\
 \end{flmxCells}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={table numbered}]
-\flmxSpan[role=flm.floats.float.number]{Tab. I}: A table of cells
+\flmxSpan[role=flm.floats.float.number]{Tab. I}: \flmxSpan[role=flm.floats.float.text]{A table of cells}
 \end{flmxBlock}
 \end{flmxBlock}
 \begin{flmxVerbatimBlock}[kind=code]
 \flmxVerbLine{let\ x\ =\ 1;}
 \end{flmxVerbatimBlock}
 
-See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. I}, \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. I},
-\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1} and item \flmxLink[kind=ref, href={\#item-one}, target=item-one]{•}.
+See \flmxLink[kind=ref, href={\#table-cells}, target=table-cells]{Tab. I}, \flmxLink[kind=ref, href={\#figure-plot}, target=figure-plot]{Fig. I},
+\flmxLink[kind=ref, href={\#thm-main}, target=thm-main]{Theorem 1} and item \flmxLink[kind=ref, href={\#item-one}, target=item-one]{•}.
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=1, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{a}}, anchor=fn-1]
 A note with \(a+b\).

@@ -59,7 +59,7 @@
 //! protection. An extension written as one file has no files. A data file (a template's
 //! description) is read as the manifest is. The files of an extension compiled into the
 //! program, and those of the compose templates of `std`, are read in the same way from a
-//! static table of paths and bytes ([`StaticFiles`]).
+//! static table of paths and bytes ([`StaticFiles`](crate::static_files::StaticFiles)).
 //!
 //! The files a compose template includes are read when the template is applied, during a
 //! build, not when the extension is loaded: the extension's shared files
@@ -79,7 +79,6 @@
 //! is placed at its line, and a manifest that is not valid YAML carries the place of its
 //! problem in the error ([`SourceError::place`]).
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -90,12 +89,54 @@ use flm_ext::source::{
 };
 use serde_json::Value;
 
-use crate::files::{BuildFiles, FileError, FileErrorKind, OutsideFolder, ServiceFiles, resolved_as_text};
-use crate::packages::{ExtensionFolder, PackageProblem};
-use crate::seed::{Node, NodeValue, read_front_matter};
+use crate::files::{BuildFiles, FileError, FileErrorKind, ServiceFiles};
+use crate::static_files::{data_value, within_extension};
+use crate::yaml::{self, Node, NodeValue};
 
 /// The name of the manifest of an extension written as a folder: `flmextension.yaml`.
 pub const MANIFEST_FILE: &str = "flmextension.yaml";
+
+/// One folder of the search path, where extensions are looked for by their locator
+/// ([module documentation](self)).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExtensionFolder {
+    /// The folder, relative to the current folder or absolute, written as the host writes
+    /// paths ([`crate::files`]: `/` between names, on every system).
+    pub path: String,
+    /// Whether the folder must exist: `true` for a folder the user gave, `false` for one
+    /// the program looks in by default. A required folder that does not exist stops
+    /// [`prepare`](crate::session::prepare).
+    pub required: bool,
+}
+
+/// A folder of the search path that must exist and does not, or that cannot be listed
+/// ([`ExtensionFinder::missing_folders`]). Its `Display` text is the problem, as a text for
+/// a reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingFolder {
+    /// The folder, as the search path gives it ([`ExtensionFolder::path`]).
+    pub path: String,
+    /// Why the folder could not be listed.
+    pub error: FileError,
+}
+
+impl fmt::Display for MissingFolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.error.kind, &self.error.invalid) {
+            (FileErrorKind::NotFound, None) => {
+                write!(f, "the folder `{}` of the search path must exist", self.path)
+            }
+            (FileErrorKind::NotFound, Some(reason)) => write!(
+                f,
+                "the path ‘{}’ of the search path names no folder on this system: {reason}",
+                self.path
+            ),
+            _ => self.error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for MissingFolder {}
 
 /// The filesystem source: finds an extension by its locator in the folders of the search
 /// path, in order, in either layout, and reads every file through [`BuildFiles`]. See the
@@ -129,28 +170,14 @@ impl ExtensionFinder {
         }
     }
 
-    /// Returns a problem for each folder of the search path that must exist and does not
-    /// (or cannot be listed).
-    pub fn missing_folders(&self) -> Vec<PackageProblem> {
+    /// Returns each folder of the search path that must exist and does not (or cannot be
+    /// listed), with the file error, in the order of the search path.
+    pub fn missing_folders(&self) -> Vec<MissingFolder> {
         self.folders
             .iter()
             .filter(|folder| folder.required)
             .filter_map(|folder| match self.files.entries("", &folder.path) {
-                Err(error) => Some(PackageProblem {
-                    name: String::new(),
-                    file: None,
-                    place: None,
-                    detail: match (error.kind, &error.invalid) {
-                        (FileErrorKind::NotFound, None) => {
-                            format!("the folder `{}` of the search path must exist", folder.path)
-                        }
-                        (FileErrorKind::NotFound, Some(reason)) => format!(
-                            "the path ‘{}’ of the search path names no folder on this system: {reason}",
-                            folder.path
-                        ),
-                        _ => error.to_string(),
-                    },
-                }),
+                Err(error) => Some(MissingFolder { path: folder.path.clone(), error }),
                 Ok(_) => None,
             })
             .collect()
@@ -349,7 +376,7 @@ impl ParsedManifests {
     /// A manifest that is not valid YAML, the place of its problem in the error
     /// ([`SourceError::place`]).
     pub fn parse(&self, locator: &str, stem: &str, identity: &str, text: &str) -> Result<(Value, PlaceOf), SourceError> {
-        let node = read_front_matter(text, 1).map_err(|error| SourceError {
+        let node = yaml::read(text, 1).map_err(|error| SourceError {
             locator: locator.to_string(),
             path: Some(identity.to_string()),
             place: error.place.map(|place| flm_ext::source::Place { line: place.line, column: place.column }),
@@ -381,21 +408,6 @@ impl ParsedManifests {
     pub fn manifest(&self, identity: &str) -> Option<Node> {
         self.manifests.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(identity).cloned()
     }
-}
-
-/// The value of the data file `path` of the extension `stem`, whose text is `text`, parsed
-/// as the manifest is; `shown` is the file as the messages show it.
-pub(crate) fn data_value(text: &str, path: &str, shown: &str, stem: &str) -> Result<Value, FilesError> {
-    read_front_matter(text, 1).map(|node| node.to_json()).map_err(|error| {
-        let at = error.place.map(|place| format!(" (line {}, column {})", place.line, place.column)).unwrap_or_default();
-        FilesError::new(
-            path,
-            FilesErrorKind::Unreadable(format!(
-                "the file `{shown}` of the extension `{stem}` must be valid YAML: {}{at}",
-                error.yaml_detail()
-            )),
-        )
-    })
 }
 
 /// Whether `text` is a segment of a locator, as the grammar of a `use` entry has it
@@ -447,26 +459,6 @@ impl Reading {
             Reading::Build(service) => service.reader(),
         }
     }
-}
-
-/// The path `path`, written in the file `from` of an extension (a path relative to the
-/// extension's folder, the empty path for the folder itself), relative to the extension's
-/// folder: joined to the folder of `from` ([`BuildFiles::resolve`]), then joined to `root`,
-/// the extension's folder, when it stays inside it as text ([`BuildFiles::resolve_within`]).
-///
-/// # Errors
-///
-/// [`FilesErrorKind::Absolute`] for a path that is absolute, and [`FilesErrorKind::Above`] for
-/// a path whose `..` climbs above the extension's folder, each with `path` as given.
-fn within_extension(root: &str, from: &str, path: &str) -> Result<String, FilesError> {
-    let relative = BuildFiles::resolve(BuildFiles::folder_of(from), path);
-    BuildFiles::resolve_within(root, &relative).map_err(|outside| {
-        let kind = match outside {
-            OutsideFolder::Absolute => FilesErrorKind::Absolute,
-            OutsideFolder::Above => FilesErrorKind::Above,
-        };
-        FilesError::new(path, kind)
-    })
 }
 
 /// The files of an extension written as a folder: a path written in a file of the extension,
@@ -590,139 +582,6 @@ impl ExtensionFiles for NoFiles {
     }
 }
 
-/// The files of an extension that the program offers, read from a table of paths and bytes,
-/// each path relative to the extension's folder with `/` between the names: the files of a
-/// bundled extension ([`crate::bundled`]) and those of the compose templates of the package
-/// `std` ([`crate::stdpkg::compose_standard::templates`]), each a static table compiled into
-/// the program, and the files of an extension of a collection that the program loaded
-/// (cargo feature `wasm`), held as shared bytes. A path written in a file of the
-/// extension is joined to its folder and refused when it does not stay inside the
-/// extension's folder ([`BuildFiles::resolve_within`]), as in the files of a folder; it is
-/// then looked up in the table as files held in memory are
-/// ([`MemoryFiles`](crate::files::MemoryFiles)), its `..` resolved as text, each taking off
-/// the name before it (the table holds no symbolic link). A file of the table never
-/// changes: no read of one is recorded among the files a build read.
-#[derive(Debug, Clone)]
-pub struct StaticFiles {
-    /// The files, each a path and its bytes; the files under one folder stand together.
-    files: Vec<(Cow<'static, str>, HeldBytes)>,
-    /// What the messages show before a file's path (`bundled:data/lecturenotes`, `std`).
-    identity: String,
-    /// The extension's stem, for the messages.
-    stem: String,
-}
-
-impl StaticFiles {
-    /// Returns the files `files`, each a path and its bytes, of the extension `stem`, the
-    /// messages showing each file's path after `identity`. The files under one folder must
-    /// stand together in `files`, as they do in path order.
-    pub(crate) fn new(
-        files: impl IntoIterator<Item = (&'static str, &'static [u8])>,
-        identity: &str,
-        stem: &str,
-    ) -> StaticFiles {
-        let files = files.into_iter().map(|(path, bytes)| (Cow::Borrowed(path), HeldBytes::Static(bytes))).collect();
-        StaticFiles { files, identity: identity.to_string(), stem: stem.to_string() }
-    }
-
-    /// Returns the files `files`, each a path and its bytes, shared, of the extension `stem`,
-    /// as [`StaticFiles::new`] does (cargo feature `wasm`: the files of an extension of a
-    /// collection).
-    #[cfg(feature = "wasm")]
-    pub(crate) fn shared(files: impl IntoIterator<Item = (String, Arc<[u8]>)>, identity: &str, stem: &str) -> StaticFiles {
-        let files = files.into_iter().map(|(path, bytes)| (Cow::Owned(path), HeldBytes::Shared(bytes))).collect();
-        StaticFiles { files, identity: identity.to_string(), stem: stem.to_string() }
-    }
-
-    /// The path in the table of the file at `path`, written in `from`.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of a path that does not stay inside the extension's folder.
-    fn key(from: &str, path: &str) -> Result<String, FilesError> {
-        let joined = within_extension("", from, path)?;
-        Ok(resolved_as_text(&joined).into_owned())
-    }
-
-    /// The bytes of the file at the path `key` of the table.
-    pub(crate) fn file(&self, key: &str) -> Option<&[u8]> {
-        self.files.iter().find(|(at, _)| *at == key).map(|(_, bytes)| bytes.bytes())
-    }
-
-    /// The file at the path `key` of the table as the messages show it.
-    fn shown(&self, key: &str) -> String {
-        format!("{}/{key}", self.identity)
-    }
-}
-
-/// The bytes of a file of a [`StaticFiles`]: those of a static table, or shared bytes.
-#[derive(Debug, Clone)]
-enum HeldBytes {
-    /// The bytes of a static table.
-    Static(&'static [u8]),
-    /// Shared bytes (cargo feature `wasm`: a file of a collection).
-    #[cfg(feature = "wasm")]
-    Shared(Arc<[u8]>),
-}
-
-impl HeldBytes {
-    /// The bytes.
-    fn bytes(&self) -> &[u8] {
-        match self {
-            HeldBytes::Static(bytes) => bytes,
-            #[cfg(feature = "wasm")]
-            HeldBytes::Shared(bytes) => bytes,
-        }
-    }
-}
-
-impl ExtensionFiles for StaticFiles {
-    /// The file's bytes as text.
-    fn read_text(&self, from: &str, path: &str) -> Result<Option<String>, FilesError> {
-        let key = StaticFiles::key(from, path)?;
-        let Some(bytes) = self.file(&key) else { return Ok(None) };
-        match std::str::from_utf8(bytes) {
-            Ok(text) => Ok(Some(text.to_string())),
-            Err(_) => Err(FilesError::new(
-                path,
-                FilesErrorKind::Unreadable(format!("the file `{}` must be text encoded as UTF-8", self.shown(&key))),
-            )),
-        }
-    }
-
-    fn read_bytes(&self, from: &str, path: &str) -> Result<Option<Vec<u8>>, FilesError> {
-        let key = StaticFiles::key(from, path)?;
-        Ok(self.file(&key).map(<[u8]>::to_vec))
-    }
-
-    /// The file read as text, then as YAML, as the manifest is.
-    fn read_value(&self, from: &str, path: &str) -> Result<Option<Value>, FilesError> {
-        let Some(text) = self.read_text(from, path)? else { return Ok(None) };
-        let key = StaticFiles::key(from, path)?;
-        data_value(&text, path, &self.shown(&key), &self.stem).map(Some)
-    }
-
-    /// The names of the files and folders directly under `path`, each once, in the table's
-    /// order; `None` when no file lies under `path` (a file, or nothing).
-    fn list(&self, from: &str, path: &str) -> Result<Option<Vec<String>>, FilesError> {
-        let key = StaticFiles::key(from, path)?;
-        let prefix = if key.is_empty() { String::new() } else { format!("{key}/") };
-        let mut names: Vec<String> = Vec::new();
-        for (at, _) in &self.files {
-            let Some(rest) = at.strip_prefix(&prefix) else { continue };
-            let name = rest.split('/').next().unwrap_or(rest);
-            if names.last().map(String::as_str) != Some(name) {
-                names.push(name.to_string());
-            }
-        }
-        Ok(if names.is_empty() { None } else { Some(names) })
-    }
-
-    fn shared(&self) -> Arc<dyn ExtensionFiles + Send + Sync> {
-        Arc::new(self.clone())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,7 +625,7 @@ mod tests {
         let found = finder.find(&named("x")).unwrap().expect("found");
         assert_eq!(found.identity, "doc/defs/x.yaml");
         let manifest = finder.manifest("doc/defs/x.yaml").expect("kept");
-        assert_eq!(manifest.at(&["flm", "use"]).map(|node| node.place), Some(crate::seed::Place { line: 2, column: 8 }));
+        assert_eq!(manifest.at(&["flm", "use"]).map(|node| node.place), Some(crate::place::Place { line: 2, column: 8 }));
         // A `..` is kept as written.
         assert_eq!(finder.find(&named("y")).unwrap().expect("found").identity, "doc/sub/../other/y.yaml");
     }
@@ -850,41 +709,6 @@ mod tests {
         assert_eq!(place_of("flm.use[2]"), None);
         assert_eq!(place_of("flm.nosuch"), None);
         assert_eq!(place_of("flm.use[x]"), None);
-    }
-
-    #[test]
-    fn static_files_are_read_and_listed_from_their_table() {
-        let table: [(&'static str, &'static [u8]); 4] = [
-            ("templates/html/none.yaml", b"output: html\n"),
-            ("templates/html/simple/flmtemplate.yaml", b"main: simple.html\n"),
-            ("templates/html/simple/simple.html", b"<p>"),
-            ("templates/text/bad.yaml", b"a: [b\n"),
-        ];
-        let files = StaticFiles::new(table, "std", "std");
-        assert_eq!(files.list("", "").unwrap(), Some(vec![String::from("templates")]));
-        assert_eq!(files.list("", "templates").unwrap(), Some(vec![String::from("html"), String::from("text")]));
-        assert_eq!(
-            files.list("", "templates/html").unwrap(),
-            Some(vec![String::from("none.yaml"), String::from("simple")])
-        );
-        assert_eq!(files.list("", "templates/html/none.yaml").unwrap(), None);
-        assert_eq!(files.list("", "nothing").unwrap(), None);
-        assert_eq!(files.read_text("", "templates/html/simple/simple.html").unwrap().as_deref(), Some("<p>"));
-        assert_eq!(files.read_text("", "templates/html/simple").unwrap(), None);
-        assert_eq!(files.read_bytes("", "templates/html/simple/simple.html").unwrap(), Some(b"<p>".to_vec()));
-        assert_eq!(files.read_bytes("", "nothing").unwrap(), None);
-        assert_eq!(
-            files.read_value("", "templates/html/simple/flmtemplate.yaml").unwrap(),
-            Some(serde_json::json!({"main": "simple.html"}))
-        );
-        assert_eq!(files.read_value("", "templates/text/bad.yaml").unwrap_err().path, "templates/text/bad.yaml");
-        assert_eq!(files.shared().read_text("", "templates/html/simple/simple.html").unwrap().as_deref(), Some("<p>"));
-        // A path written in a file is relative to that file's folder, and stays inside the extension's.
-        let description = "templates/html/simple/flmtemplate.yaml";
-        assert_eq!(files.read_text(description, "simple.html").unwrap().as_deref(), Some("<p>"));
-        assert_eq!(files.read_text(description, "../../text/../html/simple/simple.html").unwrap().as_deref(), Some("<p>"));
-        assert_eq!(files.read_text(description, "../../../../x").unwrap_err().kind, FilesErrorKind::Above);
-        assert_eq!(files.read_text(description, "/x").unwrap_err().kind, FilesErrorKind::Absolute);
     }
 
     /// Files held in memory, read as on Windows: a path holding `\` names no file.

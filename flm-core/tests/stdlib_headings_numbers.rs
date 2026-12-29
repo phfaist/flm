@@ -19,6 +19,7 @@ use flm_core::core::plan::Overrides;
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::golden::assert_text_golden;
+use flm_core::lang::rewrites::userdefs::TemplateValue;
 use flm_core::model::doc::Doc;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::{StdlibConfig, add_features};
@@ -31,7 +32,10 @@ use flm_core::stdlib::features::numbering::NumberingOptions;
 use techy::error::Severity;
 
 use common::lowering::text as printed;
-use common::stdlib::{assert_no_diagnostics, assert_only_unchecked_output, golden_path, plan, registry};
+use common::pipeline::feature;
+use common::stdlib::{
+    assert_no_diagnostics, assert_only_unchecked_output, golden_path, plan, registry, registry_with,
+};
 
 // ---------------------------------------------------------------------------------------------
 // what a document asks for, and how it is run
@@ -426,7 +430,7 @@ fn a_reference_written_with_noprefix_drops_the_word_and_keeps_the_number() {
 fn a_numbered_block_heading_carries_its_number_in_a_span_of_its_own() {
     let html = html_of("\\section{Intro}\\label{sec:intro}\n", to_depth(1));
     assert!(
-        html.contains("<span class=\"flm-pres-span flm-heading-number\">1</span>. Intro"),
+        html.contains("<span class=\"flm-pres-span flm-heading-number\">1</span>. <span class=\"flm-pres-span flm-heading-title\">Intro</span>"),
         "{html}"
     );
     // The number stands inside the heading, so the identifier the heading is
@@ -472,7 +476,7 @@ fn a_numbered_run_in_heading_prints_its_number_before_its_title() {
     );
     assert_only_unchecked_output(&html_run);
     let html = common::html::fragment(&html_run);
-    assert!(html.contains("flm-heading-number\">a</span>. P</span>.</span>"), "{html}");
+    assert!(html.contains("flm-heading-number\">a</span>. <span class=\"flm-pres-span flm-heading-title\">P</span></span>.</span>"), "{html}");
 }
 
 #[test]
@@ -514,9 +518,9 @@ fn the_same_document_is_numbered_alike_under_every_way_of_running_it() {
     }
     // And the numbers of the HTML output are the numbers of the text output.
     let html = html_of(source, to_depth(2));
-    assert!(html.contains(">1</span>. A"), "{html}");
-    assert!(html.contains(">1.1</span>. A1"), "{html}");
-    assert!(html.contains(">2</span>. B"), "{html}");
+    assert!(html.contains(">1</span>. <span class=\"flm-pres-span flm-heading-title\">A</span>"), "{html}");
+    assert!(html.contains(">1.1</span>. <span class=\"flm-pres-span flm-heading-title\">A1</span>"), "{html}");
+    assert!(html.contains(">2</span>. <span class=\"flm-pres-span flm-heading-title\">B</span>"), "{html}");
 }
 
 #[test]
@@ -701,7 +705,7 @@ fn the_number_alone_is_in_the_span_and_the_joining_text_outside_it() {
     let html = common::html::fragment(&run);
     assert!(
         html.contains(
-            "Chapter&#xA0;<span class=\"flm-pres-span flm-heading-number\">1</span>: Intro</h1>"
+            "Chapter&#xA0;<span class=\"flm-pres-span flm-heading-number\">1</span>: <span class=\"flm-pres-span flm-heading-title\">Intro</span></h1>"
         ),
         "{html}"
     );
@@ -720,7 +724,7 @@ fn markup_may_span_the_number() {
     let span = "<span class=\"flm-pres-span flm-heading-number\">1</span>";
     let at = html.find(span).unwrap_or_else(|| panic!("{html}"));
     assert!(html[..at].contains("<em"), "{html}");
-    assert!(html[at + span.len()..].starts_with("</em>. Intro"), "{html}");
+    assert!(html[at + span.len()..].starts_with("</em>. <span class=\"flm-pres-span flm-heading-title\">Intro</span>"), "{html}");
 }
 
 #[test]
@@ -744,6 +748,20 @@ fn the_bare_key_writes_the_kind_s_own_number_without_its_parents() {
     );
     // `2` where the default writes `1.2`.
     assert_eq!(printed(&run), "1. A\n====\n\n1 B\n---\n\n2 C\n---\n");
+}
+
+#[test]
+fn a_key_of_the_number_is_not_the_name_of_a_function() {
+    let config = with_title("subsection", "#[Roman, bare]{number}. #[Roman]{number}. ", &[]);
+    // A placeholder function of the same name, which gives no value.
+    let function = feature("t", |b| {
+        b.placeholder_function("Roman", "No value.", |_| Ok(TemplateValue::Absent))
+    });
+    let registry = registry_with(StdlibConfig::new().headings(config), vec![function]);
+    let text = "\\section{A}\\subsection{B}\n";
+    let run = run_with(&registry, text::WORKFLOW, text, NumberingOptions::new());
+    assert_only_unchecked_output(&run);
+    assert_eq!(printed(&run), "1. A\n====\n\nI. 1.I. B\n---------\n");
 }
 
 #[test]

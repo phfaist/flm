@@ -1,6 +1,6 @@
 // The browser tab of the tools page: its title names the document, and its icon draws the
 // state of the preview (building, errors, warnings, notes, none, disconnected). The help
-// browser alone has an icon of its own.
+// browser alone and the Preferences page each have an icon of their own.
 
 import { effect } from '@preact/signals';
 import type { IconName } from './controls/icon';
@@ -43,9 +43,12 @@ function iconLink(): HTMLLinkElement {
   return link;
 }
 
-/** Gives the help browser alone its icon, so that the browser asks for no other. */
-export function showHelpIcon(): void {
-  iconLink().href = address('circle-help', '#1f5fd1');
+/**
+ * Gives a page that shows no document (the help browser alone, the Preferences page) the
+ * icon `name`, so that the browser asks for no other.
+ */
+export function showIcon(name: IconName): void {
+  iconLink().href = address(name, '#1f5fd1');
 }
 
 /** Keeps the tab's title and icon in step with the state. */

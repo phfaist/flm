@@ -9,7 +9,7 @@
 //! handlers on an instance of it per thread. The module sees FLM through one
 //! import, a request in JSON text, and answers the binding's entry points in
 //! JSON text: the same requests the JavaScript prelude makes of its host
-//! (the twelve natives) and the same entry points (`register`, `run_stage`,
+//! (the sixteen natives) and the same entry points (`register`, `run_stage`,
 //! `expand`, …), so the handler objects, their lending and the natives'
 //! bodies are the ones the JavaScript binding uses. The engine's own half is
 //! here: the instances, the entry calls, the limits, the loading, the digest.
@@ -59,12 +59,15 @@
 //!   [`ExtError`](crate::ExtError)'s ([`data`](crate::ExtError::data)).
 //!   `flm_last_panic` answers the same packing for the last panic's message,
 //!   `0` when there is none.
-//! - *A request*: `{"native": NAME, …fields}`, one of the twelve natives:
+//! - *A request*: `{"native": NAME, …fields}`, one of the sixteen natives:
 //!   `call` (`handle`, `method`, `args`), `module_handle` (`path`),
 //!   `lend_stage` (`decl`, `needs`), `lend_expand` (`element`, `policy`),
-//!   `lend_lower` (`rule`), `lend_rewrite` (`decl`, `needs`), `lend_provider`
+//!   `lend_lower` (`rule`), `lend_rewrite` (`decl`, `needs`), `lend_assembly`
+//!   (`decl`), `lend_piece_node` (`piece`), `lend_shows_pieces` (`command`),
+//!   `lend_provider`
 //!   (`name`), `lend_template` (`name`), `lend_aspect` (`kind`, `element`,
-//!   `methods`), `lend_late_init` (`index`), `lend_finalizer` (`index`),
+//!   `methods`), `lend_placeholder_function` (`name`), `lend_late_init` (`index`),
+//!   `lend_finalizer` (`index`),
 //!   `console` (`level`, `text`). The reply is the envelope `{"ok": value}` or
 //!   `{"err": data, "message": text}`. A request that is not JSON, nests lists
 //!   and maps more than 127 levels deep, or is of no native's shape, answers
@@ -78,9 +81,10 @@
 //! `rehearse(settings)`; `read_settings(settings)`, a feature's
 //! configuration reader, which answers `{"value": …}` or `{"error":
 //! {"path", "detail"}}`; the handlers' entries, `run_stage`, `expand`,
-//! `lower`, `restage`, `answer_all`, `template_describe`, `template_files`,
-//! `template_render`, `points`, `level`, `in_toc`, `toc_title`, `late_init`,
-//! `finalize`, each with the package and the feature first.
+//! `lower`, `restage`, `assemble`, `build_piece_node`, `shows_pieces`,
+//! `answer_all`, `template_describe`, `template_files`,
+//! `template_render`, `points`, `level`, `in_toc`, `toc_title`,
+//! `placeholder_function`, `late_init`, `finalize`, each with the package and the feature first.
 //!
 //! **What a module reaches.** Nothing but the two imports: no file, network,
 //! clock, random source or process, since the binding offers no other import
@@ -99,10 +103,12 @@
 //! package objects. Every other thread creates its own instance from the
 //! compiled module when it first runs a handler of the extension, and calls
 //! `define` once. An instance is a wasmi store and instance; its memory is
-//! its own. `define` and `packages` run outside any handler call of the
-//! extension: a request that needs one (any but `module_handle` and
-//! `console`) answers a refusal, also when the instance is created while
-//! another extension's handler call runs on the thread.
+//! its own. `define` and `packages` are calls as a handler's entry is: each
+//! runs with a table of its own, so that a `call` it sends is answered, and an
+//! object answered in one is valid until that entry returns. What needs an
+//! object that only a handler receives is out of their reach, and the lending
+//! of a handler object, which belongs to a feature's registration, is refused
+//! there.
 //!
 //! # Collections
 //!
@@ -135,7 +141,7 @@
 //!
 //! The values crossing are those of the JavaScript binding: JSON values,
 //! a façade object as its handle `{"@handle": {"kind", "call", "index"}}`,
-//! valid during the handler call that lent it, a durable object as its token
+//! valid during the call that lent it, a durable object as its token
 //! `{"@durable": …}`, valid for the life of the registry. A handler call that
 //! runs while a request of the guest runs (a hook run while a stage's request
 //! runs) is a nested entry into the same instance: wasmi suspends the guest's

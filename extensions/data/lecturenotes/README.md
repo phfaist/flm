@@ -60,7 +60,8 @@ an extension writes:
   their default compose template, so the same document also renders, for instance, with
   `-p text`;
 - the table of contents is placed (`pieces: {include: [flm.toc]}`); how deep it goes is the
-  document's setting `toc.depth`;
+  document's setting `toc.depth`. The template shows its entries without its title
+  (`toc.heading_title`), because the sidebar has a label of its own;
 - the library's page stylesheet `flm.html.style.page` is left out (`html: {definitions:
   {flm.html.style.page: provided-by-host}}`): the template's own stylesheet sets the page's
   frame instead.
@@ -117,25 +118,27 @@ belongs to no unit.
 
 **The headings and the entries, by group.** The template puts each heading of the
 content, and each entry of the table of contents, into groups by the heading's level,
-compared with the navigation level and with the *top heading level*, the setting
-`top_heading_level` (1 by default; 0 in a document with parts, beside the render option
-`html.root_heading_level`, see [A document with parts](#a-document-with-parts)), so that the
-looks do not depend on how the document's levels are numbered. With T the top heading
-level and N the navigation heading level:
+compared with the navigation level and with the *root heading level*, so that the looks do
+not depend on how the document's levels are numbered. The root heading level is the level of
+the headings that the page writes as `<h1>`, the document's outermost headings. It is the
+setting `html.root_heading_level` of FLM's HTML output (1 by default; 0 in a document with
+parts, see [A document with parts](#a-document-with-parts)), which the template reads. With R
+the root heading level and N the navigation level:
 
-| group | the headings | in a document with parts (level 0, the top heading level), chapters at the navigation level (1) and sections (2) | default look of a heading | default look of an entry |
+| group | the headings | in a document with parts (level 0, the root heading level), chapters at the navigation level (1) and sections (2) | default look of a heading | default look of an entry |
 |---|---|---|---|---|
-| `top` | at the level T | the parts | none of its own | none of its own |
+| `top` | at the level R | the parts | none of its own | none of its own |
 | `major` | at the level N or above it (a level of at most N) | the parts and the chapters | a band | bold, with a small space above |
 | `navigation` | at the level N | the chapters | none of its own | none of its own; the folding hides the entries below a chapter's entry |
 | `minor` | below the level N (a level greater than N) | the sections, and their subsections | bold, with the spaces of a section | the lighter color |
 
 A heading of the content carries its level in the library's attribute `data-flm-level`,
-and so does each entry (`li`) of the table of contents. The template computes from its two settings one
-CSS condition per group, in its file `css_selectors.jinja`: the value `css_selectors`,
-whose entry `headings` holds the entries `top`, `major`, `navigation` and `minor`. Each value begins with `[` or `:`; written directly after a
-selector, with no space, it narrows the selector to the elements of the group, and it is
-also a valid selector by itself. For T = 0 and N = 1 the values are:
+and so does each entry (`li`) of the table of contents. The template computes from these two
+levels one CSS condition per group, in its file `css_selectors.jinja`: the value
+`css_selectors`, whose entry `headings` holds the entries `top`, `major`, `navigation` and
+`minor`. Each value begins with `[` or `:`; written directly after a selector, with no space,
+it narrows the selector to the elements of the group, and it is also a valid selector by
+itself. For R = 0 and N = 1 the values are:
 
 ```text
 top         [data-flm-level="0"]
@@ -228,7 +231,7 @@ records the position again.
 
 ## The settings
 
-The template has five settings, which its description declares under `settings`, each
+The template has four settings, which its description declares under `settings`, each
 with its type, its description and its default. A document writes them in
 `template_config`, under the output (`html`) and then the compose template's name, each
 key replacing the default it names:
@@ -243,7 +246,6 @@ flm:
         html:
           lecturenotes:
             navigation_heading_level: 1
-            top_heading_level: 1
             font_family: '"Source Serif 4", Georgia, serif'
             css: |
               @import url("https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..700&display=swap");
@@ -263,7 +265,6 @@ that the template does not declare is left out, with a warning.
 | setting | shape | default | what it does |
 |---|---|---|---|
 | `navigation_heading_level` | a whole number from 0 | `1` | the navigation level: the level of the headings that begin the navigation units, the document's units of reading (see *The navigation level* in [What the page looks like and does](#what-the-page-looks-like-and-does)). It decides the bar's title, the arrows, the keys `[` and `]`, the folding of the sidebar, and the groups `major`, `navigation` and `minor` of the headings and of the sidebar's entries |
-| `top_heading_level` | a whole number from 0 | `1` | the top heading level: the level of the document's outermost headings, the group `top` of the headings and of the sidebar's entries (see *The headings and the entries, by group* in [What the page looks like and does](#what-the-page-looks-like-and-does)); 0 in a document with parts |
 | `font_family` | a CSS font-family list | `Georgia, "Iowan Old Style", Charter, "Bitstream Charter", "Palatino Linotype", Palatino, "Book Antiqua", "Times New Roman", serif` | the family of the page's text, written as given into the page's stylesheet (`:root { --ln-family: …; }`) |
 | `css` | a text of CSS, applied as a template | `''` | the document's own stylesheet, written in a `<style>` element of the page's head after the link to the template's stylesheet, so that it overrides the template's rules: values of the custom properties (see [The custom properties a site overrides](#the-custom-properties-a-site-overrides)), rules of the document's own, and the rules `@import` of web fonts and other stylesheets at its beginning (see [Fonts and further stylesheets](#fonts-and-further-stylesheets)). An empty text writes no element |
 | `links` | a list of maps, each with both `text` and `href` | `[]` | links shown in the bar, after the buttons: `text` is the link's text, `href` its address |
@@ -295,8 +296,8 @@ A part is a heading at level 0, one level above the sections. The standard headi
 start at level 1, so a document with parts declares a heading kind at level 0 and a
 command for it. The HTML backend's root heading level (the level written as `<h1>`) is 1
 by default, and a heading above it is an error; the extension does not change it, so a
-document with parts also sets the render option `html.root_heading_level` to 0, and the
-template's setting `top_heading_level` to 0 so that the parts are the group `top`:
+document with parts also sets the render option `html.root_heading_level` to 0. The parts
+are then the group `top`:
 
 ```yaml
 ---
@@ -304,10 +305,6 @@ flm:
   use: [lecturenotes]
   features:
     html: {root_heading_level: 0}
-    compose:
-      template_config:
-        html:
-          lecturenotes: {top_heading_level: 0}
     headings:
       headings:
         part: {level: 0, counter: null, style: null}
@@ -431,7 +428,8 @@ comment naming it:
 2. the document's styles: the setting `css` in a `<style>` element, as in the page, and
    nothing when the setting is empty;
 3. the title block, `<header class="ln-titleblock">`;
-4. the table of contents, inside `<aside class="ln-sidebar">`;
+4. the entries of the table of contents, without its title, inside
+   `<aside class="ln-sidebar">`;
 5. the content, `<article class="flm-content" id="flm-content">`;
 6. the lists of notes and the bibliography, `<section class="ln-backmatter">`;
 7. the library's scripts region: the scripts the document's content needs.
@@ -573,9 +571,9 @@ result with `dist/` byte for byte (it is skipped, with a message, when `node` is
 
 | file | what it is |
 |---|---|
-| `flmtemplate.yaml` | the template's description: its name, output, engine, text (`main`), delimiters, settings and shipped files |
+| `flmtemplate.yaml` | the template's description: its name, output, engine, text (`main`), the table it reads, the lowering rule it prefers, delimiters, settings and shipped files |
 | `lecturenotes.html` | the page: the frame around the library's parts, the template's text; it writes the setting `css`, applied as a template, in a `<style>` element of its head |
-| `css_selectors.jinja` | the template's code that computes the value `css_selectors` from the settings `top_heading_level` and `navigation_heading_level`; it writes nothing. The page, `style.css` and `fragment.html` bring the value in with the statement `{% from "css_selectors.jinja" import css_selectors %}` |
+| `css_selectors.jinja` | the template's code that computes the value `css_selectors` from the root heading level, which it reads from the table `flm.html.effective-settings`, and from the setting `navigation_heading_level`; it writes nothing. The page, `style.css` and `fragment.html` bring the value in with the statement `{% from "css_selectors.jinja" import css_selectors %}` |
 | `groups.css` | the template's rules by group, written with `css_selectors`; `style.css` includes it (the statement `include`) |
 | `style.css` | the page's stylesheet, applied as a template: the `font_family` line, then `dist/lecturenotes.css` included as it is (`include_raw`), then `groups.css` |
 | `script.js` | the page's script, applied as a template: `dist/lecturenotes.js` included as it is, then `window.flmLecturenotes.setup(...)` with the setting `navigation_heading_level` as JSON |

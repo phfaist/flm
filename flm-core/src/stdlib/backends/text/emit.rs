@@ -19,7 +19,10 @@
 //! lowered trees in document order, and the pieces placed after the content
 //! (such as the list of notes), each one blank line after the one before it.
 //! A piece or a tree that prints nothing adds no blank line, so a document
-//! with no piece starts with its content.
+//! with no piece starts with its content. A piece that is a value prints as a
+//! piece, with no position mark; a piece that is a tree of the document
+//! prints as its own tree, with the position marks of a tree, and with the
+//! trees that its own tree places printed inside it, as in any tree.
 //!
 //! # What each element prints
 //!
@@ -172,7 +175,7 @@
 //! written from. A position mark never refers to a node of a [frozen
 //! tree](crate::guide::concepts_overview#frozen-trees-and-computed-data),
 //! because a lowered node may stand for no single node of the document. The
-//! bytes printed for a piece carry no mark.
+//! bytes printed for a piece that is a value carry no mark.
 //!
 //! # Style marks: what plain text could not show
 //!
@@ -214,9 +217,10 @@
 //! other node. The text of a list label and of a decoration (a run-in heading,
 //! a theorem's heading) is printed as one piece of flattened text, and the
 //! styled nodes inside it get style marks over their parts of that text. The
-//! style marks are recorded inside pieces too (the title, the list of notes,
-//! the bibliography, the table of contents), unlike the position marks, because
-//! a piece is printed with the same styles as the document's content.
+//! style marks are recorded inside every piece (the title, the list of notes,
+//! the bibliography, the table of contents), also inside a piece that is a
+//! value, which has no position marks, because a piece is printed with the
+//! same styles as the document's content.
 //! [`TextOutput::styles`] holds them in the order the printer reaches their
 //! nodes, a node's mark before the marks inside it, and the ranges of two style
 //! marks are either nested or apart. A styled node whose content prints no
@@ -287,11 +291,11 @@
 //!
 //! The emitter reports, at error severity: [`MissingSubtree`] and
 //! [`SubtreeCycle`] for a tree placed inside another that cannot be printed;
-//! [`PiecePlacement`] for a piece that places a tree; [`NestingTooDeep`] for a
-//! tree nested beyond the depth limit; [`NoWorkerThread`] when it cannot run at
-//! all; [`FlushRightLines`] for content of a `text.flush-right` node that
-//! cannot print on one line; and the presentation condition
-//! `flm.pres.heading-above-root`
+//! [`PiecePlacement`] for a piece that is a value and places a tree;
+//! [`NestingTooDeep`] for a tree nested beyond the depth limit;
+//! [`NoWorkerThread`] when it cannot run at all; [`FlushRightLines`] for
+//! content of a `text.flush-right` node that cannot print on one line; and the
+//! presentation condition `flm.pres.heading-above-root`
 //! ([`HeadingAboveRoot`](crate::stdlib::backends::pres::HeadingAboveRoot))
 //! for a heading above the root heading level. A
 //! [condition](crate::guide::concepts_overview#diagnostics) is the typed body
@@ -483,10 +487,10 @@ impl TextStyle {
 /// the content characters it covers, counted as for a position mark
 /// ([`TextMark`]). [`TextOutput::styles`] holds one per styled node printed,
 /// or one per line of a table's cell for a node styled over several lines of
-/// it, and [`TextOutput::style_slice`] returns the text it covers. Unlike
-/// position marks, style marks are recorded inside pieces too (the title, the
-/// list of notes), so that a program painting the text sees every styled
-/// range.
+/// it, and [`TextOutput::style_slice`] returns the text it covers. Style marks
+/// are recorded inside every piece, also inside a piece that is a value such
+/// as the title, which has no position marks, so that a program painting the
+/// text sees every styled range.
 ///
 /// # Examples
 ///
@@ -606,6 +610,22 @@ impl Table for TextOutput {
         }
     }
 
+    /// Serializes the table as a map with the following entries:
+    ///
+    /// - `text`: the printed text.
+    /// - `marks`: the position marks, a list of maps with the entries `addr`,
+    ///   `bytes`, `start` and `end`. `addr` is the text of the [`LoweredAddr`] of
+    ///   the lowered node, such as `lowered:tree#0/13`. This address counts the
+    ///   nodes of the lowered tree, which are numbered separately from the nodes of
+    ///   the document's tree.
+    /// - `styles`: the style marks, a list of maps with the entries `style` (the
+    ///   name of the style, as [`TextStyle::name`] returns it), `bytes`, `start`
+    ///   and `end`. The marks of the styles `heading` and `heading-rule` also have
+    ///   the entry `depth`, and the marks of the style `link` the entry `href`.
+    ///
+    /// In both lists, `bytes` is the byte range in `text`, as a list of its start
+    /// and its end. `start` and `end` are positions in `text`, written as
+    /// `<line>:<column>` and counted from 0.
     fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
         let position = |at: LineCol| SerialValue::Str(format!("{}:{}", at.line, at.col));
         let bytes = |range: &Range<usize>| {
@@ -752,10 +772,12 @@ pub struct SubtreeCycle {
 /// The error that is reported when a piece places a document tree (id
 /// `flm.text.piece-placement`).
 ///
-/// A [piece](crate::core::piece::Piece) is a document-level value that is
-/// printed before or after the content of the document, such as the title or
-/// a list of notes. A piece may not contain a `flm.pres.subtree` node, which
-/// places a document tree (see [`MissingSubtree`]).
+/// A [piece](crate::core::piece) is a part of the output that is printed
+/// before or after the content of the document, such as the title or a list
+/// of notes. A piece that is a value, such as the title, may not contain a
+/// `flm.pres.subtree` node, which places a document tree (see
+/// [`MissingSubtree`]); a piece that is a tree of the document prints as a
+/// tree.
 ///
 /// Reported by [`emit()`] at the position of the node. Nothing is printed at
 /// the position of the node, and the rest of the piece is printed as usual.
@@ -766,7 +788,7 @@ pub struct SubtreeCycle {
                ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The name of the piece, e.g. `flm.toc`.
+    /// The name of the piece, e.g. `flm.metadata.title`.
     pub piece: String,
     /// The identifier of the tree that the node places.
     pub tree: String,
@@ -865,8 +887,13 @@ pub struct Emitted {
 /// The pieces placed before the content come first, in their order, then the
 /// trees, then the pieces placed after the content; any two of them are
 /// separated by one blank line. Position marks are recorded for the bytes
-/// printed for the trees, not for a piece's bytes. A `flm.pres.subtree` node
-/// inside a piece prints nothing and is reported as [`PiecePlacement`].
+/// printed for the trees, the own tree of a piece included, not for the bytes
+/// of a piece that is a value. A `flm.pres.subtree` node inside a piece that
+/// is a value prints nothing and is reported as [`PiecePlacement`]; inside the
+/// own tree of a piece, it prints the placed tree there, as in any tree. The
+/// caller leaves the trees that an own tree places out of `order`
+/// ([`trees_placed_in_pieces`](crate::stdlib::backends::pieces::trees_placed_in_pieces)),
+/// so that a piece the render leaves out prints them nowhere.
 ///
 /// A tree placed by a `flm.pres.subtree` node of another tree is printed at
 /// that node, and is not printed again at the top level even when `order`
@@ -1073,8 +1100,8 @@ struct Emitter<'t> {
     /// Whether the depth limit was hit while printing the current top-level
     /// tree.
     refused: bool,
-    /// The piece being printed, if any: its bytes carry no position mark,
-    /// and it places no tree.
+    /// The piece that is a value being printed, if any: its bytes carry no
+    /// position mark, and it places no tree.
     piece: Option<Name>,
     /// How the text being walked is written: raised or lowered inside a
     /// superscript or subscript span, unchanged (`None`) elsewhere.
@@ -1469,12 +1496,19 @@ impl<'t> Emitter<'t> {
     }
 
     /// One piece at the top level, one block separation after what `parts`
-    /// already holds; nothing when it prints nothing.
+    /// already holds; nothing when it prints nothing. A piece that is a tree
+    /// of the document prints as its own tree.
     fn piece_part(&mut self, piece: &LoweredPiece, parts: &mut Vec<DocId>) {
-        let saved = self.piece.replace(piece.name.clone());
         let tree = Arc::clone(&piece.tree.tree);
-        let doc = self.tree_doc(self.tree, &tree);
-        self.piece = saved;
+        let doc = match piece.own_tree {
+            Some(id) => self.tree_doc(id, &tree),
+            None => {
+                let saved = self.piece.replace(piece.name.clone());
+                let doc = self.tree_doc(self.tree, &tree);
+                self.piece = saved;
+                doc
+            }
+        };
         if let Some(doc) = doc {
             if !parts.is_empty() {
                 let separator = self.buf.blocksep(1);
@@ -1485,7 +1519,8 @@ impl<'t> Emitter<'t> {
     }
 
     /// Wraps `doc` in a new layout mark and records which lowered node that
-    /// mark stands for; inside a piece, returns `doc` unchanged.
+    /// mark stands for; inside a piece that is a value, returns `doc`
+    /// unchanged.
     fn marked(&mut self, node: &NodeRef<'_, Flm>, doc: DocId) -> DocId {
         if self.piece.is_some() {
             return doc;

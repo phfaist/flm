@@ -9,7 +9,6 @@ flm:
       template_config:
         html:
           lecturenotes:
-            top_heading_level: 0
             links:
               - {text: Course page, href: "https://example.org/course/"}
               - {text: Exercises, href: "exercises.html"}

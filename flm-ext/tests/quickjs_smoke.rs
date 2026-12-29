@@ -13,13 +13,15 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{workflow_request, Overrides, Plan};
 use flm_core::core::registry::{FlmRegistry, PackageEntry};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text;
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::quickjs::{JsHost, JsSettings};
@@ -92,7 +94,7 @@ function register(b) {
     decl: () => new StageDecl("wc.probe", Effect.Compute, Scope.PerTree).writes("wc.probe"),
     run(cx, out) {
       const table = out.table("wc.probe");
-      const attempt = f => { try { return f(); } catch (error) { return { error: error.kind, node: error.data.data.node }; } };
+      const attempt = f => { try { return f(); } catch (error) { return { error: error.kind, addr: error.data.data.addr }; } };
       // The tree the stage reads is the one after the expansion of `always`
       // definitions: the starred badge, left as it was, is still there.
       for (const node of cx.my_tree().root().descendants()) {
@@ -103,6 +105,7 @@ function register(b) {
         else continue;
         table.push({
           name: node.name(),
+          addr: cx.addr_of(node),
           read_chars: attempt(() => read_chars(nodes)),
           chars_at_lowering: attempt(() => chars_at_lowering(nodes)),
           spelling_at_lowering: attempt(() => spelling_at_lowering(nodes)),
@@ -146,7 +149,7 @@ fn run_text(registry: &Arc<FlmRegistry>) -> Run {
     content.place(Arc::new(fragment));
     let request = workflow_request(registry, text::WORKFLOW, &Overrides::none()).expect("the workflow").demand("wc.probe");
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -181,17 +184,23 @@ fn the_api_modules_items_run_from_a_script() {
         "{diagnostics:?}"
     );
     assert_eq!(text, "A HEY and [unsupported: wc.badge].\n\nBOX Tip false true\n\nThen AT here.\n");
-    assert_eq!(items.len(), 4, "{items:?}");
+    // The stage runs in the trees of the table of contents and of the two lists too, which
+    // every document has: they hold no node it reads, and it pushes there the two items that
+    // read no node. The tree of the table of contents comes first.
+    assert_eq!(items.len(), 10, "{items:?}");
+    let (first, items) = items.split_at(2);
+    assert_eq!(items[2..], [first, first, first].concat());
     // Over `a \emph{b}`: the `\emph` node is not characters; the error's
-    // data names it by its index in the tree.
-    let node = &items[0]["read_chars"]["node"];
-    assert!(node.is_u64(), "{items:?}");
+    // data gives its address.
+    let addr = &items[1]["addr"];
+    assert_eq!(addr["tree"], "tree#0", "{items:?}");
     assert_eq!(
         items[0],
         json!({
             "name": "badge",
-            "read_chars": { "error": "core", "node": node },
-            "chars_at_lowering": { "error": "core", "node": node },
+            "addr": items[0]["addr"],
+            "read_chars": { "error": "core", "addr": addr },
+            "chars_at_lowering": { "error": "core", "addr": addr },
             "spelling_at_lowering": null,
             "holds_blocks": false,
         })
@@ -200,6 +209,7 @@ fn the_api_modules_items_run_from_a_script() {
         items[1],
         json!({
             "name": "emph",
+            "addr": addr,
             "read_chars": { "text": "b", "has_placeholder": false },
             "chars_at_lowering": "b",
             "spelling_at_lowering": null,

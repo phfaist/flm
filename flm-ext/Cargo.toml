@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 # Not the workspace's floor (1.86): the crate carries its language bindings as
 # cargo features, and a cargo feature cannot raise a crate's floor, so the crate
-# declares the highest floor among them. rquickjs 0.14 needs 1.87; the floor is
+# declares the highest floor among them. rquickjs 0.15 needs 1.87; the floor is
 # checked with the 1.88 toolchain, the lowest installed above it, and the host
 # crates flm-host and flm are at 1.88 already. Raising it beyond 1.88 needs
 # a new toolchain in the check script's `msrv` part (scripts/check.sh).
@@ -67,7 +67,7 @@ schemars = { version = "1", default-features = false, features = ["derive", "std
 base64 = "0.23"
 # The JavaScript engine of the `quickjs` binding, with its module loader. Keep
 # `ENGINE_VERSION` in src/quickjs/mod.rs in step with this line.
-rquickjs = { version = "0.14", features = ["loader"], optional = true }
+rquickjs = { version = "0.15", features = ["loader"], optional = true }
 # The WebAssembly engine of the `wasm` binding: an interpreter in pure Rust,
 # with fuel metering; its floor (1.86) is below the crate's. Without its
 # default feature `wat` (its other defaults kept): a module is read from its

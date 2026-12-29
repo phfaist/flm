@@ -123,12 +123,16 @@ fn the_schema_covers_std_and_a_document_s_initial_list() {
     let dir = folder("std");
     let compiled = schema(&flm(&dir, &["schema", "--of", "front-matter"]));
     let names = features(&compiled);
-    for feature in ["floats", "compose", "compose-standard", "write", "preview", "graphics-files", "citations-standard"] {
+    for feature in ["floats", "compose", "compose-minijinja", "write", "preview", "graphics-files", "citations-standard"] {
         assert!(names.iter().any(|name| name == feature), "{feature}: {names:?}");
     }
     assert!(compiled["properties"]["flm"]["properties"]["initial_use"].is_object());
     write(&dir, "paper.flm", "---\nflm:\n  initial_use: []\n---\nHello.\n");
-    let names = features(&schema(&flm(&dir, &["schema", "--of", "front-matter", "paper.flm"])));
+    // Without `std`, the package of the math processor cannot be built, so the document
+    // cannot be prepared: the schema covers the packages found, with the status 1.
+    let output = flm(&dir, &["schema", "--of", "front-matter", "paper.flm"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let names = features(&serde_json::from_slice(&output.stdout).expect("JSON"));
     assert!(!names.iter().any(|name| name == "floats"), "{names:?}");
     assert!(!names.iter().any(|name| name == "write"), "{names:?}");
 }
@@ -160,29 +164,47 @@ fn a_document_s_math_processor_is_the_one_its_schema_covers() {
     assert!(printed["properties"]["flm"]["properties"]["math"]["anyOf"].is_array());
 }
 
-/// A document given to `flm schema` makes the schema cover the packages that its
-/// preparation uses: the templates feature of the extension `marked`, found in
-/// `_flmextensions` beside it, which the schema of the compiled packages lacks; the same
-/// features as [`flm_host::session::prepare`] resolves for the document
-/// ([`flm_host::session::Prepared::factories`], what the preview's settings tool reads).
-#[test]
-fn a_document_given_to_schema_adds_the_features_of_the_extensions_it_uses() {
-    let dir = folder("document");
-    write(&dir, "paper.flm", "---\nflm:\n  use: [marked]\n---\nHello.\n");
-    write(&dir, "_flmextensions/marked/flmextension.yaml", "extension:\n  description: A template between markers.\n");
+/// Writes the extension `marked`, a template between markers, in `_flmextensions` below
+/// `dir`.
+fn write_marked(dir: &Path) {
+    write(dir, "_flmextensions/marked/flmextension.yaml", "extension:\n  description: A template between markers.\n");
     write(
-        &dir,
+        dir,
         "_flmextensions/marked/templates/text/marked/flmtemplate.yaml",
         "name: marked\noutput: text\nengine: minijinja\nmain: marked.txt\naccepts: all\n",
     );
-    write(&dir, "_flmextensions/marked/templates/text/marked/marked.txt", "BEGIN\n{{ regions.content }}\nEND\n");
+    write(dir, "_flmextensions/marked/templates/text/marked/marked.txt", "BEGIN\n{{ regions.content }}\nEND\n");
+}
+
+/// The number of features of the extension `marked` ([`write_marked`]) that `schema`
+/// covers.
+fn marked_features(schema: &serde_json::Value) -> usize {
+    features(schema).into_iter().filter(|name| name.ends_with("marked/flmextension.yaml#_")).count()
+}
+
+/// A document given to `flm schema` makes the schema cover the packages that its
+/// preparation uses: the templates feature of the extension `marked`, found in
+/// `_flmextensions` beside it, which the schema of the compiled packages lacks; and the
+/// metadata field that its settings declare. The front matter's schema is that of the
+/// document's preparation ([`flm_host::session::Prepared::front_matter_schema`], what the
+/// preview's settings tool reads).
+#[test]
+fn a_document_given_to_schema_adds_the_features_of_the_extensions_it_uses() {
+    let dir = folder("document");
+    write(
+        &dir,
+        "paper.flm",
+        "---\nflm:\n  use: [marked]\n  features:\n    metadata:\n      fields:\n        catalog: {type: string}\n---\nHello.\n",
+    );
+    write_marked(&dir);
     let document = dir.join("paper.flm");
     let document = document.to_str().unwrap();
     let compiled = schema(&flm(&dir, &["schema", "--of", "front-matter"]));
     let printed = schema(&flm(&dir, &["schema", "--of", "front-matter", document]));
-    let templates = |schema: &serde_json::Value| features(schema).into_iter().filter(|name| name.ends_with("marked/flmextension.yaml#_")).count();
-    assert_eq!(templates(&compiled), 0);
-    assert_eq!(templates(&printed), 1, "{:?}", features(&printed));
+    assert_eq!(marked_features(&compiled), 0);
+    assert_eq!(marked_features(&printed), 1, "{:?}", features(&printed));
+    assert!(compiled["properties"].get("catalog").is_none());
+    assert!(printed["properties"]["catalog"].is_object(), "{}", printed["properties"]);
     // The manifest's schema covers the same packages.
     let manifest = schema(&flm(&dir, &["schema", "--of", "extension", document]));
     assert_eq!(manifest["properties"]["flm"]["properties"]["features"]["properties"], printed["properties"]["flm"]["properties"]["features"]["properties"]);
@@ -194,13 +216,28 @@ fn a_document_given_to_schema_adds_the_features_of_the_extensions_it_uses() {
     request.default_math = flm::default_math(&flm::shipped_extensions());
     request.bundled = flm::shipped_extensions();
     request.extension_folders =
-        vec![flm_host::packages::ExtensionFolder { path: text(&dir.join("_flmextensions")), required: false }];
+        vec![flm_host::extensions::ExtensionFolder { path: text(&dir.join("_flmextensions")), required: false }];
     let compiled = Vec::new();
     let files = std::sync::Arc::new(flm_host::files::DiskFiles);
     let prepared =
         flm_host::session::prepare(request, files, &compiled, &flm_core::progress::Scope::none()).expect("prepared");
-    let refs: Vec<_> = prepared.factories().iter().collect();
-    assert_eq!(flm_host::seed::front_matter_schema(&refs, prepared.suggestions()), printed);
+    assert_eq!(prepared.front_matter_schema(), printed);
+}
+
+/// A document whose packages are found but which cannot be prepared, for an invalid value
+/// of a setting, still gets a front matter's schema that covers its packages; its problems
+/// are reported and the command ends with the status 1.
+#[test]
+fn a_document_that_cannot_be_prepared_gets_the_schema_of_its_packages() {
+    let dir = folder("document-failed");
+    write(&dir, "paper.flm", "---\nflm:\n  use: [marked]\n  features:\n    refs: {unresolved: 3}\n---\nHello.\n");
+    write_marked(&dir);
+    let output = flm(&dir, &["schema", "--of", "front-matter", "paper.flm"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!output.stderr.is_empty());
+    let printed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(marked_features(&printed), 1, "{:?}", features(&printed));
+    assert!(printed["properties"]["title"].is_object());
 }
 
 /// With an extension installed in the user's folder, the front matter's schema suggests it

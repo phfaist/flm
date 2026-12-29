@@ -9,8 +9,6 @@
 //! `wasm32-unknown-unknown` being installed; otherwise it writes one line beginning
 //! `skipped:`.
 
-#![cfg(all(feature = "wasm", feature = "native"))]
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;

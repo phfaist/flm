@@ -326,21 +326,32 @@
 </style>
     <style data-flm-def="flm.citations.style">/* flm.citations.style */
 /* Citations: the line height of a raised citation mark, so that the mark
-   does not push its line apart from the lines around it.  This is the only
-   rule.  The space before an attached citation mark is not set here: the
-   backend writes it as a no-break space in the text, inside its own span
-   (`flm-citations-space`), so that it is part of the text a reader
-   copies. */
+   does not push its line apart from the lines around it, and the space
+   above the list of cited works.  The space before an
+   attached citation mark is not set here: the backend writes it as a
+   no-break space in the text, inside its own span (`flm-citations-space`),
+   so that it is part of the text a reader copies. */
 @layer flm {
   :root {
     /* The line height of a raised mark: 0 keeps the raised numbers from
        pushing their line away from the line above. */
     --flm-citations-raised-line-height: 0;
+    /* The space above the list of cited works. */
+    --flm-citations-list-space: 2em;
   }
 
   /* A raised citation mark, written in the superscript form. */
   .flm-citations-mark[data-flm-style="superscript"] {
     line-height: var(--flm-citations-raised-line-height, 0);
+  }
+
+  /* The list of cited works: the block with the role doc-bibliography that
+     carries the kind token `citations`.  The list's first child, its
+     heading, takes no space above it (flm.html.style.headings), so the list
+     leaves the space that sets it apart from what comes before it on the
+     page. */
+  .flm-pres-block[data-flm-kind~="citations"][role="doc-bibliography"] {
+    margin-top: var(--flm-citations-list-space, 2em);
   }
 }
 </style>
@@ -1012,19 +1023,19 @@
   </head>
   <body>
     <main class="flm-content" id="flm-content">
-      <h1 class="flm-pres-block--heading" id="sec-results" data-flm-heading="section" data-flm-level="1" data-flm-toc="true">Results<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a></sup></h1>
+      <h1 class="flm-pres-block--heading" id="sec-results" data-flm-heading="section" data-flm-level="1" data-flm-toc="true"><span class="flm-pres-span flm-heading-title">Results<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a></sup></span></h1>
 <p class="flm-pres-par">A paragraph citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a></sup>, then a chunk of several calls<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a>,<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>,<a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a>; Thm 4</sup>, and a work no provider knows<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-5" role="doc-biblioref" data-flm-kind="cite">5</a></sup>. As shown in <span class="flm-pres-span flm-citations-word">ref.&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone"><a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a></span>, in <span class="flm-pres-span flm-citations-word">Refs.&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a></span> and in the works (see <span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a></span>), the claim holds. See <a class="flm-pres-link" href="#sec-results" data-flm-kind="ref">Results<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><span class="flm-pres-link" data-flm-kind="cite">1</span></sup></a>.<sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript"><a class="flm-pres-link" href="#fn-1" role="doc-noteref" aria-label="Footnote 1" data-flm-kind="xnote">1</a></sup></p>
-<h2 class="flm-pres-block--heading" id="sec--Places" data-flm-heading="subsection" data-flm-level="2" data-flm-toc="true">Places</h2>
+<h2 class="flm-pres-block--heading" id="sec--Places" data-flm-heading="subsection" data-flm-level="2" data-flm-toc="true"><span class="flm-pres-span flm-heading-title">Places</span></h2>
 <ul class="flm-pres-list" data-flm-kind="unnumbered itemize labeled">
   <li id="item--1otnn"><span class="flm-pres-list-label">•</span>
     <p class="flm-pres-par">An item citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a></sup>.</p>
   </li>
 </ul>
-<div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
+<div class="flm-pres-block flm-theorems-theorem" id="thm-main" data-flm-kind="theoremlike theorem">
   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">Main result<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a></sup></span>).</span>A statement citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>; Lemma 2</sup>.</p>
 </div>
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>A proof citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a></sup>.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#thm-main" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>A proof citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a></sup>.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 <blockquote class="flm-pres-block flm-quote" data-flm-kind="quote">
   <div class="flm-pres-block flm-quote-text">
@@ -1037,14 +1048,14 @@
     </div>
   </div>
 </blockquote>
-<figure class="flm-pres-block flm-floats-float" id="figure-1" data-flm-kind="figure numbered">
+<figure class="flm-pres-block flm-floats-float" id="figure-codes" data-flm-kind="figure numbered">
   <div class="flm-pres-block flm-floats-float-content"><img class="flm-pres-block flm-pres-image" src="figures/codes.png"></div>
   <figcaption class="flm-pres-block flm-floats-float-caption" data-flm-kind="figure numbered">
-    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;1</span>: A caption citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a></sup></p>
+    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;1</span>: <span class="flm-pres-span flm-floats-float-text">A caption citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a></sup></span></p>
   </figcaption>
 </figure>
-<h2 class="flm-pres-block--heading" id="sec--Tables" data-flm-heading="subsection" data-flm-level="2" data-flm-toc="true">Tables</h2>
-<figure class="flm-pres-block flm-floats-float" id="table-1" data-flm-kind="table numbered">
+<h2 class="flm-pres-block--heading" id="sec--Tables" data-flm-heading="subsection" data-flm-level="2" data-flm-toc="true"><span class="flm-pres-span flm-heading-title">Tables</span></h2>
+<figure class="flm-pres-block flm-floats-float" id="table-works" data-flm-kind="table numbered">
   <div class="flm-pres-block flm-floats-float-content">
     <table class="flm-pres-cells">
       <tr>
@@ -1074,11 +1085,11 @@
     </table>
   </div>
   <figcaption class="flm-pres-block flm-floats-float-caption" data-flm-kind="table numbered">
-    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Table&#xA0;1</span>: A table citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-6" role="doc-biblioref" data-flm-kind="cite">6</a></sup></p>
+    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Table&#xA0;1</span>: <span class="flm-pres-span flm-floats-float-text">A table citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-6" role="doc-biblioref" data-flm-kind="cite">6</a></sup></span></p>
   </figcaption>
 </figure>
       <div class="flm-pres-block flm-xnotes-footnote-list" role="doc-endnotes" data-flm-kind="xnotes footnote">
-  <h2 class="flm-pres-block--heading" data-flm-heading="xnotes" data-flm-level="2" data-flm-toc="false">Footnotes</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">Footnotes</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered xnotes footnote labeled">
     <li id="fn-1"><span class="flm-pres-list-label"><sup class="flm-pres-span flm-xnotes-entry-mark" data-flm-style="superscript">1</sup></span>
       <p class="flm-pres-par">A note citing<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-6" role="doc-biblioref" data-flm-kind="cite">6</a></sup> and<sup class="flm-pres-span flm-citations-mark" data-flm-style="superscript" data-flm-kind="attached"><a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>; p.&#xA0;2</sup>. <a class="flm-pres-link" href="#fnref--1yuhk" role="doc-backlink" aria-label="Back to Footnote 1" data-flm-kind="xnote-back">↩</a></p>
@@ -1086,7 +1097,7 @@
   </ol>
 </div>
       <div class="flm-pres-block flm-citations-bibliography" role="doc-bibliography" data-flm-kind="citations">
-  <h2 class="flm-pres-block--heading" data-flm-heading="citations" data-flm-level="2" data-flm-toc="false">References</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">References</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered citations labeled">
     <li id="citation-1"><span class="flm-pres-list-label"><span class="flm-pres-span flm-citations-entry-number">1</span></span>
       <p class="flm-pres-par">P. Shor, a code of length <span class="flm-pres-math--passthrough flm-math-formula" data-flm-display="inline">\(9\)</span>, 1995</p>

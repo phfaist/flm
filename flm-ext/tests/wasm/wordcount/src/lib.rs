@@ -19,6 +19,7 @@ use flm_ext::guest::lang::rewrites::userdefs::{
     Definition, Expand, ExpandCx, Expander, Expansion, UserDefinition,
 };
 use flm_ext::guest::lang::text::chars_text;
+use flm_ext::guest::stdlib::backends::pieces::{PieceTrees, TREES, own_trees};
 use flm_ext::guest::stdlib::features::userdefs::{element_name_under, expand_in_tree_rule_for};
 use flm_ext::guest::techy::error::Diagnostic;
 use flm_ext::guest::techy::node::{Node, NodeKindName};
@@ -111,9 +112,10 @@ impl Expand for Shout {
     }
 }
 
-/// The word count, per tree: the chars nodes of the stage's own tree. Its capability
-/// joins the collection `flm.validated`, so that the count runs with every standard
-/// workflow.
+/// The word count, per tree: the chars nodes of the stage's own tree, unless the tree
+/// is the own tree of a piece, which holds no text of the author's (`own_trees`). Its
+/// capability joins the collection `flm.validated`, so that the count runs with every
+/// standard workflow.
 struct Count;
 
 impl Stage for Count {
@@ -125,12 +127,23 @@ impl Stage for Count {
     }
 
     fn needs(&self) -> Needs {
-        Needs::new().option("wordcount.counting").option("wordcount.reporting")
+        Needs::new().reads(TREES).option("wordcount.counting").option("wordcount.reporting")
     }
 
     fn run(&self, cx: &StageCx, out: &mut StageOut) -> Result<(), ExtError> {
         let min = cx.option("wordcount.counting")?["min_length"].as_u64().unwrap_or(1) as usize;
         let tree = cx.tree_id()?.unwrap_or_default();
+        let pieces = match cx.get(TREES)? {
+            Some(TableValue::Projection(projection)) => {
+                serde_json::from_value(projection).map_err(|error| ExtError::Value { detail: error.to_string() })?
+            }
+            _ => PieceTrees::default(),
+        };
+        for own in own_trees(cx, &pieces)? {
+            if own?.0 == tree {
+                return Ok(());
+            }
+        }
         let mut words = 0;
         if let Some(my_tree) = cx.my_tree()? {
             for node in my_tree.root()?.descendants()?.kinds(&[NodeKindName::Chars])? {

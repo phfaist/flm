@@ -3,13 +3,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Introduction"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Introduction"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Introduction"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Introduction"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },

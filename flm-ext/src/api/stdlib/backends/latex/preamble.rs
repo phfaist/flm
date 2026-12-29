@@ -69,6 +69,10 @@ pub const MATH_ENVIRONMENT: &str = core_preamble::MATH_ENVIRONMENT;
 /// identifier of one of the family's own pieces. Nothing differs.
 pub const IF_BLANK: &str = core_preamble::IF_BLANK;
 
+/// Mirrors [`IF_TRUE`](flm_core::stdlib::backends::latex::preamble::IF_TRUE): the
+/// identifier of one of the family's own pieces. Nothing differs.
+pub const IF_TRUE: &str = core_preamble::IF_TRUE;
+
 /// Mirrors [`USER_ARGS`](flm_core::stdlib::backends::latex::preamble::USER_ARGS): the
 /// identifier of one of the family's own pieces. Nothing differs.
 pub const USER_ARGS: &str = core_preamble::USER_ARGS;

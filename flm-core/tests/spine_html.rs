@@ -30,6 +30,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanRequest};
 use flm_core::core::registry::DefContent;
 use flm_core::core::run::{Externals, Run, RunOptions};
@@ -37,7 +38,7 @@ use flm_core::dump::golden::{assert_json_golden, assert_text_golden};
 use flm_core::dump::project::{ProjectOptions, project_tree};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
 use flm_core::model::addr::TreeId;
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::names::{BackendName, Name};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html::{
@@ -139,12 +140,14 @@ fn the_workflow_plans_the_structured_tree_the_anchors_and_the_backends_four_stag
             "flm.index.build",
             "flm.refpoints.scan",
             "flm.numbering.number",
+            "flm.refs.identify-labels",
+            "flm.refs.identify-targets",
+            "flm.refs.place-targets",
             "flm.refs.scan",
             "flm.refs.anchors",
             "flm.refs.resolve",
             "flm.refs.check-labels",
             "flm.xnotes.collect",
-            "flm.xnotes.build-list.footnote",
             "flm.theorems.check-proofs",
             "flm.graphics.inspect",
             "flm.graphics.publish.html",
@@ -153,10 +156,18 @@ fn the_workflow_plans_the_structured_tree_the_anchors_and_the_backends_four_stag
             "flm.citations.retrieve",
             "flm.citations.check",
             "flm.citations.build-bibliography",
-            "flm.metadata.build",
+            "flm.metadata.parse",
+            "flm.metadata.build-piece.title",
+            "flm.metadata.build-piece.author",
+            "flm.metadata.build-piece.date",
+            "flm.metadata.build-piece.abstract",
+            "flm.metadata.check-commands",
+            "flm.toc.build",
+            "flm.pieces.find-trees",
+            "flm.xnotes.build-list.footnote",
+            "flm.html.lower",
             "flm.html.pieces",
             "flm.html.emit-pieces",
-            "flm.html.lower",
             "flm.html.emit",
             "flm.html.resolve-definitions",
             "flm.html.regions",
@@ -305,7 +316,7 @@ fn rendered_with_spans(document: &str, origin: &str) -> Run {
     .expect("the parse yields a tree");
     let mut content = DocContent::new();
     content.place(Arc::new(parsed));
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
     let mut options = spine_render_options();
     let html_options = options.get::<HtmlRenderOptions>().cloned().unwrap_or_default();
@@ -359,7 +370,7 @@ fn one_document_serves_three_backends_from_one_registry() {
     assert_eq!(count_element(structured, "flm.parbreak"), 0);
     assert_eq!(count_element(raw, "flm.paragraph"), 0);
     assert!(count_element(raw, "flm.parbreak") > 0);
-    assert!(!Arc::ptr_eq(structured, raw), "two plans, two frozen trees");
+    assert_ne!(structured.root().id(), raw.root().id(), "two plans, two frozen trees");
 
     // Each run holds its own outputs and not the other's.
     assert!(run.table(latex_recomposed::DOCUMENT).expect("declared").is_none());

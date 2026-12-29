@@ -3,6 +3,10 @@ output: html
 engine: minijinja
 main: lecturenotes.html
 accepts: all
+# The root heading level, from which `css_selectors.jinja` computes the group `top`.
+reads: [flm.html.effective-settings]
+# The table of contents without its title: the sidebar that holds it has a label of its own.
+lowering: [flm.toc.lower.untitled]
 # The engine's usual delimiters, written out: the bundle's build checks that the bundle
 # holds none of them (`DELIMITERS` in the repository's `npm/lecturenotes/build.mjs`).
 delimiters:
@@ -17,11 +21,6 @@ settings:
       minimum: 0
       default: 1
       description: "The navigation level: the level of the headings that begin the navigation units, the document's units of reading."
-    top_heading_level:
-      type: integer
-      minimum: 0
-      default: 1
-      description: "The top heading level: the level of the document's outermost headings; 0 in a document with parts."
     font_family:
       type: string
       default: 'Georgia, "Iowan Old Style", Charter, "Bitstream Charter", "Palatino Linotype", Palatino, "Book Antiqua", "Times New Roman", serif'

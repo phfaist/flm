@@ -1,45 +1,48 @@
-//! Pieces: document-level synthesized values that a backend places before or
-//! after the document's content. This module holds the declaration of a piece
-//! ([`PieceDecl`], [`PiecePlace`]) and the type of its content ([`Piece`]).
+//! Pieces: the parts of the output that a backend places before or after the
+//! document's content. This module holds the declaration of a piece
+//! ([`PieceDecl`], [`PieceForm`], [`PiecePlace`]), the function that builds
+//! the node of a piece that is a tree of the document ([`BuildPieceNode`]),
+//! and the type of the content of a piece that is a value ([`Piece`]).
 //!
-//! A piece is a document-level synthesized value that a backend places before
-//! or after the document's content (the title, the list of footnotes, the
-//! bibliography), built once by its builder stage into a table named for the
-//! piece and rendered by each backend with its own rules
-//! ([pieces](crate::guide::concepts_overview#pieces)). A synthesized value is
-//! a small tree that a stage builds while a run is under way, held outside the
-//! document's trees ([synthesized
-//! values](crate::guide::concepts_overview#synthesized-values)).
+//! A piece is a part of the output that a feature declares by a name, and
+//! that a backend places before or after the document's content (the title,
+//! the table of contents, the list of footnotes), or that the template of a
+//! host places ([pieces](crate::guide::concepts_overview#pieces)). Its content
+//! comes from one of two places, the two forms of its declaration
+//! ([`PieceForm`]):
 //!
-//! Three things distinguish a piece from the document's content: the author
-//! does not write it where it appears; a stage *builds* it from what the
-//! document contains, once, over the whole document; and the backend *places*
-//! it at the place its declaration gives (before the content or after it),
-//! not at a position in a tree.
+//! - **A value.** A stage of the feature, the piece's **builder**, builds the
+//!   content once, over the whole document, into a table named for the piece.
+//!   The content is a [`Piece`], a synthesized value: a small tree that a
+//!   stage builds while a run is under way, held outside the document's trees
+//!   ([synthesized
+//!   values](crate::guide::concepts_overview#synthesized-values)). A consumer
+//!   brings it up to date before reading it as document content ([value
+//!   catch-up](crate::guide::concepts_overview#value-catch-up)). Because the
+//!   content is a table, another stage that writes the same table replaces
+//!   the builder when a plan request prefers that stage.
+//! - **A tree of the document.** The content is a node of a tree of the
+//!   document: a node of the piece's **piece element**, which holds the
+//!   piece's content. The `pieces` feature adds the tree when the document is
+//!   made ([`crate::stdlib::backends::pieces`]): a tree of the piece's own,
+//!   whose top level holds the piece's node, before or after the author's
+//!   trees as the piece's place says; or, where the author places the piece
+//!   with a command, the tree placed at that command. The feature that offers
+//!   the piece gives the function that builds its node ([`BuildPieceNode`]).
+//!   The content is then a part of the document in every respect: the rewrite
+//!   stages run over it, and a heading in it is numbered in the document's
+//!   order and listed in the table of contents.
 //!
-//! A piece has three parts. A feature that offers a piece writes the first two
-//! with the items of this module; the backends supply the third.
-//!
-//! 1. **Its content** is a [`Piece`]: a small tree built from document
-//!    elements (the elements the feature declares, text, references,
-//!    mathematics), held in a table named for the piece. The content is a
-//!    synthesized value: a consumer brings it up to date before reading it as
-//!    document content ([value
-//!    catch-up](crate::guide::concepts_overview#value-catch-up)). The stage
-//!    that writes the table is the piece's **builder**. Because the content is
-//!    a table, another stage that writes the same table replaces the builder
-//!    when a plan request prefers that stage.
-//! 2. **Its declaration** is a [`PieceDecl`]: the piece's name, the table
-//!    holding its content, where it is placed, and whether a render places it
-//!    by default. The feature contributes it to the service slot `flm.pieces`
-//!    that the `pieces` feature owns
-//!    ([`stdlib::backends::pieces::SLOT`](crate::stdlib::backends::pieces::SLOT)).
-//! 3. **Its rendering** belongs to each backend: a per-backend stage lowers
-//!    the content with the lowering rules the plan selected for that backend,
-//!    and the backend writes the result into its output, as an [output
-//!    region](crate::core::region) of its own on HTML and on the recomposed
-//!    LaTeX, inside the printed text on the text backend. That machinery is in
-//!    [`crate::stdlib::backends::pieces`].
+//! A feature that offers a piece contributes its declaration to the service
+//! slot `flm.pieces` that the `pieces` feature owns
+//! ([`stdlib::backends::pieces::SLOT`](crate::stdlib::backends::pieces::SLOT)).
+//! The rendering belongs to each backend: the content of a value is lowered
+//! by a stage of the backend with the lowering rules the plan selected for
+//! that backend, and the tree of a piece by the backend's lowering stage, as
+//! every tree is. The backend writes each piece that the render places into
+//! its output, as an [output region](crate::core::region) of its own on HTML
+//! and on the two LaTeX backends, inside the printed text on the text backend.
+//! That machinery is in [`crate::stdlib::backends::pieces`].
 //!
 //! Because the content is built from document elements, and never a string or
 //! a tree of one backend's own elements, one builder serves every backend, and
@@ -52,21 +55,29 @@
 //! This module depends on no backend and no feature: it holds only the values
 //! a feature declares a piece with.
 
+use std::fmt;
 use std::sync::Arc;
 
 use techy::core::node::NodeTree;
 use techy::serialize::SerialValue;
 
 use crate::core::data::table::{PieceClass, ProjectCx, Table, TableHandle};
-use crate::lang::Flm;
-use crate::model::names::Name;
+use crate::core::registry::{BuildError, FlmRegistry};
+use crate::core::services::Services;
+use crate::lang::{Flm, FlmDiagnostic};
+use crate::model::doc::Fragment;
+use crate::model::names::{ElementName, Name};
 
 /// Where a backend places a piece: before or after the document's content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Written in settings as `before-content` or `after-content`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum PiecePlace {
-    /// Before the document's first tree.
+    /// Before the document's content.
     BeforeContent,
-    /// After the document's last tree.
+    /// After the document's content.
     AfterContent,
 }
 
@@ -81,20 +92,26 @@ impl PiecePlace {
     }
 }
 
-/// The declaration of one piece: its name, the table that holds its content,
-/// where a backend places it, and whether a render places it by default.
+/// The declaration of one piece: its name, where its content comes from (its
+/// [form](PieceForm)), where a backend places it, and whether a render places
+/// it by default.
 ///
-/// A feature that offers a piece does three things:
+/// A feature that offers a piece contributes this declaration to the service
+/// slot [`flm.pieces`](crate::stdlib::backends::pieces::SLOT) as a peer
+/// contribution
+/// ([`FeatureBuilder::peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)),
+/// so that the feature also builds in a registry without the `pieces`
+/// feature. What else it does follows the form of the declaration:
 ///
-/// - it contributes this declaration to the service slot
-///   [`flm.pieces`](crate::stdlib::backends::pieces::SLOT) as a peer
-///   contribution
-///   ([`FeatureBuilder::peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)),
-///   so that the feature also builds in a registry without the `pieces`
-///   feature;
-/// - it declares the table [`PieceDecl::table`], of value type [`Piece`]
-///   ([`FeatureBuilder::table`](crate::core::registry::FeatureBuilder::table));
-/// - it registers the builder stage that writes that table.
+/// - for a piece that is a value ([`PieceDecl::new`]), it declares the table
+///   [`PieceDecl::table`], of value type [`Piece`]
+///   ([`FeatureBuilder::table`](crate::core::registry::FeatureBuilder::table)),
+///   and registers the builder stage that writes that table;
+/// - for a piece that is a tree of the document ([`PieceDecl::tree`]), it
+///   declares the piece element, with its lowering rules; the declaration
+///   holds the function that builds the piece's node. The `pieces` feature
+///   adds the piece's tree to every document
+///   ([`crate::stdlib::backends::pieces`]).
 ///
 /// When two pieces have the same place, a backend places them in the order of
 /// their contributions to the slot. Which pieces a render places is decided
@@ -106,7 +123,7 @@ impl PiecePlace {
 /// use flm_core::core::piece::{PieceDecl, PiecePlace};
 ///
 /// let decl = PieceDecl::new("my.notes", PiecePlace::AfterContent, "the notes");
-/// assert_eq!(decl.table.name().as_str(), "my.notes");
+/// assert_eq!(decl.table().map(|table| table.name().as_str()), Some("my.notes"));
 /// assert!(decl.default_on);
 /// assert!(!decl.default_on(false).default_on);
 /// ```
@@ -117,11 +134,9 @@ pub struct PieceDecl {
     /// ([`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions))
     /// refer to the piece by this name.
     pub name: Name,
-    /// The table holding the piece's content, whose value type is always
-    /// [`Piece`]. [`PieceDecl::new`] gives it the piece's name; the builder
-    /// stage declares it as a table it writes
-    /// ([`StageDecl::writes`](crate::core::stage::StageDecl::writes)).
-    pub table: TableHandle<Piece>,
+    /// Where the piece's content comes from: a table that a builder stage
+    /// writes, or a tree of the document.
+    pub form: PieceForm,
     /// Where a backend places the piece.
     pub place: PiecePlace,
     /// Whether every render places the piece unless the render options leave
@@ -132,14 +147,95 @@ pub struct PieceDecl {
     pub docs: String,
 }
 
+/// Where the content of a piece comes from: the two forms of a piece's
+/// declaration ([`PieceDecl::form`]).
+///
+/// One declaration has one form: a piece is either a value or a tree of the
+/// document. See the [module documentation](self).
+#[derive(Clone)]
+pub enum PieceForm {
+    /// The piece is a value: its content is held in a table that the piece's
+    /// builder stage writes.
+    Value {
+        /// The table holding the piece's content, whose value type is always
+        /// [`Piece`]. The builder stage declares it as a table it writes
+        /// ([`StageDecl::writes`](crate::core::stage::StageDecl::writes)).
+        table: TableHandle<Piece>,
+    },
+    /// The piece is a tree of the document: its content is a node of the
+    /// piece element, in a tree that the `pieces` feature adds to the
+    /// document ([`crate::stdlib::backends::pieces`]).
+    Tree {
+        /// The piece element: the element of the node that holds the piece's
+        /// content. The piece of a node is read through its element, so two
+        /// pieces of a registry never name one piece element
+        /// ([`BuildError::PieceElementTwice`]).
+        element: ElementName,
+        /// The function that builds the piece's node.
+        node: Arc<dyn BuildPieceNode>,
+    },
+}
+
+impl fmt::Debug for PieceForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PieceForm::Value { table } => f.debug_struct("Value").field("table", table).finish(),
+            PieceForm::Tree { element, .. } => {
+                f.debug_struct("Tree").field("element", element).finish_non_exhaustive()
+            }
+        }
+    }
+}
+
 impl PieceDecl {
-    /// Returns the declaration of the piece `name`, placed at `place` and
-    /// placed by default, whose content is held in the table of the same name
-    /// as the piece, with the description `docs`.
+    /// Returns the declaration of the piece `name`, a value, placed at `place`
+    /// and placed by default, whose content is held in the table of the same
+    /// name as the piece, with the description `docs`.
     pub fn new(name: impl Into<Name>, place: PiecePlace, docs: impl Into<String>) -> PieceDecl {
         let name = name.into();
         let table = TableHandle::new(name.clone());
-        PieceDecl { name, table, place, default_on: true, docs: crate::kept_docs(docs) }
+        PieceDecl { name, form: PieceForm::Value { table }, place, default_on: true, docs: crate::kept_docs(docs) }
+    }
+
+    /// Returns the declaration of the piece `name`, a tree of the document,
+    /// placed at `place` and placed by default, with the description `docs`.
+    /// Its content is the node of the piece element `element` that `node`
+    /// builds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use flm_core::core::piece::{PieceDecl, PiecePlace};
+    /// use flm_core::core::registry::FlmRegistry;
+    /// use flm_core::lang::FlmDiagnostic;
+    /// use flm_core::model::doc::Fragment;
+    ///
+    /// // The function that builds the node of the piece element `my.notes`,
+    /// // whose body is left out here.
+    /// fn notes(_registry: &FlmRegistry) -> Result<Arc<Fragment>, FlmDiagnostic> {
+    ///     unimplemented!()
+    /// }
+    ///
+    /// let decl = PieceDecl::tree("my.notes", "my.notes", PiecePlace::AfterContent, Arc::new(notes), "the notes");
+    /// assert_eq!(decl.element().map(|element| element.as_str()), Some("my.notes"));
+    /// assert!(decl.table().is_none());
+    /// ```
+    pub fn tree(
+        name: impl Into<Name>,
+        element: impl Into<ElementName>,
+        place: PiecePlace,
+        node: Arc<dyn BuildPieceNode>,
+        docs: impl Into<String>,
+    ) -> PieceDecl {
+        PieceDecl {
+            name: name.into(),
+            form: PieceForm::Tree { element: element.into(), node },
+            place,
+            default_on: true,
+            docs: crate::kept_docs(docs),
+        }
     }
 
     /// Sets whether every render places the piece unless the render options
@@ -149,10 +245,87 @@ impl PieceDecl {
         self.default_on = on;
         self
     }
+
+    /// Returns the table holding the content of a piece that is a value, or
+    /// `None` for a piece that is a tree of the document.
+    pub fn table(&self) -> Option<&TableHandle<Piece>> {
+        match &self.form {
+            PieceForm::Value { table } => Some(table),
+            PieceForm::Tree { .. } => None,
+        }
+    }
+
+    /// Returns the piece element of a piece that is a tree of the document,
+    /// or `None` for a piece that is a value.
+    pub fn element(&self) -> Option<&ElementName> {
+        match &self.form {
+            PieceForm::Value { .. } => None,
+            PieceForm::Tree { element, .. } => Some(element),
+        }
+    }
 }
 
-/// The content of one piece: a synthesized value built from document
-/// elements, or nothing to place.
+/// The function that builds the node of a piece that is a tree of the
+/// document ([`PieceForm::Tree`]): one node of the piece element, with the
+/// piece's content.
+///
+/// The `pieces` feature calls it once for each document, when the document is
+/// made, for each piece of this form that the registry declares
+/// ([`crate::stdlib::backends::pieces`]). It reads the registry, and through
+/// it the language and the configuration, and nothing of the document. A
+/// closure `Fn(&FlmRegistry) -> Result<Arc<Fragment>, FlmDiagnostic>`
+/// implements it.
+pub trait BuildPieceNode: Send + Sync {
+    /// Builds the piece's node: returns a finished tree ([`Fragment`]) whose
+    /// top level holds one node, of the piece element, with the piece's
+    /// content. The layout of the fragment is
+    /// [`FragmentLayout::Blocks`](crate::model::doc::FragmentLayout::Blocks).
+    ///
+    /// The same fragment may be returned for every document: each document
+    /// that holds it has a tree of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns the diagnostic that says why the node could not be built. The
+    /// document keeps it ([`Doc::assembly_diags`](crate::model::doc::Doc::assembly_diags)),
+    /// and holds no node of the piece.
+    fn build(&self, registry: &FlmRegistry) -> Result<Arc<Fragment>, FlmDiagnostic>;
+}
+
+impl<F> BuildPieceNode for F
+where
+    F: Fn(&FlmRegistry) -> Result<Arc<Fragment>, FlmDiagnostic> + Send + Sync,
+{
+    fn build(&self, registry: &FlmRegistry) -> Result<Arc<Fragment>, FlmDiagnostic> {
+        self(registry)
+    }
+}
+
+/// Returns [`BuildError::PieceElementTwice`] for each piece that is a tree of
+/// the document and names a piece element that an earlier piece names, among
+/// the pieces contributed to the service slots of `services` whose value type
+/// is [`PieceDecl`], in the order of the slots and of their contributions.
+pub(crate) fn pieces_naming_one_element(services: &Services) -> Vec<BuildError> {
+    let mut errors = Vec::new();
+    let mut named: Vec<(&ElementName, &Name)> = Vec::new();
+    for slot in services.slots_of::<PieceDecl>() {
+        for decl in services.services_named::<PieceDecl>(slot) {
+            let Some(element) = decl.element() else { continue };
+            match named.iter().find(|(seen, _)| *seen == element) {
+                Some((_, first)) => errors.push(BuildError::PieceElementTwice {
+                    element: element.clone(),
+                    first: (*first).clone(),
+                    second: decl.name.clone(),
+                }),
+                None => named.push((element, &decl.name)),
+            }
+        }
+    }
+    errors
+}
+
+/// The content of one piece that is a value ([`PieceForm::Value`]): a
+/// synthesized value built from document elements, or nothing to place.
 ///
 /// This is the value type of every table that holds a piece's content, so
 /// that a backend's pieces stage (the stage that lowers the pieces for that

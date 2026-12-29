@@ -117,6 +117,19 @@ fn the_probe_s_records_are_set_in_the_shipped_style_with_their_links() {
 }
 
 #[test]
+fn software_shows_its_title_capitalized_as_written() {
+    let records = r#"[
+        {"id": "tool", "type": "software", "title": "A tool for LaTeX", "author": [{"family": "Author", "given": "Ann"}],
+         "issued": {"date-parts": [[2021, 8, 9]]}, "DOI": "10.1000/a"},
+        {"id": "bare", "type": "software", "title": "GitHub repository ann/bare", "URL": "https://github.com/ann/bare"}
+    ]"#;
+    let (built, entries) = entries("", &["bib:tool", "bib:bare"], records);
+    assert!(errors(&built).is_empty(), "{:?}", errors(&built));
+    assert!(entries[0].contains("A tool for LaTeX") && entries[0].contains("(2021)"), "{entries:?}");
+    assert!(entries[1].contains("GitHub repository ann/bare"), "{entries:?}");
+}
+
+#[test]
 fn a_formula_in_a_record_is_a_formula_and_characters_special_to_flm_are_shown() {
     let records = r#"[
         {"id": "book", "type": "book", "title": "On $\\alpha$ and prices", "issued": {"date-parts": [[2020]]}},

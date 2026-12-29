@@ -71,7 +71,7 @@ function lower_default(node, cx, lw) {
 // The recomposed LaTeX rule: the labels, and the four payloads.
 function lower_latex(node, cx, lw) {
   lw.require(latex.preamble.piece_id("sm.piece"));
-  const labels = refs.label_uses(node).map(use => refs.stage_label(cx, lw, use.text, use.label));
+  const labels = refs.label_uses(node).map((use, i) => refs.stage_label(cx, lw, { addr: lw.addr(), index: 0 }, i, use.text));
   const group = refs.stage_label_group(cx, lw, labels, false);
   const bold = lw.pres_slots(cx, latex.MACRO, new latex.LatexMacroPayload("textbf", [latex.LatexArgShape.Mandatory]),
     [[latex.ARG_SLOT, lw.lower_arg_named(cx, node, "content")]]);
@@ -149,7 +149,7 @@ fn every_new_stub_forwards_to_its_arm() {
     let registry = registry();
     let found: Vec<String> = registry.build_diagnostics().iter().map(|d| format!("{}: {}", d.identifier(), d.message())).collect();
     let readback: Vec<&String> = found.iter().filter(|text| text.starts_with("sm.readback")).collect();
-    assert_eq!(readback, [r#"sm.readback: [{"name":"stamp","substitution":false}]"#], "{found:?}");
+    assert_eq!(readback, [r#"sm.readback: [{"name":"stamp","substitution":false,"shape":"content"}]"#], "{found:?}");
     let (text, diagnostics) = common::text_of(&registry, DOCUMENT);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     // The text wraps its lines; the words are compared.

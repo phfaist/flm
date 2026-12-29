@@ -8,6 +8,9 @@ import { isObject } from './protocol';
 /** The request that changes the viewer settings. */
 export const VIEWER = '/.flm-preview/viewer';
 
+/** The Preferences page: the tools page's files, showing the viewer settings alone. */
+export const PREFERENCES = '/.flm-preview/preferences';
+
 /** The tools page's themes: light or dark as the system is set, light, dark. */
 export const THEMES = ['system', 'light', 'dark'] as const;
 
@@ -17,6 +20,14 @@ export type Theme = (typeof THEMES)[number];
 export const PANEL_SIDES = ['right', 'bottom'] as const;
 
 export type PanelSide = (typeof PANEL_SIDES)[number];
+
+/** The sizes of the tools page's controls: 90%, 100% and 120% of their size. */
+export const CONTROLS_SIZES = ['small', 'normal', 'large'] as const;
+
+export type ControlsSize = (typeof CONTROLS_SIZES)[number];
+
+/** The least and the greatest level of the zoom that a viewer setting holds, in whole percent. */
+export const ZOOM_PERCENTS = { least: 25, greatest: 500 } as const;
 
 /** An editor that the server knows. */
 export interface Editor {
@@ -41,6 +52,11 @@ export interface ViewerSettings {
   panelWidth: number | null;
   /** The panel's height at the bottom, in pixels, or `null` for the tools page's own. */
   panelHeight: number | null;
+  /** The level of the zoom of an HTML or a text output, 1 for 100%. */
+  htmlZoom: number;
+  /** The level of the zoom of a PDF output, 1 for 100%, or `null` for the level that fits the first page to the view. */
+  pdfZoom: number | null;
+  controlsSize: ControlsSize;
   /** Why the file of the settings cannot be read, or `null`; meanwhile every change is refused. */
   unreadable: string | null;
 }
@@ -55,6 +71,9 @@ export const DEFAULT_VIEWER: ViewerSettings = {
   panelSide: 'right',
   panelWidth: null,
   panelHeight: null,
+  htmlZoom: 1,
+  pdfZoom: null,
+  controlsSize: 'normal',
   unreadable: null,
 };
 
@@ -68,6 +87,11 @@ export interface ViewerChange {
   panel_side?: PanelSide;
   panel_width?: number;
   panel_height?: number;
+  /** A level of the zoom in whole percent (`zoomPercent`). */
+  html_zoom?: number;
+  /** A level of the zoom in whole percent (`zoomPercent`), or `null` for the level that fits the first page to the view. */
+  pdf_zoom?: number | null;
+  controls_size?: ControlsSize;
 }
 
 function flag(value: unknown, otherwise: boolean): boolean {
@@ -76,6 +100,20 @@ function flag(value: unknown, otherwise: boolean): boolean {
 
 function size(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * The level of the zoom that `value` gives in whole percent, 1 for 100%; `null` for a value
+ * out of `ZOOM_PERCENTS` or not a whole number.
+ */
+function zoom(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  return value >= ZOOM_PERCENTS.least && value <= ZOOM_PERCENTS.greatest ? value / 100 : null;
+}
+
+/** The level `zoom` (1 for 100%) as a viewer setting holds it: a whole percent. */
+export function zoomPercent(zoom: number): number {
+  return Math.round(zoom * 100);
 }
 
 /**
@@ -95,6 +133,9 @@ export function readViewer(value: unknown): ViewerSettings | null {
     panelSide: PANEL_SIDES.find((side) => side === value.panel_side) ?? defaults.panelSide,
     panelWidth: size(value.panel_width),
     panelHeight: size(value.panel_height),
+    htmlZoom: zoom(value.html_zoom) ?? defaults.htmlZoom,
+    pdfZoom: zoom(value.pdf_zoom),
+    controlsSize: CONTROLS_SIZES.find((size) => size === value.controls_size) ?? defaults.controlsSize,
     unreadable: typeof value.unreadable === 'string' ? value.unreadable : null,
   };
 }

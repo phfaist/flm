@@ -39,7 +39,7 @@
 //! | `packages/`, `packages/<name>` | the packages; one package, with where it comes from (cargo feature `flm-host`) |
 //! | `features/`, `features/<name>` | the features; one feature, with its documentation, its element types, its scoped packages, its settings keys and what else it declares |
 //! | `features/<name>/macros`, `…/environments`, `…/specials` | the commands of one kind that the feature declares |
-//! | `features/<name>/macros/<macro>`, `…/environments/<environment>`, `…/specials/<trigger>` | one command: every declaration of the name by the feature, with its signature, its arguments (an environment's body among them), its tack-on fields, its element type |
+//! | `features/<name>/macros/<macro>`, `…/environments/<environment>`, `…/specials/<trigger>` | one command: every declaration of the name by the feature, with its signature, its arguments (an environment's body among them), the keys of its key-value arguments, its tack-on fields, its element type |
 //! | `features/<name>/scopedpackages`, `…/scopedpackages/<package>` | the scoped packages of the feature; one scoped package, with where it is available |
 //! | `…/scopedpackages/<package>/macros`, `…/macros/<macro>` (and `environments`, `specials`) | the commands of a scoped package, as for a feature |
 //! | `settings/`, `settings/<feature>`, `settings/parsing`, `settings/front-matter` | the settings keys of a feature; the parsing settings; the keys of a front matter (cargo feature `flm-host`) |

@@ -10,12 +10,14 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text;
 use flm_core::stdlib::features::blocks::BlocksConfig;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -177,7 +179,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], texts: &[&str]) 
         content.place(Arc::new(fragment));
     }
     let plan = Arc::new(plan(registry, demands).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -336,7 +338,18 @@ fn the_context_answers_the_tree_and_its_layout() {
     // The trees are rewritten in parallel, in no set order.
     let mut seen = seen.lock().expect("the lock").clone();
     seen.sort();
-    assert_eq!(seen, ["tree#0 inline-or-blocks One. Err(\"option\")", "tree#1 inline-or-blocks Two. Err(\"option\")"]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold blocks and no characters.
+    assert_eq!(
+        seen,
+        [
+            "tree#0 inline-or-blocks One. Err(\"option\")",
+            "tree#1 inline-or-blocks Two. Err(\"option\")",
+            "tree#2 blocks  Err(\"option\")",
+            "tree#3 blocks  Err(\"option\")",
+            "tree#4 blocks  Err(\"option\")"
+        ]
+    );
 }
 
 #[test]
@@ -367,7 +380,13 @@ fn a_later_stage_reads_the_published_trees() {
         .unwrap_or_default();
     assert_eq!(
         items,
-        vec![json!({ "tree": "tree#0", "text": "a \u{2013} b" }), json!({ "tree": "tree#1", "text": "c \u{2014} d" })]
+        vec![
+            json!({ "tree": "tree#0", "text": "a \u{2013} b" }),
+            json!({ "tree": "tree#1", "text": "c \u{2014} d" }),
+            json!({ "tree": "tree#2", "text": "" }),
+            json!({ "tree": "tree#3", "text": "" }),
+            json!({ "tree": "tree#4", "text": "" }),
+        ]
     );
 }
 

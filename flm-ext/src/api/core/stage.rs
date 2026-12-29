@@ -46,7 +46,9 @@ pub trait Stage: Send + Sync {
 
 /// Mirrors [`StageDecl`](flm_core::core::stage::StageDecl): a stage's
 /// declaration. What differs: table and capability names are strings; every
-/// table in [`writes`](StageDecl::writes) is a table of the extension's own.
+/// table in [`writes`](StageDecl::writes) is a table of the extension's own,
+/// or one of the two tables of the identities of labels
+/// ([a rule for the identities of labels](crate::api::stdlib::features::refs#a-rule-for-the-identities-of-labels)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageDecl {
     /// The stage's name.

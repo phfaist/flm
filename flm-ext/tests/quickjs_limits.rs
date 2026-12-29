@@ -12,6 +12,7 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry};
@@ -19,7 +20,8 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::guard::WorkerStack;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::quickjs::{JsHost, JsSettings};
 use serde_json::{json, Value};
@@ -92,7 +94,7 @@ fn run_text(registry: &Arc<FlmRegistry>, texts: &[&str], table: &str) -> (Vec<St
         content.place(Arc::new(fragment));
     }
     let plan = Arc::new(Plan::build(registry, &PlanRequest::new().demand(table)).expect("the plan builds"));
-    let mut run: Run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run: Run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     let items = run
         .table(TableHandle::<ExtTable>::new(table))
@@ -310,7 +312,9 @@ fn a_stage_counts_every_node_of_a_document_larger_than_the_engine_s_memory() {
     assert!(nodes > 60_000, "{nodes}");
     let (diagnostics, items) = run_text(&registry, &texts, "deep.nodes");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(items, [json!({ "walked": nodes, "descended": nodes })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold their root and a marker.
+    assert_eq!(items, [json!({ "walked": nodes + 6, "descended": nodes + 6 })]);
 }
 
 /// The main module of the bracketed body: the environment `wrap`, whose rule

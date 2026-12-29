@@ -1,9 +1,10 @@
 //! Plan construction beyond provider selection (`flm_core::core::plan`): the
 //! stage order and the batches, the ordering edges, the cycle error naming the
-//! cycle, two writers of one table, the rewrites (their total order, the tie
-//! error listing the resolving edges, computed reads refused, refinements and
-//! marked defaults), `Io` placement, completeness under the selected rules and
-//! the accepted holes, the lowering ladder branch by branch, and workflows.
+//! cycle, two writers of one table, a stage that reads a table it writes, the
+//! rewrites (their total order, the tie error listing the resolving edges,
+//! computed reads refused, refinements and marked defaults), `Io` placement,
+//! completeness under the selected rules and the accepted holes, the lowering
+//! ladder branch by branch, and workflows.
 
 mod common;
 
@@ -218,6 +219,27 @@ fn two_writers_of_one_table_are_mutually_exclusive_by_atomicity() {
         Err(PlanError::Contested { .. })
     ));
     assert_eq!(names(&plan(&registry, &["t.a"]).stage_names()), ["t.first"]);
+}
+
+#[test]
+fn a_stage_that_reads_a_table_it_writes_is_refused() {
+    for needs in [Needs::new().reads(COUNT), Needs::new().reads_opt(COUNT)] {
+        let registry = registry(vec![feature("t", move |b| {
+            b.table(COUNT, "a count")?;
+            b.stage(noop(
+                StageDecl::new("t.counter", Effect::Compute, Scope::PerTree).writes(COUNT),
+                needs.clone(),
+            ))
+        })]);
+        // The request demands nothing: the check holds for every registered stage.
+        match Plan::build(&registry, &PlanRequest::new()).expect_err("reads its own table") {
+            PlanError::ReadsOwnTable { stage, table, .. } => {
+                assert_eq!(stage, "t.counter");
+                assert_eq!(table, "t.count");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
 }
 
 // --- rewrites ------------------------------------------------------------------------------------

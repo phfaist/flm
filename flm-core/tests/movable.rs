@@ -17,7 +17,7 @@ use flm_core::core::registry::{
     BuildError, FeatureBuilder, FeatureInfo, FlmFeature, FlmRegistry, PackageEntry, RegistryBuilder,
     RegistryInputs,
 };
-use flm_core::lang::mint::ArgDef;
+use flm_core::lang::mint::{ArgDef, ArgStdKind, KeyValsKey};
 use flm_core::lang::movable::{TiedReason, tied_nodes};
 use flm_core::lang::rewrites::userdefs::Definition;
 use flm_core::stdlib::backends::text;
@@ -90,16 +90,20 @@ fn a_render_reports_a_node_tied_to_its_place_in_alt_of_a_heading_or_a_caption() 
 }
 
 /// A feature of the test declaring `\aside{short}`, whose one argument is
-/// declared movable.
+/// declared movable, and `\keyed[alt=…]`, whose key `alt` has a value declared
+/// movable.
 struct Aside;
 
 impl FlmFeature for Aside {
     fn info(&self) -> FeatureInfo {
-        FeatureInfo::new("t.movable", "A command with a movable argument")
+        FeatureInfo::new("t.movable", "Commands with movable arguments")
     }
 
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
-        b.element(common::macro_with("t.movable", "aside", vec![ArgDef::mandatory("short").movable()]))
+        b.element(common::macro_with("t.movable", "aside", vec![ArgDef::mandatory("short").movable()]))?;
+        let alt = KeyValsKey::new("alt").value(ArgDef::new(ArgStdKind::KeyValue).movable());
+        let options = ArgStdKind::KeyVals { plain_form: false, keys: vec![alt, KeyValsKey::new("x")], additional_keys: false };
+        b.element(common::macro_with("t.movable", "keyed", vec![ArgDef::named("options", options)]))
     }
 }
 
@@ -120,4 +124,7 @@ fn the_block_structure_pass_reports_a_node_tied_to_its_place_in_an_argument_decl
     // The use of a definition is expanded before the pass runs.
     assert_eq!(reported("\\aside{A short\\tiednote}\n"), [(footnote.to_string(), Severity::Error)]);
     assert_eq!(reported("\\aside{A \\emph{short} text \\[x\\]}\n"), []);
+    // The value of a key declared movable is checked in the same way.
+    let keyed = r#"flm.movable.tied-to-place {"name":"\\footnote","reason":"replaced","command":"\\keyed","part":{"kind":"key","key":"alt"}}"#;
+    assert_eq!(reported("\\keyed[alt={A\\footnote{N}}, x]\n"), [(keyed.to_string(), Severity::Error)]);
 }

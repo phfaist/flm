@@ -28,8 +28,7 @@
 //! [`Within`] `{ parents: { one: name } | { any: [name] } | { set: name },
 //! joiner, no_restart }`; [`FormatOptions`] `{ variant?, with_word?,
 //! with_delimiters? }`; a point's identifier `{ addr: { tree, node }, index
-//! }`, the address as a lowerer's `addr()` answers it, of a tree the reader
-//! can see.
+//! }`, the address as a lowerer's `addr()` or a stage's walk answers it.
 //!
 //! Left out, each with the reason:
 //!
@@ -41,11 +40,14 @@
 //! - `Counters::style`, `lookup`, `points`, `len`, `is_empty`, `insert`,
 //!   `number_within`, `number_nested`: the stage's own writing interface,
 //!   and readers no construct needs.
-//! - `Counters::own_point`, `point_written_at`: each returns a point of the
-//!   document, which cannot serve an extension's rule, since the rule names
-//!   only points of the tree it lowers; and an extension's span carries no
-//!   source. The two readers of [`Counters`] ask `own_point` themselves, with
-//!   the span of the point's node.
+//! - `own_number`, `OwnNumber`, `Counters::resolve_own`, `point_written_at`:
+//!   the two readers of [`Counters`] make the decision of `own_number`
+//!   themselves, with the point's node in its frozen tree; and an
+//!   extension's span carries no source, by which `point_written_at` finds a
+//!   point.
+//! - `OutsideDocument`: the condition that decision reports. In a rule, the
+//!   two readers of [`Counters`] report it themselves, once for a point, so
+//!   that the rule has nothing to report.
 //! - `WithinJoinerDecl`, `NumberWriterDecl` and their traits: each wraps a
 //!   trait object, behavior rather than data; their slot names are
 //!   mirrored, so that a value given for them meets the slot table's
@@ -155,26 +157,35 @@ pub struct NumberSegment {
 /// ([`TableValue::Counters`](crate::api::core::data::table::TableValue::Counters)).
 ///
 /// What differs: the two readers below; the record is data. Across a JSON
-/// binding a point is read back from its data form against the trees the
-/// reader can see: in a rule, the tree being lowered; in a stage, the trees
-/// of the document. The trait is sealed: the adapter alone implements it.
+/// binding a point is read back from its data form `{ addr: { tree, node },
+/// index }`, its address in the frozen tree that it names, a tree of the
+/// document or a synthesized value, for a stage and for a rule in every round
+/// alike. The trait is sealed: the adapter alone implements it.
 ///
 /// Each reader answers for the point whose number the point's node shows as
 /// its own, as `flm-core`'s
-/// [`Counters::own_point`](flm_core::stdlib::features::numbering::Counters::own_point)
-/// gives it, with the span of that node taken from the tree the reader sees:
-/// for a point of a document tree, what the table holds for that point; for
-/// a point of a synthesized value, which the table never read, what it holds
-/// for the one point of the document written at the place of that point's
-/// node, and nothing where no point or more than one is written there. In a
-/// stage, which names points of the document's trees, the answer is the
-/// table's own for the point. In a rule
-/// that lowers content copied to be shown again (a heading's title in a
-/// table of contents, for instance), each reader answers with the number of
-/// the node the point's node copies, as `flm-core`'s rules show it. Neither
-/// `own_point` nor the lookup by place is an item of its own: each returns a
-/// point of the document, which a rule cannot name, and an extension's span
-/// carries no source.
+/// [`own_number`](flm_core::stdlib::features::numbering::own_number) gives
+/// it to a lowering rule, with that node taken from its frozen tree: for a
+/// point of a document tree, what the table holds for that
+/// point; for a point of a synthesized value, which the table never read,
+/// what it holds for the one point of the document written at the place of
+/// that point's node, and nothing where no point or more than one is written
+/// there. For content copied to be shown again (a heading's title in a table
+/// of contents, for instance), each reader thus answers, in a stage and in a
+/// rule, with the number of the node the point's node copies, as
+/// `flm-core`'s rules show it.
+///
+/// A numbered point of a value that copies no point of the document (an
+/// element of the extension written in the title of the document's metadata,
+/// for instance) has no number. In a rule, it is reported as `flm-core`'s
+/// rules report it, as the Error
+/// [`OutsideDocument`](flm_core::stdlib::features::numbering::OutsideDocument)
+/// at the point's node, once for the point when the rule's call ends,
+/// whichever reader asked and however often. In a stage, each reader answers
+/// nothing for it and nothing is reported: the lowering rule that shows the
+/// number reports it. The readers decide this themselves: `own_number`,
+/// which makes the decision in `flm-core`, is left out (see the [module
+/// documentation](self)).
 pub trait Counters: Sealed + PointsCore {
     /// Mirrors [`Counters::record`](flm_core::stdlib::features::numbering::Counters::record):
     /// what the table holds for `point`, or `None` for a point the table

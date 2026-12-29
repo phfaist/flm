@@ -3,42 +3,51 @@
 | Module | Mirrors | Exports |
 |---|---|---|
 | `flm:core/artifact` | [`api::core::artifact`](crate::api::core::artifact) | `Artifact`, `ArtifactId`, `media_type_of` |
+| `flm:core/assembly` | [`api::core::assembly`](crate::api::core::assembly) | `Position`, `AssemblyDecl`, `AssemblyCx`, `Site`, `Sites`, `AssemblyOut` |
 | `flm:core/data/store` | [`api::core::data::store`](crate::api::core::data::store) | `StageOut`, `TablePiece` |
 | `flm:core/data/table` | [`api::core::data::table`](crate::api::core::data::table) | `ExtTableRead`, `Rows` |
 | `flm:core/lowering` | [`api::core::lowering`](crate::api::core::lowering) | `Staged`, `DefaultMark`, `chars_at_lowering`, `spelling_at_lowering`, `Lowering`, `LoweringDecl`, `LoweringRule`, `LowerCx`, `Lowerer`, `pres_tree` |
-| `flm:core/registry` | [`api::core::registry`](crate::api::core::registry) | `CallableKind`, `DefContent`, `ScriptDef`, `StyleDef`, `OutputDef`, `BackendDef`, `LibraryStage`, `StandardTable`, `FeatureBuilder` |
+| `flm:core/piece` | [`api::core::piece`](crate::api::core::piece) | `PiecePlace`, `PieceDecl` |
+| `flm:core/registry` | [`api::core::registry`](crate::api::core::registry) | `CallableKind`, `DefContent`, `ScriptDef`, `StyleDef`, `OutputDef`, `BackendDef`, `LibraryStage`, `StandardTable`, `FeatureBuilder`, `FlmRegistry` |
 | `flm:core/run` | [`api::core::run`](crate::api::core::run) | `StageCx`, `Walk`, `Trees`, `RewriteCx` |
 | `flm:core/services` | [`api::core::services`](crate::api::core::services) | `Arity` |
 | `flm:core/settings` | [`api::core::settings`](crate::api::core::settings) |  |
 | `flm:core/stage` | [`api::core::stage`](crate::api::core::stage) | `Severity`, `Effect`, `Scope`, `StageDecl`, `Needs`, `RewriteDecl`, `TreesTable` |
 | `flm:host` | [`api::host`](crate::api::host) | `HostService`, `Files`, `path` |
-| `flm:lang` | [`api::lang`](crate::api::lang) | `copy`, `mint`, `movable`, `structural`, `text`, `BuiltLang`, `FlmDiagnostics` |
-| `flm:lang/copy` | [`api::lang::copy`](crate::api::lang::copy) |  |
-| `flm:lang/mint` | [`api::lang::mint`](crate::api::lang::mint) | `CallableKind`, `ArgDef`, `ArgLayout`, `BodyDef`, `BodyLayout`, `FallbackKind`, `Mode`, `FlmEvent`, `ElementDef`, `SyntaxDef`, `FallbackDef`, `arg_def_from_code`, `ScopedPackageDef` |
+| `flm:lang` | [`api::lang`](crate::api::lang) | `copy`, `mint`, `movable`, `structural`, `text`, `BuiltLang`, `FlmDiagnostics`, `parse_fragment`, `written_origin` |
+| `flm:lang/copy` | [`api::lang::copy`](crate::api::lang::copy) | `ValueContent`, `copy_pieces_into_value` |
+| `flm:lang/mint` | [`api::lang::mint`](crate::api::lang::mint) | `CallableKind`, `ArgDef`, `ArgLayout`, `BodyDef`, `BodyLayout`, `FallbackKind`, `Mode`, `FlmEvent`, `ElementDef`, `SyntaxDef`, `FallbackDef`, `arg_def_from_code`, `key_vals_argument`, `ScopedPackageDef` |
 | `flm:lang/movable` | [`api::lang::movable`](crate::api::lang::movable) | `TiedReason`, `tied_nodes` |
 | `flm:lang/rewrites/blocks` | [`api::lang::rewrites::blocks`](crate::api::lang::rewrites::blocks) | `argument_holds_blocks` |
 | `flm:lang/rewrites/userdefs` | [`api::lang::rewrites::userdefs`](crate::api::lang::rewrites::userdefs) | `Definition`, `DefinitionKind`, `DefinitionModes`, `ExpandPolicy`, `Expansion`, `Staged`, `Expander`, `ExpandCx`, `UserDefinition`, `ModeVariant`, `CompiledTemplate`, `PlaceholderBindings`, `DefinitionBindings`, `TemplateSpec`, `TemplateLanguage`, `compile_template_with`, `ValueBindings`, `ExtraValues`, `instantiate`, `StagedNodes` |
-| `flm:lang/structural` | [`api::lang::structural`](crate::api::lang::structural) | `TEXT`, `COMMENT`, `CONTAINER`, `GROUP`, `MATH`, `VERBATIM`, `OPAQUE_WRAPPER`, `PARAGRAPH`, `PARBREAK`, `PLACEHOLDER`, `FIELD`, `UNKNOWN_MACRO`, `UNKNOWN_ENVIRONMENT`, `NAMES` |
+| `flm:lang/structural` | [`api::lang::structural`](crate::api::lang::structural) | `TEXT`, `COMMENT`, `CONTAINER`, `GROUP`, `MATH`, `VERBATIM`, `OPAQUE_WRAPPER`, `PARAGRAPH`, `PARBREAK`, `PLACEHOLDER`, `FIELD`, `KEY_VALS_VALUE`, `UNKNOWN_MACRO`, `UNKNOWN_ENVIRONMENT`, `NAMES` |
 | `flm:lang/text` | [`api::lang::text`](crate::api::lang::text) | `chars_text`, `read_chars` |
 | `flm:math_passthrough` | [`api::math_passthrough`](crate::api::math_passthrough) | `DefaultMark`, `LoweringRule`, `latex`, `math_rule_named`, `environment_rule_named` |
 | `flm:math_passthrough/latex` | [`api::math_passthrough::latex`](crate::api::math_passthrough::latex) | `LoweringRule`, `math_rule_named`, `environment_rule_named` |
 | `flm:model/aspects` | [`api::model::aspects`](crate::api::model::aspects) | `AcceptedRefTypes`, `BlockRole`, `InlineSpacing`, `Placement`, `RefPoint`, `NumberSource`, `AnchorPolicy`, `ContentRef` |
+| `flm:model/doc` | [`api::model::doc`](crate::api::model::doc) | `FragmentLayout`, `Fragment` |
 | `flm:model/element` | [`api::model::element`](crate::api::model::element) | `ElementSpec`, `Aspect` |
 | `flm:progress` | [`api::progress`](crate::api::progress) | `Unit`, `ProgressScope`, `Pending`, `Task`, `Counted` |
-| `flm:stdlib/backends/html` | [`api::stdlib::backends::html`](crate::api::stdlib::backends::html) | `TAG` |
+| `flm:stdlib/backends/html` | [`api::stdlib::backends::html`](crate::api::stdlib::backends::html) | `TAG`, `EFFECTIVE_SETTINGS` |
 | `flm:stdlib/backends/latex` | [`api::stdlib::backends::latex`](crate::api::stdlib::backends::latex) | `LatexPreambleDef`, `LatexPackageDef`, `packages`, `preamble`, `MACRO`, `ENVIRONMENT`, `RAW`, `DEFINITION`, `ALL`, `ARG_SLOT`, `BEGIN_SLOT`, `END_SLOT`, `RECOMPOSED_BACKEND`, `LatexArgShape`, `LatexDefinitionKind`, `LatexDefinitionPayload`, `LatexEnvironmentPayload`, `LatexMacroPayload`, `LatexRawPayload` |
 | `flm:stdlib/backends/latex/packages` | [`api::stdlib::backends::latex::packages`](crate::api::stdlib::backends::latex::packages) | `SLOT`, `ID_PREFIX`, `package_id`, `AMSMATH`, `ZREF_CLEVER`, `TEXTCASE`, `HYPERREF`, `FVEXTRA`, `NEWUNICODECHAR`, `ENUMITEM`, `AMSTHM`, `PHFTHM`, `PHFCC`, `GRAPHICX`, `ADJUSTBOX`, `CAPTION`, `TABULARRAY`, `XCOLOR`, `LatexPackageDef` |
-| `flm:stdlib/backends/latex/preamble` | [`api::stdlib::backends::latex::preamble`](crate::api::stdlib::backends::latex::preamble) | `SLOT`, `ID_PREFIX`, `piece_id`, `REFS`, `HYPERREF`, `LABEL_DISPLAY_TEXT`, `ZREF_CLEVER_TYPE`, `LABELS`, `HEADING`, `VERBATIM`, `MATH_ENVIRONMENT`, `IF_BLANK`, `USER_ARGS`, `TAB_WIDTH`, `LatexPreambleDef` |
+| `flm:stdlib/backends/latex/preamble` | [`api::stdlib::backends::latex::preamble`](crate::api::stdlib::backends::latex::preamble) | `SLOT`, `ID_PREFIX`, `piece_id`, `REFS`, `HYPERREF`, `LABEL_DISPLAY_TEXT`, `ZREF_CLEVER_TYPE`, `LABELS`, `HEADING`, `VERBATIM`, `MATH_ENVIRONMENT`, `IF_BLANK`, `IF_TRUE`, `USER_ARGS`, `TAB_WIDTH`, `LatexPreambleDef` |
 | `flm:stdlib/backends/lowering` | [`api::stdlib::backends::lowering`](crate::api::stdlib::backends::lowering) | `LoweredTrees`, `LoweringStage`, `lowered_table_name`, `is_blank`, `stage_trimmed` |
+| `flm:stdlib/backends/pieces` | [`api::stdlib::backends::pieces`](crate::api::stdlib::backends::pieces) | `SLOT`, `TREES`, `pieces_of_tree`, `own_trees`, `content_trees`, `trees_placed_in_pieces`, `content_trees_outside_pieces`, `PieceCommand`, `PieceUse`, `piece_command` |
 | `flm:stdlib/backends/pres` | [`api::stdlib::backends::pres`](crate::api::stdlib::backends::pres) | `PAR`, `BLOCK`, `BLOCK_HEADING`, `RUNIN_HEADING`, `SPAN`, `LIST`, `CELLS`, `LINES`, `LINE`, `VERBATIM`, `MATH_PASSTHROUGH`, `MATH_TEXT`, `LINK`, `IMAGE`, `UNSUPPORTED`, `DROPPED`, `UNKNOWN`, `DECO_RUNIN`, `DECO_FINAL`, `DECO_MARGIN`, `DECO_MARK`, `SUBTREE`, `ALL`, `BODY_SLOT`, `LABEL_SLOT`, `ITEM_SLOT`, `CELL_SLOT` |
 | `flm:stdlib/backends/text` | [`api::stdlib::backends::text`](crate::api::stdlib::backends::text) | `FLUSH_RIGHT`, `RULED` |
 | `flm:stdlib/features/citations` | [`api::stdlib::features::citations`](crate::api::stdlib::features::citations) | `PROVIDERS_SLOT`, `CitationEntry`, `ProviderCx` |
 | `flm:stdlib/features/compose` | [`api::stdlib::features::compose`](crate::api::stdlib::features::compose) | `TEMPLATES_SLOT`, `ENGINES_SLOT`, `TemplateCx` |
+| `flm:stdlib/features/headings` | [`api::stdlib::features::headings`](crate::api::stdlib::features::headings) | `FEATURE`, `HEADING`, `BACKMATTER`, `EFFECTIVE_SETTINGS`, `heading_kinds`, `heading_node` |
 | `flm:stdlib/features/math` | [`api::stdlib::features::math`](crate::api::stdlib::features::math) | `ANCHORS`, `COUNTERS`, `MATH`, `ENVIRONMENT`, `ENVIRONMENTS`, `CONTENT`, `RENDERED`, `KIND`, `COUNTER`, `LINES_PACKAGE`, `LINEBREAK_COMMAND`, `TAG_COMMAND`, `NONUMBER_COMMAND`, `TEXT`, `TEXT_COMMANDS`, `ENSUREMATH`, `FORMULA_ROLE`, `formula_attributes`, `equation_lines`, `formula_display`, `environment_numbered`, `line_frames`, `number_text`, `stage_tag_content`, `environment_opening`, `line_closing`, `stage_lines`, `normalize_line_newlines`, `environment_closing`, `group_opening`, `group_closing`, `group_tex`, `line_tex` |
+| `flm:stdlib/features/metadata` | [`api::stdlib::features::metadata`](crate::api::stdlib::features::metadata) | `FIELDS_SLOT`, `PARSED`, `VALUE`, `ParsedMetadata` |
 | `flm:stdlib/features/numbering` | [`api::stdlib::features::numbering`](crate::api::stdlib::features::numbering) | `COUNTERS`, `COUNTERS_SLOT`, `STYLES_SLOT`, `WITHIN_JOINERS_SLOT`, `NUMBER_WRITERS_SLOT`, `PARENT_SETS_SLOT`, `CounterDecl`, `CounterStyleDecl`, `Delimiters`, `FormatOptions`, `NumberTemplate`, `ParentSetDecl`, `PluralWords`, `PrefixWords`, `Within`, `Counters` |
-| `flm:stdlib/features/refs` | [`api::stdlib::features::refs`](crate::api::stdlib::features::refs) | `ANCHORS`, `SAFE_LABELS`, `LABELS`, `REF_RESOLUTIONS`, `FIELDS_ARG`, `LABEL_FIELD`, `TARGET_ARG`, `LABEL_PACKAGE`, `TARGET_ARG_ROLE`, `DEFINED_LABEL_ARG_ROLE`, `label_fields_arg`, `label_uses`, `point_labels`, `stage_label`, `stage_label_group`, `Anchors` |
-| `flm:stdlib/features/userdefs` | [`api::stdlib::features::userdefs`](crate::api::stdlib::features::userdefs) | `LoweringRule`, `element_name_under`, `expand_in_tree_rule_for`, `write_math_run` |
+| `flm:stdlib/features/refpoints` | [`api::stdlib::features::refpoints`](crate::api::stdlib::features::refpoints) | `REFPOINTS`, `RefPoints`, `RefPointRecords` |
+| `flm:stdlib/features/refs` | [`api::stdlib::features::refs`](crate::api::stdlib::features::refs) | `ANCHORS`, `SAFE_LABELS`, `LABELS`, `REF_RESOLUTIONS`, `LABEL_IDENTITIES`, `TARGET_IDENTITIES`, `FIELDS_ARG`, `LABEL_FIELD`, `TARGET_ARG`, `LABEL_PACKAGE`, `TARGET_ARG_ROLE`, `DEFINED_LABEL_ARG_ROLE`, `label_fields_arg`, `label_uses`, `point_labels`, `site_targets`, `stage_label`, `stage_label_group`, `Anchors`, `RefResolutions`, `SiteResolutions` |
+| `flm:stdlib/features/userdefs` | [`api::stdlib::features::userdefs`](crate::api::stdlib::features::userdefs) | `LoweringRule`, `DefinitionData`, `element_name_under`, `expand_in_tree_rule_for`, `write_math_run` |
+| `flm:stdlib/features/xnotes` | [`api::stdlib::features::xnotes`](crate::api::stdlib::features::xnotes) | `EFFECTIVE_SETTINGS` |
+| `flm:stdlib/placing` | [`api::stdlib::placing`](crate::api::stdlib::placing) | `PlacingCommand`, `placing_command` |
 | `flm:techy/error` | [`api::techy::error`](crate::api::techy::error) | `Severity` |
-| `flm:techy/extract` | [`api::techy::extract`](crate::api::techy::extract) | `parse_keyval_drop_annotations`, `KeyVals`, `KeyValEntry` |
+| `flm:techy/extract` | [`api::techy::extract`](crate::api::techy::extract) | `keyvals_argument`, `ParsedKeyVals`, `ParsedKeyValEntry`, `ParsedKeyValValue`, `parse_keyval_drop_annotations`, `KeyVals`, `KeyValEntry` |
 | `flm:techy/node` | [`api::techy::node`](crate::api::techy::node) | `Node`, `Descendants`, `Tree`, `NodeKindName`, `Nodes` |
 | `flm:techy/transform` | [`api::techy::transform`](crate::api::techy::transform) | `Staged`, `Restage`, `Restager`, `RestagedArgument`, `RestagedSlot` |

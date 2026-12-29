@@ -387,7 +387,7 @@ fn runsh_runs_sh_and_reports_the_files_it_collected() {
 /// prepared by a request that does not, is refused by the loader.
 #[test]
 fn runsh_is_refused_by_a_library_request_that_does_not_offer_programs() {
-    use flm_host::packages::ExtensionFolder;
+    use flm_host::extensions::ExtensionFolder;
     use flm_host::session::{Input, PrepareErrorKind, Request, prepare};
 
     let dir = folder("runsh-library");
@@ -438,7 +438,7 @@ fn schema_of_a_front_matter_with_the_document_lists_the_scripted_feature() {
     // The document's front matter is valid under it, and a setting of the wrong type is not.
     let text = std::fs::read_to_string(dir.join("wordcount.flm")).unwrap();
     let split = flm_host::seed::split(&text).unwrap();
-    let front_matter = |text: &str| flm_host::seed::read_front_matter(text, split.front_matter_line).unwrap().to_json();
+    let front_matter = |text: &str| flm_host::yaml::read(text, split.front_matter_line).unwrap().to_json();
     let written = split.front_matter.unwrap();
     assert!(validator::valid(&schema, &schema, &front_matter(written)));
     assert!(!validator::valid(&schema, &schema, &front_matter(&written.replace("min_length: 4", "min_length: four"))));
@@ -448,7 +448,7 @@ fn schema_of_a_front_matter_with_the_document_lists_the_scripted_feature() {
 fn schema_of_an_extension_validates_the_test_manifests() {
     let dir = folder("schema-extension");
     let schema = printed_schema(&dir, "extension", &[]);
-    let manifest = |path: &Path| flm_host::seed::read_front_matter(&std::fs::read_to_string(path).unwrap(), 1).unwrap().to_json();
+    let manifest = |path: &Path| flm_host::yaml::read(&std::fs::read_to_string(path).unwrap(), 1).unwrap().to_json();
     let mut files = vec![
         scripts().join("wordcount/flmextension.yaml"),
         scripts().join("twopack/flmextension.yaml"),
@@ -461,6 +461,6 @@ fn schema_of_an_extension_validates_the_test_manifests() {
     for file in &files {
         assert!(validator::valid(&schema, &schema, &manifest(file)), "the schema of a manifest refuses `{}`", file.display());
     }
-    let wrong = flm_host::seed::read_front_matter("extension:\n  engines: js\n", 1).unwrap().to_json();
+    let wrong = flm_host::yaml::read("extension:\n  engines: js\n", 1).unwrap().to_json();
     assert!(!validator::valid(&schema, &schema, &wrong));
 }

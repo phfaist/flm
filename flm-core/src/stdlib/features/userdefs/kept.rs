@@ -9,8 +9,8 @@
 //! beside the definition for the [style
 //! file](crate::stdlib::backends::latex::style) (the `.sty` file written
 //! beside the recomposed LaTeX document), or instantiates the template when
-//! the definition cannot be written back as LaTeX or a rule needs a
-//! placeholder's characters. A plan for the `latex-recomposed` backend keeps
+//! the definition cannot be written back as LaTeX or its template can be lowered
+//! only at a use site. A plan for the `latex-recomposed` backend keeps
 //! the use sites of every `per-plan` definition, so this module decides how an
 //! author's definitions appear in the recomposed LaTeX; the rendering guide
 //! describes the result for authors ([user definitions in the recomposed
@@ -26,7 +26,7 @@
 //! | rule | name | default | what it does |
 //! |---|---|---|---|
 //! | `instantiate-at-lowering` ([`InstantiateAtLowering`]) | `flm.userdefs.<kind>.<name>.lower.instantiate-at-lowering` | never; a plan request selects it by name | expands the use site through the expand pass and lowers the result in its place |
-//! | `emit-call` ([`EmitCall`]) | `flm.userdefs.<kind>.<name>.lower.emit-call` | on the `latex-recomposed` backend | writes the use site as a call of the definition, and the definition itself into the style file; instantiates the use site instead when the definition is not recomposable or a rule of its template needs a placeholder's characters |
+//! | `emit-call` ([`EmitCall`]) | `flm.userdefs.<kind>.<name>.lower.emit-call` | on the `latex-recomposed` backend | writes the use site as a call of the definition, and the definition itself into the style file; instantiates the use site instead when the definition is not recomposable or its template can be lowered only at a use site |
 //!
 //! Both rules require `flm.userdefs.kept`, so selecting either puts the
 //! `flm.userdefs.keep` marker stage into the plan and excludes the expansion of
@@ -75,16 +75,28 @@
 //! `emit-call` writes a definition as one LaTeX definition only when it is
 //! *recomposable*: when a backend can write it as one definition of its own
 //! output language. [`NotRecomposable`] lists the reasons a definition may not
-//! be: its nature (a special character sequence), its author's choice (the
-//! expansion policy `always`), an error already reported (a refused
-//! definition), or the use, in its template or a default value, of a
-//! `per-plan` definition that is not recomposable; two further reasons exist
-//! only for definitions declared in Rust by an extension. Every other definition is recomposable:
+//! be: its nature (a special character sequence, or a definition that declares
+//! a terminated argument), its author's choice (the expansion policy
+//! `always`), an error already reported (a refused definition), a blank test
+//! that LaTeX would answer differently (section "The conditionals of a
+//! template" below), a loop `\Foreach` in its template or a default value
+//! ([`NotRecomposable::Foreach`]), a placeholder there that reads an argument
+//! whose value is a list or a map, such as a key-value argument
+//! ([`NotRecomposable::DataArgument`]), a placeholder function there
+//! ([`NotRecomposable::Function`]), the use there of a `per-plan` definition
+//! that is not recomposable, or a use there that passes a placeholder to an
+//! `always` definition that reads what it receives
+//! ([`NotRecomposable::ReadsPlaceholder`]). Two further reasons exist only for
+//! definitions declared in Rust by an extension: a placeholder whose content an
+//! expansion hook computes, and an argument read by a parser of a feature that
+//! gives the definition no shape ([`DefinitionShape::NoShape`]). Every other
+//! definition is recomposable:
 //!
-//! - arguments of every shape a definition can declare, at any position: a
-//!   `{…}` group, an optional `[…]` group, a characters-only group, a
-//!   key-value group, a verbatim argument, a `*` marker and a tack-on
-//!   argument;
+//! - arguments of every standard kind except a terminated argument, at any
+//!   position: a `{…}` group, an optional `[…]` group, a characters-only
+//!   group, a verbatim argument, a `*` marker, a tack-on argument, and a
+//!   key-value argument or a comma-separated argument that the templates do not
+//!   read;
 //! - a template and default values that are content around their placeholders
 //!   and their conditionals;
 //! - an environment's template, regardless of what it does with its body;
@@ -99,16 +111,16 @@
 //!   site.
 //!
 //! All but one of the decisions about the shape of the LaTeX definition are
-//! taken when the registry is built: the `userdefs` feature's late-initialization build
-//! hook calls [`record_recomposability`], which records on each definition
-//! whether it is recomposable and the arguments its calls write
-//! ([`RegistryBuildFacts`], read back through
+//! taken when the registry is built: the `userdefs` feature's
+//! late-initialization build hook calls [`record_recomposability`], which
+//! records on each definition whether it is recomposable and the arguments its
+//! calls write ([`RegistryBuildFacts`], read back through
 //! [`UserDefinition::recomposable`] and
 //! [`UserDefinition::effective_signature`]). The remaining decision is taken
-//! when the template is lowered, and it is the same at every use site: whether a
-//! rule of the template needs the characters of a placeholder (next section).
-//! A use site of a recomposable definition is written as a call in every other
-//! case.
+//! when the template is lowered, and it is the same at every use site: whether
+//! a rule of the template needs the characters of a placeholder, or the target
+//! of a reference that depends on the use (next two sections). A use site of a
+//! recomposable definition is written as a call in every other case.
 //!
 //! *Verbatim blocks* (content that LaTeX reads character by character from the
 //! file it is written in) do not prevent recomposition. Wherever a verbatim
@@ -135,10 +147,11 @@
 //! label template), through
 //! [`spelling_at_lowering`](crate::core::lowering::spelling_at_lowering). A
 //! placeholder has no characters until the template is expanded, so the rule
-//! returns [`LowerError::PlaceholderCharacters`].
+//! returns [`LowerError::NeedsUseSite`], for the reason
+//! [`UseSiteReason::PlaceholderCharacters`](crate::core::lowering::UseSiteReason::PlaceholderCharacters).
 //!
 //! `emit-call` lowers the template as a synthesized value. When that lowering
-//! returns `PlaceholderCharacters`, the rule expands the use site instead of
+//! returns `NeedsUseSite`, the rule expands the use site instead of
 //! writing a call (as for a definition that is not recomposable) and stages
 //! nothing for the style file (to *stage* a node is to build it into the
 //! lowered tree through the [`Lowerer`]). The template is the same at every use site, so
@@ -156,6 +169,21 @@
 //! it ([`Lowerer::splice`]). Each use site of such a definition therefore
 //! lowers the template once, discards that lowering and then lowers its
 //! expansion: the lowering is done twice per use site.
+//!
+//! # Where a reference's target depends on the use
+//!
+//! A template belongs to no place of the document. Which label a reference in
+//! it refers to can therefore depend on where the definition is used, if a
+//! [rule for the identities of
+//! labels](crate::stdlib::features::refs::identities) makes the labels local to
+//! a place, for instance to a source. That rule then gives the target the
+//! answer [`TargetIdentity::AtUse`](crate::stdlib::features::refs::TargetIdentity::AtUse),
+//! and the lowering of the reference returns [`LowerError::NeedsUseSite`], for
+//! the reason
+//! [`UseSiteReason::TargetIdentity`](crate::core::lowering::UseSiteReason::TargetIdentity).
+//! `emit-call` treats it as in the previous section: every use site of the
+//! definition is expanded, and each reference is written with the label of its
+//! own place. The standard rule never gives this answer.
 //!
 //! # A template that declares a reference point
 //!
@@ -184,9 +212,9 @@
 //! synthesized value too and is refused in the same way.
 //!
 //! A reference in a template declares no reference point. A reference whose
-//! target is fixed is written as a reference anywhere is, and one whose target
-//! a placeholder completes needs that placeholder's characters, so the use
-//! sites are expanded (previous section).
+//! target is fixed is written as a reference anywhere is. The use sites are
+//! expanded where a placeholder completes the target, and where the target
+//! depends on the use (previous sections).
 //!
 //! # The canonical call
 //!
@@ -201,24 +229,23 @@
 //! An *effective argument* is one brace group of a call, in the order of the
 //! definition's *effective signature* ([`EffectiveSignature`]):
 //!
-//! - first one **value** per declared argument a template can refer to (the
-//!   declared arguments that are not tack-on arguments), in the order
-//!   declared, holding what the expansion would substitute for a
+//! - first one **value** per declared argument whose value is content (a tack-on
+//!   argument, a key-value argument and a comma-separated argument have none
+//!   here), in the order declared, holding what the expansion would substitute for a
 //!   placeholder of that argument: the content the use site wrote; or, where
 //!   the use site left the argument out, the argument's declared default
 //!   value, instantiated at that use site
 //!   ([`ModeVariant::instantiate_default`]) and lowered in its place; or
-//!   nothing. The argument's declared shape plays no part: a key-value
-//!   argument's value is the group the use site wrote, keys included, since
-//!   FLM never reads the keys separately; a verbatim argument's value is the
-//!   characters written between its delimiters, written as text like any other
-//!   content, since the delimiters belong to the use site's syntax. The group a
-//!   call passes is therefore always an ordinary brace group, and no LaTeX
-//!   verbatim argument (`v`) is ever declared;
-//! - then one **flag** per declared argument the template asks a *provided*
-//!   question about (whether the use site wrote it), in the order declared,
-//!   holding `\BooleanTrue` where the use site wrote that argument and
-//!   `\BooleanFalse` where it did not.
+//!   nothing. The argument's declared shape plays no part: a verbatim
+//!   argument's value is the characters written between its delimiters,
+//!   written as text like any other content, since the delimiters belong to
+//!   the use site's syntax. The group a call passes is therefore always an
+//!   ordinary brace group, and no LaTeX verbatim argument (`v`) is ever
+//!   declared;
+//! - then one **flag** per declared argument about which the template asks a
+//!   question that the flag answers (section "The conditionals of a template"
+//!   below), in the order declared, holding `\BooleanTrue` where the use site
+//!   wrote that argument and `\BooleanFalse` where it did not.
 //!
 //! A **tack-on argument** (the argument that absorbs the field macros, such
 //! as a `\label{…}`, written at its position in a call, after the arguments
@@ -296,10 +323,12 @@
 //! each, in the same order: `\flmUDbig{{a}{b}{c}…}`. The definition then takes
 //! one parameter, and its body reads effective argument *n* out of it with the
 //! style file's accessor: `\flmArg{<n>}{#1}` for a value, `\flmIfArgTF` for a
-//! flag and `\flmIfArgBlankTF` for a blank test, which the definition piece
+//! flag, `\flmIfArgBlankTF` for a blank test and `\flmIfArgTrueTF` for a truth
+//! test. The last is defined by [`preamble::if_true_piece`], and the other three by
+//! the definition piece
 //! (a unit of LaTeX definitions registered under an identifier;
 //! [`LatexPreambleDef`](crate::stdlib::backends::latex::LatexPreambleDef))
-//! [`preamble::user_args_piece`] defines and a packed definition requires. A
+//! [`preamble::user_args_piece`], which a packed definition requires. A
 //! definition of nine effective arguments or fewer keeps the plain form, with
 //! `#1` to `#9`. No number of arguments prevents recomposition.
 //!
@@ -309,22 +338,67 @@
 //! the [template language](crate::lang::rewrites::userdefs::template), and
 //! what each conditional becomes is decided once, when the style file's
 //! definition is written, from the definition's arguments and its effective
-//! signature. **No conditional prevents recomposition.** Each becomes one of
-//! three things:
+//! signature. A test of content (`\ifblank`, `\notblank`, or a *boolean* question)
+//! prevents recomposition in two cases: about the body of an environment
+//! ([`NotRecomposable::BlankTestOfBody`]), and about an argument whose default
+//! value has a conditional at its top level
+//! ([`NotRecomposable::BlankTestOfDefault`]). The blank test of FLM counts such a
+//! conditional as content, whichever branch it selects, while a call carries the
+//! selected branch alone, which may be empty. Every other conditional becomes one
+//! of four things:
 //!
 //! - the branch its answer selects, where the answer cannot change from one use
-//!   site to the next: a question about an argument that is always written, a
-//!   question about an argument with a declared default value (which always
-//!   has a value), a *value*, *no value* or *provided* question whose test
-//!   argument is not exactly one placeholder, or a blank test whose test
+//!   site to the next: a *value*, *no value* or *provided* question about an
+//!   argument that is always written or about the body, a *value* or *no value*
+//!   question about an argument with a declared default value (which always has
+//!   a value), a *value*, *no value*, *provided* or *boolean* question whose
+//!   test argument is not exactly one placeholder, or a blank test whose test
 //!   argument holds content other than placeholders, or nothing;
 //! - LaTeX's `\IfBooleanTF` over the flag the call passes, where the answer
 //!   depends on whether the use site wrote the argument (a *provided*
-//!   question, or a *value* or *no value* question about an argument that can
-//!   be left out and has no default value);
+//!   question; a *value* or *no value* question about an argument that can
+//!   be left out and has no default value; a *boolean* question about a marker
+//!   such as `*` without a default value, since a marker that is written holds);
 //! - the style file's blank test (`\flmIfBlankTF`, the definition piece
 //!   [`IF_BLANK`](crate::stdlib::backends::latex::preamble::IF_BLANK)) over
-//!   the values, for `\ifblank` and `\notblank`.
+//!   the values, for `\ifblank` and `\notblank`;
+//! - the style file's truth test (`\flmIfTrueTF`, the definition piece
+//!   [`IF_TRUE`](crate::stdlib::backends::latex::preamble::IF_TRUE)) over the
+//!   value, for a *boolean* question about any other argument. It answers as FLM
+//!   does for a blank value, `true` and `false`. FLM reports any other value at the
+//!   use site when the use site is lowered.
+//!
+//! The style file's blank test reads the tokens that the definition receives. FLM reads
+//! the content of the argument, after it has evaluated the placeholders and the
+//! conditionals of the template in which the use is written. The two answers
+//! differ in three cases, which the recomposition does not detect:
+//!
+//! - A use of a kept definition is written inside the template of another kept
+//!   definition, and its argument holds only conditionals written as LaTeX
+//!   tests, or only placeholders of a definition with packed arguments. Where
+//!   these give nothing, FLM's answer is *blank*. LaTeX's is *not blank*,
+//!   because the argument holds the tokens of the test or of the accessor. An
+//!   example is `\inner{\IfValueT{#1}{#1}}` in the template of `\outer`, used
+//!   without the argument of `\outer`. The truth test expands such an argument, and
+//!   answers as FLM does.
+//! - The argument holds content that FLM counts as not blank and that writes no
+//!   LaTeX token. FLM's answer is *not blank* and LaTeX's is *blank*. An example
+//!   is a default value that holds only a use of an `always` definition whose
+//!   template is empty.
+//! - The template of an environment passes the body as the argument of another
+//!   kept definition, and the body holds only whitespace. FLM's answer is *not
+//!   blank*. LaTeX's is *blank*, because LaTeX removes the whitespace at both
+//!   ends of a body that it passes as an argument. An example is
+//!   `\inner{#{body}}` in the template of an environment whose body is one line
+//!   break. [`NotRecomposable::BlankTestOfBody`] covers only a test that the
+//!   environment's own template asks.
+//!
+//! A value that is no truth value is not reported in one case: the use that tests it is
+//! written in the template of another kept definition and holds a placeholder of that
+//! template. An example is `\inner{#1}` in the template of `\outer`, for the use
+//! `\outer{maybe}`. LaTeX alone replaces the placeholder there, so FLM does not read the
+//! value. LaTeX's test holds for such a value (`maybe`), where the other outputs report
+//! `flm.userdefs.bad-truth-value` and the test does not hold.
 //!
 //! What a conditional becomes is written into the copy of the template that
 //! `emit-call` lowers (section "The copy of the template" below), so a use
@@ -357,8 +431,8 @@
 //! exactly as `emit-call` stages it in text. A definition that applies in
 //! mathematics mode alone, and a definition used both in text and inside
 //! mathematics, therefore each reach the style file once. A use site of a
-//! definition that is not recomposable, or whose template needs a
-//! placeholder's characters, is written as its expansion, the one
+//! definition that is not recomposable, or whose template can be lowered only
+//! at a use site, is written as its expansion, the one
 //! `instantiate-at-lowering` computes, written back as LaTeX source. A template for
 //! mathematics mode is written into its definition construct by the same
 //! writer, each placeholder as its parameter.
@@ -421,7 +495,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use techy::core::Lang;
-use techy::core::node::{BuildId, NodeKind, NodeRef, NodeTree};
+use techy::core::node::{BuildId, NodeId, NodeKind, NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
 use techy::latexlike::{InvocationSyntaxData, Mode};
 use techy::source::SourceSpan;
@@ -435,17 +509,20 @@ use crate::lang::copy::{ValueContent, copy_run_into_value};
 use crate::lang::flm::FlmCallableType;
 use crate::lang::guard::{self, GuardPolicy};
 use crate::lang::mint::{DefinitionShape, FlmArgumentParser, is_math_text_command};
-use crate::lang::rewrites::userdefs::definition::{is_tack_on, substituted_argument_nodes};
-use crate::lang::rewrites::userdefs::instantiate::{is_blank_node, is_noise};
-use crate::lang::rewrites::userdefs::template::{Branches, Conditional, ConditionalTest};
-use crate::lang::rewrites::userdefs::{
-    CompiledTemplate, Definition, DefinitionKind, DefinitionModes, EffectiveSignature,
-    ExpandOptions, ExpandPolicy, ExpandSet, ModeVariant, NotRecomposable, PlaceholderTarget,
-    RegistryBuildFacts, UserDefinition, expand,
+use crate::lang::rewrites::userdefs::definition::{is_marker, is_tack_on, substituted_argument_nodes};
+use crate::lang::rewrites::userdefs::instantiate::is_blank_node;
+use crate::lang::rewrites::userdefs::template::{
+    single_test_node, Branches, Conditional, ConditionalTest,
 };
-use crate::lang::mint::is_field_named;
+use crate::lang::rewrites::userdefs::{
+    CompiledDefinition, CompiledTemplate, Definition, DefinitionBindings, DefinitionKind, DefinitionModes,
+    EffectiveSignature, Expand, ExpandOptions, ExpandPolicy, ExpandSet, ModeVariant,
+    NotRecomposable, PlaceholderTarget, RegistryBuildFacts, TemplateLanguage, UserDefinition,
+    compile_with, expand, expand_kept, instantiate as instantiate_template,
+};
+use crate::lang::mint::{has_key_known_at_use, is_field_named};
 use crate::lang::text::read_chars;
-use crate::lang::{Flm, FlmDiagnostics};
+use crate::lang::{BuiltLang, Flm, FlmDiagnostics};
 use crate::model::aspects::Referenceable;
 use crate::model::element::{element_of, element_value};
 use crate::model::names::{ElementName, Name, RuleName};
@@ -536,13 +613,17 @@ fn recomposed_variant(definition: &UserDefinition) -> Option<Arc<ModeVariant>> {
 /// take, when the argument's parser reports that no LaTeX argument expresses it
 /// ([`DefinitionShape::NoShape`]); `None` otherwise.
 ///
-/// **No standard argument parser is refused**: each returns
-/// [`DefinitionShape::Value`]. A canonical call writes one brace group per
-/// effective argument, so the form of an argument in the FLM source never
-/// reaches LaTeX: a key-value argument is a value like any other, since FLM
-/// never reads the keys separately, and a verbatim argument is the characters
-/// the use site wrote between its delimiters, lowered in its value group like
-/// any other content.
+/// Of the standard argument kinds, only a terminated argument
+/// ([`ArgStdKind::Terminated`](crate::lang::mint::ArgStdKind::Terminated)) is
+/// refused; every other kind returns [`DefinitionShape::Value`]. A canonical
+/// call writes one brace group per effective argument, so the form of such an
+/// argument in the FLM source never reaches LaTeX: the characters that the use
+/// site wrote between the delimiters of a verbatim argument are lowered as
+/// content in the argument's group.
+///
+/// An argument whose value is a list or a map, a key-value argument or a
+/// comma-separated argument, is not refused: a call writes no value for it, and
+/// [`check_data_arguments`] refuses a definition that reads it.
 ///
 /// A *tack-on* argument (the argument that absorbs the field macros, such as a
 /// `\label{…}`, written at its position in a call) is not refused either: a
@@ -567,29 +648,19 @@ fn shape_token(kind: &dyn FlmArgumentParser) -> Option<&'static str> {
 /// a template can meaningfully ask whether the use site wrote it. The parser
 /// decides ([`can_match_empty`](techy::core::constructs::ArgumentParser::can_match_empty)).
 ///
-/// A mandatory argument, a characters-only argument and a verbatim argument
-/// are always written (a verbatim argument is delimited text the use site must
-/// write), so every question about one is decided when the style file is
-/// written. The three standard kinds that can be left out are an optional
-/// argument, a key-value argument (parsed exactly like an optional one) and a
-/// `*` marker. A tack-on argument is absent where the use site wrote no field
-/// macro at its position, but no template can ask about one (a reference to it
-/// refuses the definition, which is then not compiled), so the question is
-/// never asked about it.
+/// A mandatory argument, a characters-only argument and a verbatim argument are
+/// always written (a verbatim argument is delimited text the use site must
+/// write), so every *provided*, *value* and *no value* question about one is
+/// decided when the style file is written. A standard kind that can be left out
+/// is an optional one, such as an optional argument, a key-value argument, an
+/// optional comma-separated argument or a `*` marker. A tack-on argument is
+/// absent where the use site wrote no field macro at its position, but no
+/// template can ask about one (a reference to it refuses the definition, which is
+/// then not compiled), so the question is never asked about it.
 // techy's argument-parser trait already asks this question, so FLM's trait does
 // not ask it a second time: two answers to one question could disagree.
 fn can_be_absent(kind: &Arc<dyn FlmArgumentParser>) -> bool {
     kind.can_match_empty()
-}
-
-/// Returns the one node of a conditional's test argument that a value test
-/// reads, when there is exactly one; `None` otherwise. Comments and whitespace
-/// around it are skipped, as the tests themselves skip them.
-fn single_test_node<'t>(node: &NodeRef<'t, Flm>) -> Option<NodeRef<'t, Flm>> {
-    let argument = node.argument_content_nodes(0)?;
-    let mut significant = argument.iter().filter(|child| !is_noise(child));
-    let first = significant.next()?;
-    significant.next().is_none().then_some(first)
 }
 
 /// Returns the argument that a placeholder node of `template` refers to, as an
@@ -708,17 +779,21 @@ impl Recomposition<'_> {
     /// Both the flags of an effective signature ([`effective_signature`]) and
     /// the LaTeX of a conditional ([`Recomposition::conditional_latex`]) are
     /// computed with this function, so the two cannot disagree. An argument
-    /// that is always written needs no flag; a *provided* question ("did the use
-    /// site write it?") always needs one; and a *no value* or *value* question
-    /// needs one exactly when the argument has no declared default value,
-    /// because the question is then the same as *provided* (with a default
-    /// value there is always a value, regardless of what the use site wrote).
+    /// that is always written needs no flag; for any other, a *provided*
+    /// question ("did the use site write it?") always needs one; and a *no
+    /// value* or *value* question needs one exactly when the argument has no
+    /// declared default value, because the question is then the same as
+    /// *provided* (with a default value there is always a value, regardless of
+    /// what the use site wrote). A *boolean* question is the same as *provided*
+    /// for a marker without a default value ([`is_marker`]); about any other
+    /// argument, the truth test of its value answers it.
     fn flag_answers(&self, test: ConditionalTest, index: usize) -> bool {
-        if !self.kind(index).is_some_and(can_be_absent) {
+        let Some(kind) = self.kind(index).filter(|kind| can_be_absent(kind)) else {
             return false;
-        }
+        };
         match test {
-            ConditionalTest::Boolean => true,
+            ConditionalTest::Provided => true,
+            ConditionalTest::Boolean => is_marker(&**kind) && !self.has_default(index),
             ConditionalTest::NoValue | ConditionalTest::Value => !self.has_default(index),
             ConditionalTest::Blank | ConditionalTest::NotBlank => false,
         }
@@ -735,47 +810,57 @@ impl Recomposition<'_> {
                     continue;
                 }
                 match placeholder_argument(template, &child) {
-                    Some(index) if self.signature.value_position(index).is_some() => {
-                        found.placeholders.push(index);
-                    }
-                    _ => found.other_content = true,
+                    Some(index) => found.placeholders.push(index),
+                    None => found.other_content = true,
                 }
             }
         }
-        found.single = found.placeholders.len() == 1
-            && single_test_node(node)
-                .is_some_and(|single| placeholder_argument(template, &single).is_some());
+        if let Some(single) = single_test_node(node) {
+            found.single =
+                found.placeholders.len() == 1 && placeholder_argument(template, &single).is_some();
+            found.body = is_body_placeholder(template, &single);
+        }
         found
     }
 
     /// Returns what the recomposition writes for the conditional `conditional`
     /// whose test argument holds `arg`.
     ///
-    /// Three tests (*no value*, *value*, *provided*) read a test argument that
-    /// is exactly one placeholder, and give "no" (for *value*, "yes") for any
-    /// other test argument, so a test argument of any other form is decided
-    /// here rather than when LaTeX runs. Where the question is about an
-    /// argument the use site may or may not have written, the call carries the
-    /// answer as a flag, and the body reads it with LaTeX's `\IfBooleanTF`.
-    /// Where the answer cannot change from one use site to the next, the
-    /// conditional is replaced by the branch it selects and nothing of the test
-    /// is written. The blank test reads its whole test argument: anything that
-    /// is neither a comment nor a placeholder decides the answer as "not
-    /// blank". What is left is a run of placeholders, whose values the style
-    /// file's blank test tests together; this is correct, since the run of
-    /// value groups holds no token exactly when each of them holds none.
+    /// Four tests (*no value*, *value*, *provided*, *boolean*) read a test
+    /// argument that is exactly one placeholder, and give "no" (for *value*,
+    /// "yes") for any other test argument, so a test argument of any other form
+    /// is decided here rather than when LaTeX runs. Where the question is about
+    /// an argument the use site may or may not have written, the call carries the
+    /// answer as a flag, and the body reads it with LaTeX's `\IfBooleanTF`. Where
+    /// the answer cannot change from one use site to the next, the conditional is
+    /// replaced by the branch it selects and nothing of the test is written. The
+    /// blank test reads its whole test argument: anything that is neither a
+    /// comment nor a placeholder decides the answer as "not blank". What is left
+    /// is a run of placeholders, whose values the style file's blank test tests
+    /// together; this is correct, since the run of value groups holds no token
+    /// exactly when each of them holds none. A *boolean* question that no flag
+    /// answers is the style file's truth test of its one placeholder.
     fn conditional_latex(
         &self,
         conditional: Conditional,
         arg: &TestArgument,
     ) -> ConditionalLatex {
         match conditional.test {
-            ConditionalTest::NoValue | ConditionalTest::Value | ConditionalTest::Boolean => {
+            // The body is always written, so it always has a value.
+            ConditionalTest::NoValue | ConditionalTest::Value | ConditionalTest::Provided
+                if arg.body =>
+            {
+                ConditionalLatex::Settled(conditional.test != ConditionalTest::NoValue)
+            }
+            ConditionalTest::NoValue
+            | ConditionalTest::Value
+            | ConditionalTest::Provided
+            | ConditionalTest::Boolean => {
                 let single = arg.single.then(|| arg.placeholders.first().copied()).flatten();
                 let Some(index) = single else {
                     // Nothing to substitute is the one thing a test argument
                     // that is not a single placeholder cannot be, so *no value*
-                    // fails, *value* holds, and *provided* fails.
+                    // fails, *value* holds, and the other two fail.
                     return ConditionalLatex::Settled(conditional.test == ConditionalTest::Value);
                 };
                 let flag =
@@ -786,6 +871,12 @@ impl Recomposition<'_> {
                     Some(parameter) => ConditionalLatex::Flag {
                         parameter,
                         invert: conditional.test == ConditionalTest::NoValue,
+                    },
+                    // Every argument that a recomposed template tests has a value group
+                    // ([`check_data_arguments`]).
+                    None if conditional.test == ConditionalTest::Boolean => match self.value(index) {
+                        Some(parameter) => ConditionalLatex::Truth { parameter },
+                        None => ConditionalLatex::Settled(false),
                     },
                     // A mandatory argument is always written, and an argument
                     // with a declared default always has a value: both answer
@@ -818,12 +909,21 @@ impl Recomposition<'_> {
     /// template is written as a blank test rather than decided in advance or
     /// read from a flag.
     fn needs_blank_test(&self) -> bool {
+        self.writes(|latex| matches!(latex, ConditionalLatex::Blank { .. }))
+    }
+
+    /// Whether the definition's LaTeX calls the style file's truth test, the
+    /// definition piece [`preamble::IF_TRUE`].
+    fn needs_truth_test(&self) -> bool {
+        self.writes(|latex| matches!(latex, ConditionalLatex::Truth { .. }))
+    }
+
+    /// Whether some conditional of the template is written as LaTeX for which
+    /// `wanted` holds.
+    fn writes(&self, wanted: impl Fn(&ConditionalLatex) -> bool) -> bool {
         self.variant.template().tree().root().descendants().any(|node| {
             let Some(conditional) = element_value::<Conditional>(&node) else { return false };
-            matches!(
-                self.conditional_latex(*conditional, &self.test_argument(&node)),
-                ConditionalLatex::Blank { .. }
-            )
+            wanted(&self.conditional_latex(*conditional, &self.test_argument(&node)))
         })
     }
 }
@@ -836,9 +936,12 @@ struct TestArgument {
     /// to, in order.
     placeholders: Vec<usize>,
     /// Whether the test argument is exactly one placeholder of a declared
-    /// argument, comments and whitespace aside. The three value tests require
-    /// this before they give any answer other than "no".
+    /// argument, comments and whitespace aside. The tests that read a single
+    /// placeholder require this before they give any answer other than "no".
     single: bool,
+    /// Whether the test argument is exactly one placeholder of the body,
+    /// comments and whitespace aside.
+    body: bool,
     /// Whether the test argument holds a node that is neither a comment nor a
     /// placeholder of a declared argument. Whitespace counts here, because
     /// FLM's blank test treats whitespace as content, so such a node decides
@@ -847,19 +950,21 @@ struct TestArgument {
 }
 
 /// Returns the effective signature of `definition` recomposed from `variant`:
-/// one value per declared argument a template can refer to, then one flag per
+/// one value per declared argument whose value is content, then one flag per
 /// argument whose question needs a flag ([`Recomposition::flag_answers`]).
 ///
 /// A tack-on argument has neither: no template may refer to it, so it carries
-/// no value, and a question that cannot be asked needs no flag. The values are
-/// the declared arguments that are not tack-on arguments, in declared order,
-/// which is the order [`EffectiveSignature`] records.
+/// no value, and a question that cannot be asked needs no flag. An argument whose
+/// value is a list or a map has no value: the templates do not read it
+/// ([`check_data_arguments`]), and ask at most whether the use site wrote it. The
+/// values stand in declared order, which is the order [`EffectiveSignature`]
+/// records.
 fn effective_signature(definition: &Definition, variant: &ModeVariant) -> EffectiveSignature {
     let values: Vec<usize> = definition
         .args
         .iter()
         .enumerate()
-        .filter(|(_, arg)| !is_tack_on(arg))
+        .filter(|(_, arg)| !is_tack_on(arg) && arg.kind.value_reader().is_none())
         .map(|(index, _)| index)
         .collect();
     let plain = EffectiveSignature::new(values.iter().copied(), []);
@@ -898,8 +1003,14 @@ enum ConditionalLatex {
     Blank {
         /// The LaTeX parameter numbers whose content is tested together.
         parameters: Vec<usize>,
-        /// Whether the conditional is `\notblank`.
+        /// Whether the conditional holds when the values are not blank: `\notblank`.
         invert: bool,
+    },
+    /// The truth test over the value of an argument, for `\IfBoolean…`, written with
+    /// the style file's truth test (`\flmIfTrueTF`).
+    Truth {
+        /// The effective argument that holds the value, counting from one.
+        parameter: usize,
     },
 }
 
@@ -934,10 +1045,12 @@ enum ConditionalPart {
 /// A definition whose call packs its arguments ([`Recomposition::packs`])
 /// writes the style file's own tests instead of LaTeX's, because the arguments
 /// are parts of one group rather than parameters of their own: `\flmIfArgTF`
-/// for a flag and `\flmIfArgBlankTF` for a blank test
-/// ([`preamble::user_args_piece`]). Both take a *then* and an *else* branch
-/// regardless of the branches the template's conditional has, so a
-/// conditional with one branch writes an empty group for the other.
+/// for a flag, `\flmIfArgBlankTF` for a blank test
+/// ([`preamble::user_args_piece`]) and `\flmIfArgTrueTF` for a truth test
+/// ([`preamble::if_true_piece`]). The style file's tests, the plain
+/// `\flmIfBlankTF` and `\flmIfTrueTF` among them, take a *then* and an *else* branch regardless
+/// of the branches the template's conditional has, so a conditional with one
+/// branch writes an empty group for the other.
 fn conditional_parts(
     recomposition: &Recomposition<'_>,
     conditional: Conditional,
@@ -953,10 +1066,11 @@ fn conditional_parts(
         }
         parts
     };
-    // `\<name>{<test>}{#1}{<then>}{<else>}`, the branch LaTeX's answer selects
-    // first and an empty group where the template's conditional has none.
-    let wrap_packed = |name: &str, test: String, invert: bool| {
-        let mut parts = vec![ConditionalPart::Latex(format!("\\{name}{{{test}}}{{#1}}{{"))];
+    // `<test>{<then>}{<else>}`, where `test` is a test of the style file with its
+    // arguments: the branch LaTeX's answer selects first and an empty group where the
+    // template's conditional has none.
+    let wrap_both = |test: String, invert: bool| {
+        let mut parts = vec![ConditionalPart::Latex(format!("{test}{{"))];
         for (at, holds) in [!invert, invert].into_iter().enumerate() {
             if let Some(branch) = conditional.branch_index(holds) {
                 parts.push(ConditionalPart::Branch(branch));
@@ -973,22 +1087,31 @@ fn conditional_parts(
             .unwrap_or_default(),
         ConditionalLatex::Flag { parameter, invert } => {
             if recomposition.packs() {
-                return wrap_packed(preamble::IF_ARG_COMMAND, parameter.to_string(), *invert);
+                let test = format!("\\{}{{{parameter}}}{{#1}}", preamble::IF_ARG_COMMAND);
+                return wrap_both(test, *invert);
             }
             let (name, order) = spelling("IfBoolean", conditional.branches, *invert);
             wrap(name, parameter_of(*parameter), order)
         }
         ConditionalLatex::Blank { parameters, invert } => {
-            if recomposition.packs() {
+            let test = if recomposition.packs() {
                 // The arguments tested together, as the comma-separated list
                 // the style file's blank test reads.
-                let test =
-                    parameters.iter().map(usize::to_string).collect::<Vec<String>>().join(",");
-                return wrap_packed(preamble::IF_ARG_BLANK_COMMAND, test, *invert);
-            }
-            let (_, order) = spelling("", conditional.branches, *invert);
-            let test: String = parameters.iter().copied().map(parameter_of).collect();
-            wrap(String::from(preamble::BLANK_COMMAND), test, order)
+                let list = parameters.iter().map(usize::to_string).collect::<Vec<String>>().join(",");
+                format!("\\{}{{{list}}}{{#1}}", preamble::IF_ARG_BLANK_COMMAND)
+            } else {
+                let values: String = parameters.iter().copied().map(parameter_of).collect();
+                format!("\\{}{{{values}}}", preamble::BLANK_COMMAND)
+            };
+            wrap_both(test, *invert)
+        }
+        ConditionalLatex::Truth { parameter } => {
+            let test = if recomposition.packs() {
+                format!("\\{}{{{parameter}}}{{#1}}", preamble::IF_ARG_TRUE_COMMAND)
+            } else {
+                format!("\\{}{{{}}}", preamble::TRUTH_COMMAND, parameter_of(*parameter))
+            };
+            wrap_both(test, false)
         }
     }
 }
@@ -1001,42 +1124,86 @@ fn parameter_of(number: usize) -> String {
 }
 
 /// Checks that every placeholder of a compiled tree (a template or a default
-/// value) is a placeholder of a declared argument or of the body, written
-/// without a substitution argument, as recomposition requires; returns
-/// [`NotRecomposable::HookPlaceholder`] otherwise.
+/// value) is a placeholder of a declared argument or of the body, as
+/// recomposition requires; returns [`NotRecomposable::Function`] for one that
+/// applies a function and [`NotRecomposable::HookPlaceholder`] otherwise.
 ///
 /// Where a placeholder is placed plays no part here: one placed where a rule
 /// needs its characters is found when the template is lowered, and the use
 /// sites are expanded then (see the [module
 /// documentation](self#where-a-rule-needs-an-arguments-characters)).
 ///
-/// No conditional is refused here or anywhere else: each of the fourteen is
-/// either decided when the style file is written, written as a LaTeX test over
-/// a flag the call carries ([`Recomposition::conditional_latex`]), or, in a
-/// default value, evaluated at the use site where the default value is
+/// No conditional is refused here ([`check_blank_tests`] refuses two of a
+/// template): each is either decided when the style file is written, written as a
+/// LaTeX test over a flag the call carries ([`Recomposition::conditional_latex`]),
+/// or, in a default value, evaluated at the use site where the default value is
 /// instantiated ([`resolved_default`]).
 fn check_placeholders(template: &CompiledTemplate) -> Result<(), NotRecomposable> {
     for node in template.tree().root().descendants() {
         if node.callable_type() != Some(FlmCallableType::Placeholder) {
             continue;
         }
-        // Neither branch below is reachable through a `UserDefinition` today,
-        // so no test exercises them: its vocabulary holds the arguments and
-        // the body and no hook-answered name, a substitution argument on a
-        // base reference is refused at compilation (the definition is then
-        // `NotCompiled`), and every placeholder node a compiled template
-        // holds is in its placeholder map. They guard an `Expand`
-        // implementation that answers placeholders of its own.
+        if let Some(call) = template.function_call(node.id()) {
+            return Err(NotRecomposable::Function { name: call.function.name().to_string() });
+        }
+        // A definition declared in Rust reaches the second branch below with a
+        // name whose values an expansion hook computes
+        // (`Definition::extra_placeholder`). A definition written in settings
+        // reaches neither branch: its vocabulary holds the arguments and the
+        // body. The first branch is a guard: every other placeholder node of a
+        // compiled template has a reference.
         let Some(reference) = template.placeholder(node.id()) else {
             return Err(NotRecomposable::HookPlaceholder {
                 reference: node.name().unwrap_or("").to_string(),
             });
         };
-        if reference.substitution || matches!(reference.target, PlaceholderTarget::Extra(_)) {
+        if !matches!(reference.target, PlaceholderTarget::Argument(_) | PlaceholderTarget::Body) {
             return Err(NotRecomposable::HookPlaceholder { reference: reference.written.clone() });
         }
     }
     Ok(())
+}
+
+/// Checks that a compiled tree (a template or a default value) of `definition` reads no
+/// argument whose value is a list or a map ([`read_data_argument`]); returns
+/// [`NotRecomposable::DataArgument`] otherwise.
+fn check_data_arguments(
+    definition: &Definition,
+    template: &CompiledTemplate,
+) -> Result<(), NotRecomposable> {
+    match read_data_argument(definition, template) {
+        Some(index) => Err(NotRecomposable::DataArgument { index }),
+        None => Ok(()),
+    }
+}
+
+/// The first declared argument of `definition`, as an index counting from zero, whose value is
+/// a list or a map ([`FlmArgumentParser::value_reader`]) and is read by `template`, a compiled
+/// tree of the definition. The test `\IfProvided…` reads no value: it asks whether the use site
+/// wrote the argument.
+fn read_data_argument(definition: &Definition, template: &CompiledTemplate) -> Option<usize> {
+    let asked: BTreeSet<NodeId> = (template.tree().root().descendants())
+        .filter(|node| {
+            element_value::<Conditional>(node)
+                .is_some_and(|conditional| conditional.test == ConditionalTest::Provided)
+        })
+        .filter_map(|node| Some(single_test_node(&node)?.id()))
+        .collect();
+    let read = template.placeholders().filter(|(node, _)| !asked.contains(node));
+    read.filter_map(|(_, reference)| match reference.target {
+        PlaceholderTarget::Argument(index) => Some(index),
+        _ => None,
+    })
+    .find(|index| definition.args.get(*index).is_some_and(|arg| arg.kind.value_reader().is_some()))
+}
+
+/// Checks that a compiled tree (a template or a default value) holds no loop
+/// `\Foreach`; returns [`NotRecomposable::Foreach`] otherwise. The check comes before
+/// [`check_placeholders`], which refuses the placeholders of a loop variable, so that
+/// the loop is the reason recorded.
+fn check_loops(template: &CompiledTemplate) -> Result<(), NotRecomposable> {
+    let has_loop = template.tree().root().descendants().any(|node| template.foreach(node.id()).is_some());
+    if has_loop { Err(NotRecomposable::Foreach) } else { Ok(()) }
 }
 
 /// Whether `node` is the body placeholder of `template`: the placeholder that
@@ -1109,18 +1276,80 @@ fn body_form(template: &CompiledTemplate) -> BodyForm {
     form.unwrap_or(BodyForm::Argument)
 }
 
-/// Checks that the template's own content allows recomposition: the check of
-/// [`check_placeholders`], which applies to every compiled tree. Nothing about
-/// an environment's body prevents recomposition: [`body_form`] gives a form
-/// for every template, including one that does not refer to its body.
+/// Checks that a compiled tree (the template or a default value) of `definition`
+/// allows recomposition: the checks of [`check_loops`], [`check_placeholders`] and
+/// [`check_data_arguments`]. The template must also pass [`check_blank_tests`]. No
+/// place of the body in the template prevents recomposition: [`body_form`] gives a
+/// form for every template, including one that does not refer to its body.
 ///
 /// A *verbatim block* in the template's own content does not prevent it
 /// either: it is written into the definition's body as a call of
 /// `\flmVerbatimBlock`, an ordinary macro call over brace groups, which can be
 /// written wherever any other call can.
-fn check_template(template: &CompiledTemplate) -> Result<(), NotRecomposable> {
-    check_placeholders(template)
+fn check_tree(definition: &Definition, template: &CompiledTemplate) -> Result<(), NotRecomposable> {
+    check_loops(template)?;
+    check_placeholders(template)?;
+    check_data_arguments(definition, template)
 }
+
+/// Checks that the template of `variant` holds no test of content (`\ifblank`,
+/// `\notblank` and `\IfBoolean…`) for which the definition alone shows that LaTeX
+/// can answer differently from FLM. A definition that passes the check can still get
+/// another answer from LaTeX in the cases that the [module
+/// documentation](self#the-conditionals-of-a-template) lists, which depend on the
+/// use. Two tests fail the check:
+///
+/// - a test of the body ([`NotRecomposable::BlankTestOfBody`]). LaTeX removes the
+///   whitespace at both ends of the body of an environment declared with the
+///   argument type `b`, and whitespace is content for FLM's test: LaTeX would answer
+///   "blank" for a body of one line break, where FLM answers "not blank";
+/// - a test of an argument whose default value has a conditional at its top level
+///   ([`NotRecomposable::BlankTestOfDefault`]). FLM's blank test counts the conditional
+///   as content, and the call carries only the branch that it selects
+///   ([`resolved_default`]): LaTeX would answer "blank" where that branch is empty.
+fn check_blank_tests(variant: &ModeVariant) -> Result<(), NotRecomposable> {
+    let template = variant.template();
+    for node in template.tree().root().descendants() {
+        let Some(conditional) = element_value::<Conditional>(&node) else { continue };
+        if !matches!(
+            conditional.test,
+            ConditionalTest::Blank | ConditionalTest::NotBlank | ConditionalTest::Boolean
+        ) {
+            continue;
+        }
+        let Some(argument) = node.argument_content_nodes(0) else { continue };
+        for child in argument.iter() {
+            if is_body_placeholder(template, &child) {
+                return Err(NotRecomposable::BlankTestOfBody);
+            }
+            if let Some(index) = placeholder_argument(template, &child) {
+                if default_has_conditional(variant, index) {
+                    return Err(NotRecomposable::BlankTestOfDefault { index });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the default value of the declared argument `index` has a conditional
+/// among its top-level nodes, or refers there to an argument whose default value
+/// has one. `false` for an argument without a default value.
+// The recursion ends: a definition whose default values refer to each other in a
+// cycle is refused when it is compiled.
+fn default_has_conditional(variant: &ModeVariant, index: usize) -> bool {
+    variant.default_of(index).is_some_and(|default| {
+        default.tree().root().children().iter().any(|node| {
+            element_value::<Conditional>(&node).is_some()
+                || placeholder_argument(default, &node)
+                    .is_some_and(|other| default_has_conditional(variant, other))
+        })
+    })
+}
+
+/// Whether a definition is recomposable: the arguments that a call of it writes, or the
+/// reason why it is not.
+type Outcome = Result<EffectiveSignature, NotRecomposable>;
 
 /// Returns the effective signature of the definition `value` when nothing in
 /// the definition alone prevents recomposition, or the reason it cannot be
@@ -1138,7 +1367,7 @@ fn check_template(template: &CompiledTemplate) -> Result<(), NotRecomposable> {
 /// The caller records the effective signature ([`effective_signature`]) on the
 /// definition's element data: every call and the definition itself are written
 /// from it.
-fn intrinsic(value: &UserDefinition) -> Result<EffectiveSignature, NotRecomposable> {
+fn intrinsic(value: &UserDefinition) -> Outcome {
     let definition = value.definition();
     if definition.expand == ExpandPolicy::Always {
         return Err(NotRecomposable::AlwaysExpanded);
@@ -1154,18 +1383,20 @@ fn intrinsic(value: &UserDefinition) -> Result<EffectiveSignature, NotRecomposab
             return Err(NotRecomposable::ArgumentShape { index, shape: String::from(shape) });
         }
     }
-    check_template(variant.template())?;
+    check_tree(definition, variant.template())?;
+    check_blank_tests(&variant)?;
     // A default is written at the call site, in its argument's own group,
     // wherever the use site left the argument out, and it is resolved there by
     // the use site's own bindings ([`resolved_default`]) — so a default
     // holding placeholders of other arguments or conditionals of its own is
-    // written like any other content, and the only thing it may not hold is a
-    // placeholder nothing at the use site answers. A verbatim block is no
-    // reason here either: what the default resolves to is written into its
-    // argument's own value group at the call, and a verbatim block in it is
-    // written there as the escaped call, like any other value.
+    // written like any other content. It may hold neither a loop, nor a
+    // placeholder nothing at the use site answers, nor one that reads a list or
+    // a map. A verbatim block is no reason here either: what the default
+    // resolves to is written into its argument's own value group at the call,
+    // and a verbatim block in it is written there as the escaped call, like any
+    // other value.
     for (_, default) in variant.defaults() {
-        check_placeholders(default)?;
+        check_tree(definition, default)?;
     }
     Ok(effective_signature(definition, &variant))
 }
@@ -1189,27 +1420,142 @@ fn another_definition_shares_its_name(
     })
 }
 
-/// Returns the `per-plan` definitions of `roster` that `value`'s compiled
-/// templates (the template and its default values) use, as indices into
-/// `roster`, each once, in order of first use.
-fn uses_of(value: &UserDefinition, roster: &[Arc<UserDefinition>]) -> Vec<usize> {
-    let mut used = Vec::new();
-    let Some(variant) = recomposed_variant(value) else { return used };
-    let trees = std::iter::once(variant.template()).chain(variant.defaults().map(|(_, t)| t));
-    for template in trees {
-        for node in template.tree().root().descendants() {
-            let Some(other) = element_value::<UserDefinition>(&node) else { continue };
-            if other.definition().expand != ExpandPolicy::PerPlan {
-                continue;
-            }
-            if let Some(index) = roster.iter().position(|entry| std::ptr::eq(&**entry, other)) {
-                if !used.contains(&index) {
-                    used.push(index);
+/// Whether `node` is a placeholder of a template, or has one among its descendants.
+fn holds_placeholder(node: &NodeRef<'_, Flm>) -> bool {
+    std::iter::once(*node)
+        .chain(node.descendants())
+        .any(|node| node.callable_type() == Some(FlmCallableType::Placeholder))
+}
+
+/// Whether the compiled tree `template` applies a loop, a placeholder function or a test
+/// of content (`\ifblank`, `\notblank`, `\IfBoolean…`) to one of its placeholders.
+fn reads_a_placeholder(template: &CompiledTemplate) -> bool {
+    template.tree().root().descendants().any(|node| {
+        if let Some(call) = template.function_call(node.id()) {
+            return !call.references.is_empty();
+        }
+        if let Some(conditional) = element_value::<Conditional>(&node) {
+            return matches!(
+                conditional.test,
+                ConditionalTest::Blank | ConditionalTest::NotBlank | ConditionalTest::Boolean
+            ) && node
+                .argument_content_nodes(0)
+                .is_some_and(|test| test.iter().any(|node| holds_placeholder(&node)));
+        }
+        template.foreach(node.id()).is_some()
+    })
+}
+
+/// What expands a definition that a template uses.
+enum ExpandedBy {
+    /// An expansion hook other than the definition's own template.
+    Hook,
+    /// The definition's template: the index of the definition in the list of the examined
+    /// definitions.
+    Template(usize),
+}
+
+/// One use of a definition in a compiled tree.
+struct TemplateUse {
+    expanded_by: ExpandedBy,
+    /// The used definition, as an author writes it.
+    name: String,
+    /// Whether the use holds a placeholder of the template, in an argument or in its body.
+    holds_placeholder: bool,
+}
+
+impl TemplateUse {
+    /// Whether FLM expands this use inside a LaTeX definition that it writes, and the use
+    /// passes there a placeholder to a definition that reads it. LaTeX replaces the
+    /// parameter that stands for the placeholder later, so the expansion reads the wrong
+    /// content.
+    fn is_read_when_written(&self, examined: &[Examined], outcomes: &[Outcome]) -> bool {
+        self.holds_placeholder
+            && match self.expanded_by {
+                ExpandedBy::Hook => true,
+                ExpandedBy::Template(index) => {
+                    examined[index].reads && is_expanded_when_written(outcomes, index)
                 }
+            }
+    }
+}
+
+/// Whether FLM expands the uses of the examined definition `index` inside a LaTeX definition
+/// that it writes: the definition is not recomposable, or it has no outcome, as an
+/// `always` definition of another feature.
+fn is_expanded_when_written(outcomes: &[Outcome], index: usize) -> bool {
+    outcomes.get(index).is_none_or(Result::is_err)
+}
+
+/// What the templates of one definition hold, as far as recomposability needs it: nothing for
+/// a definition without compiled templates.
+#[derive(Default)]
+struct Examined {
+    /// The uses in the templates that the definition is recomposed from: the template and
+    /// the default values of [`recomposed_variant`].
+    recomposed: Vec<TemplateUse>,
+    /// The uses in the templates of the other parsing mode.
+    other_mode: Vec<TemplateUse>,
+    /// Whether the definition reads what it receives, in a template of any parsing mode
+    /// ([`NotRecomposable::ReadsPlaceholder`]). [`examine`] states what the templates do
+    /// themselves; [`record_recomposability`] adds what the definitions that they use do.
+    reads: bool,
+}
+
+/// Examines `compiled`, the compiled templates of `definition` ([`Examined`]).
+///
+/// A used definition is looked up in `definitions`, which begins with the definitions of the
+/// `userdefs` feature. An `always` definition of another feature is appended to it. A
+/// `per-plan` definition of another feature is left out, since the `userdefs` feature has
+/// no rule that writes a call of it.
+fn examine(
+    definition: &Definition,
+    compiled: &CompiledDefinition,
+    definitions: &mut Vec<Arc<UserDefinition>>,
+) -> Examined {
+    let mut examined = Examined::default();
+    let variants = [Mode::Text, Mode::Math].into_iter().filter_map(|mode| compiled.variant(mode));
+    // The first variant is the one of `recomposed_variant`.
+    for (at, variant) in variants.enumerate() {
+        let uses = if at == 0 { &mut examined.recomposed } else { &mut examined.other_mode };
+        let trees = std::iter::once(variant.template()).chain(variant.defaults().map(|(_, t)| t));
+        for template in trees {
+            examined.reads |=
+                reads_a_placeholder(template) || read_data_argument(definition, template).is_some();
+            for node in template.tree().root().descendants() {
+                uses.extend(template_use(&node, definitions));
             }
         }
     }
-    used
+    examined
+}
+
+/// Returns the use of a definition that `node`, a node of a template, is; `None` for any
+/// other node, and for a use that [`examine`] leaves out.
+fn template_use(
+    node: &NodeRef<'_, Flm>,
+    definitions: &mut Vec<Arc<UserDefinition>>,
+) -> Option<TemplateUse> {
+    let element = element_of(node);
+    let hook = element.aspect::<dyn Expand>()?;
+    let value: Option<Arc<UserDefinition>> =
+        element.value.clone().and_then(|value| value.downcast().ok());
+    let name = value.as_ref().map_or_else(|| spelled(node), |value| value.definition().display_name());
+    let expanded_by = match value {
+        Some(value) if std::ptr::addr_eq(hook, Arc::as_ptr(&value)) => {
+            match definitions.iter().position(|entry| Arc::ptr_eq(entry, &value)) {
+                Some(index) => ExpandedBy::Template(index),
+                None if hook.policy() == ExpandPolicy::Always => {
+                    definitions.push(value);
+                    ExpandedBy::Template(definitions.len() - 1)
+                }
+                None => return None,
+            }
+        }
+        _ if hook.policy() == ExpandPolicy::Always => ExpandedBy::Hook,
+        _ => return None,
+    };
+    Some(TemplateUse { expanded_by, name, holds_placeholder: holds_placeholder(node) })
 }
 
 /// Computes, for each definition of `roster` (all the definitions the
@@ -1222,45 +1568,88 @@ fn uses_of(value: &UserDefinition, roster: &[Arc<UserDefinition>]) -> Vec<usize>
 /// in which case the recomposition writes the two under two names.
 ///
 /// Nothing is reported. A definition is not recomposable because of its nature
-/// (a special character sequence), its author's choice (the expansion policy
-/// `always`), a refusal already reported when the registry was built, or the
-/// use, in its template or a default value, of a `per-plan` definition that is
-/// not recomposable; two further reasons apply only to definitions declared in
-/// Rust ([`NotRecomposable`]). None of these needs a report: a refusal was
-/// reported when it happened, and the other reasons are not mistakes in the
-/// document. A host that wants to know why a definition is written expanded
-/// calls [`UserDefinition::recomposable`].
+/// (a special character sequence, a loop, an argument that it reads as a list or a
+/// map, or a blank test that LaTeX would answer differently), its author's choice
+/// (the expansion policy `always`), a refusal already reported when the registry
+/// was built, or a use in its template or a default value: the use of a `per-plan`
+/// definition that is not recomposable, or one that passes a placeholder to an
+/// `always` definition that reads what it receives
+/// ([`NotRecomposable::ReadsPlaceholder`]); two further reasons apply only to
+/// definitions declared in Rust ([`NotRecomposable`]). None of these needs a
+/// report: a refusal was reported when it happened, and the other reasons are not
+/// mistakes in the document. A host that wants to know why a definition is written
+/// expanded calls [`UserDefinition::recomposable`].
 ///
 /// The `userdefs` feature calls this function from its late-initialization
 /// build hook, after the templates are compiled, with all its definitions:
-/// two of the facts involve two definitions (a definition of the same name for
-/// the other parsing mode, and a use of a definition that is not
-/// recomposable), so they need every definition. A definition that uses a
+/// some of the facts involve two definitions (a definition of the same name for
+/// the other parsing mode, and a use of a definition that is not recomposable or
+/// that reads what it receives), so they need every definition. A definition that uses a
 /// definition that is not recomposable is not recomposable itself, however
 /// long the chain of uses. A definition that uses **itself**, directly or
 /// through a chain of uses, remains recomposable: it is written as a LaTeX
 /// definition that calls itself, and LaTeX runs the recursion.
 ///
+/// `lang` is the language that the definitions are compiled against, and `language` the
+/// template language over it, `None` when it could not be built. An `always` definition
+/// that a template uses can belong to another feature, which compiles its own definitions
+/// and may not have done so yet; this function then compiles the definition's templates
+/// to read them, and reports nothing about them.
+///
 /// The facts are recorded once per definition; a second call records nothing
 /// new.
-pub fn record_recomposability(roster: &[Arc<UserDefinition>]) {
-    let uses: Vec<Vec<usize>> = roster.iter().map(|value| uses_of(value, roster)).collect();
-    let mut outcomes: Vec<Result<EffectiveSignature, NotRecomposable>> = roster
-        .iter()
-        .map(|value| intrinsic(value))
-        .collect();
-    // A use of a non-recomposable definition spreads to the user, until
-    // nothing changes.
+pub fn record_recomposability(
+    roster: &[Arc<UserDefinition>],
+    lang: &BuiltLang,
+    language: Option<&TemplateLanguage>,
+) {
+    let mut definitions = roster.to_vec();
+    let mut examined: Vec<Examined> = Vec::with_capacity(roster.len());
+    while let Some(value) = definitions.get(examined.len()).cloned() {
+        let mut compiled = value.compiled();
+        // A definition of `roster` without compiled templates was refused.
+        if compiled.is_none() && examined.len() >= roster.len() {
+            compiled = language
+                .and_then(|language| compile_with(value.definition(), lang, language).ok())
+                .map(Arc::new);
+        }
+        let entry = compiled.map(|compiled| examine(value.definition(), &compiled, &mut definitions));
+        examined.push(entry.unwrap_or_default());
+    }
+    let mut outcomes: Vec<Outcome> = roster.iter().map(|value| intrinsic(value)).collect();
+    // Both facts spread from a used definition to its user, until nothing changes.
     loop {
         let mut changed = false;
+        for index in 0..examined.len() {
+            let entry = &examined[index];
+            if !entry.reads
+                && entry
+                    .recomposed
+                    .iter()
+                    .chain(&entry.other_mode)
+                    .any(|used| used.is_read_when_written(&examined, &outcomes))
+            {
+                examined[index].reads = true;
+                changed = true;
+            }
+        }
         for index in 0..roster.len() {
             if outcomes[index].is_err() {
                 continue;
             }
-            let failing = uses[index].iter().copied().find(|used| outcomes[*used].is_err());
-            if let Some(used) = failing {
-                outcomes[index] =
-                    Err(NotRecomposable::Uses { name: roster[used].definition().display_name() });
+            let reason = examined[index].recomposed.iter().find_map(|used| match used.expanded_by {
+                ExpandedBy::Template(other)
+                    if definitions[other].definition().expand == ExpandPolicy::PerPlan =>
+                {
+                    is_expanded_when_written(&outcomes, other)
+                        .then(|| NotRecomposable::Uses { name: used.name.clone() })
+                }
+                _ => used
+                    .is_read_when_written(&examined, &outcomes)
+                    .then(|| NotRecomposable::ReadsPlaceholder { name: used.name.clone() }),
+            });
+            if let Some(reason) = reason {
+                outcomes[index] = Err(reason);
                 changed = true;
             }
         }
@@ -1474,7 +1863,9 @@ fn stamped_value<'t>(
 /// documentation](self#a-template-that-declares-a-reference-point)): value
 /// catch-up refuses a synthesized value that states a fact about the document,
 /// and a `\label` whose text holds a placeholder, which value catch-up does not
-/// see as a label, is refused before the splice.
+/// see as a label, is refused before the splice. A run for text mode that writes a
+/// placeholder as a key of a key-value argument (`\section[#1]{…}`) can be lowered
+/// only at a use site ([`LowerError::NeedsUseSite`]).
 fn template_run<'t>(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
@@ -1495,6 +1886,12 @@ fn template_run<'t>(
         // fact in it: it is refused here, by the same condition.
         if nodes.iter().any(|node| holds_placeholder_label(node)) {
             return Err(refusal(recomposition.definition, template));
+        }
+        // The command that takes the entry reads its key, which a use gives.
+        let has_open_key = (nodes.iter())
+            .any(|node| std::iter::once(*node).chain(node.descendants()).any(|node| has_key_known_at_use(&node)));
+        if has_open_key {
+            return Err(LowerError::NeedsUseSite(crate::core::lowering::UseSiteReason::PlaceholderCharacters));
         }
         match lw.splice(cx, &Arc::new(value)) {
             Err(LowerError::DocumentFactInValue { .. }) => {
@@ -1609,13 +2006,16 @@ fn refusal(definition: &Definition, template: &CompiledTemplate) -> LowerError {
 /// own: the use site copied into a value and expanded over every definition,
 /// the `always` ones included (a use site inside a template has had no
 /// rewrite stage run over it), under the definition's expansion depth limit
-/// ([`UserDefinition::recursion_limit`]). The diagnostics of the expansion (a
+/// ([`UserDefinition::recursion_limit`]). `nodes` states whether `node` belongs to
+/// the tree being lowered; the keys of its uses were then checked before the tree
+/// was frozen, and they are not reported again. The diagnostics of the expansion (a
 /// depth limit reached, a placeholder without a value) are reported through
 /// `lw`. [`instantiate`] splices the result, and the mathematics writer
 /// writes it as source.
 fn expansion_of(
     node: NodeRef<'_, Flm>,
     value: &UserDefinition,
+    nodes: Nodes,
     lw: &mut dyn Lowerer,
 ) -> Result<Arc<NodeTree<Flm>>, LowerError> {
     // The copy and the expansion run under the stack budget, the
@@ -1627,7 +2027,11 @@ fn expansion_of(
     let options =
         ExpandOptions { recursion_limit: value.recursion_limit(), guard: GuardPolicy::StackBudget };
     let mut diags = FlmDiagnostics::new();
-    let expanded = expand(&copied, lw.lang(), &options, ExpandSet::Both, &mut diags)
+    let run = match nodes {
+        Nodes::OfTheTree => expand_kept,
+        Nodes::Synthesized => expand,
+    };
+    let expanded = run(&copied, lw.lang(), &options, ExpandSet::Both, &mut diags)
         .map_err(|failure| LowerError::other(failure.to_string()))?;
     for diagnostic in diags.iter() {
         lw.diagnose(diagnostic.clone());
@@ -1646,7 +2050,7 @@ fn value_of<'t>(node: &NodeRef<'t, Flm>) -> Result<&'t UserDefinition, LowerErro
 /// Instantiates one use site: expands it ([`expansion_of`]) and splices the
 /// expansion in its place. This is the body of `instantiate-at-lowering`, and
 /// of `emit-call` for a definition that is not recomposable or whose template
-/// needs a placeholder's characters (see the module documentation).
+/// can be lowered only at a use site (see the module documentation).
 ///
 /// An expansion that declares a labeled reference point is refused with
 /// [`KeptTemplateDeclaresPoint`], as a template written as a LaTeX definition
@@ -1657,7 +2061,7 @@ fn instantiate(
     lw: &mut dyn Lowerer,
 ) -> Result<Lowering, LowerError> {
     let value = value_of(&node)?;
-    let expanded = expansion_of(node, value, lw)?;
+    let expanded = expansion_of(node, value, Nodes::OfTheTree, lw)?;
     match lw.splice(cx, &expanded) {
         Ok(ids) => Ok(Lowering::Emit(ids)),
         Err(LowerError::DocumentFactInValue { stage, table }) => match recomposed_variant(value) {
@@ -1965,6 +2369,9 @@ fn definition_body(
     } else if recomposition.needs_blank_test() {
         lw.require(&Name::from(preamble::IF_BLANK));
     }
+    if recomposition.needs_truth_test() {
+        lw.require(&Name::from(preamble::IF_TRUE));
+    }
     let (recomposed, robust) = {
         let options = lw.option::<LatexRecomposedRenderOptions>()?;
         let name = recomposed_name(
@@ -1998,6 +2405,10 @@ fn definition_body(
 /// substitute there, so the two are identical. `None` when the argument has no
 /// declared default value: the call then writes an empty group in its place.
 ///
+/// The problems that the instantiation reports are recorded through `lw`, except where
+/// `is_checked` says that [`report_truth_values`] has checked this use site: it has then
+/// reported them.
+///
 /// The call writes the result as that argument's value, like any other value:
 /// lowered through the rules in text, and written from its nodes inside
 /// mathematics ([`MathWriter::arguments`]).
@@ -2005,6 +2416,8 @@ fn resolved_default(
     node: &NodeRef<'_, Flm>,
     variant: &ModeVariant,
     index: usize,
+    is_checked: bool,
+    lw: &mut dyn Lowerer,
 ) -> Result<Option<NodeTree<Flm>>, LowerError> {
     // The instantiation runs under the stack budget, the policy every
     // registry outside a test runs under: the lowering façade exposes no
@@ -2015,25 +2428,61 @@ fn resolved_default(
     // `LowerError` with prose rather than a diagnostic of its own: the two
     // ways a default could fail to resolve are both refused when the registry
     // is built. A default holding a placeholder no use site can answer is
-    // refused by `check_placeholders` above (`HookPlaceholder`; a placeholder
-    // written with a substitution argument refuses the definition earlier
-    // still, at compilation, leaving it `NotCompiled`), and defaults that
+    // refused by `check_placeholders` above (`HookPlaceholder`), and defaults that
     // refer to each other in a circle are refused by the default-cycle check
     // of `lang::rewrites::userdefs::definition`. What can still reach this arm
     // is a guard refusal or an implementation failure.
-    variant.instantiate_default(*node, index, GuardPolicy::StackBudget).transpose().map_err(
-        |error| {
-            LowerError::other(format!(
-                "resolving the default of the argument at index {index} failed: {error}"
-            ))
-        },
-    )
+    let mut diags = FlmDiagnostics::new();
+    let resolved = variant.instantiate_default(*node, index, GuardPolicy::StackBudget, &mut diags);
+    if !is_checked {
+        for diagnostic in diags {
+            lw.diagnose(diagnostic);
+        }
+    }
+    resolved.transpose().map_err(|error| {
+        LowerError::other(format!(
+            "resolving the default of the argument at index {index} failed: {error}"
+        ))
+    })
+}
+
+/// Reports each value of the use site `node` that its template tests as a truth value and
+/// that is none ([`BadTruthValue`](crate::lang::rewrites::userdefs::BadTruthValue)), as the
+/// expansion of the use site reports it. LaTeX, which evaluates the test, reports nothing.
+/// Returns whether the use site was checked. The check covers the default values that the
+/// template uses at this use site.
+///
+/// The template is instantiated for this, since only a test that the use site evaluates is
+/// reported, and the instance is dropped. A use site inside the template of another kept
+/// definition that passes on a placeholder of this template is not checked: the value is that
+/// of a use of the other definition.
+fn report_truth_values(
+    node: &NodeRef<'_, Flm>,
+    value: &UserDefinition,
+    lw: &mut dyn Lowerer,
+) -> Result<bool, LowerError> {
+    let (Some(variant), Some(signature)) = (recomposed_variant(value), value.effective_signature()) else {
+        return Ok(false);
+    };
+    let recomposition = Recomposition { definition: value.definition(), variant: &variant, signature };
+    if !recomposition.needs_truth_test() || holds_placeholder(node) {
+        return Ok(false);
+    }
+    let bindings = DefinitionBindings::new(*node, &variant);
+    let mut diags = FlmDiagnostics::new();
+    let policy = GuardPolicy::StackBudget;
+    instantiate_template(node.span(), variant.template(), &bindings, policy, &mut diags)
+        .map_err(|error| LowerError::other(format!("reading the truth values of a use failed: {error}")))?;
+    for diagnostic in diags {
+        lw.diagnose(diagnostic);
+    }
+    Ok(true)
 }
 
 /// The body of every `emit-call` rule: it writes a use site as a canonical call
 /// of the definition and stages the definition construct for the style file,
 /// or instantiates the use site when the definition is not recomposable or its
-/// template needs a placeholder's characters (see the module documentation).
+/// template can be lowered only at a use site (see the module documentation).
 /// The expansion depth limit of the use sites it instantiates is the
 /// definition's ([`UserDefinition::recursion_limit`]).
 ///
@@ -2053,10 +2502,15 @@ impl EmitCall {
     /// placeholder of its declared argument: the content the use site wrote, or
     /// the argument's declared default value lowered in its place, or nothing.
     /// A tack-on argument has no slot, because no template may refer to it, so
-    /// the field macros the use site wrote at its position are not written.
+    /// the field macros the use site wrote at its position are not written. An
+    /// argument whose value is a list or a map has none either, because the
+    /// template does not read it.
     /// Each flag slot holds `\BooleanTrue` where the use site wrote that
     /// argument and `\BooleanFalse` where it did not, which the body's
     /// `\IfBooleanTF` reads.
+    ///
+    /// The truth values of the use site are checked first
+    /// ([`report_truth_values`]).
     fn call_construct(
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
@@ -2070,13 +2524,14 @@ impl EmitCall {
             LowerError::structure("a recomposable definition without its effective signature")
         })?;
         let recomposition = Recomposition { definition, variant: &variant, signature };
+        let is_checked = report_truth_values(node, value, lw)?;
         let mut shapes = Vec::new();
         let mut slots = Vec::new();
         for &index in signature.values() {
             shapes.push(LatexArgShape::Mandatory);
             let content = match substituted_argument_nodes(node, index) {
                 Some(nodes) => lw.lower_nodes(cx, nodes)?,
-                None => match resolved_default(node, &variant, index)? {
+                None => match resolved_default(node, &variant, index, is_checked, lw)? {
                     Some(resolved) => lw.splice(cx, &Arc::new(resolved))?,
                     None => Vec::new(),
                 },
@@ -2154,14 +2609,14 @@ impl Lower for EmitCall {
         if value.recomposable().is_err() {
             return instantiate(node, cx, lw);
         }
-        // A rule of the template needs the characters of a placeholder: the
-        // definition cannot be written for LaTeX, so the use site is expanded,
-        // as every use site of it is, since its template is the same at each.
-        // Only the rule reading a placeholder knows whether it needs the
-        // characters, so the answer comes from lowering the template, not from
-        // a test of the template's shape.
+        // A rule of the template needs the use site, such as for the characters
+        // of a placeholder: the definition cannot be written for LaTeX, so the
+        // use site is expanded, as every use site of it is, since its template
+        // is the same at each. Only the rule knows whether it needs the use
+        // site, so the answer comes from lowering the template, not from a test
+        // of the template's shape.
         let definition_node = match definition_construct(cx, lw, value) {
-            Err(LowerError::PlaceholderCharacters) => return instantiate(node, cx, lw),
+            Err(LowerError::NeedsUseSite(_)) => return instantiate(node, cx, lw),
             other => other?,
         };
         let call = Self::call_construct(cx, lw, &node, value)?;
@@ -2207,7 +2662,8 @@ pub fn emit_call_rule(definition: &Definition) -> LoweringRule {
         "a use site of `{}` kept in the tree is written as a call, and the definition \
          itself into the style file (requires `flm.userdefs.kept`); the use site is expanded \
          instead when the definition cannot be written as one LaTeX definition or its \
-         template needs the characters of an argument",
+         template needs the characters of an argument or holds a reference whose label \
+         depends on where the definition is used",
         definition.display_name()
     ))
 }
@@ -2527,17 +2983,17 @@ impl<'a, 'c> MathWriter<'a, 'c> {
     }
 
     /// Writes a use site: the definition construct and the canonical call for
-    /// a recomposable definition; the expansion, written back as LaTeX source, for any
-    /// other definition and for one whose template needs a placeholder's
-    /// characters.
+    /// a recomposable definition; the expansion, written back as LaTeX source,
+    /// for any other definition and for one whose template can be lowered only
+    /// at a use site.
     fn use_site(&mut self, node: NodeRef<'_, Flm>, value: &UserDefinition) -> Result<(), LowerError> {
         if value.recomposable().is_err() {
             return self.expansion(node, value);
         }
-        // As `emit-call` does: a template whose rules need the characters of
-        // a placeholder has its use sites expanded.
+        // As `emit-call` does: a template that can be lowered only at a use
+        // site has its use sites expanded.
         let construct = match definition_construct(self.cx, self.lw, value) {
-            Err(LowerError::PlaceholderCharacters) => return self.expansion(node, value),
+            Err(LowerError::NeedsUseSite(_)) => return self.expansion(node, value),
             other => other?,
         };
         if let Some(construct) = construct {
@@ -2589,7 +3045,7 @@ impl<'a, 'c> MathWriter<'a, 'c> {
     /// Writes a use site as its expansion, written back as LaTeX source, with the use
     /// sites inside the expansion handled in turn.
     fn expansion(&mut self, node: NodeRef<'_, Flm>, value: &UserDefinition) -> Result<(), LowerError> {
-        let expanded = expansion_of(node, value, self.lw)?;
+        let expanded = expansion_of(node, value, self.nodes, self.lw)?;
         let children: Vec<NodeRef<'_, Flm>> = expanded.root().children().iter().collect();
         let nodes = std::mem::replace(&mut self.nodes, Nodes::Synthesized);
         let written = self.run(&children);
@@ -2599,13 +3055,14 @@ impl<'a, 'c> MathWriter<'a, 'c> {
 
     /// Writes the use site's effective arguments, in the order of the
     /// definition's effective signature: one brace group per declared argument
-    /// that carries a value (every one except a tack-on argument), holding what
+    /// that carries a value (every one whose value is content), holding what
     /// the expansion would substitute there (the content the use site wrote,
     /// written by this writer so that a use site inside an argument is handled
     /// too; or the argument's declared default value; or nothing), then one
     /// brace group per flag. When the call packs its arguments, one more pair
     /// of braces surrounds them all. This is the same canonical call that
-    /// `emit-call` stages in text, written here as text.
+    /// `emit-call` stages in text, written here as text, with the same check of
+    /// the truth values ([`report_truth_values`]).
     fn arguments(
         &mut self,
         node: &NodeRef<'_, Flm>,
@@ -2617,6 +3074,7 @@ impl<'a, 'c> MathWriter<'a, 'c> {
         let signature = value.effective_signature().ok_or_else(|| {
             LowerError::structure("a recomposable definition without its effective signature")
         })?;
+        let is_checked = report_truth_values(node, value, self.lw)?;
         let packs = Recomposition { definition, variant: &variant, signature }.packs();
         if packs {
             self.text.push('{');
@@ -2629,7 +3087,7 @@ impl<'a, 'c> MathWriter<'a, 'c> {
                     self.run(&nodes)?;
                 }
                 None => {
-                    if let Some(resolved) = resolved_default(node, &variant, index)? {
+                    if let Some(resolved) = resolved_default(node, &variant, index, is_checked, self.lw)? {
                         let nodes: Vec<NodeRef<'_, Flm>> =
                             resolved.root().children().iter().collect();
                         self.run(&nodes)?;
@@ -2752,10 +3210,11 @@ mod tests {
             .map(|value| value.element_def("userdefs", element_name(value.definition())))
             .collect();
         let lang = build_language(inputs);
+        let language = TemplateLanguage::new(&lang).expect("the template language mints");
         for value in &values {
-            let _ = value.compile(&lang);
+            let _ = value.compile_with(&lang, &language);
         }
-        record_recomposability(&values);
+        record_recomposability(&values, &lang, Some(&language));
         values
     }
 
@@ -2835,18 +3294,18 @@ mod tests {
     fn every_intrinsic_reason_is_found() {
         let values = roster(vec![
             Definition::specials("@", Vec::new()).content("[at]"),
-            // Every argument shape is recomposable: a key-value argument's
-            // group is written as the use site wrote it, and a verbatim
-            // argument's characters as the content they are. Two declared
-            // arguments, two values.
+            // A verbatim argument's characters are lowered as the content of
+            // a value group. A key-value argument that the template does not
+            // read carries no value, and the question whether it is written
+            // carries a flag.
             Definition::macro_(
                 "s",
                 vec![
-                    ArgDef::new(ArgStdKind::KeyVals),
+                    ArgDef::new(ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: false }),
                     ArgDef::new(ArgStdKind::Verbatim { delimiters: None }),
                 ],
             )
-            .content("#1#2"),
+            .content("\\IfProvidedTF{#1}{x}{y}#2"),
             // An optional argument at any position is recomposable: every
             // argument is a value group at the call.
             Definition::macro_("o", vec![ArgDef::mandatory("a"), ArgDef::optional("b")]).content("#1#2"),
@@ -2962,9 +3421,9 @@ mod tests {
         assert_eq!(reasons[21], None);
         // The effective signature of a recomposable definition: one value per
         // declared argument, then one flag per argument a conditional asks a
-        // *provided* question about. A key-value and a verbatim argument each
-        // carry one value like any other.
-        assert_eq!(values[1].effective_signature(), Some(&EffectiveSignature::new(0..2, [])));
+        // *provided* question about. A verbatim argument carries one value like
+        // any other, and a key-value argument none.
+        assert_eq!(values[1].effective_signature(), Some(&EffectiveSignature::new([1], [0])));
         assert_eq!(values[3].effective_signature(), Some(&EffectiveSignature::new(0..1, [0])));
         assert_eq!(values[16].effective_signature(), Some(&EffectiveSignature::new(0..2, [0])));
         assert_eq!(values[18].effective_signature(), Some(&EffectiveSignature::new(0..2, [0])));

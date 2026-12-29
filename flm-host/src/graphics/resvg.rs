@@ -20,7 +20,7 @@ pub const RESVG_CONVERTER: &str = "resvg";
 /// **What it makes.** The drawing drawn into pixels: one pixel per SVG pixel where the
 /// conversion rule gives no `dpi`, and the rule's `dpi` pixels per inch where it gives one,
 /// an inch being as many SVG pixels as
-/// [`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)
+/// [`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)
 /// says. The image's size in pixels is the drawing's size times that resolution, rounded
 /// up, and at least one pixel each way; the drawing's size is the size that the inspector
 /// reads ([`FileInspector`](super::FileInspector)), where it reads one. A drawing whose
@@ -65,7 +65,7 @@ impl ResvgConverter {
     /// Returns the converter that reads an SVG drawing with `svg_pixels_per_inch` SVG pixels
     /// in an inch: the size of the unit `px`, of a number written with no unit and of the
     /// numbers of a `viewBox`
-    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
+    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
     pub fn new(svg_pixels_per_inch: NonZeroU32) -> ResvgConverter {
         ResvgConverter { svg: SvgReader::new(svg_pixels_per_inch) }
     }

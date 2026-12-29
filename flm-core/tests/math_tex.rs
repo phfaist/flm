@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use flm_core::core::registry::{FlmFeature, FlmRegistry, PackageEntry};
 use flm_core::lang::Flm;
-use flm_core::lang::mint::BodyDef;
+use flm_core::lang::mint::{ArgDef, ArgStdKind, BodyDef, KeyValsKey};
 use flm_core::lang::structural::MATH;
 use flm_core::model::doc::Fragment;
 use flm_core::model::element::element_of;
@@ -31,8 +31,9 @@ use common::pipeline;
 const PROCESSOR: &str = "standin";
 
 /// The standard package and a stand-in processor declaring, in math mode
-/// only, `\alpha`, `\rangle`, `\frac` with two arguments and an environment
-/// `cases`.
+/// only, `\alpha`, `\rangle`, `\frac` with two arguments, `\plot` with a
+/// key-value argument whose key `note` has a value read in text mode, and an
+/// environment `cases`.
 fn registry() -> Arc<FlmRegistry> {
     let mut features: Vec<Arc<dyn FlmFeature>> =
         add_features(PackageEntry::new("std"), StdlibConfig::default()).features;
@@ -40,6 +41,10 @@ fn registry() -> Arc<FlmRegistry> {
         for (name, arguments) in [("alpha", 0), ("rangle", 0), ("frac", 2)] {
             b.element(common::macro_def(PROCESSOR, name, arguments).modes([Mode::Math]))?;
         }
+        let note = KeyValsKey::new("note").value(ArgDef::new(ArgStdKind::KeyValue).mode(Mode::Text));
+        let keys = vec![note, KeyValsKey::new("a"), KeyValsKey::new("b")];
+        let options = ArgDef::new(ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false });
+        b.element(common::macro_with(PROCESSOR, "plot", vec![options]).modes([Mode::Math]))?;
         b.element(common::env_def(PROCESSOR, "cases", BodyDef::new()).modes([Mode::Math]))?;
         Ok(())
     }));
@@ -143,6 +148,20 @@ fn a_text_command_is_a_hole_at_any_depth() {
     let TexPart::Hole(hole) = &parts[0] else { panic!("a hole") };
     assert_eq!(hole.command, "textit");
     assert_eq!(hole.node.name(), Some("textit"), "the hole carries the text command's node");
+}
+
+#[test]
+fn a_key_value_argument_is_written_as_typed_around_the_holes_in_its_values() {
+    assert_eq!(group("\\(\\plot[a=1, b]\\)"), (String::from("\\plot[a=1, b]"), (1, 0)));
+    assert_eq!(
+        group("\\(\\plot[a = {x \\text{q}}, b=2]\\)"),
+        (String::from("\\plot[a = {x <text:q>}, b=2]"), (2, 1))
+    );
+    // A value read in text mode is data of the list, not a text command.
+    assert_eq!(
+        group("\\(\\plot[note=abc, b=\\ensuremath{2}]\\)"),
+        (String::from("\\plot[note=abc, b=2]"), (1, 0))
+    );
 }
 
 #[test]

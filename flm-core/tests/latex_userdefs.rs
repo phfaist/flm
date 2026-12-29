@@ -24,12 +24,14 @@ use flm_core::core::plan::{LoweringSelection, Overrides, PlanError};
 use flm_core::core::registry::FlmRegistry;
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::diag::{expect, expect_none};
-use flm_core::lang::mint::{ArgDef, ArgStdKind, TackOnField};
+use flm_core::lang::mint::{ArgDef, ArgStdKind, KeyValsKey, TackOnField};
 use flm_core::lang::rewrites::userdefs::{
-    BadDefinition, Definition, DefinitionProblem, ExpandPolicy, NotRecomposable, RecursionLimit,
-    UserDefinition,
+    BadDefinition, BadTruthValue, Definition, DefinitionProblem, ExpandPolicy, NotRecomposable, RecursionLimit,
+    TemplateValue, UserDefinition,
 };
-use flm_core::model::doc::{Doc, DocContent};
+use flm_core::lang::text::chars_text;
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::DocContent;
 use flm_core::model::element::ElementSpec;
 use flm_core::model::names::CapName;
 use flm_core::model::options::OptionValues;
@@ -253,16 +255,18 @@ fn assert_no_user_definition(run: &Run) {
 fn the_recomposed_plan_keeps_the_per_plan_definitions_and_the_check_plan_is_unchanged() {
     let registry = registry_over(vec![hello(), note(), version()]);
     let recomposed = plan(&registry, WORKFLOW, &Overrides::none());
-    assert_eq!(rewrite_names(&recomposed), ["flm.input.splice", "flm.userdefs.expand-always"]);
+    assert_eq!(rewrite_names(&recomposed), ["flm.input.splice", "flm.userdefs.expand-always", "flm.blocks.raw"]);
     // The workflow demands the validation collection beside its output, so the
     // three checks and the stages they read are here too.
     assert_eq!(
         stage_names(&recomposed),
         [
-            "flm.blocks.raw",
             "flm.index.build",
             "flm.refpoints.scan",
             "flm.numbering.number",
+            "flm.refs.identify-labels",
+            "flm.refs.identify-targets",
+            "flm.refs.place-targets",
             "flm.refs.scan",
             "flm.refs.anchors",
             "flm.refs.resolve",
@@ -278,7 +282,9 @@ fn the_recomposed_plan_keeps_the_per_plan_definitions_and_the_check_plan_is_unch
             "flm.citations.check",
             "flm.userdefs.keep",
             "flm.blocks.check-contract",
-            "flm.metadata.build",
+            "flm.metadata.parse",
+            "flm.metadata.check-commands",
+            "flm.pieces.find-trees",
             "flm.latex-recomposed.pieces",
             "flm.latex-recomposed.lower",
             "flm.latex-recomposed.emit",
@@ -327,12 +333,14 @@ fn the_recomposed_plan_keeps_the_per_plan_definitions_and_the_check_plan_is_unch
             "flm.index.build",
             "flm.refpoints.scan",
             "flm.numbering.number",
+            "flm.refs.identify-labels",
+            "flm.refs.identify-targets",
+            "flm.refs.place-targets",
             "flm.refs.scan",
             "flm.refs.anchors",
             "flm.refs.resolve",
             "flm.refs.check-labels",
             "flm.xnotes.collect",
-            "flm.xnotes.build-list.footnote",
             "flm.theorems.check-proofs",
             "flm.graphics.inspect",
             "flm.graphics.publish.text",
@@ -341,9 +349,17 @@ fn the_recomposed_plan_keeps_the_per_plan_definitions_and_the_check_plan_is_unch
             "flm.citations.retrieve",
             "flm.citations.check",
             "flm.citations.build-bibliography",
-            "flm.metadata.build",
-            "flm.text.pieces",
+            "flm.metadata.parse",
+            "flm.metadata.build-piece.title",
+            "flm.metadata.build-piece.author",
+            "flm.metadata.build-piece.date",
+            "flm.metadata.build-piece.abstract",
+            "flm.metadata.check-commands",
+            "flm.toc.build",
+            "flm.pieces.find-trees",
+            "flm.xnotes.build-list.footnote",
             "flm.text.lower",
+            "flm.text.pieces",
             "flm.text.emit",
             "flm.text.regions",
             "flm.text.final",
@@ -538,6 +554,54 @@ fn an_ordinary_bracket_after_a_call_needs_no_guard() {
 }
 
 #[test]
+fn an_optional_argument_that_holds_a_parameter_is_written_in_braces() {
+    // LaTeX puts what a call passes in place of `#1` before `\item` looks for
+    // the `]` that ends its argument: without the braces, the `]` of `a]b`
+    // would end it.
+    let item = |name: &str, tag: &str| {
+        Definition::macro_(name, vec![ArgDef::mandatory("tag"), ArgDef::mandatory("text")])
+            .content(format!("\\begin{{itemize}}\\item[{tag}] #2\\end{{itemize}}"))
+    };
+    let run = recomposed(
+        vec![
+            item("taga", "tag={#1}"),
+            item("tagb", "#1"),
+            item("tagc", "Fixed"),
+            Definition::macro_("see", vec![ArgDef::mandatory("word")])
+                .content("\\ref[S,cap={#1}]{sec:a}, \\ref[S,cap={Part}]{sec:a}"),
+        ],
+        "\\section{A}\\label{sec:a}\n\n\
+         \\taga{a]b}{first}\\tagb{a]b}{second}\\tagc{a]b}{third}\\see{a]b}",
+    );
+    assert!(
+        body(&run).contains(
+            "\\flmUDtaga{a]b}{first}\\flmUDtagb{a]b}{second}\\flmUDtagc{a]b}{third}\\flmUDsee{a]b}"
+        ),
+        "{}",
+        body(&run)
+    );
+    let (style, _) = style(&run);
+    let item = |name: &str, written: &str| {
+        format!(
+            "\\providecommand\\flmUD{name}[2]{{\\begin{{itemize}}\\item{written} #2\\end{{itemize}}}}\n"
+        )
+    };
+    for definition in [
+        item("taga", "[{#1}]"),
+        item("tagb", "[{#1}]"),
+        // An optional argument without a parameter and without a `]`.
+        item("tagc", "[Fixed]"),
+        String::from(
+            "\\providecommand\\flmUDsee[1]\
+             {\\flmRef[{S,cap={#1}}]{ref1}, \\flmRef[S,cap={Part}]{ref1}}\n",
+        ),
+    ] {
+        assert!(style.contains(&definition), "{definition}\n{style}");
+    }
+    assert_only_unchecked_output(&run);
+}
+
+#[test]
 fn a_call_that_ends_a_tree_needs_no_guard_either() {
     // A document is recomposed one parsed fragment at a time and the
     // fragments are joined by the comment line `%%`. A comment does not end
@@ -561,6 +625,97 @@ fn a_template_using_an_always_definition_is_recomposed_with_the_expansion_in_its
     let (style, _) = style(&run);
     assert!(style.contains("\\providecommand\\flmUDgreet{Hello from 1.0}"), "{style}");
     assert_golden("userdefs-uses-always.tex", &run);
+}
+
+/// The `always` use that a `per-plan` template holds is not in the document when the `always`
+/// definitions are expanded: the stage that expands the `per-plan` definitions expands it.
+#[test]
+fn an_always_use_that_a_per_plan_template_brings_in_is_expanded_with_it() {
+    let foo = Definition::macro_("foo", Vec::new()).content("js").expand(ExpandPolicy::Always);
+    let bar = Definition::macro_("bar", Vec::new()).content("ud \\foo");
+    let registry = registry_over(vec![foo, bar]);
+    let run = run_workflow(&registry, text::WORKFLOW, &["\\foo; \\bar"], &Overrides::none());
+    assert_eq!(identifiers(&run), Vec::<String>::new());
+    assert_eq!(common::lowering::text(&run), "js; ud js\n");
+}
+
+/// A placeholder function that counts the characters of its one value.
+fn count_function() -> Arc<dyn flm_core::core::registry::FlmFeature> {
+    common::pipeline::feature("functions", |b| {
+        b.placeholder_function("count", "The number of characters of a content.", |values| {
+            let [TemplateValue::Content(content)] = values else {
+                return Err(String::from("The one value must be content"));
+            };
+            let text = chars_text(content.root().children().iter()).unwrap_or_default();
+            Ok(TemplateValue::Text(text.chars().count().to_string()))
+        })
+    })
+}
+
+/// `\size` applies a placeholder function to its argument, and `\filled` tests it. Both are
+/// `always` definitions.
+fn reading_definitions() -> Vec<Definition> {
+    vec![
+        always(Definition::macro_("size", vec![ArgDef::mandatory("x")]).content("#[count]{1}")),
+        always(Definition::macro_("filled", vec![ArgDef::mandatory("x")]).content("\\ifblank{#1}{no}{yes}")),
+    ]
+}
+
+#[test]
+fn a_definition_that_passes_its_argument_to_a_definition_that_reads_it_is_written_expanded() {
+    let mut definitions = reading_definitions();
+    definitions.extend([
+        Definition::macro_("a", vec![ArgDef::mandatory("x")]).content("\\emph{\\size{#1}}"),
+        Definition::macro_("b", vec![ArgDef::mandatory("x")]).content("\\filled{#1}"),
+        // The placeholder reaches `\size` through an `always` definition that places it, and
+        // through one that uses a definition written expanded.
+        always(Definition::macro_("through", vec![ArgDef::mandatory("x")]).content("<\\size{#1}>")),
+        Definition::macro_("c", vec![ArgDef::mandatory("x")]).content("\\through{#1}"),
+        always(Definition::macro_("around", vec![ArgDef::mandatory("x")]).content("[\\a{#1}]")),
+        Definition::macro_("d", vec![ArgDef::mandatory("x")]).content("\\around{#1}"),
+        Definition::macro_("e", vec![ArgDef::mandatory("x")]).content("\\d{#1}"),
+    ]);
+    let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(definitions));
+    let registry = common::stdlib::registry_with(config, vec![count_function()]);
+    let document = "\\a{one} \\a{three}; \\b{x} \\b{}; \\c{one}; \\d{one}; \\e{three}";
+
+    let text = run_workflow(&registry, text::WORKFLOW, &[document], &Overrides::none());
+    assert_eq!(identifiers(&text), Vec::<String>::new());
+    assert_eq!(common::lowering::text(&text), "3 5; yes no; <3>; [3]; [5]\n");
+
+    let run = recompose(&registry, &[document]);
+    assert_only_unchecked_output(&run);
+    assert_eq!(
+        output(&run),
+        "\\emph{3} \\emph{5}; yes no; <3>; [\\emph{3}]; [\\emph{5}]%%\n"
+    );
+    assert_no_user_definition(&run);
+    let reads = |name: &str| NotRecomposable::ReadsPlaceholder { name: String::from(name) };
+    assert_eq!(
+        not_recomposable(&registry),
+        [
+            (String::from("\\a"), reads("\\size")),
+            (String::from("\\b"), reads("\\filled")),
+            (String::from("\\c"), reads("\\through")),
+            (String::from("\\d"), reads("\\around")),
+            (String::from("\\e"), NotRecomposable::Uses { name: String::from("\\d") }),
+        ]
+    );
+}
+
+#[test]
+fn a_definition_that_passes_no_placeholder_to_a_definition_that_reads_stays_a_latex_definition() {
+    let mut definitions = reading_definitions();
+    definitions.push(
+        Definition::macro_("fixed", vec![ArgDef::mandatory("x")]).content("\\size{abcd} \\filled{y} #1"),
+    );
+    let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(definitions));
+    let registry = common::stdlib::registry_with(config, vec![count_function()]);
+    let run = recompose(&registry, &["\\fixed{z}"]);
+    assert_only_unchecked_output(&run);
+    assert_eq!(output(&run), "\\flmUDfixed{z}%%\n");
+    let (style, _) = style(&run);
+    assert!(style.contains("\\providecommand\\flmUDfixed[1]{4 yes #1}"), "{style}");
 }
 
 #[test]
@@ -602,46 +757,17 @@ fn a_template_holding_a_literal_writes_the_literals_spelling_in_the_definition()
 
 // --- verbatim and key-value arguments -------------------------------------------------------
 
-/// `\kv[a=1,b=2]{x}`: a key-value argument before a mandatory one.
+/// `\kv[a=1]{x}`: a key-value argument, read by the template, before a mandatory one.
 fn kv() -> Definition {
-    Definition::macro_("kv", vec![ArgDef::named("opts", ArgStdKind::KeyVals), ArgDef::mandatory("x")])
-        .content("[#1|#2]")
+    let opts = ArgStdKind::KeyVals { plain_form: false, keys: vec![KeyValsKey::new("a")], additional_keys: false };
+    Definition::macro_("kv", vec![ArgDef::named("opts", opts), ArgDef::mandatory("x")])
+        .content("[#{opts.a}|#2]")
 }
 
 /// `\code|…|`: one verbatim argument, shown in bold.
 fn code() -> Definition {
     Definition::macro_("code", vec![ArgDef::new(ArgStdKind::Verbatim { delimiters: None })])
         .content("\\textbf{#1}")
-}
-
-#[test]
-fn a_key_value_argument_is_a_canonical_value_written_and_left_out() {
-    // FLM never reads the keys of a key-value argument apart: the argument is
-    // parsed exactly like an optional one and its content is substituted whole.
-    // So its effective argument is an ordinary value group holding what the use
-    // site wrote, and nothing at all about the recomposition is special to it.
-    let document = "\
-\\section{Title \\kv[k=v]{t}}\\label{sec:kv}
-
-1:\\kv[a=1,b=2]{t} 2:\\kv{t} 3:\\kv[]{t}
-
-See \\ref{sec:kv}.
-";
-    let kept = recomposed(vec![kv()], document);
-    let (style, _) = style(&kept);
-    assert!(style.contains("\\providecommand\\flmUDkv[2]{[#1|#2]}\n"), "{style}");
-    let text = body(&kept);
-    assert!(text.contains("\\section{Title \\flmUDkv{k=v}{t}}"), "{text}");
-    assert!(
-        text.contains("1:\\flmUDkv{a=1,b=2}{t} 2:\\flmUDkv{}{t} 3:\\flmUDkv{}{t}"),
-        "{text}"
-    );
-    assert_only_unchecked_output(&kept);
-    assert_golden("userdefs-keyvals.tex", &kept);
-    // The same document expanded: an argument the writer left out and one
-    // written empty print alike, which is what the two empty groups say.
-    let expanded = recomposed(vec![always(kv())], document);
-    assert!(body(&expanded).contains("1:[a=1,b=2|t] 2:[|t] 3:[|t]"), "{}", body(&expanded));
 }
 
 #[test]
@@ -764,7 +890,7 @@ fn a_template_holding_a_verbatim_block_is_recomposed_with_the_escaped_block() {
     let (style, _) = style(&run);
     assert!(
         style.contains(
-            "\\providecommand\\flmUDlisting[1]{\\flmVerbatimBlock[#1]{flmVerbatimCode}{{{f\\(x\\)}}}}"
+            "\\providecommand\\flmUDlisting[1]{\\flmVerbatimBlock[{#1}]{flmVerbatimCode}{{{f\\(x\\)}}}}"
         ),
         "{style}"
     );
@@ -1580,6 +1706,114 @@ fn a_blank_test_beside_a_value_test_over_one_argument_needs_no_guard() {
     assert!(body(&expanded).contains("VN VB Band text."), "{}", body(&expanded));
 }
 
+/// `\p`, whose template asks whether each of its three arguments was provided: one that
+/// can be left out, one with a default value, and a mandatory one.
+fn asks_provided() -> Definition {
+    Definition::macro_(
+        "p",
+        vec![ArgDef::optional("a"), ArgDef::optional("b"), ArgDef::mandatory("x")],
+    )
+    .content("\\IfProvidedTF{#1}{yes}{n}\\IfProvidedT{#2}{B}\\IfProvidedF{#2}{-}\\IfProvidedT{#3}{x}")
+    .default("b", "dd")
+}
+
+/// `\t`, whose template asks about the truth value of its three arguments: one that can
+/// be left out, one with a default value, and the marker `+`.
+fn asks_truth() -> Definition {
+    Definition::macro_(
+        "t",
+        vec![
+            ArgDef::optional("a"),
+            ArgDef::optional("b"),
+            ArgDef::new(ArgStdKind::Marker { marker: "+".into() }),
+        ],
+    )
+    .content(
+        "\\IfBooleanTF{#1}{yes}{n}\\IfBooleanT{#2}{B}\\IfBooleanF{#2}{-}\\IfBooleanTF{#3}{plus}{.}",
+    )
+    .default("b", "true")
+}
+
+/// `\w`, which asks both questions about its first two arguments, the second with a default
+/// value, and takes enough arguments that its calls pack them. It passes its first argument on
+/// to `\t`.
+fn asks_both_packed() -> Definition {
+    Definition::macro_("w", (1..=8).map(|i| ArgDef::optional(format!("a{i}"))).collect())
+        .content(
+            "\\IfProvidedTF{#1}{yes}{n}\\IfBooleanTF{#1}{A}{-}\\IfProvidedT{#2}{B}\\IfBooleanF{#2}{F}\\t[#1]",
+        )
+        .default("a2", "true")
+}
+
+#[test]
+fn a_provided_test_reads_the_flag_and_a_truth_test_reads_the_value_as_flm_does() {
+    // `\IfProvidedTF` is LaTeX's `\IfBooleanTF` over the flag, or the branch that holds for
+    // an argument that is always written. `\IfBooleanTF` is the same over a marker, and the
+    // style file's truth test over any other argument. Each of the three definitions is used
+    // with its first two arguments left out, written empty, and written with content, a truth
+    // value where the template asks for one.
+    let document = "\
+\\section{Title \\p[t]{h} \\t[true] \\w[true]}\\label{sec:tests}
+
+1:\\p{x} 2:\\p[][]{x} 3:\\p[u][v]{x}
+4:\\t{} 5:\\t[][]{} 6:\\t[true][ false %% a comment
+]+
+7:\\w{} 8:\\w[][] 9:\\w[false][true]
+
+See \\ref{sec:tests}.
+";
+    let definitions = vec![asks_provided(), asks_truth(), asks_both_packed()];
+    let kept = recomposed(definitions.clone(), document);
+    let (style, _) = style(&kept);
+    for definition in [
+        "\\providecommand\\flmUDp[5]{\\IfBooleanTF{#4}{yes}{n}\\IfBooleanT{#5}{B}\\IfBooleanF{#5}{-}x}\n",
+        "\\providecommand\\flmUDt[4]{\\flmIfTrueTF{#1}{yes}{n}\\flmIfTrueTF{#2}{B}{}\
+         \\flmIfTrueTF{#2}{}{-}\\IfBooleanTF{#4}{plus}{.}}\n",
+        "\\providecommand\\flmUDw[1]{\\flmIfArgTF{9}{#1}{yes}{n}\\flmIfArgTrueTF{1}{#1}{A}{-}\
+         \\flmIfArgTF{10}{#1}{B}{}\\flmIfArgTrueTF{2}{#1}{}{F}\\flmUDt{\\flmArg{1}{#1}}{true}{}{\\BooleanFalse}}\n",
+    ] {
+        assert!(style.contains(definition), "{definition}{style}");
+    }
+    assert_eq!(not_recomposable(&registry_over(definitions.clone())), []);
+    assert_only_unchecked_output(&kept);
+    assert_golden("userdefs-provided-and-truth.tex", &kept);
+    // FLM's own answers, which the compile suite compares LaTeX's against.
+    let on_text = run_workflow(
+        &registry_over(definitions),
+        text::WORKFLOW,
+        &[document],
+        &Overrides::none(),
+    );
+    let printed = common::lowering::text(&on_text);
+    for answers in ["1:n-x 2:yesBx 3:yesBx", "4:nB. 5:n-. 6:yes-plus", "7:n-nB. 8:yes-BFnB. 9:yes-BnB."] {
+        assert!(printed.contains(answers), "{answers}\n{printed}");
+    }
+}
+
+#[test]
+fn a_value_that_is_no_truth_value_is_reported_at_a_use_that_is_written_as_a_call() {
+    // The default value of the first argument of `\d` holds a test, and the template another one.
+    let args = vec![ArgDef::optional("a"), ArgDef::mandatory("b"), ArgDef::mandatory("c")];
+    let tests_in_default = Definition::macro_("d", args)
+        .content("\\IfBooleanTF{#{c}}{X}{Y}#{a}")
+        .default("a", "\\IfBooleanTF{#{b}}{A}{B}");
+    let kept = recomposed(
+        vec![asks_truth(), asks_both_packed(), tests_in_default],
+        "\\t[maybe] \\(\\t[so]\\) \\w[no] \\d{yes}{true} \\(\\d{1}{true}\\)\n",
+    );
+    let reported: Vec<&BadTruthValue> =
+        kept.diagnostics().iter().filter_map(|found| found.data().downcast_ref()).collect();
+    let expected = |name: &str, value: &str| BadTruthValue::new(name, "\\IfBooleanTF", value);
+    let expected = [
+        expected("\\t", "maybe"),
+        expected("\\t", "so"),
+        expected("\\w", "no"),
+        expected("\\d", "yes"),
+        expected("\\d", "1"),
+    ];
+    assert_eq!(reported, expected.iter().collect::<Vec<_>>());
+}
+
 // --- more than nine effective arguments: the packed group ------------------------------------------
 
 /// `\big`, a macro of twelve mandatory arguments — three more than a LaTeX
@@ -2197,7 +2431,7 @@ fn a_computed_default_survives_the_wire_form() {
     let read = common::dump::round_trip(registry.lang(), &live, elements);
     let mut content = DocContent::new();
     content.place(read);
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
     let plan = plan(&registry, WORKFLOW, &Overrides::none());
     let run =
         common::pipeline::run_with(&doc, &plan, Externals::none(), &RunOptions::sequential());
@@ -2307,6 +2541,79 @@ fn a_non_recomposable_definition_inside_mathematics_is_expanded_in_place() {
         ]
     );
     assert_golden("userdefs-math-expanded.tex", &run);
+}
+
+#[test]
+fn a_definition_with_a_loop_or_a_function_is_written_expanded() {
+    let functions = common::pipeline::feature("functions", |b| {
+        b.placeholder_function("words", "The words of a content, as a list.", |values| {
+            let [TemplateValue::Content(content)] = values else {
+                return Err(String::from("The one value must be content"));
+            };
+            let text = chars_text(content.root().children().iter()).unwrap_or_default();
+            Ok(TemplateValue::List(text.split_whitespace().map(|word| TemplateValue::Text(word.into())).collect()))
+        })?;
+        b.placeholder_function("mark", "A text.", |_| Ok(TemplateValue::Text(String::from("m"))))
+    });
+    let definitions = vec![
+        Definition::macro_("all", vec![ArgDef::mandatory("x")])
+            .content("\\Foreach{n}{#[words]{1}}[join={, }, join_last={, and }]{\\emph{#{n}}}"),
+        Definition::macro_("dflt", vec![ArgDef::optional("k"), ArgDef::mandatory("x")])
+            .content("(#1) #2")
+            .default("k", "\\Foreach{n}{#[words]{2}}{<#{n}>}"),
+        Definition::macro_("marked", vec![ArgDef::mandatory("x")]).content("#[mark]{} #1"),
+        Definition::macro_("dfltmark", vec![ArgDef::optional("k")]).content("#1").default("k", "#[mark]{}"),
+        Definition::macro_("both", Vec::new()).content("\\all{b}"),
+    ];
+    let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(definitions));
+    let registry = common::stdlib::registry_with(config, vec![functions]);
+    let run = recompose(&registry, &["\\all{x y z}; \\dflt{u v}; \\marked{c}; \\dfltmark; \\both"]);
+    assert_only_unchecked_output(&run);
+    assert_eq!(
+        output(&run),
+        "\\emph{x}, \\emph{y}, and \\emph{z}; (<u><v>) u v; m c; m; \\emph{b}%%\n"
+    );
+    assert_no_user_definition(&run);
+    let function = || NotRecomposable::Function { name: String::from("mark") };
+    assert_eq!(
+        not_recomposable(&registry),
+        [
+            (String::from("\\all"), NotRecomposable::Foreach),
+            (String::from("\\dflt"), NotRecomposable::Foreach),
+            (String::from("\\marked"), function()),
+            (String::from("\\dfltmark"), function()),
+            (String::from("\\both"), NotRecomposable::Uses { name: String::from("\\all") }),
+        ]
+    );
+}
+
+#[test]
+fn a_definition_that_reads_an_argument_as_a_list_or_a_map_is_written_expanded() {
+    let keys = || ArgDef::named("keys", ArgStdKind::CommaList { optional: false, chars: false });
+    let definitions = vec![
+        kv(),
+        Definition::macro_("dflt", vec![ArgDef::optional("k"), keys()]).content("(#1)").default("k", "#{keys.1}"),
+        // The argument reaches `\first`, which reads it as a list, through a placeholder.
+        always(Definition::macro_("first", vec![keys()]).content("#{keys.0}")),
+        Definition::macro_("pass", vec![ArgDef::mandatory("x")]).content("\\first{b#1, c}"),
+        // The test `\IfProvidedTF` reads no value.
+        Definition::macro_("asks", kv().args).content("\\IfProvidedTF{#{opts}}{with}{without} #2"),
+    ];
+    let registry = registry_over(definitions);
+    let run = recompose(&registry, &["\\kv[a=1]{x}; \\dflt{u, v}; \\pass{a}; \\asks[a=1]{x}; \\asks{y}"]);
+    assert_only_unchecked_output(&run);
+    assert_eq!(
+        output(&run),
+        "[1|x]; (v); ba; \\flmUDasks{x}{\\BooleanTrue}; \\flmUDasks{y}{\\BooleanFalse}%%\n"
+    );
+    assert_eq!(
+        not_recomposable(&registry),
+        [
+            (String::from("\\kv"), NotRecomposable::DataArgument { index: 0 }),
+            (String::from("\\dflt"), NotRecomposable::DataArgument { index: 1 }),
+            (String::from("\\pass"), NotRecomposable::ReadsPlaceholder { name: String::from("\\first") }),
+        ]
+    );
 }
 
 #[test]
@@ -2574,7 +2881,6 @@ fn no_userdefs_build_diagnostic_is_a_note() {
         range(),
         myenv(),
         caln(),
-        kv(),
         code(),
         peel(),
         Definition::macro_("star", vec![ArgDef::new(ArgStdKind::Star), ArgDef::mandatory("x")])
@@ -2587,6 +2893,7 @@ fn no_userdefs_build_diagnostic_is_a_note() {
         Definition::macro_("tack", vec![ArgDef::mandatory("a"), thm_label_arg()]).content("#1!"),
         // Written expanded: by nature, by choice, and by using one of those.
         at(),
+        kv(),
         version(),
         sic(),
         Definition::macro_("mail", Vec::new()).content("a@b"),

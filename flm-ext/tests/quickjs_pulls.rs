@@ -31,7 +31,7 @@ export default function (ext) {
         const keys = (nodes) => nodes.map(key);
         const nodes = (walk) => [...walk].map(({ node }) => node);
         const walked = nodes(cx.walk());
-        const [[, tree]] = [...cx.trees()];
+        const tree = cx.tree("tree#0");
         const descended = [...tree.root().descendants()];
         const named = (names) => (node) => names.includes(node.element_name());
         const of_kind = (kinds) => (node) => kinds.includes(node.kind());
@@ -149,7 +149,7 @@ fn a_stage_reads_the_rows_of_a_table_by_index_and_by_iteration() {
 }
 
 /// The extension `wc`: the stage `wc.children` writes into `wc.children`, for
-/// the paragraph of the one tree, what the sequence `children()` answers
+/// the paragraph of the author's tree, what the sequence `children()` answers
 /// beside what `child_count()` and `child(i)` answer, as the nodes'
 /// addresses.
 const CHILDREN: &str = r#"
@@ -162,7 +162,7 @@ export default function (ext) {
       decl: () => new StageDecl("wc.children", Effect.Compute, Scope.Document).writes("wc.children"),
       run(cx, out) {
         const key = (node) => node === null ? null : JSON.stringify(cx.addr_of(node));
-        const [[, tree]] = [...cx.trees()];
+        const tree = cx.tree("tree#0");
         let paragraph = tree.root();
         while (paragraph.child_count() < 300) paragraph = paragraph.child(0);
         const children = paragraph.children();

@@ -16,19 +16,22 @@
 //! **Encoding anchors.** An anchor is the identifier a link points at for a
 //! reference point, computed once by the anchors stage ([`ANCHORS`](super::ANCHORS)
 //! defines the term). [`encode_anchor`] encodes one text for an anchor, and
-//! four functions build an anchor from it: [`label_anchor`] from a label,
-//! [`title_anchor`] from a title, [`auto_anchor`] from a point's position, and
-//! [`value_anchor`] from the number the document gave the point.
+//! four functions build an anchor from it: [`identity_anchor`] from the
+//! identity of a label, [`title_anchor`] from a title, [`auto_anchor`] from a
+//! point's position, and [`value_anchor`] from the number the document gave
+//! an unlabeled point.
 
 use std::sync::Arc;
 
 use techy::core::node::{NodeRef, NodeTree};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::model::aspects::{ContentRef, Label};
+use crate::model::aspects::ContentRef;
 use crate::lang::copy::{ValueContent, copy_run_into_value};
 use crate::lang::guard::GuardPolicy;
 use crate::lang::Flm;
+
+use super::identities::LabelIdentity;
 
 pub use crate::lang::copy::CopyError;
 
@@ -179,7 +182,7 @@ fn is_exact(text: &str) -> bool {
 /// two paths cannot produce the same encoding.
 ///
 /// **Why a hyphen at either end leaves the exact path.** An anchor made from
-/// a label joins its two encoded parts with one hyphen ([`label_anchor`]),
+/// a label joins its two encoded parts with one hyphen ([`identity_anchor`]),
 /// and one made from a title or a position joins its parts with two
 /// ([`title_anchor`], [`auto_anchor`]), so the separators tell the two kinds
 /// apart, unless a hyphen of the encoded text falls beside the joining one.
@@ -237,28 +240,45 @@ pub fn encode_anchor(text: &str) -> String {
     anchor
 }
 
-/// The anchor formed from a label: `<type>-<label>`, each part through
-/// [`encode_anchor`].
+/// Returns the anchor formed from the identity of a label. For an identity
+/// without a scope, it is `<type>-<label>`. For an identity with a scope, it
+/// is `<type>-<label>~~<scope>`. The label type, the label and the scope are
+/// each encoded with [`encode_anchor`].
+///
+/// A [`Label`](crate::model::aspects::Label) converts into its identity
+/// without a scope, so `identity_anchor(&label.into())` returns the anchor of
+/// a label under the [standard rule](super::identities#the-standard-rule).
 ///
 /// The anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) gives it to a
 /// point whose anchor policy is
 /// [`AnchorPolicy::FromFirstLabel`](crate::model::aspects::AnchorPolicy), from
-/// the first label the point keeps, and to a labeled point of the other
-/// policies that fall back to a label (`Auto`, and `FromValue` for a point
-/// the document did not number).
+/// the identity of the first label the point keeps, and to a labeled point of
+/// the policies `Auto` and `FromValue`.
+///
+/// The separator `~~` occurs in no anchor made from a label without a scope,
+/// a title, a position or a number, because [`encode_anchor`] writes a single
+/// `~`, followed by its tag. An anchor with a scope is therefore never equal
+/// to one of these.
 ///
 /// # Examples
 ///
 /// ```
 /// use flm_core::model::aspects::Label;
-/// use flm_core::stdlib::features::refs::label_anchor;
+/// use flm_core::stdlib::features::refs::{LabelIdentity, identity_anchor};
 ///
-/// assert_eq!(label_anchor(&Label::new("sec", "intro")), "sec-intro");
-/// assert!(label_anchor(&Label::new("sec", "Éléments 2"))
+/// let label = Label::new("eq", "x");
+/// assert_eq!(identity_anchor(&label.clone().into()), "eq-x");
+/// assert_eq!(identity_anchor(&LabelIdentity::scoped("chapter 1", label)), "eq-x~~chapter_1");
+/// assert!(identity_anchor(&Label::new("sec", "Éléments 2").into())
 ///     .starts_with("sec-Elements_2~"));
 /// ```
-pub fn label_anchor(label: &Label) -> String {
-    format!("{}-{}", encode_anchor(&label.ref_type), encode_anchor(&label.ref_label))
+pub fn identity_anchor(identity: &LabelIdentity) -> String {
+    let label = identity.label();
+    let anchor = format!("{}-{}", encode_anchor(&label.ref_type), encode_anchor(&label.ref_label));
+    match identity.scope() {
+        Some(scope) => format!("{anchor}~~{}", encode_anchor(scope)),
+        None => anchor,
+    }
 }
 
 /// The anchor formed from a title, for an unlabeled heading:
@@ -334,8 +354,8 @@ pub fn auto_anchor(prefix: &str, position: u32) -> String {
 /// The anchor formed from the number the document gave a point:
 /// `<prefix>-<numbers>`, as in `theorem-2-3`.
 ///
-/// The anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) gives it to a
-/// point whose anchor policy is
+/// The anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) gives it to
+/// an unlabeled point whose anchor policy is
 /// [`AnchorPolicy::FromValue`](crate::model::aspects::AnchorPolicy) and that
 /// the document numbered. The policy carries the prefix, as for an anchor
 /// made from a title or a position. `numbers` is the text that
@@ -365,6 +385,7 @@ pub fn value_anchor(prefix: &str, numbers: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::aspects::Label;
 
     #[test]
     fn the_exact_path_reproduces_a_plain_label_with_spaces_as_underscores() {
@@ -406,10 +427,10 @@ mod tests {
     /// and `eq:-7` to `eq--7`, the shape of an unlabeled equation line's.
     #[test]
     fn a_label_beginning_with_a_hyphen_cannot_take_a_double_hyphen_shape() {
-        let section = label_anchor(&Label::new("sec", "-Foo"));
+        let section = identity_anchor(&Label::new("sec", "-Foo").into());
         assert!(!section.starts_with("sec--"), "{section}");
         assert_ne!(section, title_anchor("sec", "Foo"));
-        let equation = label_anchor(&Label::new("eq", "-7"));
+        let equation = identity_anchor(&Label::new("eq", "-7").into());
         assert!(!equation.starts_with("eq--"), "{equation}");
         assert_ne!(equation, auto_anchor("eq", 7));
     }
@@ -419,7 +440,7 @@ mod tests {
     /// can be written with. `sec-:Foo` used to encode to `sec--Foo` as well.
     #[test]
     fn a_label_type_ending_in_a_hyphen_cannot_take_a_double_hyphen_shape() {
-        let section = label_anchor(&Label::new("sec-", "Foo"));
+        let section = identity_anchor(&Label::new("sec-", "Foo").into());
         assert!(!section.starts_with("sec--"), "{section}");
         assert_ne!(section, title_anchor("sec", "Foo"));
     }
@@ -463,12 +484,12 @@ mod tests {
 
     #[test]
     fn a_label_anchor_joins_the_type_and_the_label_with_one_hyphen() {
-        assert_eq!(label_anchor(&Label::new("sec", "intro")), "sec-intro");
+        assert_eq!(identity_anchor(&Label::new("sec", "intro").into()), "sec-intro");
         assert_eq!(
-            label_anchor(&Label::new("term", "quantum error-correcting code")),
+            identity_anchor(&Label::new("term", "quantum error-correcting code").into()),
             "term-quantum_error-correcting_code"
         );
-        assert_eq!(label_anchor(&Label::new("eq", "main.v2")), "eq-main.v2");
+        assert_eq!(identity_anchor(&Label::new("eq", "main.v2").into()), "eq-main.v2");
     }
 
     /// The letters are part of the published form of an anchor, so these
@@ -503,7 +524,7 @@ mod tests {
         assert_eq!(value_anchor("a b", "1"), "a_b-1");
         // A number is a name of the same standing as a label, so the two
         // shapes meet; the anchors stage reports that as a collision.
-        assert_eq!(value_anchor("theorem", "2-3"), label_anchor(&Label::new("theorem", "2-3")));
+        assert_eq!(value_anchor("theorem", "2-3"), identity_anchor(&Label::new("theorem", "2-3").into()));
     }
 
     #[test]

@@ -50,7 +50,7 @@ use flm_core::stdlib::features::refs::{
 };
 use flm_core::stdlib::features::theorems::{TheoremClass, TheoremKind, TheoremsConfig};
 use flm_core::model::aspects::BlockRole;
-use flm_core::stdlib::features::userdefs::{Definition, ExpandPolicy, UserdefsConfig};
+use flm_core::stdlib::features::userdefs::{Definition, DefinitionData, ExpandPolicy, UserdefsConfig};
 use flm_core::stdlib::features::xnotes::{XnoteKind, XnotesConfig};
 use flm_core::untechxt::preamble::EngineSet;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -186,8 +186,11 @@ fn citations_reads_every_key() {
                 "number_writer": null,
             },
             "heading_title": null,
-            "heading_level": 3,
+            "heading_kind": "subsection",
+            "heading_labels": ["sec:refs"],
+            "document_heading": true,
             "note_separator": ", ",
+            "print_command": true,
         }),
     );
     let mut style = default_style();
@@ -203,8 +206,11 @@ fn citations_reads_every_key() {
         mark: MarkForm::Superscript,
         style,
         heading_title: None,
-        heading_level: 3,
+        heading_kind: "subsection".into(),
+        heading_labels: vec!["sec:refs".into()],
+        document_heading: true,
         note_separator: ", ".into(),
+        print_command: true,
     };
     assert_eq!(read, built);
 }
@@ -349,7 +355,7 @@ fn xnotes_reads_every_key() {
     let mut endnote = XnoteKind::numbered("endnote", PrefixWords::new("endnote", "endnotes"));
     endnote.commands = vec!["endnote".into()];
     endnote.placement = flm_core::stdlib::features::xnotes::XnotePlacement::InPlace;
-    assert_eq!(read, XnotesConfig { kinds: vec![endnote] });
+    assert_eq!(read, XnotesConfig { kinds: vec![endnote], ..XnotesConfig::empty() });
 }
 
 #[test]
@@ -739,10 +745,7 @@ fn each_feature_states_its_own_declaration_and_the_registry_declares_its_types()
 
 #[test]
 fn each_collection_of_named_things_is_marked() {
-    let marked = [
-        ("userdefs", "macros"),
-        ("userdefs", "environments"),
-        ("userdefs", "specials"),
+    let records = [
         ("xnotes", "kinds"),
         ("floats", "types"),
         ("annotations", "annotators"),
@@ -753,19 +756,30 @@ fn each_collection_of_named_things_is_marked() {
         ("theorems", "kinds"),
         ("quote", "environments"),
         ("lists", "environments"),
+        ("metadata", "pieces"),
+    ];
+    let whole = [
+        ("userdefs", "macros"),
+        ("userdefs", "environments"),
+        ("userdefs", "specials"),
         ("graphics", "strategy"),
         ("graphics", "convert"),
         ("graphics", "magnification"),
+        ("metadata", "fields"),
     ];
-    for (feature, key) in marked {
+    let collections = records.iter().map(|named| (named, true)).chain(whole.iter().map(|named| (named, false)));
+    for ((feature, key), is_records) in collections {
         let decl = decl(feature);
         assert!(decl.key(key).is_some(), "{feature}.{key}");
         assert!(
-            decl.mark_at(key).is_some_and(|mark| {
-                mark.marks == [Mark::MergeObjectKeyValues, Mark::RemoveKeyWhenValueIsFalse]
-            }),
+            decl.marks_at(key).map(|mark| mark.marks.as_slice()).eq([
+                [Mark::MergeObjectKeyValues, Mark::RemoveKeyWhenValueIsFalse].as_slice()
+            ]),
             "{feature}.{key} is merged entry by entry"
         );
+        let entries: &[Mark] = if is_records { &[Mark::MergeObjectKeyValues] } else { &[] };
+        let at_entries: Vec<Mark> = decl.marks_at(&format!("{key}.*")).flat_map(|mark| mark.marks.clone()).collect();
+        assert_eq!(at_entries, entries, "{feature}.{key}: records are merged field by field");
     }
     let merged: usize = factory()
         .features()
@@ -773,16 +787,16 @@ fn each_collection_of_named_things_is_marked() {
         .filter_map(|feature| feature.settings.as_ref())
         .map(|decl| decl.marks().iter().filter(|mark| mark.has(Mark::MergeObjectKeyValues)).count())
         .sum();
-    assert_eq!(merged, marked.len());
+    assert_eq!(merged, 2 * records.len() + whole.len());
 }
 
-/// The data of `feature`'s settings holding, for each of its keys merged entry
-/// by entry, the default entries its declaration gives.
+/// The data of `feature`'s settings holding, for each of its collections of
+/// named entries, the default entries its declaration gives.
 fn default_entries(feature: &str) -> Value {
     let decl = decl(feature);
     let mut data = serde_json::Map::new();
-    for mark in decl.marks().iter().filter(|mark| mark.has(Mark::MergeObjectKeyValues)) {
-        let entries = decl.default_entries(&mark.path).expect("marked");
+    for mark in decl.marks().iter().filter(|mark| mark.has(Mark::RemoveKeyWhenValueIsFalse)) {
+        let entries = decl.default_entries(&mark.path).expect("a collection");
         data.insert(mark.path.clone(), Value::Object(entries.clone()));
     }
     Value::Object(data)
@@ -1136,6 +1150,23 @@ mod schema {
         // A list written as one text holds codes of one character.
         assert!(schema_accepts("userdefs", &json!({ "macros": { "hi": { "args": "[{*v" } } })));
         assert!(!schema_accepts("userdefs", &json!({ "macros": { "hi": { "args": "{q" } } })));
+    }
+
+    #[test]
+    fn the_schema_of_a_definition_is_the_schema_that_userdefs_declares_for_each_kind() {
+        let mut entry = DefinitionData::entry_schema();
+        let types = entry.as_object_mut().unwrap().shift_remove("$defs").unwrap();
+        for key in ["content", "defaults"] {
+            assert_eq!(entry["properties"][key]["x-flm-marks"], json!(["markup"]), "{key}");
+        }
+        let mut declared = decl("userdefs").json_schema();
+        for kind in ["macros", "environments", "specials"] {
+            assert_eq!(declared["properties"][kind]["additionalProperties"], json!({ "$ref": "#/$defs/DefinitionData" }));
+        }
+        let declared_types = declared["$defs"].as_object_mut().unwrap();
+        assert_eq!(declared_types.shift_remove("DefinitionData"), Some(entry));
+        declared_types.shift_remove("UserdefsData");
+        assert_eq!(declared["$defs"], types);
     }
 
     // The description is the documentation text the declaration gives.

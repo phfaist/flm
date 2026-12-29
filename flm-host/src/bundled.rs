@@ -22,7 +22,7 @@
 //! table of code holds the stem, the manifest is given with `extension.engine` set to
 //! `native` and `extension.wasm` (the module of the extension's WebAssembly form) removed:
 //! the loader then gives the extension to the engine `native`, which the host creates over
-//! the request's table of code ([`loader`](crate::packages::loader)), and the extension
+//! the program's table of code ([`loader`](crate::packages::loader)), and the extension
 //! reads the files of its row, a compose template among them.
 //!
 //! The source also answers the extensions of the collections that the program loaded
@@ -52,7 +52,8 @@ use flm_ext::source::{ExtensionSource, FoundExtension, SourceError};
 #[cfg(feature = "native")]
 use serde_json::{Map, Value};
 
-use crate::extensions::{MANIFEST_FILE, ParsedManifests, StaticFiles};
+use crate::extensions::{MANIFEST_FILE, ParsedManifests};
+use crate::static_files::StaticFiles;
 
 /// The types of the rows of a table of files, which the extension layer defines.
 pub use flm_ext::source::{BundledExtension, BundledFile};
@@ -226,7 +227,7 @@ pub(crate) fn collection_manifest(row: &flm_ext::wasm::CollectionExtension) -> O
     let file = |path: &str| row.files().iter().find(|file| file.path() == path);
     let (path, _) = manifest_file(row.stem(), |path| file(path).is_some())?;
     let text = std::str::from_utf8(file(&path)?.bytes()).ok()?;
-    let value = crate::seed::read_front_matter(text, 1).ok()?.to_json();
+    let value = crate::yaml::read(text, 1).ok()?.to_json();
     flm_ext::Manifest::read(row.stem(), &value).ok()
 }
 

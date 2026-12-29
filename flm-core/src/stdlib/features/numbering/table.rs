@@ -12,16 +12,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use techy::core::node::NodeTree;
+use techy::core::node::{NodeRef, NodeTree};
 use techy::serialize::SerialValue;
 
 use crate::core::data::table::{PieceClass, ProjectCx, SingletonTable, Table, TableName};
 use crate::model::addr::NodeAddr;
-use crate::model::aspects::PointId;
-use crate::model::names::Name;
+use crate::model::aspects::{PointId, Referenceable};
+use crate::model::names::{Name, RefKind};
 use crate::lang::{Flm, FlmSpan};
 
 use super::many::format_many;
+use super::own::{OutsideDocument, OwnNumber};
 use super::joiner::{written_with_keys, CompiledWithinJoiner, JoinCx};
 use super::style::{format, on_worker, Ancestor, CounterStyle, FormatError, FormatOptions, Parent};
 use super::template::AncestorKeys;
@@ -185,8 +186,9 @@ pub struct ManyNumbers {
 /// address of its own, which the stage never read. Through the place, the
 /// copy shows the number of what it copies: [`Counters::point_written_at`]
 /// answers the point of the document written at a place, and
-/// [`Counters::own_point`] is the way a rule asks for the number of its own
-/// node, whether the node is written in the document or is a copy.
+/// [`own_number`](super::own_number) is the way a rule asks for the number
+/// of its own node, whether the node is written in the document or is a copy
+/// ([`Counters::resolve_own`] is the decision it makes).
 ///
 /// The table also carries the compiled counter styles and within-joiners with
 /// which the numbers are written (the counter styles in the records, the
@@ -314,49 +316,75 @@ impl Counters {
     /// is meant, and a wrong number is worse than none.
     ///
     /// A rule showing the number of its own node does not call this method
-    /// itself: it calls [`Counters::own_point`], which asks by place only for
-    /// a node the stage never read.
+    /// itself: it calls [`own_number`](super::own_number), which asks by
+    /// place only for a node the stage never read.
     pub fn point_written_at(&self, written_at: &FlmSpan, index: u32) -> Option<PointId> {
-        let mut found = self.places.get(&PlaceKey::of(written_at, index))?.iter().filter(|point| {
-            self.records.get(point).is_some_and(|held| held.written_at.same_source(written_at))
-        });
-        let point = *found.next()?;
-        match found.next() {
-            None => Some(point),
-            Some(_) => None,
+        match self.written_at(written_at, index) {
+            WrittenAt::One(point) => Some(point),
+            WrittenAt::None | WrittenAt::Several => None,
         }
     }
 
-    /// Returns the point whose number the node of `point`, written at
-    /// `written_at` (the node's span), shows as its own: `point` itself when
-    /// it is a point of a document tree, or when the table holds it, numbered
-    /// or not; otherwise, for a point of a synthesized value that the stage
-    /// never read, the point of the document written at the same place with
-    /// the same index ([`Counters::point_written_at`]), where there is exactly
-    /// one; otherwise `point`, for which the table then holds no number.
+    /// The points of the document the table holds at the place `written_at`
+    /// with the index `index`: none, one, or several.
+    fn written_at(&self, written_at: &FlmSpan, index: u32) -> WrittenAt {
+        let Some(points) = self.places.get(&PlaceKey::of(written_at, index)) else {
+            return WrittenAt::None;
+        };
+        let mut found = points.iter().filter(|point| {
+            self.records.get(point).is_some_and(|held| held.written_at.same_source(written_at))
+        });
+        match (found.next(), found.next()) {
+            (None, _) => WrittenAt::None,
+            (Some(point), None) => WrittenAt::One(*point),
+            (Some(_), Some(_)) => WrittenAt::Several,
+        }
+    }
+
+    /// Returns which number the node `node` shows as its own for its
+    /// reference point `point`, without reporting anything; a lowering rule
+    /// calls [`own_number`](super::own_number), which reports the condition
+    /// this method returns.
     ///
-    /// This is the one way in which a rule asks for the number of its own
-    /// node: it passes the result to the method that writes the number
-    /// ([`Counters::format`], [`Counters::format_in_style`]) or reads the
-    /// record ([`Counters::record`], [`Counters::lookup`]). For a node of the
-    /// document, the result is its own point: the stage read every point of
-    /// the document's trees, so a point of a document tree that the table
-    /// does not hold is no point of its node, and it has no number. For a
-    /// node of content copied to be shown again, which is in a synthesized
-    /// value, whose address the stage never read but whose span is the span
-    /// of the node it copies, the result is the point of the copied node: a
-    /// copy shows the number of what it copies. A rule that shows the number
-    /// of another node (a reference, an entry of a table of contents) asks by
-    /// that node's point alone.
+    /// - For a point of a document tree, and for a point the table holds
+    ///   (numbered or not): [`OwnNumber::Point`] with `point` itself. The
+    ///   stage read every point of the document's trees, so a point of a
+    ///   document tree that the table does not hold is no point of its node,
+    ///   and the table holds no number for it.
+    /// - For a point of a [synthesized
+    ///   value](crate::guide::concepts_overview#synthesized-values), which
+    ///   the stage never read, the table is asked by place: the span of
+    ///   `node` and the index of `point` among its points. A node of content
+    ///   copied to be shown again keeps the span of the node it copies, and
+    ///   where exactly one point of the document is written at that place,
+    ///   the answer is [`OwnNumber::Point`] with that point: a copy shows
+    ///   the number of what it copies.
+    /// - Where several points of the document are written at that place, the
+    ///   place does not tell which of them is copied: [`OwnNumber::Nothing`],
+    ///   since a wrong number is worse than none.
+    /// - Where no point of the document is written at that place, the
+    ///   content is the value's own. A point that is numbered (its element's
+    ///   [`Referenceable`] aspect gives it a
+    ///   [number source](crate::model::aspects::RefPoint::number)) gives
+    ///   [`OwnNumber::Outside`]: numbers are assigned over the document's
+    ///   content only. A point that is not numbered gives
+    ///   [`OwnNumber::Nothing`].
     ///
     /// The result serves the number only: the anchor of a node is read for
-    /// its own point, so that a copy, which is not where the point is, writes
-    /// none.
-    pub fn own_point(&self, point: PointId, written_at: &FlmSpan) -> PointId {
+    /// its own point ([`own_anchor`](crate::stdlib::features::refs::own_anchor)),
+    /// so that a copy, which is not where the point is, writes none.
+    pub fn resolve_own(&self, point: PointId, node: &NodeRef<'_, Flm>) -> OwnNumber {
         if point.addr.tree.is_document_tree() || self.records.contains_key(&point) {
-            return point;
+            return OwnNumber::Point(point);
         }
-        self.point_written_at(written_at, point.index).unwrap_or(point)
+        match self.written_at(node.span(), point.index) {
+            WrittenAt::One(copied) => OwnNumber::Point(copied),
+            WrittenAt::Several => OwnNumber::Nothing,
+            WrittenAt::None => match numbered_kind(node, point.index) {
+                Some(kind) => OwnNumber::Outside(OutsideDocument { kind: kind.to_string() }),
+                None => OwnNumber::Nothing,
+            },
+        }
     }
 
     /// Returns how many points the table holds, numbered or not.
@@ -597,12 +625,34 @@ struct Held {
     record: Option<CounterRecord>,
 }
 
+/// The points of the document written at one place
+/// ([`Counters::written_at`]).
+#[derive(Debug, Clone, Copy)]
+enum WrittenAt {
+    /// No point: the content at the place is not a copy of the document.
+    None,
+    /// Exactly one point.
+    One(PointId),
+    /// Several points: the place does not tell which of them is meant.
+    Several,
+}
+
+/// The reference kind of the point of index `index` of `node`, where its
+/// element's [`Referenceable`] aspect states that point and numbers it;
+/// `None` otherwise.
+fn numbered_kind(node: &NodeRef<'_, Flm>, index: u32) -> Option<RefKind> {
+    let aspect = node.ext().element.aspect::<dyn Referenceable>()?;
+    let point = aspect.points(node).into_iter().nth(index as usize)?;
+    point.number.is_some().then_some(point.kind)
+}
+
 /// The key of a place in [`Counters::places`]: the byte range of a node's
 /// span and a point's index. Two sources may hold the same range, so the key
 /// leaves the source out, and the points under one key are told apart by the
-/// source of their span.
+/// source of their span. The table of the `refs` feature that holds the
+/// reference sites by their places uses the same key, with a site's index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct PlaceKey {
+pub(crate) struct PlaceKey {
     start: usize,
     end: usize,
     index: u32,
@@ -610,8 +660,13 @@ struct PlaceKey {
 
 impl PlaceKey {
     /// The key of the point of index `index` of a node written at `span`.
-    fn of(span: &FlmSpan, index: u32) -> PlaceKey {
+    pub(crate) fn of(span: &FlmSpan, index: u32) -> PlaceKey {
         PlaceKey { start: span.start(), end: span.end(), index }
+    }
+
+    /// The index of the point, or of the reference site.
+    pub(crate) fn index(&self) -> u32 {
+        self.index
     }
 }
 
@@ -652,6 +707,26 @@ impl Table for Counters {
         }
     }
 
+    /// Serializes the table as a map with one entry for each reference point.
+    /// The key of an entry is `<node>#<index>`, as in the serialized table of
+    /// reference points, such as `flm.heading@7:1 tree#0/5#0`. The value is
+    /// `null` for a reference point that is not numbered, and otherwise a map
+    /// with the following entries:
+    ///
+    /// - `counter`: the name of the counter.
+    /// - `value`: the value of the counter at the reference point
+    ///   ([`CounterValue`]), as the list of its number and its sub-numbers, such as
+    ///   `[3, 2]`.
+    /// - `style`: the name of the counter style in which the number is written.
+    /// - `instance`: the node to which the scoped instance of the counter is
+    ///   attached. This entry is present only for a reference point counted in a
+    ///   scoped instance.
+    /// - `within`: the counters within which the counter is numbered, outermost
+    ///   first: a list of maps with the entries `counter`, `value` and `instance`,
+    ///   as above.
+    ///
+    /// The serialized form contains the values of the counters, and not the
+    /// number as it is written in the document.
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         // The places are left out: the key of a point names its node, and
         // the place is that node's span.

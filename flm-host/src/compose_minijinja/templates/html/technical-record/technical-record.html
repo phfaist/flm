@@ -1,0 +1,96 @@
+<!doctype html>
+<html{% if "lang" in regions %} lang="{{ regions.lang }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ config.short_title or regions.title }}</title>
+{% if regions.styles %}
+{{ regions.styles }}
+{% endif %}
+  <style>
+@layer flm {
+  :root {
+    --record-ink: #{{ config.ink }};
+    --record-muted: #{{ config.muted }};
+    --record-accent: #{{ config.accent }};
+    --flm-page-size: {{ config.font_size | escape_for("html-style") }};
+    --flm-page-line-height: {{ config.line_spacing }};
+  }
+}
+{{ include("style.css", html=false) }}
+  </style>
+{% if config.css %}
+  <style>{{ eval(config.css, html=false) | escape_for("html-style") }}</style>
+{% endif %}
+{% for script in config.scripts %}
+{% if script is string %}
+  <script type="module">{{ eval(script, html=false) | escape_for("html-script") }}</script>
+{% elif script.type|default("classic") == "module" %}
+  <script src="{{ script.src }}" type="module"></script>
+{% else %}
+  <script src="{{ script.src }}" defer></script>
+{% endif %}
+{% endfor %}
+</head>
+<body>
+  <main class="flm-content{% if config.margin_numbers %} record-margin-numbers{% endif %}" id="flm-content">
+    <article>
+{# The rows of the table of labeled values. A row holds the name of the piece that it
+   shows, or the value of the metadata as plain text; a key with neither gives no row. #}
+{% set table = namespace(rows=[], pieces=[]) %}
+{% for item in config.metadata_fields %}
+{% set key = item if item is string else item.field %}
+{% set label = item.label|default(key|replace("_", " ")|capitalize) %}
+{% set name = "flm.metadata." ~ key %}
+{% set value = metadata[key]|default(none) %}
+{% if value is sequence and value is not string %}
+{% set value = value|join(", ") %}
+{% endif %}
+{% if name in pieces %}
+{% set table.rows = table.rows + [{"label": label, "piece": name}] %}
+{% set table.pieces = table.pieces + [name] %}
+{% elif value is not none and value|string|trim != "" %}
+{% set table.rows = table.rows + [{"label": label, "value": value}] %}
+{% endif %}
+{% endfor %}
+{# The pieces that the title block writes: those of the table, and beside the table those
+   that have a place of their own there. The loops over the pieces leave them out. #}
+{% set own = ["flm.metadata.title", "flm.metadata.author", "flm.metadata.abstract"] %}
+{% if config.titleblock_toc %}
+{% set own = own + ["flm.toc"] %}
+{% endif %}
+{% set titleblock = namespace(own=[]) %}
+{% for name, piece in pieces|items if name in own and name not in table.pieces and piece.place == "before-content" %}
+{% set titleblock.own = titleblock.own + [name] %}
+{% endfor %}
+{% set front = table.pieces + titleblock.own %}
+{% include "frontmatter.html" %}
+{% for name, piece in pieces|items if name not in front and piece.place == "before-content" %}
+{% if name == "flm.toc" %}
+      <details class="record-contents">
+        <summary>Contents</summary>
+{{ piece.text }}
+      </details>
+{% else %}
+{{ piece.text }}
+{% endif %}
+{% endfor %}
+{{ regions.content }}
+{% for name, piece in pieces|items if name not in front and piece.place == "after-content" %}
+{{ piece.text }}
+{% endfor %}
+{% if config.collection or config.series %}
+      <footer class="record-footer">
+        {{ config.collection }}{% if config.collection and config.series %} / {% endif %}{{ config.series }}
+      </footer>
+{% endif %}
+    </article>
+  </main>
+{% if "flm.metadata.author" in pieces %}
+  <script>{{ include_raw("authors.js") }}</script>
+{% endif %}
+{% if regions.scripts %}
+{{ regions.scripts }}
+{% endif %}
+</body>
+</html>

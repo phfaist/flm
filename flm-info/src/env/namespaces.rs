@@ -7,7 +7,7 @@ use flm_core::lang::mint::{CallableKind, SyntaxDef};
 use flm_core::stdlib::backends::pieces::declared_pieces;
 use serde::Serialize;
 
-use super::{DeclaredView, Environment, is_empty, summary_of};
+use super::{DeclaredView, Environment, is_empty, piece_owner, summary_of};
 
 /// One family of names a registry holds. The order of [`FAMILIES`] is the order of
 /// [`Environment::namespaces`].
@@ -33,9 +33,10 @@ pub(super) enum Family {
     Script,
     SettingsKey,
     ArgumentRole,
+    PlaceholderFunction,
 }
 
-pub(super) const FAMILIES: [Family; 20] = [
+pub(super) const FAMILIES: [Family; 21] = [
     Family::Feature,
     Family::Package,
     Family::Element,
@@ -56,6 +57,7 @@ pub(super) const FAMILIES: [Family; 20] = [
     Family::Script,
     Family::SettingsKey,
     Family::ArgumentRole,
+    Family::PlaceholderFunction,
 ];
 
 impl Family {
@@ -87,6 +89,7 @@ impl Family {
             Family::Script => "script",
             Family::SettingsKey => "settings-key",
             Family::ArgumentRole => "argument-role",
+            Family::PlaceholderFunction => "placeholder-function",
         }
     }
 
@@ -115,8 +118,8 @@ impl Family {
                 "A collection is a name for a set of capabilities: demanding the collection demands every member."
             }
             Family::Stage => {
-                "A stage is one step of the processing of a document: it rewrites the trees, computes a table, \
-                 checks something, or writes output."
+                "A stage is one step of the processing of a document: it adds trees to the document when the \
+                 document is made, rewrites the trees, computes a table, checks something, or writes output."
             }
             Family::LoweringRule => {
                 "A lowering rule turns the nodes of one element type into elements that a backend writes \
@@ -147,8 +150,9 @@ impl Family {
                  never appears in a parsed document."
             }
             Family::Piece => {
-                "A piece is a value computed over the whole document, such as the list of footnotes, that a backend \
-                 places before or after the document's content."
+                "A piece is a part of the output that a backend places before or after the document's content, such \
+                 as the title or the list of footnotes; its content is a value built over the whole document or a \
+                 tree of the document."
             }
             Family::Style => {
                 "A style definition is a part of a stylesheet that a backend writes into its output when a tree \
@@ -166,6 +170,10 @@ impl Family {
                 "An argument role is a registered name for what an argument of a command holds, such as a label or \
                  a file path."
             }
+            Family::PlaceholderFunction => {
+                "A placeholder function computes one value from the values that a placeholder of a template gives \
+                 it."
+            }
         }
     }
 }
@@ -175,14 +183,16 @@ impl Environment {
     /// `element`, `capability`, `table`, `collection`, `stage`, `lowering-rule`, `backend`,
     /// `output`, `workflow`, `option-type`, `service-slot`, `scoped-package`,
     /// `presentation-element`, `piece`, `style`, `script`, `settings-key`,
-    /// `argument-role`. Each holds a sentence saying what its names are and its entries.
+    /// `argument-role`, `placeholder-function`. Each holds a sentence saying what its names are and its entries.
     ///
     /// The entries of a namespace are in the registry's order for that namespace (the
     /// order of registration, of numbering, or of names, as the registry keeps them). An
     /// element type that two features register appears once per feature, each entry with
     /// the type's own summary; the capability of
-    /// a table appears under `capability` as well as the table under `table`; a piece's
-    /// owner is the feature that declares the table holding its content.
+    /// a table appears under `capability` as well as the table under `table`; the stages
+    /// that a plan schedules come under `stage` in their numbering, then the assembly
+    /// stages in the order in which they run; a piece's owner is the feature that
+    /// declares the table holding its content.
     pub fn namespaces(&self) -> Vec<NamespaceView> {
         FAMILIES.iter().map(|family| self.namespace_view(*family)).collect()
     }
@@ -340,9 +350,17 @@ impl Environment {
                 .collections()
                 .map(|collection| entry(&collection.name, Some(&collection.owner), &collection.docs))
                 .collect(),
-            Family::Stage => {
-                registry.stages().iter().map(|stage| entry(&stage.name, Some(&stage.owner), &stage.decl.docs)).collect()
-            }
+            Family::Stage => registry
+                .stages()
+                .iter()
+                .map(|stage| entry(&stage.name, Some(&stage.owner), &stage.decl.docs))
+                .chain(
+                    registry
+                        .assembly_stages()
+                        .iter()
+                        .map(|stage| entry(&stage.decl.name, Some(&stage.owner), &stage.decl.docs)),
+                )
+                .collect(),
             Family::LoweringRule => {
                 registry.rules().iter().map(|rule| entry(&rule.rule.name, Some(&rule.owner), &rule.rule.docs)).collect()
             }
@@ -375,10 +393,7 @@ impl Environment {
                 .map(|presentation| entry(&presentation.element.name, Some(&presentation.owner), &presentation.docs))
                 .collect(),
             Family::Piece => declared_pieces(registry)
-                .map(|piece| {
-                    let owner = registry.table_named(piece.table.name()).map(|table| table.def.owner.to_string());
-                    entry(&piece.name, owner.as_deref(), &piece.docs)
-                })
+                .map(|piece| entry(&piece.name, piece_owner(registry, piece).as_deref(), &piece.docs))
                 .collect(),
             Family::Style => registry.styles().iter().map(|(owner, style)| entry(&style.id, Some(owner), &style.docs)).collect(),
             Family::Script => {
@@ -404,6 +419,11 @@ impl Environment {
             Family::ArgumentRole => {
                 registry.argument_roles().iter().map(|role| entry(&role.name, Some(&role.owner), &role.docs)).collect()
             }
+            Family::PlaceholderFunction => registry
+                .lang()
+                .placeholder_functions()
+                .map(|function| entry(function.name(), Some(function.owner()), function.docs()))
+                .collect(),
         }
     }
 }

@@ -16,7 +16,9 @@
 //! with the exception the layout step also makes: an argument or a body that a
 //! construct of mathematics reads in text mode is document content and is
 //! walked. The exception does not reach inside a verbatim group or an opaque
-//! wrapper, whose content is copied unchanged whatever its parsing mode.
+//! wrapper, whose content is copied unchanged whatever its parsing mode. In
+//! the entries of a key-value argument, the value of each key is walked in
+//! the same way, and the rest is copied unchanged.
 //!
 //! The step does not look at region layouts: it cuts in a content region laid
 //! out inline as in one laid out as blocks. The layout step decides, and
@@ -51,14 +53,13 @@ use super::error::StructureError;
 use super::hook::{StructureCx, SynthesizedNode};
 use super::pass::{copy_leaf, copy_over, mint};
 use super::predicates::{
-    Opacity, argument_opacity, group_opacity, is_content, is_math_run, is_opaque_group,
-    is_parbreak, run_opacity, slot_opacity,
+    Opacity, argument_opacity, children_opacity, enters_opaque, is_content, is_parbreak,
+    run_opacity, slot_opacity, top_level_opacity,
 };
 use super::transparent::{BlockCutter, BlockTransparent, CutItem, CutPart, Cutting};
 use crate::lang::ext::{FlmNodeExt, PresPayload};
 use crate::lang::flm::Flm;
 use crate::lang::guard::{self, GuardPolicy};
-use crate::lang::mint::reads_text_in_math;
 use crate::lang::origin::{FlmDiagnostic, FlmDiagnostics};
 use crate::model::aspects::{BlockRole, block_role_of};
 use crate::model::element::{ElementSpec, element_of};
@@ -123,18 +124,11 @@ impl Cut<'_> {
             self.at_root = false;
             return Ok((Restage::Emit(self.root(cx, node)?), None));
         }
-        match self.raw {
-            Some(Opacity::AnyMode) => return Ok((Restage::Descend(()), None)),
-            Some(Opacity::Math) => {
-                if is_opaque_group(&node) {
-                    return Ok((Restage::Emit(vec![self.group(cx, node)?]), None));
-                }
-                if reads_text_in_math(&node) {
-                    return Ok((Restage::Emit(vec![self.callable(cx, node)?]), None));
-                }
+        if let Some(opacity) = self.raw {
+            if !enters_opaque(opacity, &node) {
                 return Ok((Restage::Descend(()), None));
             }
-            None => {}
+            return Ok((Restage::Emit(self.default_node(cx, node)?), None));
         }
         if let Some(aspect) = element_of(&node).aspect::<dyn BlockTransparent>() {
             if let Cutting::Emit(items) = aspect.cut(node, cx, self)? {
@@ -153,12 +147,11 @@ impl Cut<'_> {
         cx: &mut StructureCx<'_>,
         node: NodeRef<'_, Flm>,
     ) -> Result<Vec<BuildId>, StructureError> {
+        let run = if node.is_list() { node.children().iter().collect() } else { vec![node] };
+        let out = self.run(cx, &run, top_level_opacity(&run))?;
         if node.is_list() {
-            let run: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-            let out = self.run(cx, &run, None)?;
             return Ok(vec![copy_over(cx, &node, out)?]);
         }
-        let out = self.run(cx, &[node], None)?;
         if out.len() == 1 {
             return Ok(out);
         }
@@ -167,10 +160,9 @@ impl Cut<'_> {
         Ok(vec![mint(cx, NodeKind::list(), span, state, out)?])
     }
 
-    /// Walks a run of sibling nodes and returns their replacements,
-    /// concatenated. `raw` says the run is an opaque region, and of which
-    /// kind; a run parsed in mathematics mode is one of the kind
-    /// [`Opacity::Math`] when `raw` is `None`.
+    /// Walks a run of sibling nodes as the opaque region that `raw` states, or
+    /// as content when `raw` is `None`, and returns their replacements,
+    /// concatenated.
     fn run(
         &mut self,
         cx: &mut StructureCx<'_>,
@@ -178,7 +170,7 @@ impl Cut<'_> {
         raw: Option<Opacity>,
     ) -> Result<Vec<BuildId>, StructureError> {
         let saved = self.raw;
-        self.raw = raw.or_else(|| is_math_run(run).then_some(Opacity::Math));
+        self.raw = raw;
         let mut out = Vec::new();
         let mut result = Ok(());
         for node in run {
@@ -194,8 +186,9 @@ impl Cut<'_> {
         result.map(|()| out)
     }
 
-    /// A node that is not cut, outside an opaque region: copied, its content
-    /// walked.
+    /// A node that is not cut: copied, its content walked. In an opaque region,
+    /// it is called only for the groups and the callables that
+    /// [`enters_opaque`] names.
     fn default_node(
         &mut self,
         cx: &mut StructureCx<'_>,
@@ -203,27 +196,20 @@ impl Cut<'_> {
     ) -> Result<Vec<BuildId>, StructureError> {
         match node.kind() {
             NodeKind::Chars { .. } | NodeKind::Comment(_) => Ok(vec![copy_leaf(cx, &node)?]),
-            NodeKind::Group(_) => Ok(vec![self.group(cx, node)?]),
-            NodeKind::List => {
-                let run: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-                let children = self.run(cx, &run, None)?;
-                Ok(vec![copy_over(cx, &node, children)?])
-            }
+            NodeKind::Group(_) | NodeKind::List => Ok(vec![self.container(cx, node)?]),
             NodeKind::Callable(_) => Ok(vec![self.callable(cx, node)?]),
         }
     }
 
-    /// A group, copied over its walked children: the content of a verbatim
-    /// group or of an opaque wrapper is an opaque region of the kind
-    /// [`Opacity::AnyMode`], the content of a mathematics group one of the
-    /// kind [`Opacity::Math`] ([`group_opacity`]).
-    fn group(
+    /// A group or a container node, copied over its walked children, which
+    /// [`children_opacity`] says to be an opaque region or content.
+    fn container(
         &mut self,
         cx: &mut StructureCx<'_>,
         node: NodeRef<'_, Flm>,
     ) -> Result<BuildId, StructureError> {
         let run: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-        let children = self.run(cx, &run, group_opacity(&node))?;
+        let children = self.run(cx, &run, children_opacity(&node))?;
         copy_over(cx, &node, children)
     }
 

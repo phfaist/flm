@@ -15,11 +15,14 @@
 //! [`PiecesRenderOptions`] of the render request, or with the default options
 //! if the request sets none. The stage then declares the following needs:
 //!
-//! - A read of the table of each selected piece. The *builder* of each
-//!   selected piece is therefore scheduled in the plan. The builder of a piece
-//!   is the stage that builds the content of the piece and writes it into this
-//!   table. The builder of a piece that is left out of the render is not
-//!   scheduled.
+//! - A read of the table of each selected piece that is a value. The
+//!   *builder* of each such piece is therefore scheduled in the plan. The
+//!   builder of a piece is the stage that builds the content of the piece and
+//!   writes it into this table. The builder of a piece that is left out of the
+//!   render is not scheduled.
+//! - When a selected piece is a tree of the document, a read of the table
+//!   [`TREES`], which tells the own tree of each piece, and of the backend's
+//!   lowered trees (`flm.lowered.<backend>`).
 //! - The needs of the lowering rules selected for the backend
 //!   ([`rules_needs`]). The pieces stage lowers the pieces with these rules.
 //! - The option type [`PiecesRenderOptions`]. This option type is declared
@@ -30,12 +33,22 @@
 //! # Lowering the pieces
 //!
 //! When the pieces stage runs, it processes the selected pieces in the order
-//! of the service slot [`SLOT`](super::SLOT). For each piece, it reads the
-//! content of the piece from the table of the piece. If the table contains no
-//! content, the piece is skipped, and no diagnostic is reported. Otherwise,
-//! the stage brings the content up to date ([value
+//! of the service slot [`SLOT`](super::SLOT). For a piece that is a value, it
+//! reads the content of the piece from the table of the piece. If the table
+//! contains no content, the piece is skipped, and no diagnostic is reported.
+//! Otherwise, the stage brings the content up to date ([value
 //! catch-up](crate::guide::concepts_overview#value-catch-up)) and lowers it
 //! with the lowering rules selected for the backend ([`lower_value`]).
+//!
+//! A piece that is a tree of the document was lowered with the other trees,
+//! by the backend's lowering stage. The stage takes the lowered form of the
+//! piece's own tree ([`own_trees`]). A piece without an own tree is skipped,
+//! and no diagnostic is reported: a piece that an author placed with a
+//! command, which is part of the content, and a piece whose node could not be
+//! built, which was reported when the document was made. A piece whose own
+//! tree lowered to nothing is skipped as well, as a piece that is a value
+//! with no content is: the list of the footnotes of a document without
+//! footnotes, for instance.
 //!
 //! Bringing the content up to date or lowering it can fail. For instance,
 //! content that defines a label cannot be brought up to date. In such a case,
@@ -53,17 +66,20 @@ use techy::serialize::SerialValue;
 
 use crate::core::data::store::StageOut;
 use crate::core::data::table::{PieceClass, ProjectCx, Table, TableHandle, TableKey};
-use crate::core::piece::PiecePlace;
+use crate::core::data::store::AccessError;
+use crate::core::piece::{PieceDecl, PieceForm, PiecePlace};
 use crate::core::plan::PlanCx;
 use crate::core::run::StageCx;
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use crate::lang::{FlmOrigin, FlmSpan, nowhere};
+use crate::model::addr::TreeId;
 use crate::model::names::{BackendName, CapName, Name};
 use crate::stdlib::backends::lowering::stage::BackendLowering;
-use crate::stdlib::backends::lowering::{LoweredTree, lower_value, rules_needs};
+use crate::stdlib::backends::lowering::{LoweredTree, lower_value, lowered_table, rules_needs};
 
 use super::error::{PieceLoweringFailed, UnknownPiece};
 use super::feature::{PiecesRenderOptions, selected_pieces, unknown_pieces};
+use super::trees::{TREES, own_trees};
 
 /// The label of the synthetic source at which this stage reports a condition
 /// that does not concern a position in a document.
@@ -78,8 +94,12 @@ pub struct LoweredPiece {
     /// content.
     pub place: PiecePlace,
     /// The lowered content of the piece, in the same form as a lowered
-    /// document tree.
+    /// document tree: the lowered value of a piece that is a value, the
+    /// lowered own tree of a piece that is a tree of the document.
     pub tree: LoweredTree,
+    /// The own tree of a piece that is a tree of the document, whose lowered
+    /// form [`tree`](Self::tree) holds; `None` for a piece that is a value.
+    pub own_tree: Option<TreeId>,
 }
 
 /// This struct contains the pieces placed on one backend during a render,
@@ -90,13 +110,15 @@ pub struct LoweredPiece {
 /// the backend read it to write the pieces into the output.
 ///
 /// The pieces are listed in the order of the service slot
-/// [`SLOT`](super::SLOT). A piece without content and a piece whose lowering
-/// failed have no entry. Use [`at`](Self::at) to iterate over the pieces at
-/// one place.
+/// [`SLOT`](super::SLOT). A piece without content, a piece whose lowering
+/// failed, a piece that is a tree of the document without an own tree and a
+/// piece whose own tree lowered to nothing have no entry. Use
+/// [`at`](Self::at) to iterate over the pieces at one place.
 ///
 /// The serialized form of the table lists the name, the place, the number of
-/// lowering rounds and the requirements of each piece. It does not contain
-/// the lowered trees.
+/// lowering rounds and the requirements of each piece, and the own tree of a
+/// piece that is a tree of the document. It does not contain the lowered
+/// trees.
 #[derive(Debug, Clone, Default)]
 pub struct LoweredPieces {
     /// The lowered pieces, in the order of the service slot.
@@ -116,12 +138,12 @@ impl Table for LoweredPieces {
         self.pieces.extend(piece.pieces);
     }
 
-    fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
+    fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::List(
             self.pieces
                 .iter()
                 .map(|piece| {
-                    SerialValue::Map(vec![
+                    let mut fields = vec![
                         (String::from("name"), SerialValue::Str(piece.name.to_string())),
                         (String::from("place"), SerialValue::Str(piece.place.as_str().into())),
                         (String::from("rounds"), SerialValue::Int(i64::from(piece.tree.rounds))),
@@ -136,7 +158,11 @@ impl Table for LoweredPieces {
                                     .collect(),
                             ),
                         ),
-                    ])
+                    ];
+                    if let Some(id) = piece.own_tree {
+                        fields.push((String::from("tree"), cx.tree_ref(id)));
+                    }
+                    SerialValue::Map(fields)
                 })
                 .collect(),
         )
@@ -270,6 +296,25 @@ impl PiecesStage {
         &self.table
     }
 
+    /// Returns the piece `decl`, a piece that is a tree of the document, with
+    /// the lowered form of its own tree; `None` when the piece has no own tree,
+    /// when its own tree has no lowered form, a failure that the lowering
+    /// stage reported, or when its own tree lowered to nothing.
+    fn own_tree(&self, cx: &StageCx<'_>, decl: &PieceDecl) -> Result<Option<LoweredPiece>, AccessError> {
+        let Some(trees) = cx.get(TREES)? else { return Ok(None) };
+        let Some(lowered) = cx.get(lowered_table(&self.backend))? else { return Ok(None) };
+        let own = own_trees(cx, trees);
+        let found = own.into_iter().find(|id| trees.pieces_of(*id).contains(&decl.name));
+        Ok(found.and_then(|id| {
+            lowered.get(id).filter(|tree| !lowered_to_nothing(tree)).map(|tree| LoweredPiece {
+                name: decl.name.clone(),
+                place: decl.place,
+                tree: tree.clone(),
+                own_tree: Some(id),
+            })
+        }))
+    }
+
     fn failed(&self, out: &mut StageOut<'_>, piece: &Name, detail: String, span: FlmSpan) {
         out.diags.push(Diagnostic::error(
             PieceLoweringFailed {
@@ -280,6 +325,13 @@ impl PiecesStage {
             span,
         ));
     }
+}
+
+/// Whether `tree`, the lowered form of a tree, holds no node: the rules wrote
+/// nothing for it.
+fn lowered_to_nothing(tree: &LoweredTree) -> bool {
+    let root = tree.tree.root();
+    root.is_list() && root.children().is_empty()
 }
 
 impl Stage for PiecesStage {
@@ -294,7 +346,9 @@ impl Stage for PiecesStage {
 
     /// Returns the needs of the stage: the needs of the lowering rules
     /// selected for the backend ([`rules_needs`]), a read of the table of each
-    /// piece placed during the render, and the option type
+    /// piece that is a value and is placed during the render, a read of the
+    /// table [`TREES`] and of the backend's lowered trees when a piece placed
+    /// during the render is a tree of the document, and the option type
     /// [`PiecesRenderOptions`].
     ///
     /// The [module documentation](crate::stdlib::backends::pieces::stage)
@@ -310,16 +364,27 @@ impl Stage for PiecesStage {
         let mut needs = rules_needs(cx, &self.backend);
         let default = PiecesRenderOptions::default();
         let options = cx.render_option::<PiecesRenderOptions>().unwrap_or(&default);
+        let mut trees = false;
         for decl in selected_pieces(cx.registry(), options, &self.backend, self.only_named) {
-            if !needs.reads.iter().any(|read| &read.name == decl.table.name()) {
-                needs.reads.push(decl.table.table_ref());
+            match &decl.form {
+                PieceForm::Value { table } => {
+                    if !needs.reads.iter().any(|read| &read.name == table.name()) {
+                        needs.reads.push(table.table_ref());
+                    }
+                }
+                PieceForm::Tree { .. } => trees = true,
             }
+        }
+        if trees {
+            needs = needs.reads(TREES).reads(lowered_table(&self.backend));
         }
         needs.option::<PiecesRenderOptions>()
     }
 
-    /// Lowers each piece placed during the render, and writes the lowered
-    /// pieces into the table of the stage.
+    /// Lowers each piece that is a value and is placed during the render,
+    /// takes the lowered own tree of each piece that is a tree of the
+    /// document and is placed during the render, and writes the lowered
+    /// pieces into the table of the stage, in the order of the service slot.
     ///
     /// The stage reports the warning `flm.pieces.unknown-piece`
     /// ([`UnknownPiece`]) for each name in the options `include` and `exclude`
@@ -355,7 +420,18 @@ impl Stage for PiecesStage {
         let mut lowered = LoweredPieces::default();
         for decl in selected_pieces(registry, options, &self.backend, self.only_named) {
             let here = || nowhere(FlmOrigin::synthetic(NOWHERE_LABEL));
-            let piece = match cx.get(&decl.table) {
+            let table = match &decl.form {
+                PieceForm::Value { table } => table,
+                PieceForm::Tree { .. } => {
+                    match self.own_tree(cx, &decl) {
+                        Ok(Some(piece)) => lowered.pieces.push(piece),
+                        Ok(None) => {}
+                        Err(error) => self.failed(out, &decl.name, error.to_string(), here()),
+                    }
+                    continue;
+                }
+            };
+            let piece = match cx.get(table) {
                 Ok(Some(piece)) => piece,
                 // A builder that ran and failed wrote nothing: nothing is
                 // placed, and the builder reported why.
@@ -383,6 +459,7 @@ impl Stage for PiecesStage {
                             name: decl.name.clone(),
                             place: decl.place,
                             tree,
+                            own_tree: None,
                         }),
                         None => self.failed(
                             out,

@@ -16,8 +16,8 @@ something else to a program set up otherwise. The name std flm refers to one com
 choice of these settings, whatever the program that reads the document.
 
 A *std flm document* is FLM content that uses only the constructs of std flm, possibly
-together with its *metadata*: the title, the authors and the date of the document (see
-[the metadata](#the-metadata) below). The name refers to this content and this
+together with its *metadata*: the title, the authors, the date and the abstract of the
+document (see [the metadata](#the-metadata) below). The name refers to this content and this
 metadata, and not to the form in which they are stored in a file.
 
 This page sets expectations; it is not a full specification of the language. For
@@ -212,7 +212,8 @@ holds.\footnote{See also \url{https://example.com/notes}.}
 - **Mathematics** ([`math`](crate::stdlib::features::math)): see
   [mathematics](#mathematics) below.
 - **The metadata** ([`metadata`](crate::stdlib::features::metadata)): see [the
-  metadata](#the-metadata) below. No command is defined in this feature.
+  metadata](#the-metadata) below. `\metadata{path}` shows a value of the metadata where
+  the command is written, as in `\metadata{title}`.
 
 ## What is not part of std flm
 
@@ -225,11 +226,16 @@ settings, and user definitions in the feature
 [`userdefs`](crate::stdlib::features::userdefs). These settings may be written, for
 instance, in a document's front matter. With the default settings, no command is defined
 in either feature. A std flm document consists of content and metadata only, and these
-settings are part of neither.
+settings are part of neither. For the same reason, a std flm document does not use the
+commands `\printxnotes` and `\printbibliography`, which place the list of footnotes and
+the list of cited works in the content: each exists only where a setting of the feature
+[`xnotes`](crate::stdlib::features::xnotes) or
+[`citations`](crate::stdlib::features::citations) turns it on.
 
 The baseline says nothing about how a document is rendered. Whether and how the headings,
-equations, figures and footnotes are numbered, whether a table of contents is shown, and
-how each construct appears in an output are left to the program that renders the
+equations, figures and footnotes are numbered, whether a table of contents is shown,
+where the lists of footnotes and of cited works are placed and which headings they have,
+and how each construct appears in an output are left to the program that renders the
 document and to its settings. They change nothing about whether a document is a std flm
 document. Some constructs exist for these purposes:
 
@@ -294,12 +300,13 @@ other keys in a bibliography file.
 
 ## The metadata
 
-The metadata of a std flm document is a set of keys and their values. Three keys have a
+The metadata of a std flm document is a set of keys and their values. Four keys have a
 meaning, and each may be left out:
 
 - `title`: one text, the title of the document;
 - `author`: one author, or a list of authors;
-- `date`: one text, the date of the document as its writer writes it.
+- `date`: one text, the date of the document as its writer writes it;
+- `abstract`: one text, the abstract of the document.
 
 An author is a text, the author's name, or a map with the following keys:
 
@@ -308,11 +315,12 @@ An author is a text, the author's name, or a map with the following keys:
 - `email`: one email address;
 - `note`: one text, or a list of texts, notes about the author.
 
-Every text of the metadata is FLM text, read as inline content (text without a paragraph
-break), except the email address, which is plain text. For instance, a title may be
-`The \emph{Art} of Parsing`. The metadata may hold other keys, and an author's map may
-hold other keys too; the baseline gives them no meaning. Written in YAML, the metadata of
-a document with two authors reads:
+Every text of these keys is FLM text, except the email address, which is plain text. For
+instance, a title may be `The \emph{Art} of Parsing`. The abstract is read as blocks, so it
+may hold several paragraphs and blocks such as lists. Every other text is read as inline
+content; a paragraph break or a block written at its top level is an error. The metadata may
+hold other keys, and an author's map may hold other keys too; the baseline gives them no
+meaning. Written in YAML, the metadata of a document with two authors reads:
 
 ```yaml
 title: 'The \emph{Art} of Parsing'
@@ -323,10 +331,23 @@ author:
     note: 'Corresponding author'
   - 'Grace Hopper'
 date: 'November 2026'
+abstract: |
+  We describe the syntax of a language.
+
+  We also describe a parser for it.
 ```
 
 The module [`metadata::data`](crate::stdlib::features::metadata::data) describes the
 same form as data that a program reads.
+
+The command `\metadata{path}` shows the value at `path` in the metadata, as inline
+content. A path is a key, followed by the steps below it, joined by `.`; an item of a
+list is written by its position, counted from 0. For the metadata above,
+`\metadata{author.0.name}` shows `Ada Lovelace`, and `\metadata{date}` shows `November
+2026`. The value of `title`, `date`, or an author's name, affiliation or note is shown as
+FLM text. Any other text, number or truth value, such as an email address, is shown as its
+characters. A path at which the metadata holds no value, or holds a list or a map, is an
+error, and the command then shows nothing.
 
 ## How std flm relates to the flm program
 

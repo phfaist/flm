@@ -10,13 +10,15 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use flm_core::core::artifact::{Artifact, ArtifactId, ArtifactSet};
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Overrides, Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry, PackageEntry, RegistryBuildError, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::cascade::workflow_def;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_ext::api::core::data::store::StageOut;
 use flm_ext::api::core::data::table::TableValue;
@@ -252,7 +254,7 @@ fn run(plan: Plan, text: &str) -> Run {
         .expect("the tree parses");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), plan.registry())), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

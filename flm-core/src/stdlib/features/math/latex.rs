@@ -70,17 +70,20 @@
 //! which the opening requests.
 //!
 //! **A line's closing** is, in order: `\tag*{…}` when the line has a tag (the
-//! tag's content lowered through the rules, between `(` and `)` when the author
-//! wrote `\tag` without the star, so that LaTeX adds nothing of its own); the
-//! line's labels, in order, as one group in the LaTeX hook `\flmLabels`; the
-//! line's `\nonumber`; and the line's `\\` with its spacing as written, when
-//! another line follows. Each label is written as its safe label when the
-//! safe-labels table is present, and as the document wrote it when it is
-//! absent; when the table is absent and the backend's render option
+//! tag's content lowered through the rules, between `(` and `)` when the
+//! author wrote `\tag` without the star, so that LaTeX adds nothing of its
+//! own); the line's labels, in order, as one group in the LaTeX hook
+//! `\flmLabels`; the line's `\nonumber`; and the line's `\\` with its spacing
+//! as written, when another line follows. Each label is written as its safe
+//! label when the safe-labels table is present, and as the document wrote it
+//! when it is absent; a label written on a line without a number, which no
+//! reference point keeps, is written as the safe label of its text where a
+//! reference mentions that text, and as written otherwise; when the table is
+//! absent and the backend's render option
 //! [`drop_math_labels_without_refs`](LatexRecomposedRenderOptions::drop_math_labels_without_refs)
-//! is set, nothing is written for the labels
-//! ([`stage_label`], [`stage_label_group`]). No part numbers a line: the
-//! recomposed LaTeX leaves the numbering to LaTeX.
+//! is set, nothing is written for the labels ([`stage_label`],
+//! [`stage_label_group`]). No part numbers a line: the recomposed LaTeX leaves
+//! the numbering to LaTeX.
 //!
 //! **A math group** is written between `\(` and `\)` when it is inline and
 //! between `\[` and `\]` when it is displayed
@@ -162,6 +165,7 @@ use crate::stdlib::backends::latex::{
 };
 use crate::stdlib::backends::lowering::{lower_arg_or_nothing, lower_run};
 use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOptions};
+use crate::stdlib::features::refs::latex::stage_unkept_label;
 use crate::stdlib::features::refs::{SAFE_LABELS, SafeLabels, stage_label, stage_label_group};
 
 use crate::stdlib::features::userdefs::kept::{MathPiece, write_math_run};
@@ -357,7 +361,8 @@ pub fn environment_opening(
 /// A processing feature's rule of `flm.math.environment` on the
 /// `latex-recomposed` backend calls it after each line's content, with the
 /// line's frame ([`line_frames`](super::frame::line_frames)); only the line
-/// ([`LineFrame::line`]) is read, since LaTeX numbers the lines itself.
+/// ([`LineFrame::line`]) and its reference point ([`LineFrame::point`]), under
+/// which its labels are found, are read, since LaTeX numbers the lines itself.
 ///
 /// # Errors
 ///
@@ -401,9 +406,15 @@ pub fn line_closing(
     let written = lw.get(SAFE_LABELS)?.is_some()
         || !lw.option::<LatexRecomposedRenderOptions>()?.drop_math_labels_without_refs;
     if written {
+        // The point of a line without a number keeps no label.
+        let unkept = lw.get(SAFE_LABELS)?.is_some_and(|table| table.point(frame.point).is_empty());
         let mut group = Vec::new();
-        for label in &line.labels {
-            group.push(stage_label(cx, lw, &label.text, label.label.as_ref())?);
+        for (mention, label) in line.labels.iter().enumerate() {
+            group.push(if unkept {
+                stage_unkept_label(cx, lw, &label.text)?
+            } else {
+                stage_label(cx, lw, frame.point, mention, &label.text)?
+            });
         }
         pieces.extend(stage_label_group(cx, lw, group, false)?);
     }

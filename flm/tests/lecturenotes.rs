@@ -118,7 +118,7 @@ fn the_sample_renders_into_the_page_and_its_three_shipped_files() {
 
     // The glue stylesheet: the font family, the bundle's stylesheet as it is, then the
     // template's rules by group, written with the selectors of the sample's settings (the
-    // top heading level 0, the navigation heading level 1).
+    // root heading level 0, the navigation heading level 1).
     let style = read(out.join("notes-style.css"));
     let rules = style
         .strip_prefix(&format!(":root {{ --ln-family: {FONT_FAMILY}; }}\n{}\n", dist("lecturenotes.css")))
@@ -194,7 +194,7 @@ fn a_document_s_settings_reach_the_glue_files_and_the_page() {
 #[test]
 fn a_document_s_css_reaches_the_page_in_one_style_element_after_the_template_s_stylesheet() {
     // The setting `css` uses the selector of the group `major` (the default levels: the
-    // top heading level 1, the navigation heading level 1), includes a file of the
+    // root heading level 1, the navigation heading level 1), includes a file of the
     // document's folder as it is, and holds a `</style` that would end the element.
     let dir = folder("css");
     std::fs::write(dir.join("site.css"), ".site > p { margin: 0 }\n").unwrap();

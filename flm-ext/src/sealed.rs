@@ -17,17 +17,26 @@ use flm_core::lang::rewrites::userdefs::{
     UserDefinition as CoreUserDefinition,
 };
 use flm_core::core::lowering::{LowerCx as CoreLowerCx, LowerError, Lowerer as CoreLowerer};
+use flm_core::core::assembly::Site as CoreSite;
+use flm_core::core::registry::FlmRegistry as CoreFlmRegistry;
 use flm_core::core::run::{RewriteCx as CoreRewriteCx, StageCx as CoreStageCx};
 use flm_core::progress::Scope as CoreScope;
 use flm_core::techy::core::node::{BuildId, NodeId, NodeTree};
-use flm_core::lang::{BuiltLang as CoreBuiltLang, Flm};
+use flm_core::lang::{BuiltLang as CoreBuiltLang, Flm, FlmSpan};
+use flm_core::model::aspects::PointId;
+use flm_core::stdlib::backends::lowering::LoweredTrees as CoreLoweredTrees;
+use flm_core::stdlib::features::numbering::OutsideDocument;
 use flm_core::techy::core::node::NodeRef;
 use flm_core::techy::transform::{RestagedArgument as CoreRestagedArgument, RestagedSlot as CoreRestagedSlot};
 
+use crate::api::core::assembly::Site;
 use crate::api::core::lowering::{LowerCx, Staged};
+use crate::api::stdlib::backends::pieces::PieceCommand;
+use crate::api::stdlib::placing::PlacingCommand;
 use flm_core::techy::latexlike::Mode;
 
 use crate::adapter::durable::{DurableTable, DurableTemplateFacade, DurableToken};
+use crate::adapter::tables::PointsCore;
 use crate::api::core::data::table::TableValue;
 use crate::api::lang::rewrites::userdefs::PlaceholderBindings;
 use crate::api::techy::node::{Node, Tree};
@@ -82,6 +91,15 @@ pub trait TreeCore {
     /// borrow: the dispatcher, copying a tree out of its table as it copies a
     /// node. The façade holds an `Arc`, so the copy is cheap.
     fn clone_box(&self, token: Token) -> Box<dyn Tree>;
+}
+
+/// The seal of
+/// [`LoweredTrees`](crate::api::stdlib::backends::lowering::LoweredTrees),
+/// with its accessor.
+pub trait LoweredTreesCore {
+    /// The `flm-core` table behind the façade: what the mirror of a library
+    /// function that reads a backend's lowered trees hands to `flm-core`.
+    fn core_lowered(&self, token: Token) -> &CoreLoweredTrees;
 }
 
 /// The seal of [`StageCx`](crate::api::core::run::StageCx), with its
@@ -157,11 +175,14 @@ pub trait LowerCxCore {
 
 /// The seal of [`Lowerer`](crate::api::core::lowering::Lowerer), with the
 /// read the dispatcher makes in place of
-/// [`Lowerer::get`](crate::api::core::lowering::Lowerer::get).
-pub trait LowererCore: DurableOwner {
+/// [`Lowerer::get`](crate::api::core::lowering::Lowerer::get). It reads a
+/// point's identifier from data too ([`PointsCore`]), for a module function
+/// that takes a point beside the lowerer.
+pub trait LowererCore: DurableOwner + PointsCore {
     /// The table `name`, as [`Lowerer::get`](crate::api::core::lowering::Lowerer::get)
     /// answers it, but owning what it holds (an extension's own table and a
-    /// rewrite's trees, each shared with the store), so that the
+    /// rewrite's trees, each shared with the store; the parsed texts of the
+    /// metadata, copied with their trees shared), so that the
     /// dispatcher can lend it into the call's table beside the lowerer it was
     /// asked on.
     ///
@@ -172,6 +193,12 @@ pub trait LowererCore: DurableOwner {
 
     /// Calls `f` with the `flm-core` lowerer behind the façade, for a read.
     fn with_core(&self, token: Token, f: &mut dyn FnMut(&dyn CoreLowerer));
+
+    /// Keeps `condition`, which a reader of the counters met for `point`
+    /// (whose node is written at `span`) while `with_core` lent the lowerer
+    /// for a read, to report it once for the point when the rule call ends,
+    /// as the façade's own readers of the counters do.
+    fn keep_number_condition(&self, token: Token, point: PointId, condition: OutsideDocument, span: &FlmSpan);
 
     /// Stages through `f`, a `flm-core` function given the context behind
     /// `cx` (which must be the one lent to the call) and the lowerer, and
@@ -300,8 +327,53 @@ pub trait ScopeCore {
     fn core_scope(&self, token: Token) -> CoreScope;
 }
 
+/// The seal of [`FeatureBuilder`](crate::api::core::registry::FeatureBuilder),
+/// with the method through which the mirror of a library function declares
+/// what that function declares over the `flm-core` builder behind the
+/// façade.
+pub trait FeatureBuilderCore: DurableOwner {
+    /// Declares the placing command `command` for the builder's feature, as
+    /// [`placing_command`](crate::api::stdlib::placing::placing_command)
+    /// states it.
+    ///
+    /// # Errors
+    ///
+    /// As [`placing_command`](crate::api::stdlib::placing::placing_command).
+    fn declare_placing_command(&mut self, token: Token, command: PlacingCommand) -> Result<(), ExtError>;
+
+    /// Declares the command that places pieces `command` for the builder's
+    /// feature, as
+    /// [`piece_command`](crate::api::stdlib::backends::pieces::piece_command)
+    /// states it.
+    ///
+    /// # Errors
+    ///
+    /// As [`piece_command`](crate::api::stdlib::backends::pieces::piece_command).
+    fn declare_piece_command(&mut self, token: Token, command: PieceCommand) -> Result<(), ExtError>;
+}
+
+/// The seal of [`Site`](crate::api::core::assembly::Site), with its two
+/// accessors.
+pub trait SiteCore {
+    /// The `flm-core` site behind the façade.
+    fn core_site(&self, token: Token) -> &CoreSite;
+
+    /// An owned copy of the façade: what a sequence of sites answers for one
+    /// of its items, and what the dispatcher reads out of the call's table
+    /// for a site given as an argument. The façade holds a copy of the site,
+    /// whose record is shared, so the copy is cheap.
+    fn clone_box(&self, token: Token) -> Box<dyn Site>;
+}
+
 /// The seal of [`BuiltLang`](crate::api::lang::BuiltLang), with its accessor.
 pub trait BuiltLangCore: DurableOwner {
     /// The `flm-core` language behind the façade.
     fn core_lang(&self, token: Token) -> &CoreBuiltLang;
+}
+
+/// The seal of [`FlmRegistry`](crate::api::core::registry::FlmRegistry), with
+/// its accessor.
+pub trait FlmRegistryCore: DurableOwner {
+    /// The `flm-core` registry behind the façade.
+    fn core_registry(&self, token: Token) -> &CoreFlmRegistry;
 }

@@ -7,8 +7,11 @@
 //! A record holds the handler objects a `register` handed to FLM, found
 //! again by the entries ([`crate::guest`]'s rehearsal): the stages, the
 //! expansion hooks (by element), the lowering rules' bodies, the rewrite
-//! stages, the citation providers and the template modules (by name), the
-//! handler aspects (by element and kind), and the late-initialization hooks
+//! stages, the assembly stages, the objects that build the nodes of pieces
+//! (by piece), the objects of the commands that place pieces (by command),
+//! the citation providers and the template modules (by name), the
+//! handler aspects (by element and kind), the placeholder functions (by
+//! name), and the late-initialization hooks
 //! and the finalizers (by position: the n-th call of
 //! `FeatureBuilder::late_init` is at n). A finalizer records into the record
 //! of the `register` that registered it: the two share the one record.
@@ -42,14 +45,19 @@ use serde_json::Value;
 #[cfg(not(feature = "native"))]
 use serde_json::json;
 
-#[cfg(not(feature = "native"))]
+#[cfg(feature = "native")]
+use crate::adapter::handles::Entry;
 use crate::adapter::handles::{Handle, HandleKind};
 #[cfg(feature = "native")]
 use crate::adapter::typed::FromApi;
+#[cfg(feature = "native")]
+use crate::adapter::values::mismatch;
 #[cfg(not(feature = "native"))]
 use crate::adapter::values::{handle_to_value, JsonForm};
 #[cfg(feature = "native")]
 use crate::api;
+#[cfg(not(feature = "native"))]
+use crate::api::core::assembly::AssemblyDecl;
 #[cfg(not(feature = "native"))]
 use crate::api::core::stage::{Needs, RewriteDecl, StageDecl};
 use crate::api::lang::rewrites::userdefs::ExpandPolicy;
@@ -59,11 +67,14 @@ use crate::binding::frames::FrameView;
 #[cfg(feature = "native")]
 use crate::binding::natives::{self, Act};
 use crate::guest::abi;
+use crate::guest::core::assembly::AssemblyStage;
+use crate::guest::core::piece::BuildPieceNode;
+use crate::guest::stdlib::backends::pieces::ShowsPieces;
 use crate::guest::core::lowering::Lower;
 use crate::guest::core::registry::{Contributed, Finalizer, LateInit};
 use crate::guest::core::stage::{RewriteStage, Stage};
 use crate::guest::hand::model_element::AspectForm;
-use crate::guest::lang::rewrites::userdefs::Expand;
+use crate::guest::lang::rewrites::userdefs::{Expand, PlaceholderFunction};
 use crate::guest::model::aspects::{Referenceable, Sectioning};
 use crate::guest::model::element::Aspect;
 use crate::guest::stdlib::features::citations::CitationProvider;
@@ -98,12 +109,20 @@ pub(crate) struct Record {
     pub(crate) lowers: BTreeMap<String, Arc<dyn Lower>>,
     /// The rewrite stages, by stage name.
     pub(crate) rewrites: BTreeMap<String, Arc<dyn RewriteStage>>,
+    /// The assembly stages, by stage name.
+    pub(crate) assemblies: BTreeMap<String, Arc<dyn AssemblyStage>>,
+    /// The objects that build the nodes of pieces, by piece.
+    pub(crate) piece_nodes: BTreeMap<String, Arc<dyn BuildPieceNode>>,
+    /// The objects of the commands that place pieces, by command.
+    pub(crate) shows: BTreeMap<String, Arc<dyn ShowsPieces>>,
     /// The citation providers, by name.
     pub(crate) providers: BTreeMap<String, Arc<dyn CitationProvider>>,
     /// The template modules, by name.
     pub(crate) templates: BTreeMap<String, Arc<dyn TemplateModule>>,
     /// The handler aspects, by element.
     pub(crate) aspects: BTreeMap<String, Aspects>,
+    /// The placeholder functions, by name.
+    pub(crate) placeholder_functions: BTreeMap<String, Arc<dyn PlaceholderFunction>>,
     /// The late-initialization hooks, by position.
     pub(crate) late_inits: Vec<Arc<dyn LateInit>>,
     /// The finalizers, by position.
@@ -126,9 +145,13 @@ pub(crate) fn begin(stem: &str, package: &str, feature: &str, rehearsal: bool) {
         hooks: BTreeMap::new(),
         lowers: BTreeMap::new(),
         rewrites: BTreeMap::new(),
+        assemblies: BTreeMap::new(),
+        piece_nodes: BTreeMap::new(),
+        shows: BTreeMap::new(),
         providers: BTreeMap::new(),
         templates: BTreeMap::new(),
         aspects: BTreeMap::new(),
+        placeholder_functions: BTreeMap::new(),
         late_inits: Vec::new(),
         finalizers: Vec::new(),
     };
@@ -201,6 +224,39 @@ pub(crate) fn record_stage(name: &str, stage: Arc<dyn Stage>) -> Result<(), ExtE
 pub(crate) fn record_rewrite(name: &str, stage: Arc<dyn RewriteStage>) -> Result<(), ExtError> {
     let done = registering(|| format!("the rewrite stage `{name}` must be declared"))?;
     done.borrow_mut().rewrites.insert(name.to_string(), stage);
+    Ok(())
+}
+
+/// Records the assembly stage `stage` under its stage name `name`.
+///
+/// # Errors
+///
+/// No `register` runs ([`ExtError::Handler`]).
+pub(crate) fn record_assembly(name: &str, stage: Arc<dyn AssemblyStage>) -> Result<(), ExtError> {
+    let done = registering(|| format!("the assembly stage `{name}` must be declared"))?;
+    done.borrow_mut().assemblies.insert(name.to_string(), stage);
+    Ok(())
+}
+
+/// Records the object `node` that builds the node of the piece `piece`.
+///
+/// # Errors
+///
+/// No `register` runs ([`ExtError::Handler`]).
+pub(crate) fn record_piece_node(piece: &str, node: Arc<dyn BuildPieceNode>) -> Result<(), ExtError> {
+    let done = registering(|| format!("the piece `{piece}` must be declared"))?;
+    done.borrow_mut().piece_nodes.insert(piece.to_string(), node);
+    Ok(())
+}
+
+/// Records the object `shows` of the command `command` that places pieces.
+///
+/// # Errors
+///
+/// No `register` runs ([`ExtError::Handler`]).
+pub(crate) fn record_shows(command: &str, shows: Arc<dyn ShowsPieces>) -> Result<(), ExtError> {
+    let done = registering(|| format!("the command `{command}` that places pieces must be declared"))?;
+    done.borrow_mut().shows.insert(command.to_string(), shows);
     Ok(())
 }
 
@@ -280,6 +336,17 @@ pub(crate) fn record_aspect(element: &str, aspect: &Aspect) -> Result<(), ExtErr
         Aspect::Referenceable(object) => done.aspects.entry(element.to_string()).or_default().referenceable = Some(Arc::clone(object)),
         Aspect::Sectioning(object) => done.aspects.entry(element.to_string()).or_default().sectioning = Some(Arc::clone(object)),
     }
+    Ok(())
+}
+
+/// Records the placeholder function `function` under its name `name`.
+///
+/// # Errors
+///
+/// No `register` runs ([`ExtError::Handler`]).
+pub(crate) fn record_placeholder_function(name: &str, function: Arc<dyn PlaceholderFunction>) -> Result<(), ExtError> {
+    let done = registering(|| format!("the placeholder function ‘{name}’ must be registered"))?;
+    done.borrow_mut().placeholder_functions.insert(name.to_string(), function);
     Ok(())
 }
 
@@ -446,11 +513,15 @@ pub(crate) enum ContributionLending<'a> {
     CitationProvider(String),
     /// A template module, by its name.
     TemplateModule(String),
+    /// The declaration of a piece, by its handle: its object was recorded
+    /// and lent when the declaration was made.
+    Piece(Handle),
 }
 
 /// Records the handler object of the contribution `value` (a citation
 /// provider or a template module) under its name; one with an empty name is
-/// not recorded, and the host refuses it. Answers what its lending takes.
+/// not recorded, and the host refuses it. A piece declaration has its object
+/// recorded already. Answers what its lending takes.
 ///
 /// # Errors
 ///
@@ -473,6 +544,7 @@ pub(crate) fn record_contributed(value: &Contributed) -> Result<ContributionLend
             }
             ContributionLending::TemplateModule(name)
         }
+        Contributed::Piece(decl) => ContributionLending::Piece(decl.handle),
     })
 }
 
@@ -494,6 +566,7 @@ impl ContributionLending<'_> {
             ContributionLending::TemplateModule(name) => {
                 lend(&json!({ "native": "lend_template", "name": name }), HandleKind::TemplateModule).map(handle_to_value)
             }
+            ContributionLending::Piece(handle) => Ok(handle_to_value(*handle)),
         }
     }
 
@@ -503,24 +576,34 @@ impl ContributionLending<'_> {
     #[cfg(feature = "native")]
     pub(crate) fn act<'a>(&'a self, method: &'a str) -> Act<'a> {
         match self {
-            ContributionLending::Data(_) => Act::Call(method),
+            ContributionLending::Data(_) | ContributionLending::Piece(_) => Act::Call(method),
             ContributionLending::CitationProvider(name) => Act::Provider(name),
             ContributionLending::TemplateModule(name) => Act::Template(name),
         }
     }
 
-    /// The api's contribution: its data, or its handler object, built on the
-    /// frame `view` by the natives' body (`lend_provider`, `lend_template`).
+    /// The api's contribution: its data, its handler object, built on the
+    /// frame `view` by the natives' body (`lend_provider`, `lend_template`),
+    /// or the piece declaration of its handle, cloned.
+    ///
+    /// # Errors
+    ///
+    /// The handle of a piece declaration names no entry of the call's table,
+    /// or one of another kind.
     #[cfg(feature = "native")]
-    pub(crate) fn contributed(&self, view: &FrameView<'_, '_>) -> api::core::registry::Contributed {
+    pub(crate) fn contributed(&self, view: &mut FrameView<'_, '_>) -> Result<api::core::registry::Contributed, ExtError> {
         use api::core::registry::Contributed as ApiContributed;
-        match self {
+        Ok(match self {
             ContributionLending::Data(data) => ApiContributed::Data((*data).clone()),
             ContributionLending::CitationProvider(name) => {
                 ApiContributed::CitationProvider(natives::lend_provider(view, name.clone()))
             }
             ContributionLending::TemplateModule(name) => ApiContributed::TemplateModule(natives::lend_template(view, name.clone())),
-        }
+            ContributionLending::Piece(handle) => match view.table.entry(*handle)? {
+                Entry::PieceDecl(decl) => ApiContributed::Piece(decl.clone()),
+                other => return Err(mismatch(HandleKind::PieceDecl, other.kind())),
+            },
+        })
     }
 }
 
@@ -545,6 +628,13 @@ pub(crate) fn lend_rewrite(decl: &RewriteDecl, needs: &Needs) -> Result<Handle, 
     lend(&json!({ "native": "lend_rewrite", "decl": decl.to_value(), "needs": needs.to_value() }), HandleKind::RewriteStage)
 }
 
+/// Lends an assembly stage of the extension's own, its declaration given:
+/// answers the handle of kind `assembly_stage`.
+#[cfg(not(feature = "native"))]
+pub(crate) fn lend_assembly(decl: &AssemblyDecl) -> Result<Handle, ExtError> {
+    lend(&json!({ "native": "lend_assembly", "decl": decl.to_value() }), HandleKind::AssemblyStage)
+}
+
 /// Lends the expansion hook of the element `element`, of the policy
 /// `policy`, recorded by [`record_expand`]: answers the handle of kind
 /// `expand`.
@@ -558,6 +648,28 @@ pub(crate) fn lend_expand(element: &str, policy: ExpandPolicy) -> Result<Handle,
 #[cfg(not(feature = "native"))]
 pub(crate) fn lend_lower(rule: &str) -> Result<Handle, ExtError> {
     lend(&json!({ "native": "lend_lower", "rule": rule }), HandleKind::Lower)
+}
+
+/// Lends the object that builds the node of the piece `piece`, recorded by
+/// [`record_piece_node`]: answers the handle of kind `build_piece_node`.
+#[cfg(not(feature = "native"))]
+pub(crate) fn lend_piece_node(piece: &str) -> Result<Handle, ExtError> {
+    lend(&json!({ "native": "lend_piece_node", "piece": piece }), HandleKind::BuildPieceNode)
+}
+
+/// Lends the object of the command `command` that places pieces, recorded
+/// by [`record_shows`]: answers the handle of kind `shows_pieces`.
+#[cfg(not(feature = "native"))]
+pub(crate) fn lend_shows(command: &str) -> Result<Handle, ExtError> {
+    lend(&json!({ "native": "lend_shows_pieces", "command": command }), HandleKind::ShowsPieces)
+}
+
+/// Lends the placeholder function `name`, recorded by
+/// [`record_placeholder_function`]: answers the handle of kind
+/// `placeholder_function`.
+#[cfg(not(feature = "native"))]
+pub(crate) fn lend_placeholder_function(name: &str) -> Result<Handle, ExtError> {
+    lend(&json!({ "native": "lend_placeholder_function", "name": name }), HandleKind::PlaceholderFunction)
 }
 
 /// Lends the late-initialization hook at the position `index`: answers the

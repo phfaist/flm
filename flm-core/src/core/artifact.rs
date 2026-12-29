@@ -618,6 +618,17 @@ impl Table for ArtifactSet {
         }
     }
 
+    /// Serializes the artifact set as a map with two entries. `violations` is the
+    /// list of the messages of the recorded violations
+    /// ([`ArtifactSet::violations`]). `artifacts` is a list with one map for each
+    /// artifact, in the order of the identities, with the following entries:
+    ///
+    /// - `id`: the identity of the artifact, such as `html:document`.
+    /// - `entry`: whether the artifact is the entry artifact.
+    /// - `media_type`: the media type, which is empty for a folder artifact.
+    /// - `data`: the bytes of the file. For a folder artifact, `data` is a map from
+    ///   the path of each file, relative to the folder, to the bytes of the file.
+    ///   For a file reference, it is the location of the file.
     fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
         let artifacts = self
             .artifacts

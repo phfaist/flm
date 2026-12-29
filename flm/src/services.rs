@@ -1,16 +1,20 @@
 //! The program's services to the live preview ([`flm_host::watch::services`]): what only
 //! the program knows, which the preview ([`crate::preview`]) gives its server when it
-//! starts it.
+//! starts it. The language server (`flm lsp`) uses the help pages too.
 //!
-//! **The help pages** ([`HelpPages`]) are the pages of `flm info -d DOCUMENT` for the
-//! environment of the document's last preparation, made by [`flm_info::pages`] with the
-//! program's information ([`program_info`]): the index of every page, with the names it is
+//! **The help pages** ([`HelpPages`]) of the preview are the pages of `flm info -d DOCUMENT`
+//! for the environment of the document's last preparation, made by [`flm_info::pages`] with
+//! the program's information ([`program_info`]): the index of every page, with the names it is
 //! looked up by ([`Tree::index`]) and its summary as plain text; one page, its content
 //! rendered as `flm info` renders a page ([`info::render`]) but with the profile `html`, no
 //! compose template (`compose.template=none`) and each link to another page written as the
 //! page's path followed by `.html` (`flmdoc.link_style=path`); the nearest paths, as `flm
 //! info` gives them ([`nearest`]), for a path without a page; and the page of a construct
 //! written in the document, the page of the command that its feature declares.
+//!
+//! For the language server ([`HelpPages::as_plain_text`]), a page is rendered with the profile
+//! `text`, as `flm info` writes it to a file, and the pages about the program are left out.
+//! [`HelpPages::plain_text`] gives one documentation text of the environment as plain text.
 //!
 //! What the pages need is kept for the environment of the last preparation asked about,
 //! by the digest of its registry, and computed when it is first asked for, on the thread of
@@ -57,7 +61,7 @@ use flm_host::author_settings::path_in;
 use flm_host::watch::viewer::{SharedViewer, ViewerFile};
 
 use crate::Carried;
-use crate::args::BuildArgs;
+use crate::args::{BuildArgs, shell_line};
 use crate::info::{self, nearest, prepare_page, program_info};
 
 /// The profile with which a help page is rendered for the preview.
@@ -89,10 +93,10 @@ impl ProgramServices {
     ) -> ProgramServices {
         ProgramServices {
             help: HelpPages {
-                carried: carried.clone(),
-                extensions_dirs: build.extensions_dirs.clone(),
-                input: input.clone(),
-                current: Mutex::new(None),
+                program: Some((build.extensions_dirs.clone(), input.clone())),
+                profile: PROFILE,
+                settings: &SETTINGS,
+                ..HelpPages::as_plain_text(carried)
             },
             render: RenderLine::of(build),
             place_chooser,
@@ -171,29 +175,25 @@ impl RenderLine {
         }
         words.extend(self.options.iter().cloned());
         words.extend([String::from("-o"), output.display().to_string(), document.display().to_string(), String::from("--view")]);
-        Some(words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" "))
-    }
-}
-
-/// `word` as a POSIX shell reads it back: as it is when it holds only letters, digits and
-/// `_ - . / , : = + @ %`, else between single quotation marks, each one inside written
-/// `'\''`.
-fn shell_word(word: &str) -> String {
-    let plain = |character: char| character.is_ascii_alphanumeric() || "_-./,:=+@%".contains(character);
-    if !word.is_empty() && word.chars().all(plain) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
+        Some(shell_line(&words))
     }
 }
 
 /// The help pages of the document's environment: see the [module documentation](self).
 pub(crate) struct HelpPages {
     carried: Carried,
-    extensions_dirs: Vec<PathBuf>,
-    input: Input,
+    /// What the pages about the program describe: the folders of `--extensions-dir`, and the
+    /// document. `None` leaves these pages out.
+    program: Option<(Vec<PathBuf>, Input)>,
+    /// The profile with which a page is rendered.
+    profile: &'static str,
+    /// The settings with which a page is rendered.
+    settings: &'static [&'static str],
     /// What the pages of the environment last asked about need.
     current: Mutex<Option<Arc<Pages>>>,
+    /// The preparation whose language reads the documentation texts ([`HelpPages::reader`]).
+    /// It does not depend on the environment described.
+    reader: OnceLock<Result<Prepared, HelpError>>,
 }
 
 /// What the pages of one environment need, each part computed when first asked for.
@@ -209,6 +209,41 @@ struct Pages {
 }
 
 impl HelpPages {
+    /// Returns the pages as plain text, rendered with the profile `text` and with what the
+    /// executable carries (`carried`), without the pages about the program.
+    pub(crate) fn as_plain_text(carried: &Carried) -> HelpPages {
+        HelpPages {
+            carried: carried.clone(),
+            program: None,
+            profile: "text",
+            settings: &[],
+            current: Mutex::new(None),
+            reader: OnceLock::new(),
+        }
+    }
+
+    /// Returns `docs`, a documentation text of `prepared`'s environment, such as that of an
+    /// argument, as plain text on one line; as written when it cannot be read.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn plain_text(&self, prepared: &Prepared, docs: &str) -> String {
+        let reader = self.pages(prepared).and_then(|pages| self.reader(&pages.tree));
+        reader.map_or_else(|_| docs.to_owned(), |reader| summary_text(reader.registry().lang(), docs))
+    }
+
+    /// Returns a preparation with the language that renders the pages, which also reads the
+    /// documentation texts they embed. `tree` is the tree of any environment.
+    fn reader(&self, tree: &Tree) -> Result<&Prepared, HelpError> {
+        let prepare = || {
+            let root = tree.page("/").ok_or_else(|| HelpError::Failed(String::from("Missing help page ‘/’")))?;
+            prepare_page(&root, &SourceOptions::default(), "text", &[], None, &self.carried).map_err(|_| {
+                HelpError::Failed(String::from(
+                    "Failed to make the index of the help pages (the problems are printed in the preview's terminal)",
+                ))
+            })
+        };
+        self.reader.get_or_init(prepare).as_ref().map_err(Clone::clone)
+    }
+
     /// What the pages of `prepared`'s environment need: those kept when they are of that
     /// environment, else made now and kept.
     fn pages(&self, prepared: &Prepared) -> Result<Arc<Pages>, HelpError> {
@@ -221,11 +256,14 @@ impl HelpPages {
         }
         let env = Environment::of_prepared(prepared);
         let files: Arc<dyn Files> = Arc::new(DiskFiles);
-        let program = program_info(&self.extensions_dirs, &env, &self.carried, &self.input, &files)
-            .map_err(|detail| HelpError::Failed(format!("Failed to describe the program for the help pages: {detail}")))?;
+        let describe = |(extensions_dirs, input): &(Vec<PathBuf>, Input)| {
+            program_info(extensions_dirs, &env, &self.carried, input, &files)
+                .map_err(|detail| HelpError::Failed(format!("Failed to describe the program for the help pages: {detail}")))
+        };
+        let program = self.program.as_ref().map(describe).transpose()?;
         let pages = Arc::new(Pages {
             digest,
-            tree: Tree::new(&env, Some(program)),
+            tree: Tree::new(&env, program),
             index: OnceLock::new(),
             rendered: Mutex::new(BTreeMap::new()),
         });
@@ -235,7 +273,38 @@ impl HelpPages {
 
     /// The index of `pages`, made once.
     fn index_of(&self, pages: &Pages) -> Result<Arc<[HelpEntry]>, HelpError> {
-        pages.index.get_or_init(|| make_index(&pages.tree, &self.carried)).clone()
+        let make = || Ok(make_index(&pages.tree, self.reader(&pages.tree)?.registry().lang()));
+        pages.index.get_or_init(make).clone()
+    }
+
+    /// `page` rendered ([`info::render`]) with the profile and the settings of these pages.
+    ///
+    /// A feature's page and the page of a feature's settings name that feature
+    /// ([`HelpPage::settings_feature`]); every other page names none.
+    fn render(&self, page: &Page) -> Result<HelpPage, HelpError> {
+        let settings: Vec<CommandLineSetting> =
+            self.settings.iter().map(|setting| CommandLineSetting::new(*setting, "the preview's help pages")).collect();
+        let content = info::render(page, self.profile, &settings, &self.carried).map_err(|_| {
+            HelpError::Failed(format!(
+                "Failed to render the help page ‘{}’ (the problems are printed in the preview's terminal)",
+                page.path
+            ))
+        })?;
+        let settings_feature = match &page.body {
+            Node::Feature(view) => Some(view.name.clone()),
+            Node::Settings(view) => Some(view.feature.clone()),
+            _ => None,
+        };
+        let path_line =
+            page.path_line().into_iter().map(|segment| HelpSegment { text: segment.text, path: segment.path }).collect();
+        Ok(HelpPage {
+            path: page.path.clone(),
+            kind: kind_name(page.kind),
+            title: page.title.clone(),
+            content,
+            settings_feature,
+            path_line,
+        })
     }
 }
 
@@ -262,7 +331,7 @@ impl Help for HelpPages {
                 .collect();
             return Err(HelpError::NoPage { path: path.to_string(), nearest });
         };
-        let rendered = render(&page, &self.carried)?;
+        let rendered = self.render(&page)?;
         lock(&pages.rendered).insert(path.to_string(), rendered.clone());
         Ok(rendered)
     }
@@ -285,28 +354,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The index of `tree`: every page with its path, its kind, its title, its summary as plain
-/// text ([`summary_text`]) and the names it is looked up by.
-fn make_index(tree: &Tree, carried: &Carried) -> Result<Arc<[HelpEntry]>, HelpError> {
-    let index = tree.index();
-    // The summaries are read with the language that renders the pages.
-    let root = tree.page("/").ok_or_else(|| HelpError::Failed(String::from("Missing help page ‘/’")))?;
-    let prepared = prepare_page(&root, &SourceOptions::default(), "text", &[], None, carried)
-        .map_err(|_| HelpError::Failed(String::from("Failed to make the index of the help pages (the problems are printed in the preview's terminal)")))?;
-    let lang = prepared.registry().lang();
-    Ok(index
-        .into_iter()
-        .map(|entry| HelpEntry {
-            kind: kind_name(entry.kind),
-            summary: summary_text(lang, &entry.summary),
-            path: entry.path,
-            title: entry.title,
-            names: entry.names,
-        })
-        .collect())
+/// text ([`summary_text`], read with the language `lang`) and the names it is looked up by.
+fn make_index(tree: &Tree, lang: &BuiltLang) -> Arc<[HelpEntry]> {
+    let entries = tree.index().into_iter().map(|entry| HelpEntry {
+        kind: kind_name(entry.kind),
+        summary: summary_text(lang, &entry.summary),
+        path: entry.path,
+        title: entry.title,
+        names: entry.names,
+    });
+    entries.collect()
 }
 
-/// `summary`, a page's summary in FLM, as plain text, its spaces and line ends each made
-/// one space; as written when it does not parse.
+/// `summary`, a page's summary or another documentation text in FLM, as plain text, its
+/// spaces and line ends each made one space; as written when it does not parse.
 fn summary_text(lang: &BuiltLang, summary: &str) -> String {
     let source = Arc::new(FlmSource::new(summary.to_string()).with_origin(FlmOrigin::new("summary")));
     let text = match parse_fragment(lang, source, FragmentLayout::Blocks, &ParseOptions::default()) {
@@ -320,34 +381,4 @@ fn summary_text(lang: &BuiltLang, summary: &str) -> String {
 /// `settings`, `feature-index`).
 fn kind_name(kind: PageKind) -> String {
     serde_json::to_value(kind).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default()
-}
-
-/// `page` rendered for the preview ([`info::render`] with [`PROFILE`] and [`SETTINGS`]).
-///
-/// A feature's page and the page of a feature's settings name that feature
-/// ([`HelpPage::settings_feature`]); every other page names none.
-fn render(page: &Page, carried: &Carried) -> Result<HelpPage, HelpError> {
-    let settings: Vec<CommandLineSetting> =
-        SETTINGS.iter().map(|setting| CommandLineSetting::new(*setting, "the preview's help pages")).collect();
-    let content = info::render(page, PROFILE, &settings, carried).map_err(|_| {
-        HelpError::Failed(format!(
-            "Failed to render the help page ‘{}’ (the problems are printed in the preview's terminal)",
-            page.path
-        ))
-    })?;
-    let settings_feature = match &page.body {
-        Node::Feature(view) => Some(view.name.clone()),
-        Node::Settings(view) => Some(view.feature.clone()),
-        _ => None,
-    };
-    let path_line =
-        page.path_line().into_iter().map(|segment| HelpSegment { text: segment.text, path: segment.path }).collect();
-    Ok(HelpPage {
-        path: page.path.clone(),
-        kind: kind_name(page.kind),
-        title: page.title.clone(),
-        content,
-        settings_feature,
-        path_line,
-    })
 }

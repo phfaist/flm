@@ -1,5 +1,8 @@
-//! The preview's server: serves the output of the last build from memory to a browser on
-//! this machine, and sends a stream of messages to every open page.
+//! The preview's servers, which serve pages to a browser on this machine: the server of a
+//! document ([`Server`]) serves the output of the last build from memory and sends a stream
+//! of messages to every open page; the server of the viewer settings alone
+//! ([`ViewerServer`]) serves the Preferences page, which shows the viewer settings apart
+//! from any document.
 //!
 //! The live preview shows the document in a browser. A [`Server`] is the web server it
 //! uses: the caller starts it ([`Server::start`]), hands it each event of the watch loop
@@ -8,25 +11,39 @@
 //! address only (`127.0.0.1`), at a port its caller chooses or at the first free one from
 //! [`DEFAULT_PORT`] on ([`Port`]). It stops when it is dropped.
 //!
+//! A program that shows the viewer settings in a window of their own, which belongs to no
+//! document, starts a [`ViewerServer`]. It builds nothing and watches no file; it serves the
+//! Preferences page, its stream of messages and the request that changes the viewer
+//! settings, under the same rules as the server of a document, and shares the viewer
+//! settings of the process with the servers of the documents, so that a change made through
+//! any of them reaches the pages of all. Its own documentation describes it; the rest of
+//! this documentation describes the server of a document.
+//!
 //! **What it serves.**
 //!
 //! - **The output** that the watch loop holds ([`Built::output`](super::Built::output)):
 //!   each of its named files at its path, the entry file (the file a reader opens first,
 //!   [`BuildOutput::entry`]) also at `/`, with its media type and its bytes exactly as
-//!   built. Nothing is read from the disk: an address whose path, once percent-decoded, is
-//!   not exactly the path of a file of the output is answered with `404`. Before a build
-//!   has given an output, `/` is a page of the server's own, which says that the preview is
-//!   waiting for the document; it carries the page script (the preview's script that keeps
-//!   a page up to date, declared by the feature [`preview`](crate::stdpkg::preview)), which
-//!   replaces it by the document's page once a build gives one.
+//!   built, save the one case below. Nothing is read from the disk: an address whose path,
+//!   once percent-decoded, is not exactly the path of a file of the output is answered with
+//!   `404`. Before a build has given an output, `/` is a page of the server's own, which
+//!   says that the preview is waiting for the document; it carries the page script (the
+//!   preview's script that keeps a page up to date, declared by the feature
+//!   [`preview`](crate::preview)), which replaces it by the document's page once a
+//!   build gives one. An entry file that is a page without the page script, such as a page
+//!   of the compose template `none`, which writes no scripts, is served followed by the
+//!   page script and its stylesheet, so that every page the server serves is kept up to
+//!   date, whatever its compose template.
 //! - **The tools page**, a page of the server's own at [`TOOLS`], which shows the
 //!   document's page (at `/`) in a frame beside the preview's tools, and the files it uses,
 //!   each at [`ASSETS`] followed by its path. The same page at [`HELP`] shows the help
-//!   browser alone. These files are compiled into the program, compressed with gzip (the
-//!   crate's build script compresses the files of the folder `watch/client/tools/` of its
-//!   sources); each is sent as it is compiled in, with `Content-Encoding: gzip`, to a
-//!   request whose header `Accept-Encoding` accepts gzip, as every browser's does, and
-//!   decompressed to any other. An address under [`ASSETS`] that is not exactly the path of
+//!   browser alone. At [`PREFERENCES`] it shows the viewer settings alone, served by the
+//!   server of the viewer settings alone ([`ViewerServer`]), never by this one. These files
+//!   are compiled into the program, compressed with gzip (the crate's build script
+//!   compresses the files of the folder `watch/client/tools/` of its sources); each is sent
+//!   as it is compiled in, with `Content-Encoding: gzip`, to a request whose header
+//!   `Accept-Encoding` accepts gzip, as every browser's does, and decompressed to any
+//!   other. An address under [`ASSETS`] that is not exactly the path of
 //!   one of these files is answered with `404`. [`Server::url`] gives the address of the
 //!   document's page, and [`Server::tools_url`] that of the tools page.
 //! - **Its own addresses**, under the prefix [`PREFIX`]: [`EVENTS`], the stream of
@@ -294,11 +311,11 @@
 //! server that shares the viewer settings the message `viewer`, whose fields `editors` and
 //! `viewer` are those of each server's `hello` (the file's editor command, read again, can
 //! change the editors). A change never sets the editor command, and names no key that is
-//! not a viewer setting: such a body, a value of the wrong kind, an editor that is not one
-//! of `editors`, a body that is not a JSON object or that is longer than the server accepts
-//! (4 KiB) is answered with `400`. While the file cannot be read, a change is answered with
-//! `409` and the reason, and nothing is written; a file that cannot be written is answered
-//! with `500`. Each with one line of plain text.
+//! not a viewer setting: such a body, a value of the wrong kind or out of its range, an
+//! editor that is not one of `editors`, a body that is not a JSON object or that is longer
+//! than the server accepts (4 KiB) is answered with `400`. While the file cannot be read, a
+//! change is answered with `409` and the reason, and nothing is written; a file that cannot
+//! be written is answered with `500`. Each with one line of plain text.
 //!
 //! **Threads.** The server accepts connections on a thread of its own and answers each
 //! request on a new thread. It keeps what it needs of each event it is told and sends the
@@ -317,6 +334,7 @@ mod settings;
 mod stream;
 mod tools;
 mod viewer;
+mod viewer_only;
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -342,6 +360,8 @@ use super::{Event, Handle, Preparation};
 use crate::report::{ShownFraction, progress_line};
 use crate::session::Prepared;
 
+pub use self::viewer_only::ViewerServer;
+
 /// The first port that the default [`Port`] (`Port::From(DEFAULT_PORT)`) tries: 18910, the
 /// port of the preview of FLM's Python implementation.
 pub const DEFAULT_PORT: u16 = 18910;
@@ -363,6 +383,11 @@ pub const TOOLS: &str = "/.flm-preview/";
 /// this address shows the help pages alone, on the page whose path the address's fragment
 /// gives.
 pub const HELP: &str = "/.flm-preview/help";
+
+/// The address of the Preferences page, `/.flm-preview/preferences`: the tools page, which at
+/// this address shows the viewer settings alone. The server of the viewer settings alone
+/// ([`ViewerServer`]) serves it; the server of a document answers it with `404`.
+pub const PREFERENCES: &str = "/.flm-preview/preferences";
 
 /// The prefix of the addresses of the files of the tools page, `/.flm-preview/assets/`: the
 /// file at the path `PATH` among them is at `/.flm-preview/assets/PATH`.
@@ -435,7 +460,8 @@ pub const FRONT_MATTER: &str = "/.flm-preview/front-matter";
 /// `progress` messages: at most four a second.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
-/// The port the server listens at, as its caller chooses it for [`Server::start`].
+/// The port a server listens at, as its caller chooses it for [`Server::start`] or
+/// [`ViewerServer::start`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Port {
     /// The first free port from this one on, trying up to [`FURTHER_PORTS`] more after it.
@@ -451,7 +477,8 @@ impl Default for Port {
     }
 }
 
-/// The error of [`Server::start`]: why the server could not start.
+/// The error of [`Server::start`] and [`ViewerServer::start`]: why the server could not
+/// start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServeError {
     /// The port chosen with [`Port::Exactly`] cannot be listened at: it is taken, or the
@@ -475,10 +502,10 @@ impl fmt::Display for ServeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ServeError::Port { port, detail } => {
-                write!(f, "the preview's server cannot listen at port {port} of this machine: {detail}")
+                write!(f, "Failed to listen at port {port} of this machine: {detail}")
             }
             ServeError::NoFreePort { first, last } => {
-                write!(f, "no port from {first} to {last} of this machine is free")
+                write!(f, "No port from {first} to {last} of this machine is free")
             }
         }
     }
@@ -628,7 +655,7 @@ impl Shared {
     /// locked ([`SharedViewer::lock`]) before the server's state ([`Shared::state`]) when
     /// both are held: a change sends the message `viewer` while it holds the viewer settings.
     fn seen<'v>(&self, file: &'v ViewerFile) -> Viewer<'v> {
-        Viewer { file, preferred: self.preferred.load(Ordering::SeqCst) }
+        Viewer::seen(file, &self.preferred)
     }
 }
 
@@ -776,28 +803,13 @@ impl Server {
             let shared = Arc::downgrade(&shared);
             viewer.subscribe(move |file| {
                 if let Some(shared) = shared.upgrade() {
-                    self::viewer::tell(&shared, file);
+                    let message = self::viewer::tell(&shared.seen(file), &shared.editors);
+                    shared.state().send(&message);
                 }
             })
         };
         let stopping = Arc::new(AtomicBool::new(false));
-        let accepting = {
-            let (http, shared, stopping) = (Arc::clone(&http), Arc::clone(&shared), Arc::clone(&stopping));
-            thread::spawn(move || {
-                loop {
-                    match http.recv() {
-                        Ok(request) => {
-                            let shared = Arc::clone(&shared);
-                            thread::spawn(move || answer(&shared, request));
-                        }
-                        Err(_) if stopping.load(Ordering::SeqCst) => return,
-                        // A connection that failed before it made a request concerns that
-                        // connection alone.
-                        Err(_) => {}
-                    }
-                }
-            })
-        };
+        let accepting = accept(&http, &stopping, &shared, answer);
         let progress = {
             let shared = Arc::clone(&shared);
             let (stop, stopped) = mpsc::channel::<()>();
@@ -981,6 +993,31 @@ fn environment_of(prepared: &Prepared) -> String {
     format!("{:016x}", prepared.registry().digest())
 }
 
+/// Accepts the connections of `http` on a thread of its own, and answers each request on a
+/// new thread with `answer`, given `shared`, until `stopping` is set and `http` unblocked.
+fn accept<S: Send + Sync + 'static>(
+    http: &Arc<tiny_http::Server>,
+    stopping: &Arc<AtomicBool>,
+    shared: &Arc<S>,
+    answer: fn(&Arc<S>, Request),
+) -> JoinHandle<()> {
+    let (http, shared, stopping) = (Arc::clone(http), Arc::clone(shared), Arc::clone(stopping));
+    thread::spawn(move || {
+        loop {
+            match http.recv() {
+                Ok(request) => {
+                    let shared = Arc::clone(&shared);
+                    thread::spawn(move || answer(&shared, request));
+                }
+                Err(_) if stopping.load(Ordering::SeqCst) => return,
+                // A connection that failed before it made a request concerns that
+                // connection alone.
+                Err(_) => {}
+            }
+        }
+    })
+}
+
 /// Listens on the loopback address at `port`, and gives the address listened at.
 fn listen(port: Port) -> Result<(tiny_http::Server, SocketAddr), ServeError> {
     match port {
@@ -1021,8 +1058,8 @@ fn answer(shared: &Arc<Shared>, request: Request) {
         output::serve(shared, request, &path);
         return;
     }
-    if method == Method::Post && !from_own_page(shared, &request) {
-        let reason = format!("this request must come from the preview's page at {}/", shared.origin);
+    if method == Method::Post && !from_own_page(&shared.origin, &request) {
+        let reason = format!("This request must come from the preview's page at ‘{}/’", shared.origin);
         reply(request, 403, Some("text/plain"), None, reason.as_bytes());
         return;
     }
@@ -1033,7 +1070,7 @@ fn answer(shared: &Arc<Shared>, request: Request) {
             reply(request, 204, None, None, b"");
         }
         (OPEN, Method::Post) => open::open(shared, request),
-        (VIEWER, Method::Post) => viewer::change(shared, request),
+        (VIEWER, Method::Post) => viewer::change(&shared.viewer, &shared.editors, &shared.preferred, request),
         (PROFILE, Method::Post) => profile::set(shared, request),
         (AT, Method::Get) => at::at(shared, request),
         (SETTINGS, Method::Get) => settings::read(shared, request),
@@ -1058,15 +1095,11 @@ fn answer(shared: &Arc<Shared>, request: Request) {
     }
 }
 
-/// Whether `request` may change something: it carries no `Origin` header, or the origin of
-/// the pages this server serves (see the [module documentation](self), "Only the preview's
-/// own page can act").
+/// Whether `request` may change something: it carries no `Origin` header, or `origin`, the
+/// origin of the pages the server serves (see the [module documentation](self), "Only the
+/// preview's own page can act").
 // The header is compared with the server's own origin, never with the request's `Host`: a
 // page of a site whose name is made to resolve to this machine would pass that comparison.
-fn from_own_page(shared: &Shared, request: &Request) -> bool {
-    request
-        .headers()
-        .iter()
-        .filter(|header| header.field.equiv("Origin"))
-        .all(|header| header.value.as_str() == shared.origin)
+fn from_own_page(origin: &str, request: &Request) -> bool {
+    request.headers().iter().filter(|header| header.field.equiv("Origin")).all(|header| header.value.as_str() == origin)
 }

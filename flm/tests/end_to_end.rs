@@ -267,6 +267,61 @@ fn the_document_of_several_files_renders_to_one_latex_file_that_compiles() {
     compile(&out);
 }
 
+/// A document that defines one macro with `userdefs`, whose template uses the other, and one
+/// with the extension `jsuserdefs`.
+#[cfg(all(feature = "js", feature = "bundled-extensions"))]
+#[test]
+fn definitions_of_userdefs_and_of_jsuserdefs_render_to_latex_that_compiles() {
+    let paper = r##"---
+flm:
+  use: [jsuserdefs]
+  features:
+    jsuserdefs:
+      macros:
+        initials:
+          args: [{syntax: chars-group, name: who}]
+          function: 'args => chars_text(args.who).split(" ").map(w => w[0]).join("")'
+    userdefs:
+      macros:
+        signed:
+          args: [{syntax: mandatory, name: x}]
+          content: '\emph{#1} (\initials{Bob Noyce})'
+---
+\initials{Ada Lovelace} \signed{Hello}
+"##;
+    let dir = folder("both-userdefs");
+    std::fs::write(dir.join("paper.flm"), paper).unwrap();
+    succeeds_silently(&dir, &["render", "-p", "latex-recomposed", "paper.flm", "-o", "out/"]);
+    let out = dir.join("out");
+    let style = listing(&out).into_iter().find(|name| name.ends_with(".sty")).expect("a style file");
+    let style = std::fs::read_to_string(out.join(style)).unwrap();
+    assert!(style.contains(r"\providecommand\flmUDsigned[1]{\emph{#1} (BN)}"), "{style}");
+    compile(&out);
+}
+
+/// A formula in which a definition writes a text whose characters have a meaning in LaTeX.
+#[cfg(all(feature = "js", feature = "bundled-extensions"))]
+#[test]
+fn a_text_of_a_template_in_a_formula_renders_to_latex_that_compiles() {
+    let paper = r##"---
+flm:
+  use: [jsuserdefs]
+  features:
+    jsuserdefs:
+      macros:
+        special: {function: '() => "a_b %c {d} \\e #f ^g ~h & i"'}
+---
+\(x_{\special}\)
+"##;
+    let dir = folder("text-in-formula");
+    std::fs::write(dir.join("paper.flm"), paper).unwrap();
+    succeeds_silently(&dir, &["render", "-p", "latex-recomposed", "paper.flm", "-o", "out/"]);
+    let out = dir.join("out");
+    let document = std::fs::read_to_string(out.join("index.tex")).unwrap();
+    assert!(document.contains(r"\(x_{\text{a\_b \%c "), "{document}");
+    compile(&out);
+}
+
 #[test]
 fn the_document_of_several_files_renders_to_latex_rendered_that_compiles() {
     let dir = several_files_folder("latex-rendered");
@@ -303,7 +358,7 @@ fn printed_schema(of: &str) -> serde_json::Value {
 
 /// The YAML `text`, starting at the line `line` of its file, as data.
 fn yaml(text: &str, line: u32) -> serde_json::Value {
-    flm_host::seed::read_front_matter(text, line).expect("YAML").to_json()
+    flm_host::yaml::read(text, line).expect("YAML").to_json()
 }
 
 /// The front matter of the source file `path`, as data.

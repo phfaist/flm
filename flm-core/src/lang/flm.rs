@@ -90,8 +90,10 @@ pub enum FlmGroupType {
     /// declaration asks for it
     /// ([`ArgDef::opaque_wrapper`](crate::lang::mint::ArgDef::opaque_wrapper),
     /// [`BodyDef::opaque_wrapper`](crate::lang::mint::BodyDef::opaque_wrapper)),
-    /// and around every characters-only group, whose reader always places one
-    /// ([`ArgStdKind::CharsGroup`](crate::lang::mint::ArgStdKind::CharsGroup)).
+    /// and around every characters-only group and every comma-separated
+    /// argument of plain characters, whose readers always place one
+    /// ([`ArgStdKind::CharsGroup`](crate::lang::mint::ArgStdKind::CharsGroup),
+    /// [`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList)).
     /// A feature's own reader may also place one around content it keeps as
     /// written: on a theorem kind whose class reads back-references, such as
     /// a proof, the title's reader places one around a title that begins with
@@ -282,9 +284,9 @@ impl ClosedVocabulary for FlmCallableType {
     another.")]
 pub enum FlmEvent {
     /// Restores the innermost enclosing context that is not mathematics: its
-    /// tokenizer rules and its mode, or those of the outermost context when
-    /// every enclosing context is mathematics. The scope stack and the state's
-    /// data are kept.
+    /// tokenizer rules and its mode, or those of the standard state of the parse
+    /// when every enclosing context is mathematics, as in the template of a user
+    /// definition for math mode. The scope stack and the state's data are kept.
     ///
     /// An argument or a body declared in text mode carries this event
     /// ([`ArgDef::mode`](crate::lang::mint::ArgDef::mode)), so that the argument

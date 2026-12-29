@@ -12,8 +12,9 @@
 //! sources, from the lowest rank to the highest ([`Rank`]):
 //!
 //! 1. **the program's defaults**: the values the host sets for the
-//!    library's features ([`crate::stdpkg::defaults`]), which replace each feature's own
-//!    defaults; only those of the features of the packages in use are set;
+//!    library's features ([`crate::stdpkg::defaults`]), which take the place of each
+//!    feature's own defaults where they differ; only those of the features of the packages
+//!    in use are set;
 //! 2. **the packages of the extensions** the document uses, each a source of its own
 //!    ([`crate::packages`]): the block each package writes (for an extension written as
 //!    data, its manifest's `flm`);
@@ -33,7 +34,11 @@
 //! package wins over the packages it uses, directly or through others
 //! ([`PackageCatalog::reach`](flm_core::core::registry::PackageCatalog::reach), keyed by the
 //! name of each package's factory), and peers must agree; a key that a feature marks as
-//! merged entry by entry is combined one entry at a time; a feature switched off by
+//! merged entry by entry is combined one entry at a time, and an entry of a collection of
+//! records field by field, over the feature's default entry of its name
+//! ([`Entries::Records`](flm_core::core::settings::Entries::Records)), so that a source
+//! that writes one field of an entry keeps the fields that the lower sources give it, and
+//! `false` written for an entry removes it; a feature switched off by
 //! `enabled: false` (or its shorthand `false`) is read by the same rule; the settings a package gives a
 //! workflow may set only keys set per render request. That module's documentation states
 //! the rule in full. This module holds the host's part: the sources and the texts that
@@ -97,8 +102,8 @@ use flm_ext::block::{Block, FeatureBlock, WorkflowBlock};
 
 use flm_ext::paths::{QualifiedPath, Root, setting_path};
 
-use crate::extensions::MANIFEST_FILE;
-use crate::seed::{Node, Place, read_front_matter};
+use crate::place::Place;
+use crate::yaml::{self, Node};
 
 pub use flm_core::core::settings::cascade::{Reach, ReadFailure, ReadSettings};
 
@@ -130,7 +135,8 @@ pub type SettingValue = cascade::SettingValue<Origin>;
 pub type FeatureInEffect = cascade::FeatureInEffect<Origin>;
 
 /// The value in effect of one key of a feature, with the [`Origin`] of the value and, for a
-/// key merged entry by entry, of each entry ([`cascade::KeyInEffect`]).
+/// key merged entry by entry, of each entry, and of each field of an entry of a collection
+/// of records ([`cascade::KeyInEffect`]).
 pub type KeyInEffect = cascade::KeyInEffect<Origin>;
 
 /// Condition `flm.host.unknown-feature`: a feature that a settings source writes and that no
@@ -399,9 +405,9 @@ impl CascadeOrigin for Origin {
     fn resolve_path(&self, path: &str) -> Result<Option<String>, String> {
         let place = match &self.source {
             Source::Defaults => QualifiedPath::new(Root::Std, ""),
-            Source::Package { name, .. } | Source::Workflow { name, .. } => {
-                QualifiedPath::new(Root::Ext(name.clone()), MANIFEST_FILE)
-            }
+            // The manifest stands in the extension's folder itself: a path written in it is
+            // relative to that folder, the empty path under the root.
+            Source::Package { name, .. } | Source::Workflow { name, .. } => QualifiedPath::new(Root::Ext(name.clone()), ""),
             Source::FrontMatter(file) => QualifiedPath::new(Root::Doc, file.rsplit('/').next().unwrap_or(file)),
             Source::CommandLine(..) => QualifiedPath::new(Root::Cwd, ""),
         };
@@ -474,8 +480,10 @@ pub fn add_workflow_settings(settings: &mut Settings, workflow: &WorkflowBlock, 
 /// inside the value, and the assignment writes a value for the key that holds `VALUE` at
 /// that place and nothing else: `floats.types.algorithm={…}` is
 /// `floats.types={algorithm: {…}}`. So a path to one entry of a key merged entry by entry
-/// sets that entry and leaves the others, and a path inside any other key writes that
-/// key's value whole, as every source does.
+/// sets that entry and leaves the others, a path to one field of an entry of a collection
+/// of records (`floats.types.figure.caption_name=Fig`) sets that field and leaves the
+/// entry's other fields, and a path inside any other value writes that value whole, as
+/// every source does.
 ///
 /// # Errors
 ///
@@ -500,7 +508,7 @@ pub fn add_assignment(settings: &mut Settings, setting: &CommandLineSetting, ind
     if names.iter().any(|name| name.is_empty()) {
         return Err(problem(format!("in `{label}`, no name in `{path}` may be empty")));
     }
-    let node: Node = read_front_matter(value, 1)
+    let node: Node = yaml::read(value, 1)
         .map_err(|error| problem(format!("the value of `{label}` must be valid YAML: {}", error.detail)))?;
     let value = below.iter().rev().fold(node.to_json(), |inner, name| {
         let mut map = Map::new();
@@ -514,34 +522,9 @@ pub fn add_assignment(settings: &mut Settings, setting: &CommandLineSetting, ind
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::Naming;
-    use crate::stdpkg::{self, StdParts};
-    use flm_core::stdlib::backends::html::HtmlRenderOptions;
-    use flm_core::stdlib::features::floats::FloatsConfig;
 
     fn assign(text: &str) -> CommandLineSetting {
         CommandLineSetting::new(text, format!("-O {text}"))
-    }
-
-    #[test]
-    fn a_path_below_a_key_on_the_command_line_writes_that_place() {
-        let factory = stdpkg::factory(StdParts::new(Arc::new(Naming::Folder))).unwrap();
-        let mut settings = Settings::new();
-        add_assignment(&mut settings, &assign("floats.types.algorithm={handlers: [includegraphics]}"), 1).unwrap();
-        add_assignment(&mut settings, &assign("floats.types.table=false"), 2).unwrap();
-        add_assignment(&mut settings, &assign("html.heading_tags.section=h2"), 3).unwrap();
-        let read = settings.read(&[&factory]).unwrap();
-        let floats = read.packages[factory.name()].config::<FloatsConfig>("floats").unwrap();
-        let names: Vec<&str> = floats.types.iter().map(|float| float.name.as_str()).collect();
-        assert_eq!(names, ["figure", "algorithm"]);
-        assert_eq!(settings.value("html", "heading_tags").unwrap().value, serde_json::json!({"section": "h2"}));
-        assert!(add_assignment(&mut settings, &assign("floats.types..x=1"), 4).is_err());
-        // Below a key that is not merged entry by entry, a path writes the key whole: a
-        // second path below it replaces the first.
-        add_assignment(&mut settings, &assign("html.heading_tags.subsection=h3"), 5).unwrap();
-        let read = settings.read(&[&factory]).unwrap();
-        let tags = &read.render.get::<HtmlRenderOptions>().unwrap().heading_tags;
-        assert_eq!(tags.iter().map(|(name, tag)| (name.as_str(), tag.as_str())).collect::<Vec<_>>(), [("subsection", "h3")]);
     }
 
     #[test]

@@ -192,7 +192,7 @@ fn a_label_beginning_with_a_hyphen_cannot_meet_a_title_derived_identifier() {
     assert_eq!(
         anchor_ids(&run),
         [
-            Some(refs::label_anchor(&Label::new("sec", "-Foo"))),
+            Some(refs::identity_anchor(&Label::new("sec", "-Foo").into())),
             Some("sec--Foo".to_string()),
         ]
     );
@@ -203,7 +203,7 @@ fn a_label_beginning_with_a_hyphen_cannot_meet_a_title_derived_identifier() {
         anchor_ids(&run),
         [
             Some("sec--Foo".to_string()),
-            Some(refs::label_anchor(&Label::new("sec", "-Foo"))),
+            Some(refs::identity_anchor(&Label::new("sec", "-Foo").into())),
         ]
     );
 }
@@ -213,7 +213,7 @@ fn a_label_beginning_with_a_hyphen_cannot_meet_a_title_derived_identifier() {
 /// followed by four letters.
 #[test]
 fn a_label_beginning_with_a_hyphen_cannot_meet_a_position_derived_identifier() {
-    let labeled = refs::label_anchor(&Label::new("eq", "-7"));
+    let labeled = refs::identity_anchor(&Label::new("eq", "-7").into());
     assert!(!labeled.starts_with("eq--"), "{labeled}");
     assert_ne!(labeled, refs::auto_anchor("eq", 7));
 }
@@ -226,7 +226,7 @@ fn a_label_that_is_not_plain_ascii_anchors_at_its_tagged_encoding() {
     let run = run_workflow(&registry(), text::WORKFLOW, &[document], &Overrides::none());
     let anchors = run.table(&ANCHORS).expect("declared").expect("written");
     let anchor = anchors.ids.values().next().expect("one point").clone().expect("an anchor");
-    assert_eq!(anchor, refs::label_anchor(&Label::new("sec", "\\(x\\)")));
+    assert_eq!(anchor, refs::identity_anchor(&Label::new("sec", "\\(x\\)").into()));
     assert!(anchor.starts_with("sec-x~"));
 }
 
@@ -234,7 +234,7 @@ fn a_label_that_is_not_plain_ascii_anchors_at_its_tagged_encoding() {
 fn the_targets_table_joins_each_label_with_its_anchor_and_display() {
     let run = run_workflow(&registry(), text::WORKFLOW, &[DUPLICATE], &Overrides::none());
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    let target = &targets.by_label[&Label::new("sec", "more")];
+    let target = &targets.by_label[&Label::new("sec", "more").into()];
     assert_eq!(target.href, "#sec-more");
     let content = target.display.content.as_ref().expect("the point's content");
     assert_eq!(plain_text(content), "More");
@@ -285,14 +285,14 @@ fn a_resolved_reference_lowers_to_a_link_around_its_title() {
 fn an_unresolved_reference_lowers_to_an_unresolved_styled_span_around_its_label() {
     let run = run_workflow(&registry(), text::WORKFLOW, &[ONE_OF_EACH], &allow_unresolved());
     let lowered = lowered(&run, TreeId::tree(0));
-    let styles: Vec<Option<SpanStyle>> = lowered
+    let styles: Vec<SpanStyle> = lowered
         .tree
         .root()
         .descendants()
         .filter(|node| element_of(node).name == pres::SPAN)
-        .map(|node| payload_of::<SpanPayload>(&node).and_then(|payload| payload.style))
+        .filter_map(|node| payload_of::<SpanPayload>(&node).and_then(|payload| payload.style))
         .collect();
-    assert_eq!(styles, [Some(SpanStyle::UnresolvedReference)]);
+    assert_eq!(styles, [SpanStyle::UnresolvedReference]);
 }
 
 #[test]
@@ -506,7 +506,7 @@ fn a_label_and_a_reference_holding_a_quote_meet_as_typed() {
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let labels = run.table(&LABELS).expect("declared").expect("written");
     assert_eq!(
-        labels.by_label.keys().cloned().collect::<Vec<_>>(),
+        labels.by_label.keys().map(|identity| identity.label().clone()).collect::<Vec<_>>(),
         [Label::new("sec", "a \"b"), Label::new("sec", "c d")]
     );
     let resolutions = run.table(&REF_RESOLUTIONS).expect("declared").expect("written");

@@ -4,7 +4,6 @@
 
 use flm_ext::ExtError;
 use flm_ext::guest::core::lowering::{LowerCx, Lowerer, Staged};
-use flm_ext::guest::lang::copy::WrittenPiece;
 use flm_ext::guest::techy::node::Nodes;
 
 use crate::flmdoc::facts::Facts;
@@ -50,10 +49,9 @@ impl<'a> Words<'a> {
         Ok(self)
     }
 
-    /// Appends the content `pieces`, lowered.
-    pub(crate) fn content(&mut self, pieces: &[WrittenPiece]) -> Result<&mut Self, ExtError> {
-        let staged = lower_pieces(self.cx, self.lw, pieces)?;
-        self.staged.extend(staged);
+    /// Appends the content `content`, lowered.
+    pub(crate) fn content(&mut self, content: &Nodes) -> Result<&mut Self, ExtError> {
+        self.staged.extend(self.lw.lower_nodes(self.cx, content)?.to_vec()?);
         Ok(self)
     }
 
@@ -63,24 +61,11 @@ impl<'a> Words<'a> {
     }
 }
 
-/// The content `pieces` lowered: each node through the rules, each run of characters as text.
-pub(crate) fn lower_pieces(cx: &mut LowerCx, lw: &mut Lowerer, pieces: &[WrittenPiece]) -> Result<Vec<Staged>, ExtError> {
-    let mut staged = Vec::new();
-    for piece in pieces {
-        match piece {
-            WrittenPiece::Node(node) => staged.extend(lw.lower_nodes(cx, &Nodes::from(vec![*node]))?.to_vec()?),
-            WrittenPiece::Text(text) if text.is_empty() => {}
-            WrittenPiece::Text(text) => staged.push(lw.text(cx, text)?),
-        }
-    }
-    Ok(staged)
-}
-
-/// The number of things `pieces` names: the number of items of an inline list
+/// The number of things `content` names: the number of items of an inline list
 /// (`docinlinelist`) given alone, and one for any other content.
-pub(crate) fn count(pieces: &[WrittenPiece]) -> Result<usize, ExtError> {
-    match pieces {
-        [WrittenPiece::Node(node)] if node.is_callable()? && node.element_name()? == INLINE_LIST => {
+pub(crate) fn count(content: &Nodes) -> Result<usize, ExtError> {
+    match content.to_vec()?.as_slice() {
+        [node] if node.is_callable()? && node.element_name()? == INLINE_LIST => {
             let mut items = 0;
             for child in node.body()?.unwrap_or_default().to_vec()? {
                 if child.is_callable()? && child.element_name()? == INLINE_ITEM {
@@ -204,8 +189,9 @@ fn ruled_out_by<'w, 'a>(facts: &Facts, words: &'w mut Words<'a>) -> Result<&'w m
 /// The notes of a parameter, each its words, in order: “laid out as X” (`layout`), “read in
 /// X mode” (`mode`), “with the scoped package X available inside” (`scoped`; “packages” for
 /// several), “read under the state event X” (`events`; “events” for several), “content kept
-/// as written” (`kept`), “movable content” (`movable`), “an argument of the field X” (`field`),
-/// “default: X” (`default`), “read as X” (`reader`).
+/// as written” (`kept`), “movable content” (`movable`), “additional keys accepted”
+/// (`additional-keys`), “an argument of the field X” (`field`), “default: X” (`default`), “read
+/// as X” (`reader`).
 pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> Result<Vec<Note>, ExtError> {
     let mut notes = Vec::new();
     let mut words = Words::new(cx, lw);
@@ -228,6 +214,9 @@ pub(crate) fn param_notes(facts: &Facts, cx: &mut LowerCx, lw: &mut Lowerer) -> 
     }
     if facts.has("movable") {
         notes.push(("movable", words.text("movable content")?.done()));
+    }
+    if facts.has("additional-keys") {
+        notes.push(("additional-keys", words.text("additional keys accepted")?.done()));
     }
     if let Some(field) = facts.content("field") {
         notes.push(("field", words.text("an argument of the field ")?.content(field)?.done()));

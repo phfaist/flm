@@ -106,9 +106,11 @@
 //! reference to an unnumbered float shows its caption's alternative text where
 //! one is written, else its caption. A reference to an unnumbered float with
 //! no caption has nothing to show, and the references feature reports it. The
-//! float's anchor, the identifier a link to it points at, is its type and
-//! number (`figure-1`), else the anchor of its first label (`figure-plot` for
-//! `\label{figure:plot}`), else none; the references feature computes it.
+//! float's anchor, the identifier a link to it points at, is formed from its
+//! first label (`figure-plot` for `\label{figure:plot}`). The anchor of a
+//! numbered float without a label is its type and number (`figure-1`), and an
+//! unnumbered float without a label has no anchor; the references feature
+//! computes it.
 //!
 //! # What the feature provides to the pipeline
 //!
@@ -148,7 +150,8 @@
 //!   numbered or has a caption, **the line under the content** in a block of
 //!   role [`CAPTION_ROLE`]: `Figure 1: ` followed by the caption, `Figure 1`
 //!   alone, or the caption alone, the caption name and number in a span of
-//!   role [`NUMBER_ROLE`]. The plain-text output prints the two blocks one
+//!   role [`NUMBER_ROLE`] and the caption's text in a span of role
+//!   [`TEXT_ROLE`]. The plain-text output prints the two blocks one
 //!   blank line apart. The rule requires the feature's style identifier
 //!   `flm.floats.style` at every float, which on the `html` backend names the
 //!   feature's stylesheet ([`html`]); the HTML backend writes the float as a
@@ -172,8 +175,9 @@
 //!   As settings, the float types are the key `types`, a map from a type's
 //!   name to its fields. When a host combines several sources of settings, a
 //!   source that writes one float type's entry leaves the other types' entries
-//!   as the lower-ranked sources wrote them
-//!   ([`SettingsDecl::merge_entries`](crate::core::settings::SettingsDecl::merge_entries));
+//!   as the lower-ranked sources wrote them, and a source that writes one
+//!   field of a type keeps the other fields of that type
+//!   ([`SettingsDecl::collection`](crate::core::settings::SettingsDecl::collection));
 //!   the values of `words` and `number_format` are FLM markup.
 //!
 //! The rendering guide shows what each output writes: [floats on the plain-text
@@ -242,11 +246,11 @@
 //!   [`ANY_HANDLER`], [`CHECK_HANDLERS`].
 //! - [`FloatRule`], [`FLOAT_RULE`], [`float_decl`], [`float_number`]: the
 //!   general rule; [`FLOAT_ROLE`], [`CONTENT_ROLE`], [`CAPTION_ROLE`],
-//!   [`NUMBER_ROLE`], [`NUMBERED_KIND`], [`UNNUMBERED_KIND`],
-//!   [`RESERVED_KINDS`]: the names it stages.
-//! - [`html`], [`latex`]: the rules of the `html` and `latex-recomposed`
-//!   backends; [`latex_rendered`]: the definition piece of the
-//!   `latex-rendered` backend.
+//!   [`NUMBER_ROLE`], [`TEXT_ROLE`], [`NUMBERED_KIND`],
+//!   [`UNNUMBERED_KIND`], [`RESERVED_KINDS`]: the names it stages.
+//! - [`html`]: the stylesheet of the `html` backend; [`latex`]: the rule of
+//!   the `latex-recomposed` backend; [`latex_rendered`]: the definition piece
+//!   of the `latex-rendered` backend.
 //! - [`counter_name`], [`style_name`]: the counter and counter style of a
 //!   float type.
 //! - [`diagnostics`]: the conditions the feature reports.
@@ -263,7 +267,7 @@ mod lower;
 
 use std::sync::Arc;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::registry::{BuildError, CapabilityDef, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::services::Arity;
 use crate::model::names::Name;
@@ -283,7 +287,7 @@ pub use content::{
     AnyContent, ContentProperties, ContentPropertiesReads, FloatContentHandler, Handlers, Verdict,
 };
 pub use diagnostics::{
-    CaptionMissingValue, CaptionRepeated, CaptionRepeatedKey, CaptionUnknownKey, ContentRefused,
+    CaptionMissingValue, CaptionRepeated, ContentRefused,
     LabelWithoutRefs, MissingHandler, NoNumbering, NonumberWithoutEffect, StageFailed,
 };
 pub use elements::{FloatElement, contribute_type, float_point};
@@ -304,8 +308,7 @@ fn settings() -> SettingsDecl {
             and the label types it accepts. Fixed when the registry is built: it cannot vary \
             per document or per render.",
         )
-        .merge_entries("types", || crate::core::settings::named::to_data(&FloatsConfig::default().types, "name"))
-        .remove_false("types")
+        .collection("types", Entries::Records, || crate::core::settings::named::to_data(&FloatsConfig::default().types, "name"))
         .markup("types.*.words")
         .markup("types.*.number_format")
 }
@@ -331,6 +334,11 @@ pub const CAPTION_ROLE: &str = "flm.floats.float.caption";
 /// The role of the span holding a float's caption name and number in the
 /// line under its content (`Figure 1`), `flm.floats.float.number`.
 pub const NUMBER_ROLE: &str = "flm.floats.float.number";
+
+/// The role of the span holding the text of a float's caption in the line
+/// under its content, `flm.floats.float.text`: `A photo` in
+/// `Figure 1: A photo`.
+pub const TEXT_ROLE: &str = "flm.floats.float.text";
 
 /// The kind token of a float shown with a number, `numbered`. It is written
 /// on the float's block and on the block of the line under its content, after

@@ -37,11 +37,11 @@ fn the_four_figures_are_figure_environments_with_the_line_under_the_content() {
     let run = render(&std(), &[FOUR], &Overrides::none());
     let written = document(&run);
     assert!(
-        written.contains("\\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-2]"),
+        written.contains("\\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-d]"),
         "{written}"
     );
     assert!(
-        written.contains("\\flmxSpan[role=flm.floats.float.number]{Figure\u{a0}2}: Last"),
+        written.contains("\\flmxSpan[role=flm.floats.float.number]{Figure\u{a0}2}: \\flmxSpan[role=flm.floats.float.text]{Last}"),
         "{written}"
     );
     let (text, _) = style(&run);
@@ -64,7 +64,7 @@ fn unnumbered_figures_and_a_table_float() {
     let written = document(&run);
     assert!(written.contains("[role=flm.floats.float, kinds={figure unnumbered}]"), "{written}");
     assert!(
-        written.contains("[role=flm.floats.float, kinds={table numbered}, anchor=table-1]"),
+        written.contains("[role=flm.floats.float, kinds={table numbered}, anchor=table-v]"),
         "{written}"
     );
     assert_golden("floats-unnumbered-table.tex", &run);
@@ -82,7 +82,7 @@ fn a_configured_type_is_written_with_the_block_s_default() {
     );
     let written = document(&run);
     assert!(
-        written.contains("[role=flm.floats.float, kinds={diagram numbered}, anchor=diagram-1]"),
+        written.contains("[role=flm.floats.float, kinds={diagram numbered}, anchor=diagram-x]"),
         "{written}"
     );
     assert_golden("floats-configured-type.tex", &run);

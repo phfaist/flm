@@ -6,15 +6,25 @@
 //! reading an option, calling a host service and pushing items; two extensions
 //! in one registry run on several threads; a rule of one extension lowering an
 //! element of the other (a nested entry); a request sent by a `define` run
-//! inside another extension's request; a request sent from a thread an extension
+//! inside another extension's request, which is answered; a request sent from a thread an extension
 //! started; a panicking rule; a request sent by the
 //! `Drop` of a rule's body, its instance discarded inside another extension's
 //! request, and at the thread's end; the loader's rules: a stem the engine does
 //! not hold, the identity, the digest, one load for two `use` entries; the
 //! writer of a formula's TeX called through the guest client, its parts and
-//! holes the library's. Gated on `FLM_TESTS_WASM_GUEST=1` (`common::guest`),
-//! the stub built for `wasm32-unknown-unknown` and loaded by the engine `wasm`
-//! gives the same items as the native run.
+//! holes the library's; the stub's assembly stage, which adds before the author's
+//! trees a tree that holds a node of an element that no document writes, the node's
+//! argument holding the nodes parsed from a text, and places a note at each use of
+//! its placing command, the note holding the text of the use's argument, and fails
+//! at a use whose argument is `fail`; the stub's piece, a tree of the document in a
+//! region of its own, its heading labeled `sec:placed-notes`, placed by the author's
+//! command with its heading at that place in the table of contents, and shown once.
+//! The stub's rule for the identities of labels makes the labels of some types local to
+//! the source in which they are written.
+//! Gated on `FLM_TESTS_WASM_GUEST=1` (`common::guest`), the stub built for
+//! `wasm32-unknown-unknown` and loaded by the engine `wasm` gives the same items
+//! as the native run, and its assembly stage and its piece the same document, and its
+//! rule for the identities the same labels.
 //!
 //! Run also under `--features flm-core/parallel`, where a run's per-tree stages
 //! go to the runner's pool.
@@ -30,8 +40,10 @@ mod stub;
 
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::lowering::DefaultMark;
 use flm_core::core::plan::{Overrides, Plan, PlanRequest};
+use flm_core::core::region::CONTENT;
 use flm_core::core::registry::{FlmRegistry, PackageFactory};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
@@ -39,7 +51,7 @@ use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::model::element::element_of;
-use flm_core::stdlib::backends::text;
+use flm_core::stdlib::backends::{html, text};
 use flm_core::stdlib::features::math::{lines as core_lines, tex as core_tex, ENVIRONMENT};
 use flm_ext::guest::{CompiledExtension, NamedExtension};
 use flm_ext::host::{HostAnswer, HostCaller, HostService, HostServiceError};
@@ -138,7 +150,7 @@ fn doc(registry: &Arc<FlmRegistry>, texts: &[&str]) -> Arc<Doc> {
             .expect("the tree parses");
         content.place(Arc::new(fragment));
     }
-    Arc::new(Doc::new(content))
+    Arc::new(make_doc(content, OptionValues::new(), registry))
 }
 
 /// The run of the plan `request` asks for, over a document of one tree per text of `texts`,
@@ -152,7 +164,11 @@ fn run(registry: &Arc<FlmRegistry>, request: PlanRequest, texts: &[&str], option
 
 /// The items of the table `name` after `run`, sorted by tree.
 fn sorted_items(run: &Run, name: &str) -> Vec<Value> {
-    let mut items = ext_items(run, name);
+    sorted_by_tree(ext_items(run, name))
+}
+
+/// The items `items`, sorted by the text of their tree's identifier.
+fn sorted_by_tree(mut items: Vec<Value>) -> Vec<Value> {
     items.sort_by_key(|item| item["tree"].as_str().map(str::to_string));
     items
 }
@@ -187,12 +203,18 @@ fn the_stub_s_stage_reads_its_option_calls_the_host_service_and_pushes_items() {
         [
             json!({ "tree": "tree#0", "words": 3, "tag": "blue", "probe": { "twice": 6 } }),
             json!({ "tree": "tree#1", "words": 2, "tag": "blue", "probe": { "twice": 4 } }),
+            // The trees of the table of contents and of the two lists, which every document
+            // has, hold no words.
+            json!({ "tree": "tree#2", "words": 0, "tag": "blue", "probe": { "twice": 0 } }),
+            json!({ "tree": "tree#3", "words": 0, "tag": "blue", "probe": { "twice": 0 } }),
+            json!({ "tree": "tree#4", "words": 0, "tag": "blue", "probe": { "twice": 0 } }),
         ]
     );
     let call = |tree: &str, words: u64| {
         json!({ "extension": "stub", "package": "_", "method": "tally", "args": { "tree": tree, "words": words, "tag": "blue" } })
     };
-    assert_eq!(probe.calls(), [call("tree#0", 3), call("tree#1", 2)]);
+    let calls = [call("tree#0", 3), call("tree#1", 2), call("tree#2", 0), call("tree#3", 0), call("tree#4", 0)];
+    assert_eq!(probe.calls(), calls);
 }
 
 /// The rules of `math-passthrough` the stub registers through the guest client under
@@ -221,7 +243,17 @@ fn the_stub_s_option_left_unset_reads_as_the_stage_s_default() {
     let registry = registry(&loader, &["stub"]);
     let run = run(&registry, PlanRequest::new().demand(TALLY), &["Just one tree here."], &RunOptions::new());
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
-    assert_eq!(sorted_items(&run, TALLY), [json!({ "tree": "tree#0", "words": 4, "tag": "untagged", "probe": { "twice": 8 } })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold no words.
+    assert_eq!(
+        sorted_items(&run, TALLY),
+        [
+            json!({ "tree": "tree#0", "words": 4, "tag": "untagged", "probe": { "twice": 8 } }),
+            json!({ "tree": "tree#1", "words": 0, "tag": "untagged", "probe": { "twice": 0 } }),
+            json!({ "tree": "tree#2", "words": 0, "tag": "untagged", "probe": { "twice": 0 } }),
+            json!({ "tree": "tree#3", "words": 0, "tag": "untagged", "probe": { "twice": 0 } }),
+        ]
+    );
 }
 
 #[test]
@@ -244,7 +276,9 @@ fn the_engine_finds_the_extension_by_its_stem_under_the_source_s_identity() {
     let registry = registry_with([factory.build(&PackageSettings::new()).expect("the package builds")]);
     let run = run(&registry, PlanRequest::new().demand(TALLY), &["Two words."], &RunOptions::new());
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
-    assert_eq!(sorted_items(&run, TALLY).len(), 1);
+    // The author's tree, and the trees of the table of contents and of the two lists, which
+    // every document has.
+    assert_eq!(sorted_items(&run, TALLY).len(), 4);
 }
 
 /// The engine's part of the digest is the engine's name, the version of `flm-ext`, and the
@@ -288,13 +322,20 @@ fn eight_trees() -> Vec<String> {
     (1..=8).map(|words| vec!["word"; words].join(" ")).collect()
 }
 
-/// What the two stages write for [`eight_trees`]: the stub's tally and the second's count.
+/// What the two stages write for [`eight_trees`]: the stub's tally and the second's count,
+/// also for the trees of the table of contents and of the two lists, `tree#8` to `tree#10`,
+/// which every document has and which hold no words. Both are in the order of
+/// [`sorted_items`].
 fn expected_for_eight_trees() -> (Vec<Value>, Vec<Value>) {
     let tally = (1..=8_u64)
         .map(|words| json!({ "tree": format!("tree#{}", words - 1), "words": words, "tag": "untagged", "probe": { "twice": words * 2 } }))
+        .chain((8..=10).map(|tree| json!({ "tree": format!("tree#{tree}"), "words": 0, "tag": "untagged", "probe": { "twice": 0 } })))
         .collect();
-    let count = (1..=8_u64).map(|words| json!({ "tree": format!("tree#{}", words - 1), "characters": words * 5 - 1 })).collect();
-    (tally, count)
+    let count = (1..=8_u64)
+        .map(|words| json!({ "tree": format!("tree#{}", words - 1), "characters": words * 5 - 1 }))
+        .chain((8..=10).map(|tree| json!({ "tree": format!("tree#{tree}"), "characters": 0 })))
+        .collect();
+    (sorted_by_tree(tally), sorted_by_tree(count))
 }
 
 /// Both extensions in one registry, their per-tree stages run on several threads. The loader
@@ -338,7 +379,7 @@ fn a_rule_of_one_extension_lowers_an_element_of_the_other_in_a_nested_entry() {
 }
 
 /// The kind of the refusal of the second's request (the media type of `pdf`) sent while no
-/// handler call of the second runs.
+/// call of the second runs.
 const SECOND_REFUSED: &str = "handler";
 
 /// The kind of the answer to a request of the guest client that no host answers.
@@ -346,11 +387,10 @@ const UNANSWERED: &str = "unsupported";
 
 /// The second's instance on the worker thread is created inside the stub's request
 /// `lower_nodes` (the stub's rule runs first there), so the second's `define` runs while the
-/// stub's call is the innermost one on the thread and its table is in use. The request that
-/// `define` sends is refused as a request sent outside a handler call of the second, and the
-/// stub's table is not touched (the frames' invariant 2).
+/// stub's table is in use. The load of the second is a call with a table of its own: the
+/// request that `define` sends is answered on it.
 #[test]
-fn a_request_of_a_define_run_inside_another_extension_s_request_is_refused() {
+fn a_request_of_a_define_run_inside_another_extension_s_request_is_answered() {
     let probe = Arc::new(Probe::default());
     let loader = loader(&probe, source(&["stub", "second"]));
     let registry = registry(&loader, &["stub", "second"]);
@@ -358,14 +398,14 @@ fn a_request_of_a_define_run_inside_another_extension_s_request_is_refused() {
         text_on_one_thread(&registry, "\\stubbox{a \\secondmark{b} c}", second::define_answers_on_this_thread);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(text, "<a [second:b] c>\n");
-    // `define` ran inside the stub's request, and its request was refused.
-    assert_eq!(answers, [(true, SECOND_REFUSED.to_string())]);
+    // `define` ran inside the stub's request, and its request was answered.
+    assert_eq!(answers, [(true, "found Some(\"application/pdf\")".to_string())]);
 }
 
 /// The second's rule panics inside the stub's request `lower_nodes`; its instance on the
 /// worker thread is discarded there, while the stub's state is the thread's current one and
 /// the stub's table is in use. The rule's body sends a request when it is dropped with the
-/// instance: the request is the second's, refused as a request sent outside a handler call of
+/// instance: the request is the second's, refused as a request sent outside a call of
 /// the second, and the stub's table is not touched (the frames' invariant 2).
 #[test]
 fn a_request_of_a_drop_run_inside_another_extension_s_request_is_refused() {
@@ -512,7 +552,189 @@ fn the_stub_s_tex_of_each_formula_through_the_guest_client_is_the_library_s() {
     assert_eq!(lines["lines"][0]["parts"][1], hole("textbf", "\\textbf{b}"), "{lines}");
 }
 
+// --- the stub's assembly stage, placing command and piece --------------------------------------
+
+/// The text of the stub's piece `stub.endnotes`.
+const ENDNOTES_TEXT: &str = "Notes of the extension.";
+
+/// The title of the heading of the stub's piece `stub.endnotes`.
+const ENDNOTES_HEADING: &str = "Placed notes";
+
+/// The line under the heading of the stub's piece in the text output.
+const ENDNOTES_UNDERLINE: &str = "============";
+
+/// The registry of the standard package and the stub's package `assembly`, loaded by `loader`.
+fn notes_registry(loader: &Arc<ExtensionLoader>) -> Arc<FlmRegistry> {
+    let package = common::factory_of(loader, "stub#assembly").build(&PackageSettings::new()).expect("the package builds");
+    registry_with([package])
+}
+
+/// The lines of the text output of `source` that hold text, and the diagnostics, through the
+/// registry of the standard package and the stub's package `assembly`, loaded by `loader`.
+fn notes_lines(loader: &Arc<ExtensionLoader>, source: &str) -> (Vec<String>, Vec<String>) {
+    let (text, diagnostics) = common::text_of(&notes_registry(loader), source);
+    (text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect(), diagnostics)
+}
+
+/// The stage adds a tree parsed from a text before the author's trees.
+fn check_a_tree_added_before(loader: &Arc<ExtensionLoader>) {
+    let (lines, diagnostics) = notes_lines(loader, "The author writes.");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(lines, ["Added before the document.", "The author writes.", ENDNOTES_HEADING, ENDNOTES_UNDERLINE, ENDNOTES_TEXT]);
+}
+
+/// The stage places a tree at a use of `\placenote` that gives no argument.
+fn check_a_tree_placed_at_a_use(loader: &Arc<ExtensionLoader>) {
+    let (lines, diagnostics) = notes_lines(loader, "First.\n\n\\placenote\n\nSecond.");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(lines, ["Added before the document.", "First.", "Note: none.", "Second.", ENDNOTES_HEADING, ENDNOTES_UNDERLINE, ENDNOTES_TEXT]);
+}
+
+/// The record of a use gives the plain text of its argument.
+fn check_the_text_of_the_argument(loader: &Arc<ExtensionLoader>) {
+    let (lines, diagnostics) = notes_lines(loader, "\\placenote[the \\emph{first} one]");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(lines, ["Added before the document.", "Note: the first one.", ENDNOTES_HEADING, ENDNOTES_UNDERLINE, ENDNOTES_TEXT]);
+}
+
+/// A handler that fails is an Error of the document, and the stage adds no tree.
+fn check_a_failing_handler(loader: &Arc<ExtensionLoader>) {
+    let (lines, diagnostics) = notes_lines(loader, "First.\n\n\\placenote[one]\n\n\\placenote[fail]");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].starts_with("flm.ext.handler-failed: "), "{diagnostics:?}");
+    assert_eq!(lines, ["First.", ENDNOTES_HEADING, ENDNOTES_UNDERLINE, ENDNOTES_TEXT]);
+}
+
+/// The piece is a region of its own of the page, outside the content.
+fn check_the_piece_s_region(loader: &Arc<ExtensionLoader>) {
+    let run = common::run(&notes_registry(loader), html::WORKFLOW, "The author writes.");
+    assert!(common::identifiers(&run).iter().all(|id| id == common::UNCHECKED_OUTPUT), "{:?}", common::diagnostics(&run));
+    let regions = run.table(html::REGIONS).expect("the table is declared").expect("the table is written");
+    let piece = regions.get("stub.endnotes").expect("the region of the piece").text();
+    assert!(piece.contains(ENDNOTES_TEXT), "{piece}");
+    let content = regions.get(CONTENT).expect("the content").text();
+    assert!(content.contains("The author writes.") && !content.contains(ENDNOTES_TEXT), "{content}");
+}
+
+/// A use of `\showendnotes` places the piece in the content, where the command stands.
+fn check_the_piece_placed_at_the_command(loader: &Arc<ExtensionLoader>) {
+    let (lines, diagnostics) = notes_lines(loader, "First.\n\n\\showendnotes\n\nSecond.");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(lines, ["Added before the document.", "First.", ENDNOTES_HEADING, ENDNOTES_UNDERLINE, ENDNOTES_TEXT, "Second."]);
+}
+
+/// A later use of `\showendnotes`, which shows the piece again, is an Error.
+fn check_the_piece_shown_twice(loader: &Arc<ExtensionLoader>) {
+    let run = common::run(&notes_registry(loader), text::WORKFLOW, "\\showendnotes\n\nBetween.\n\n\\showendnotes");
+    assert_eq!(common::identifiers(&run), ["flm.pieces.shown-twice"]);
+    let data = common::data_json(&run, "flm.pieces.shown-twice");
+    assert_eq!((&data[0]["command"], &data[0]["piece"]), (&json!("showendnotes"), &json!("stub.endnotes")));
+}
+
+/// A use of `\showendnotes` places the piece's heading at that place in the table of
+/// contents, and a reference to the heading's label resolves.
+fn check_the_piece_s_heading_in_the_table_of_contents(loader: &Arc<ExtensionLoader>) {
+    let source = "\\section{Alpha}\n\nFirst.\n\n\\showendnotes\n\n\\section{Beta}\n\nSecond, see \\ref{sec:placed-notes}.";
+    let (text, diagnostics) = common::text_with_toc(&notes_registry(loader), source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (toc, content) = text.split_at(text.find("Added before the document.").expect("the content"));
+    let at = |text: &str, needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle} in {text}"));
+    assert!(at(toc, "Alpha") < at(toc, ENDNOTES_HEADING) && at(toc, ENDNOTES_HEADING) < at(toc, "Beta"), "{toc}");
+    assert!(at(content, "First.") < at(content, ENDNOTES_HEADING) && at(content, ENDNOTES_TEXT) < at(content, "Beta"), "{content}");
+}
+
+/// The rule of `stub.aside`, an element that no document writes, writes the node's
+/// argument where the node stands.
+fn check_the_unwritten_element_s_rule(loader: &Arc<ExtensionLoader>) {
+    let (html, diagnostics) = common::html_of(&notes_registry(loader), "The author writes.");
+    assert!(diagnostics.iter().all(|line| line.starts_with(common::UNCHECKED_OUTPUT)), "{diagnostics:?}");
+    assert!(html.contains("<div class=\"flm-pres-block stub-aside\">Added before the document.</div>"), "{html}");
+}
+
+/// The loader of the stub compiled in.
+fn native_stub() -> Arc<ExtensionLoader> {
+    loader(&Arc::new(Probe::default()), source(&["stub"]))
+}
+
+#[test]
+fn the_stub_s_assembly_stage_adds_a_tree_before_the_content() {
+    check_a_tree_added_before(&native_stub());
+}
+
+#[test]
+fn the_stub_s_assembly_stage_places_a_tree_at_a_use_of_its_command() {
+    check_a_tree_placed_at_a_use(&native_stub());
+}
+
+#[test]
+fn the_record_of_a_use_of_the_stub_s_command_gives_the_text_of_its_argument() {
+    check_the_text_of_the_argument(&native_stub());
+}
+
+#[test]
+fn a_failing_handler_of_the_stub_s_assembly_stage_adds_no_tree() {
+    check_a_failing_handler(&native_stub());
+}
+
+#[test]
+fn the_stub_s_piece_is_a_region_of_its_own() {
+    check_the_piece_s_region(&native_stub());
+}
+
+#[test]
+fn the_stub_s_command_places_its_piece_where_it_stands() {
+    check_the_piece_placed_at_the_command(&native_stub());
+}
+
+#[test]
+fn a_second_use_of_the_stub_s_command_is_an_error() {
+    check_the_piece_shown_twice(&native_stub());
+}
+
+#[test]
+fn the_stub_s_command_places_its_piece_s_heading_at_its_place_in_the_table_of_contents() {
+    check_the_piece_s_heading_in_the_table_of_contents(&native_stub());
+}
+
+#[test]
+fn the_rule_of_the_stub_s_unwritten_element_writes_its_argument_where_the_node_stands() {
+    check_the_unwritten_element_s_rule(&native_stub());
+}
+
+// --- the stub's rule for the identities of labels -------------------------------------------------
+
+/// The check of `common::label_rules` on the package `labels` of the stub loaded by `loader`.
+fn check_the_labels_of_each_source(loader: &Arc<ExtensionLoader>) {
+    let package = common::factory_of(loader, "stub#labels").build(&PackageSettings::new()).expect("the package builds");
+    common::label_rules::a_label_of_a_local_type_belongs_to_its_source(package, "stub");
+}
+
+#[test]
+fn the_stub_s_rule_makes_a_label_of_a_local_type_belong_to_its_source() {
+    check_the_labels_of_each_source(&native_stub());
+}
+
 // --- the same stub, built for WebAssembly ------------------------------------------------------
+
+/// The loader of the stub built for `wasm32-unknown-unknown` (once, `FLM_TESTS_WASM_GUEST=1`)
+/// and loaded by the engine `wasm`, with the host service `probe` given; `None` when the gated
+/// tests cannot run here.
+#[cfg(feature = "wasm")]
+fn wasm_stub(probe: &Arc<Probe>) -> Option<Arc<ExtensionLoader>> {
+    use std::path::Path;
+
+    use flm_ext::wasm::{WasmHost, WasmSettings};
+
+    let flm_ext = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bytes = common::guest::module_in(flm_ext, &flm_ext.join("tests/native/stub"), "stub")?;
+    let files = MemoryFiles::new().with_bytes("stub.wasm", &bytes);
+    let wasm_source = MemorySource::new().with("stub", "stub", common::wasm_manifest("./stub.wasm"), files);
+    Some(Arc::new(
+        ExtensionLoader::new(vec![Arc::new(wasm_source)])
+            .with_wasm(WasmHost::new(WasmSettings::default()))
+            .with_host_service(Arc::clone(probe) as Arc<dyn HostService>),
+    ))
+}
 
 /// The stub built for `wasm32-unknown-unknown` (once, `FLM_TESTS_WASM_GUEST=1`) and loaded by
 /// the engine `wasm` gives the items and the service calls of the native run, and the items
@@ -520,12 +742,8 @@ fn the_stub_s_tex_of_each_formula_through_the_guest_client_is_the_library_s() {
 #[cfg(feature = "wasm")]
 #[test]
 fn the_stub_built_for_webassembly_gives_the_items_of_the_native_run() {
-    use std::path::Path;
-
-    use flm_ext::wasm::{WasmHost, WasmSettings};
-
-    let flm_ext = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let Some(bytes) = common::guest::module_in(flm_ext, &flm_ext.join("tests/native/stub"), "stub") else { return };
+    let wasm_probe = Arc::new(Probe::default());
+    let Some(wasm_loader) = wasm_stub(&wasm_probe) else { return };
     let texts = ["One two three.", "Four five.", "Six."];
     let items_and_calls = |loader: &Arc<ExtensionLoader>, probe: &Probe| {
         let factory = common::factory_of(loader, "stub");
@@ -537,20 +755,84 @@ fn the_stub_built_for_webassembly_gives_the_items_of_the_native_run() {
     };
     let native_probe = Arc::new(Probe::default());
     let native = items_and_calls(&loader(&native_probe, source(&["stub"])), &native_probe);
-    let wasm_probe = Arc::new(Probe::default());
-    let files = MemoryFiles::new().with_bytes("stub.wasm", &bytes);
-    let wasm_source = MemorySource::new().with("stub", "stub", common::wasm_manifest("./stub.wasm"), files);
-    let wasm_loader = Arc::new(
-        ExtensionLoader::new(vec![Arc::new(wasm_source)])
-            .with_wasm(WasmHost::new(WasmSettings::default()))
-            .with_host_service(Arc::clone(&wasm_probe) as Arc<dyn HostService>),
-    );
     let wasm = items_and_calls(&wasm_loader, &wasm_probe);
-    assert_eq!(native.0.len(), 3);
+    // The three trees, and the trees of the table of contents and of the two lists, which
+    // every document has.
+    assert_eq!(native.0.len(), 6);
     assert_eq!(native, wasm);
     // The writer of a formula's TeX, its parts and holes across the binding.
     let (native_tex, expected) = tex_items(&loader(&Arc::new(Probe::default()), source(&["stub"])));
     let (wasm_tex, _) = tex_items(&wasm_loader);
     assert_eq!(native_tex, expected);
     assert_eq!(wasm_tex, native_tex);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_assembly_stage_built_for_webassembly_adds_a_tree_before_the_content() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_a_tree_added_before(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_assembly_stage_built_for_webassembly_places_a_tree_at_a_use_of_its_command() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_a_tree_placed_at_a_use(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_record_of_a_use_of_the_stub_s_command_built_for_webassembly_gives_the_text_of_its_argument() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_text_of_the_argument(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn a_failing_handler_of_the_stub_s_assembly_stage_built_for_webassembly_adds_no_tree() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_a_failing_handler(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_piece_built_for_webassembly_is_a_region_of_its_own() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_piece_s_region(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_command_built_for_webassembly_places_its_piece_where_it_stands() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_piece_placed_at_the_command(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn a_second_use_of_the_stub_s_command_built_for_webassembly_is_an_error() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_piece_shown_twice(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_command_built_for_webassembly_places_its_piece_s_heading_at_its_place_in_the_table_of_contents() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_piece_s_heading_in_the_table_of_contents(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_rule_of_the_stub_s_unwritten_element_built_for_webassembly_writes_its_argument_where_the_node_stands() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_unwritten_element_s_rule(&loader);
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn the_stub_s_rule_built_for_webassembly_makes_a_label_of_a_local_type_belong_to_its_source() {
+    let Some(loader) = wasm_stub(&Arc::new(Probe::default())) else { return };
+    check_the_labels_of_each_source(&loader);
 }

@@ -61,18 +61,29 @@
 //! - **A template uses only the elements available at the top level of a
 //!   document**: it is parsed in the language's initial parsing state, so what
 //!   it means does not depend on where it is used.
-//! - **A placeholder is replaced by the argument's content nodes, and nothing
-//!   else**, regardless of the kind of argument declared: an ordinary argument,
-//!   a verbatim argument and a key-value argument alike. The delimiters or the
-//!   group a use site wrote around the argument are syntax of the call, not part
-//!   of its content, so a verbatim argument written `\code{x%y}` substitutes the
-//!   characters `x%y`, and a template `see #1` shows them as text. The
-//!   substitution does not depend on the argument's kind, so an argument kind
-//!   added later needs no change here. When a placeholder is written inside
-//!   verbatim content of the template, as in `\verbcode{#1}`, the verbatim
-//!   element reads what is substituted there; content there that is not
-//!   characters is reported by that element as an Error, not by the
-//!   substitution.
+//! - **The kind of an argument states its value**
+//!   ([`FlmArgumentParser::value_reader`]). For most kinds, an ordinary argument
+//!   and a verbatim argument alike, the value is the content nodes of the
+//!   argument, and a placeholder is replaced by these nodes and nothing else. The
+//!   delimiters or the group a use site wrote around the argument are syntax of
+//!   the call, not part of its content, so a verbatim argument written
+//!   `\code{x%y}` substitutes the characters `x%y`, and a template `see #1`
+//!   shows them as text. When a placeholder is written inside verbatim content of
+//!   the template, as in `\verbcode{#1}`, the verbatim element reads what is
+//!   substituted there; content there that is not characters is reported by
+//!   that element as an Error, not by the substitution.
+//! - **A comma-separated argument is a list, and a key-value argument a map**
+//!   ([`value_reader`](crate::lang::mint::value_reader)). A template reads an
+//!   item or a key with a path (`#{keys.0}`, `#{o.alt}`), and the items with a
+//!   loop `\Foreach`. A placeholder of the whole list or map gives its
+//!   [entries](mod@super::instantiate#entries-of-a-list) where it stands alone as an entry of
+//!   an argument that is a list, as in `\ref{#{keys}}`. It is reported where it would be
+//!   written otherwise ([`UnwritableValue`](super::UnwritableValue)). The default
+//!   value of such an argument is declared as the text between the delimiters of
+//!   the argument (`numbered=false`), and is read as the argument of a use is.
+//!
+//! The rules follow from what the kind of the argument answers, so an argument kind
+//! added later needs no change here.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,10 +102,12 @@ use crate::lang::build::BuiltLang;
 use crate::lang::flm::Flm;
 use crate::lang::guard::GuardPolicy;
 use crate::lang::mint::{
-    ArgDef, BodyDef, BodyLayout, CallableKind, ElementDef, OverrideDef, SyntaxDef,
+    ArgDef, ArgStdKind, ArgumentValueReader, BodyDef, BodyLayout, CallableKind, ElementDef, FlmArgumentParser, OverrideDef,
+    SyntaxDef,
 };
-use crate::lang::origin::{FlmDiagnostic, FlmOrigin, FlmSource};
+use crate::lang::origin::{FlmDiagnostic, FlmDiagnostics, FlmOrigin, FlmSource};
 use crate::lang::owned::LangOwned;
+use crate::lang::rewrites::userdefs::argument_default::compile_default_with;
 use crate::lang::rewrites::userdefs::diagnostics::{
     BadDefinition, BadPlaceholder, DefinitionProblem, PlaceholderProblem,
 };
@@ -102,12 +115,14 @@ use crate::lang::rewrites::userdefs::hook::{
     Expand, ExpandCx, ExpandError, ExpandPolicy, Expander, Expansion, PlaceholderBindings,
     PlaceholderValue,
 };
-use crate::lang::rewrites::userdefs::instantiate::instantiate;
+use crate::lang::rewrites::userdefs::instantiate::{instantiate, values_of};
 use crate::lang::rewrites::userdefs::pass::DEFAULT_RECURSION_LIMIT;
 use crate::lang::rewrites::userdefs::template::{
     compile_in_modes, compile_template_with, minting_diagnostics, CompiledTemplate,
-    ExtraPlaceholder, PlaceholderTarget, PlaceholderVocabulary, TemplateLanguage, TemplateSpec,
+    ExtraPlaceholder, PlaceholderRef, PlaceholderTarget, PlaceholderVocabulary, TemplateLanguage,
+    TemplateSpec,
 };
+use crate::lang::rewrites::userdefs::values::{Shape, TemplateValue};
 
 /// The kind of command a definition declares: a macro, an environment or a
 /// special character sequence.
@@ -245,7 +260,9 @@ pub struct Definition {
     pub modes: DefinitionModes,
     /// The default argument values, as template text. Each is keyed by the
     /// argument's declared name or by the number a template writes the argument as,
-    /// written as text (`"1"`), the argument number offset applied.
+    /// written as text (`"1"`), the argument number offset applied. The default value of a
+    /// key-value argument or of a comma-separated argument is the text between the
+    /// delimiters of the argument (`numbered=false`).
     pub defaults: BTreeMap<String, String>,
     /// The argument number offset: how many leading declared arguments the numbered
     /// placeholders skip, so that `#1` is the argument at this index. Zero unless
@@ -264,7 +281,7 @@ pub struct Definition {
     /// The documentation of the definition, which its element and its element
     /// declaration carry.
     pub docs: String,
-    /// The placeholder names, besides the arguments and the body, whose content an
+    /// The placeholder names, besides the arguments and the body, whose values an
     /// expansion hook computes at each use: what the templates may write as
     /// `#{name}` or `#[…]{name}`. Empty unless declared.
     ///
@@ -392,9 +409,22 @@ impl Definition {
     /// Builder: adds a placeholder name whose content an expansion hook computes
     /// ([`extra_placeholders`](Definition::extra_placeholders)). The templates may
     /// write it with a substitution argument (`#[…]{name}`) when `substitution` is
-    /// `true`.
-    pub fn extra_placeholder(mut self, name: impl Into<String>, substitution: bool) -> Definition {
-        self.extra_placeholders.push(ExtraPlaceholder { name: name.into(), substitution });
+    /// `true`. The shape of the name is [`Shape::Content`].
+    pub fn extra_placeholder(self, name: impl Into<String>, substitution: bool) -> Definition {
+        self.extra_placeholder_with_shape(name, substitution, Shape::Content)
+    }
+
+    /// Builder: adds a placeholder name whose values an expansion hook computes, as
+    /// [`extra_placeholder`](Definition::extra_placeholder) does, with the shape
+    /// `shape`, against which the compiler checks a path below the name
+    /// (`#{name.key}`).
+    pub fn extra_placeholder_with_shape(
+        mut self,
+        name: impl Into<String>,
+        substitution: bool,
+        shape: Shape,
+    ) -> Definition {
+        self.extra_placeholders.push(ExtraPlaceholder { name: name.into(), substitution, shape });
         self
     }
 
@@ -438,17 +468,18 @@ impl Definition {
     }
 
     /// What the templates may refer to ([`PlaceholderVocabulary`]): the arguments by
-    /// number and by name, the body for an environment, and the [extra placeholder
+    /// number and by name, each with the [shape](Shape) of the values that its kind gives,
+    /// the body for an environment, and the [extra placeholder
     /// names](Definition::extra_placeholders).
     pub fn vocabulary(&self) -> PlaceholderVocabulary {
+        let shape = |arg: &ArgDef| arg.kind.value_reader().map_or(Shape::Content, |reader| reader.shape());
         let mut vocabulary = PlaceholderVocabulary::new(self.args.len())
-            .names(self.args.iter().map(|arg| arg.name.clone()).collect());
+            .names(self.args.iter().map(|arg| arg.name.clone()).collect())
+            .shapes(self.args.iter().map(shape).collect());
         if self.kind == DefinitionKind::Environment {
             vocabulary = vocabulary.with_body();
         }
-        for extra in &self.extra_placeholders {
-            vocabulary = vocabulary.extra(extra.name.clone(), extra.substitution);
-        }
+        vocabulary.extras.extend(self.extra_placeholders.iter().cloned());
         vocabulary
     }
 
@@ -487,6 +518,53 @@ impl Definition {
 pub struct ModeVariant {
     template: Arc<CompiledTemplate>,
     defaults: BTreeMap<usize, Arc<CompiledTemplate>>,
+    /// The declared arguments, by index.
+    parameters: Vec<Parameter>,
+}
+
+/// How the templates of a definition write one of its arguments, and how its value is read.
+#[derive(Debug, Clone)]
+struct Parameter {
+    /// The declared name.
+    name: Option<String>,
+    /// The number under the definition's argument number offset, counted from 1; `None` for an
+    /// argument before the offset.
+    number: Option<usize>,
+    /// The declared kind.
+    kind: Arc<dyn FlmArgumentParser>,
+}
+
+/// The value of one argument in a use of a definition ([`ArgumentValues`]).
+#[derive(Debug, Clone)]
+pub struct ArgumentValue {
+    /// The declared name of the argument (`given` for `#{given}`), if it has one.
+    pub name: Option<String>,
+    /// The number that a template writes for the argument (`1` for `#1`), under the definition's
+    /// [argument number offset](Definition::argument_number_offset). `None` for an argument
+    /// before the offset, which no number refers to.
+    pub number: Option<usize>,
+    /// The value.
+    ///
+    /// - An argument that the use writes is [`Content`](TemplateValue::Content): the nodes of
+    ///   the use, with their places in the document. A comma-separated argument is a
+    ///   [`List`](TemplateValue::List) of content, and a key-value argument a
+    ///   [`Map`](TemplateValue::Map) (see [`value_reader`](crate::lang::mint::value_reader)).
+    /// - An argument that the use leaves out has the value of its default: the default's
+    ///   template instantiated for this use, of the same type as a written argument.
+    /// - An argument that the use leaves out and that has no default is
+    ///   [`Absent`](TemplateValue::Absent).
+    pub value: TemplateValue,
+}
+
+/// The values that one use of a definition gives to its arguments and its body
+/// ([`ModeVariant::argument_values`]).
+#[derive(Debug, Clone)]
+pub struct ArgumentValues {
+    /// The value of each declared argument, in the order of the declaration.
+    pub arguments: Vec<ArgumentValue>,
+    /// The value of the body: content in a use of an environment, and
+    /// [`Absent`](TemplateValue::Absent) in a use of any other kind of definition.
+    pub body: TemplateValue,
 }
 
 impl ModeVariant {
@@ -497,12 +575,28 @@ impl ModeVariant {
 
     /// The compiled default value of the argument at `index`, shared, if one is
     /// declared.
+    ///
+    /// For an argument whose value is not content
+    /// ([`FlmArgumentParser::value_reader`]), the tree of the template holds one node, whose one
+    /// argument is the default value as a use writes it. The text of the template contains the
+    /// delimiters of the argument.
     pub fn default_of(&self, index: usize) -> Option<&Arc<CompiledTemplate>> {
         self.defaults.get(&index)
     }
 
+    /// The reader of the value of the argument at `index`, if this value is not content.
+    fn value_reader(&self, index: usize) -> Option<&dyn ArgumentValueReader> {
+        self.parameters.get(index)?.kind.value_reader()
+    }
+
+    /// Whether the argument at `index` is a marker ([`is_marker`]).
+    fn is_marker(&self, index: usize) -> bool {
+        self.parameters.get(index).is_some_and(|parameter| is_marker(&*parameter.kind))
+    }
+
     /// The compiled default values, shared, with their argument indices, in
-    /// increasing order of index.
+    /// increasing order of index. Each of them is the template that
+    /// [`default_of`](ModeVariant::default_of) returns for this index.
     pub fn defaults(&self) -> impl Iterator<Item = (usize, &Arc<CompiledTemplate>)> + '_ {
         self.defaults.iter().map(|(index, template)| (*index, template))
     }
@@ -513,7 +607,8 @@ impl ModeVariant {
     ///
     /// Instantiating the default value replaces every placeholder in it by what
     /// `site` wrote (or by another argument's default value in turn), evaluates
-    /// every conditional in it, and copies the result onto a source created for
+    /// every conditional in it, replaces every loop `\Foreach` in it by a copy of
+    /// its body for each item, and copies the result onto a source created for
     /// this use, so that the result can be traced back to both the declaration and
     /// the use site. This is the same instantiation that the expansion of a use
     /// site performs, with the same function and the same placeholder bindings
@@ -524,6 +619,12 @@ impl ModeVariant {
     /// omitted argument's default value into the call they write in place of the
     /// use site.
     ///
+    /// For an argument whose value is not content
+    /// ([`FlmArgumentParser::value_reader`]), such as a key-value argument, the
+    /// result holds one node, whose one argument is the default value. An expansion
+    /// reads the value from this argument, and does not place the node.
+    /// [`argument_values`](ModeVariant::argument_values) gives the value itself.
+    ///
     /// The result is *not* run through the [expand pass](super::expand): a use site
     /// of another definition inside the default value is left as it is, for the
     /// caller to handle like any other use site.
@@ -533,6 +634,8 @@ impl ModeVariant {
     /// ([`crate::lang::BuiltLang::guard`]). Under [`GuardPolicy::StackBudget`] the
     /// caller must be on a [worker thread](crate::lang::guard::on_worker_thread).
     ///
+    /// The problems that [`instantiate`] reports are added to `diags`.
+    ///
     /// Returns `None` when this variant declares no default value for that
     /// argument; the use site then substitutes nothing there.
     ///
@@ -540,17 +643,65 @@ impl ModeVariant {
     ///
     /// [`ExpandError::BadPlaceholder`] when the default value holds a placeholder
     /// that the use site cannot give a value for: a name an expansion hook would
-    /// compute, or a placeholder written with a substitution argument. Any other
-    /// [`ExpandError`] when building the nodes fails or the recursion guard refuses.
+    /// compute. Any other [`ExpandError`] when building the nodes fails or the
+    /// recursion guard refuses.
     pub fn instantiate_default(
         &self,
         site: NodeRef<'_, Flm>,
         index: usize,
         guard: GuardPolicy,
+        diags: &mut FlmDiagnostics,
     ) -> Option<Result<NodeTree<Flm>, ExpandError>> {
         let default = self.default_of(index)?;
         let bindings = DefinitionBindings::new(site, self);
-        Some(instantiate(site.span(), default, &bindings, guard))
+        Some(instantiate(site.span(), default, &bindings, guard, diags))
+    }
+
+    /// The value of each argument of the definition in the use `site`, and of the body.
+    ///
+    /// These are the values that a template of the definition reads for the same references in
+    /// this use: what a conditional tests, what a loop `\Foreach` reads, and what a
+    /// [placeholder function](super::PlaceholderFunction) receives for `#{given}`, `#1` or
+    /// `#{body}`. All of them are read through [`DefinitionBindings`]. In the content, no
+    /// placeholder, conditional or loop of a template is left. A use of a user definition in it
+    /// is not expanded.
+    ///
+    /// The value of a default is its template instantiated for this use, which the kind of
+    /// the argument reads as it reads a written argument:
+    ///
+    /// - A default that refers to another argument (`by #1`) holds the value of that argument in
+    ///   this use, which is the value of its own default where the use leaves it out as well.
+    /// - A default that refers to an [extra placeholder](Definition::extra_placeholders) has no
+    ///   value, because the bindings of the use alone give an extra placeholder none. The call
+    ///   fails when the use leaves this argument out.
+    ///
+    /// A placeholder function in a default is called for this reading, and is called again when
+    /// a template of the definition is instantiated.
+    ///
+    /// `guard` is the policy of the [recursion guard](crate::lang::guard) for the copies of the
+    /// content. Under [`GuardPolicy::StackBudget`], the call must run on a [worker
+    /// thread](crate::lang::guard::on_worker_thread). The problems that [`instantiate`] reports
+    /// are added to `diags`.
+    ///
+    /// # Errors
+    ///
+    /// [`ExpandError::BadPlaceholder`] when the use leaves out an argument whose default refers
+    /// to an extra placeholder. Any other [`ExpandError`] when building the nodes fails or the
+    /// recursion guard refuses.
+    pub fn argument_values(
+        &self,
+        site: NodeRef<'_, Flm>,
+        guard: GuardPolicy,
+        diags: &mut FlmDiagnostics,
+    ) -> Result<ArgumentValues, ExpandError> {
+        let bindings = DefinitionBindings::new(site, self);
+        let targets = (0..self.parameters.len()).map(PlaceholderTarget::Argument).chain([PlaceholderTarget::Body]);
+        let mut values = values_of(site.span(), &self.template, targets, &bindings, guard, diags)?;
+        let body = values.pop().unwrap_or_default();
+        let arguments = (self.parameters.iter().cloned().zip(values))
+            .map(|(Parameter { name, number, kind: _ }, value)| ArgumentValue { name, number, value })
+            .collect();
+        Ok(ArgumentValues { arguments, body })
     }
 }
 
@@ -695,7 +846,7 @@ fn compile_variant(
             origin_label: &label,
             user_definition: true,
         };
-        match compile_template_with(&spec, lang, language) {
+        match compile_default_with(&spec, &definition.args[*index], lang, language) {
             Ok(compiled) => {
                 diagnostics.extend(compiled.diagnostics().iter().cloned());
                 defaults.insert(*index, compiled);
@@ -706,16 +857,13 @@ fn compile_variant(
             }
         }
     }
-    if let Some((template, placeholder)) = default_cycle(&defaults) {
+    if let Some((template, placeholder, reference)) = default_cycle(&defaults) {
         let span = template
             .tree()
             .get(placeholder)
             .map(|node| node.span().clone())
             .unwrap_or_else(|| SourceSpan::new(template.source(), 0..0));
-        let written = template
-            .placeholder(placeholder)
-            .map(|reference| reference.written.clone())
-            .unwrap_or_default();
+        let written = reference.written.clone();
         diagnostics.push(Diagnostic::error(
             BadPlaceholder::new(display.clone(), written, PlaceholderProblem::DefaultCycle),
             span,
@@ -726,6 +874,13 @@ fn compile_variant(
         (false, Some(template)) => Some(ModeVariant {
             template: Arc::new(template),
             defaults: defaults.into_iter().map(|(index, default)| (index, Arc::new(default))).collect(),
+            parameters: (definition.args.iter().enumerate())
+                .map(|(index, arg)| Parameter {
+                    name: arg.name.clone(),
+                    number: index.checked_sub(definition.argument_number_offset).map(|index| index + 1),
+                    kind: arg.kind.clone(),
+                })
+                .collect(),
         }),
         _ => None,
     }
@@ -733,17 +888,17 @@ fn compile_variant(
 
 /// A cycle among the default values: a default value whose placeholder refers to
 /// an argument whose default value refers back to it, through any number of
-/// default values. Returns the compiled default value and the placeholder node
-/// that closes the cycle, if there is a cycle.
+/// default values. Returns the compiled default value, the placeholder node and the
+/// reference that close the cycle, if there is a cycle.
 fn default_cycle(
     defaults: &BTreeMap<usize, CompiledTemplate>,
-) -> Option<(&CompiledTemplate, NodeId)> {
+) -> Option<(&CompiledTemplate, NodeId, &PlaceholderRef)> {
     fn visit<'d>(
         index: usize,
         defaults: &'d BTreeMap<usize, CompiledTemplate>,
         open: &mut Vec<usize>,
         done: &mut BTreeSet<usize>,
-    ) -> Option<(&'d CompiledTemplate, NodeId)> {
+    ) -> Option<(&'d CompiledTemplate, NodeId, &'d PlaceholderRef)> {
         if done.contains(&index) {
             return None;
         }
@@ -757,7 +912,7 @@ fn default_cycle(
                 continue;
             }
             if open.contains(target) {
-                return Some((template, node));
+                return Some((template, node, reference));
             }
             if let Some(cycle) = visit(*target, defaults, open, done) {
                 return Some(cycle);
@@ -945,8 +1100,7 @@ pub(crate) fn is_tack_on(arg: &ArgDef) -> bool {
 /// argument, and this type records how many there are of each and which
 /// declared argument each one belongs to:
 ///
-/// - a **value**, one per declared argument that a template can refer to, which
-///   is every declared argument that is not a tack-on argument, in declared
+/// - a **value**, one per declared argument whose value is content, in declared
 ///   order: what the expansion substitutes for a placeholder of that argument,
 ///   that is, the content the use site wrote, else the argument's default value,
 ///   else nothing;
@@ -956,6 +1110,13 @@ pub(crate) fn is_tack_on(arg: &ArgDef) -> bool {
 ///
 /// A flag exists only where a conditional needs it, so an ordinary definition's
 /// effective signature is one value per declared argument and nothing more.
+///
+/// An argument whose value is **a list or a map**
+/// ([`value_reader`](crate::lang::mint::value_reader)) has no value here. A
+/// definition whose templates read it is not recomposable
+/// ([`DataArgument`](NotRecomposable::DataArgument)), and the templates of every
+/// other definition ask at most whether the use site wrote it, which a flag
+/// answers.
 ///
 /// A **tack-on argument** (the argument that absorbs the field macros, such as
 /// `\label{…}`, written at its position in a call) has neither. A template
@@ -987,6 +1148,12 @@ pub(crate) fn is_tack_on(arg: &ArgDef) -> bool {
 /// assert_eq!(signature.value_position(2), Some(2));
 /// assert_eq!(signature.flag_position(0), Some(3));
 /// assert_eq!(signature.flag_position(2), None);
+///
+/// // A key-value argument, then an ordinary one, where the template asks whether the
+/// // first is written: the value of the second, then the flag of the first.
+/// let signature = EffectiveSignature::new([1], [0]);
+/// assert_eq!(signature.value_position(0), None);
+/// assert_eq!(signature.flag_position(0), Some(2));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EffectiveSignature {
@@ -996,25 +1163,23 @@ pub struct EffectiveSignature {
 
 impl EffectiveSignature {
     /// The signature of a definition whose declared arguments at the indices
-    /// `values` (counting from zero) carry a value, among which those at the
-    /// indices `flagged` carry a flag.
+    /// `values` (counting from zero) carry a value, and those at the indices
+    /// `flagged` a flag.
     ///
-    /// The values are the declared arguments that a template can refer to: the
-    /// declared arguments that are not tack-on arguments.
+    /// The values are the declared arguments whose value is content: neither a
+    /// tack-on argument nor an argument whose value is a list or a map.
     ///
-    /// A repeated index is left out, and so is a flagged index that is not among
-    /// the values: the values and the flags are the listed arguments, each once,
-    /// in declared order, regardless of the order in which they are given.
+    /// A repeated index is left out: the values and the flags are the listed
+    /// arguments, each once, in declared order, regardless of the order in which
+    /// they are given.
     pub fn new(
         values: impl IntoIterator<Item = usize>,
         flagged: impl IntoIterator<Item = usize>,
     ) -> EffectiveSignature {
-        let values: BTreeSet<usize> = values.into_iter().collect();
-        let named: BTreeSet<usize> =
-            flagged.into_iter().filter(|index| values.contains(index)).collect();
+        let in_order = |indices: BTreeSet<usize>| indices.into_iter().collect();
         EffectiveSignature {
-            values: values.into_iter().collect(),
-            flagged: named.into_iter().collect(),
+            values: in_order(values.into_iter().collect()),
+            flagged: in_order(flagged.into_iter().collect()),
         }
     }
 
@@ -1038,7 +1203,8 @@ impl EffectiveSignature {
 
     /// The position of the value of the declared argument `index` among the
     /// effective arguments, counting from one; `None` when that argument carries no
-    /// value (it is not a declared argument, or it is a tack-on argument).
+    /// value (it is not a declared argument, it is a tack-on argument, or its value is
+    /// a list or a map).
     pub fn value_position(&self, index: usize) -> Option<usize> {
         let at = self.values.iter().position(|value| *value == index)?;
         Some(at + 1)
@@ -1064,30 +1230,44 @@ impl EffectiveSignature {
 /// ([`kept`](crate::stdlib::features::userdefs::kept)).
 ///
 /// **Every definition an author can write is recomposable**, apart from the
-/// reasons listed below. This covers arguments of every shape a definition can
-/// declare, at any position: a `{…}` group, an optional `[…]` group, a
-/// characters-only group, a key-value group, a verbatim argument, a `*` marker,
-/// and a tack-on argument, which the definition may declare and no template may
-/// refer to ([`DefinitionProblem::TackOnPlaceholder`]). It covers
-/// any number of arguments, beyond what the output language's own definitions
-/// can take. It covers a template, and every declared default value, that is
-/// plain content around its placeholders and its conditionals (with no
-/// substitution argument), wherever a placeholder is placed; an environment's
-/// template, regardless of what it does with its body (places it between two
-/// parts, wraps it, repeats it, or drops it); a template that uses the
-/// definition **itself**, which becomes a definition of the output language that
-/// calls itself; and verbatim content in the template itself (content that the
-/// output language reads character by character from the file it is written
+/// reasons listed below. This covers an argument of every standard kind except
+/// a terminated argument
+/// ([`ArgStdKind::Terminated`]), at
+/// any position: a `{…}` group, an optional `[…]` group, a characters-only
+/// group, a verbatim argument, a `*` marker, a key-value argument or a
+/// comma-separated argument that the templates do not read, and a tack-on
+/// argument, which the definition may declare and no template may refer to
+/// ([`DefinitionProblem::TackOnPlaceholder`]). It covers any number of
+/// arguments, beyond what the output language's own definitions can take. It
+/// covers a template, and every declared default value, that is plain content
+/// around its placeholders and its conditionals, wherever a placeholder is
+/// placed; an environment's template, wherever it places its body (between two
+/// parts, inside a group, in several places, or nowhere); a template that uses
+/// the definition **itself**, which becomes a definition of the output language
+/// that calls itself; and verbatim content in the template itself (content that
+/// the output language reads character by character from the file it is written
 /// in), which the backend writes in a form that survives being read as tokens.
 ///
-/// No conditional prevents recomposition: each of the fourteen conditional
-/// commands of the template language is either
-/// decided when the definition is written, tested by the output language on a
-/// value the call carries, or, in a default value, evaluated where that default
-/// value is instantiated for one use site ([`ModeVariant::instantiate_default`]).
-/// No default value prevents it either: a default value that holds placeholders
-/// of other arguments, or conditionals of its own, is resolved at each use site
-/// that left its argument out, and the call carries the resolved content.
+/// Two conditionals prevent recomposition: a test of the content of the body of an
+/// environment ([`BlankTestOfBody`](NotRecomposable::BlankTestOfBody)), and a test
+/// of the content of an argument whose default value has a conditional at its top
+/// level ([`BlankTestOfDefault`](NotRecomposable::BlankTestOfDefault)). A test of
+/// content is `\ifblank`, `\notblank` or `\IfBoolean…`.
+/// Every other conditional of the template language is either decided when the
+/// definition is written, tested by the output language on a value the call
+/// carries, or, in a default value, evaluated where that default value is
+/// instantiated for one use site ([`ModeVariant::instantiate_default`]). A default
+/// value that holds placeholders of other arguments, or conditionals of its own,
+/// does not prevent it: it is resolved at each use site that left its argument out,
+/// and the call carries the resolved content.
+///
+/// A placeholder, in the template or in a default value, that reads an argument whose value
+/// is a list or a map prevents recomposition
+/// ([`DataArgument`](NotRecomposable::DataArgument)). So does a loop `\Foreach` there
+/// ([`Foreach`](NotRecomposable::Foreach)), and so does a placeholder there that
+/// applies a [function](super::function) ([`Function`](NotRecomposable::Function)).
+/// So does a use there of an `always` definition that reads what it receives, if the
+/// use holds a placeholder ([`ReadsPlaceholder`](NotRecomposable::ReadsPlaceholder)).
 ///
 /// Where a template's placeholder is placed plays no part in this property. A
 /// template that places a placeholder where a lowering rule needs its
@@ -1101,18 +1281,33 @@ impl EffectiveSignature {
 /// They fall into four classes:
 ///
 /// - *nature*: [`Specials`](NotRecomposable::Specials): a special character
-///   sequence is written without a backslash, so it is not a command of the
-///   output language and cannot become one; and [`Uses`](NotRecomposable::Uses),
-///   which takes the class of the reason at the end of the chain of uses.
+///   sequence is written without a backslash, so it is not a command of the output
+///   language and cannot become one;
+///   [`ArgumentShape`](NotRecomposable::ArgumentShape): the definition declares
+///   a terminated argument, or an argument whose parser belongs to a feature
+///   and gives the definition no shape;
+///   [`BlankTestOfBody`](NotRecomposable::BlankTestOfBody): LaTeX cannot test
+///   the content of a body as FLM does;
+///   [`BlankTestOfDefault`](NotRecomposable::BlankTestOfDefault): the output
+///   language tests the content that a conditional of the default value selects,
+///   where FLM's test counts the conditional as content;
+///   [`DataArgument`](NotRecomposable::DataArgument) and
+///   [`Foreach`](NotRecomposable::Foreach): the entries of an argument, and the
+///   items of a loop, are known to FLM alone;
+///   [`Function`](NotRecomposable::Function): FLM alone can call a placeholder
+///   function;
+///   [`ReadsPlaceholder`](NotRecomposable::ReadsPlaceholder): an `always`
+///   definition is expanded when the definition is written, before the content of
+///   an argument is known; and [`Uses`](NotRecomposable::Uses), which takes the
+///   class of the reason at the end of the chain of uses.
 /// - *choice*: [`AlwaysExpanded`](NotRecomposable::AlwaysExpanded): the
 ///   definition asks to be expanded in every plan, so the question does not
 ///   arise.
 /// - *error*: [`NotCompiled`](NotRecomposable::NotCompiled): the definition was
 ///   refused, which was reported with its own reason when it happened.
-/// - *unreachable*: [`HookPlaceholder`](NotRecomposable::HookPlaceholder) and
-///   [`ArgumentShape`](NotRecomposable::ArgumentShape), which **no definition an
-///   author writes in settings can reach**. They exist for code that extends the
-///   library and for an argument shape that a later version may add.
+/// - *unreachable*: [`HookPlaceholder`](NotRecomposable::HookPlaceholder),
+///   which **no definition an author writes in settings can reach**. It exists
+///   for code that extends the library.
 ///
 /// Nothing is reported when a definition is not recomposable for one of these
 /// reasons: *nature* and *choice* follow from what the author wrote and decided,
@@ -1143,20 +1338,26 @@ pub enum NotRecomposable {
     /// characters is not a macro or an environment, and no definition of the
     /// output language can be one.
     Specials,
-    /// *Unreachable.* An argument of a shape that a definition of the output language
-    /// cannot take.
+    /// *Nature.* An argument whose parser reports that no argument of a
+    /// definition of the output language expresses it
+    /// ([`DefinitionShape::NoShape`](crate::lang::mint::DefinitionShape::NoShape)).
     ///
-    /// **No shape that a definition can declare today reaches this variant.** A call
-    /// passes every argument as one brace group holding the content the use site
-    /// wrote, so the argument's shape in the FLM source never reaches the output
-    /// language: a key-value argument's group is written unchanged, a verbatim
-    /// argument's characters are written as content like any other value, and a
-    /// tack-on argument (the argument that absorbs the field macros, such as a
+    /// Of the standard kinds, only a terminated argument
+    /// ([`ArgStdKind::Terminated`])
+    /// reaches this variant, with the shape `terminated`. An argument read by a
+    /// parser of a feature reaches it if that parser gives this answer.
+    ///
+    /// For an argument of any other standard kind whose value is content, a call
+    /// passes the content the use site wrote as one brace group, so the argument's
+    /// form in the FLM source never reaches the output language: a verbatim
+    /// argument's characters are lowered as content. A key-value argument and a
+    /// comma-separated argument carry no value
+    /// ([`DataArgument`](NotRecomposable::DataArgument) is the reason for a
+    /// definition that reads one).
+    /// A tack-on argument (the argument that absorbs the field macros, such as a
     /// `\label{…}`, written at its position in a call) carries no effective
     /// argument at all, because no template may refer to it
-    /// ([`DefinitionProblem::TackOnPlaceholder`]). The variant is
-    /// kept for an argument shape that a later version may add and that the output
-    /// language cannot express.
+    /// ([`DefinitionProblem::TackOnPlaceholder`]).
     ArgumentShape {
         /// The argument's index in the order the arguments are written,
         /// counting from zero.
@@ -1164,19 +1365,82 @@ pub enum NotRecomposable {
         /// A stable token for the argument's shape.
         shape: String,
     },
-    /// *Unreachable.* The template holds a placeholder written with a substitution
-    /// argument (`#[…]{…}`), or a placeholder whose content an expansion hook
+    /// *Nature.* The template, or a default value, reads an argument whose value is a list
+    /// or a map ([`value_reader`](crate::lang::mint::value_reader)), such as a
+    /// comma-separated argument or a key-value argument: it holds a placeholder of the
+    /// argument (`#{o.alt}`, `#{keys.0}`), and not only in the test `\IfProvided…`. FLM
+    /// alone reads the entries of the argument, and a call passes content to the output
+    /// language, not a list or a map.
+    DataArgument {
+        /// The argument's index in the order the arguments are written,
+        /// counting from zero.
+        index: usize,
+    },
+    /// *Unreachable.* The template holds a placeholder whose value an expansion hook
     /// computes rather than an argument or the body.
     ///
-    /// **No definition that an author writes in settings reaches this variant.** The
-    /// placeholders of such a definition are its arguments and its body and nothing
-    /// else, and a substitution argument on them is refused when the definition is
-    /// compiled. The variant exists for definitions declared in Rust with
-    /// placeholder names that an expansion hook computes
+    /// **No definition that an author writes in settings reaches this variant.**
+    /// The placeholders of such a definition refer to its arguments and its body
+    /// and to nothing else. The variant exists for definitions declared in Rust
+    /// with placeholder names that an expansion hook computes
     /// ([`Definition::extra_placeholder`]).
     HookPlaceholder {
         /// The reference as written.
         reference: String,
+    },
+    /// *Nature.* The template of an environment tests the content of the body
+    /// (`\ifblank`, `\notblank` or `\IfBoolean…` over `#{body}`). The recomposed LaTeX
+    /// declares the environment with the argument type `b`, which gives the definition
+    /// the body as an argument, and LaTeX removes the whitespace at both ends of such a
+    /// body. For a body that holds only whitespace, LaTeX's blank test therefore answers
+    /// "blank", where FLM, for which whitespace is content, answers "not blank".
+    BlankTestOfBody,
+    /// *Nature.* The template tests the content of an argument (`\ifblank`,
+    /// `\notblank` or `\IfBoolean…` over it), and the default value of the argument
+    /// has a conditional at its top level, or refers there to an argument whose
+    /// default value has one. FLM's blank test counts the conditional as content, whichever
+    /// branch it selects. A call carries the content of the selected branch alone, which
+    /// may be empty, so the output language cannot answer as FLM does.
+    BlankTestOfDefault {
+        /// The argument's index in the order the arguments are written,
+        /// counting from zero.
+        index: usize,
+    },
+    /// *Nature.* The template, or a default value, holds a loop `\Foreach`. FLM
+    /// repeats the body of the loop for each item of a value that it holds, and a call
+    /// passes content to the output language, not a list of items.
+    Foreach,
+    /// *Nature.* The template, or a default value, holds a placeholder that applies a
+    /// [function](super::function) (`#[f]{a}`). The function is code that FLM calls with
+    /// the values of one use, and the output language has no such function.
+    Function {
+        /// The name of the function (`f`).
+        name: String,
+    },
+    /// *Nature.* The template, or a default value, passes one of its placeholders, in an
+    /// argument or in a body, to a definition with the policy
+    /// [`Always`](ExpandPolicy::Always) that reads what it receives. FLM expands this use
+    /// inside the definition that it writes, where the placeholder is a parameter and has
+    /// no content to read.
+    ///
+    /// An `always` definition *reads what it receives* in these cases:
+    ///
+    /// - an expansion hook of a feature expands it, whatever this hook does;
+    /// - its template, or a default value, applies a placeholder function, a loop or a test
+    ///   of content (`\ifblank`, `\notblank`, `\IfBoolean…`) to one of its placeholders;
+    /// - its template, or a default value, reads an argument whose value is a list or a map
+    ///   ([`DataArgument`](NotRecomposable::DataArgument)): which entries this value has
+    ///   depends on the content written in the argument;
+    /// - its template, or a default value, passes one of its placeholders to an `always`
+    ///   definition that reads what it receives, or to a `per-plan` definition that does
+    ///   and that is not recomposable, whose uses are expanded there too.
+    ///
+    /// This is one fact of a definition, not of each of its arguments. A definition that
+    /// only places its arguments does not read them, and a use without a placeholder is
+    /// expanded to the same content for every use of the definition that is written.
+    ReadsPlaceholder {
+        /// The used definition, as an author writes it (`\foo`).
+        name: String,
     },
     /// *Nature, inherited.* The template uses another definition, expanded per plan,
     /// that is itself not recomposable, so its use site inside the recomposed
@@ -1190,15 +1454,22 @@ pub enum NotRecomposable {
 
 impl NotRecomposable {
     /// The stable token for the reason in diagnostic data: `not-compiled`,
-    /// `always-expanded`, `specials`, `argument-shape`, `hook-placeholder` or
-    /// `uses`.
+    /// `always-expanded`, `specials`, `argument-shape`, `data-argument`, `hook-placeholder`,
+    /// `blank-test-of-body`, `blank-test-of-default`, `foreach`, `function`,
+    /// `reads-placeholder` or `uses`.
     pub fn kind(&self) -> &'static str {
         match self {
             NotRecomposable::NotCompiled => "not-compiled",
             NotRecomposable::AlwaysExpanded => "always-expanded",
             NotRecomposable::Specials => "specials",
             NotRecomposable::ArgumentShape { .. } => "argument-shape",
+            NotRecomposable::DataArgument { .. } => "data-argument",
             NotRecomposable::HookPlaceholder { .. } => "hook-placeholder",
+            NotRecomposable::BlankTestOfBody => "blank-test-of-body",
+            NotRecomposable::BlankTestOfDefault { .. } => "blank-test-of-default",
+            NotRecomposable::Foreach => "foreach",
+            NotRecomposable::Function { .. } => "function",
+            NotRecomposable::ReadsPlaceholder { .. } => "reads-placeholder",
             NotRecomposable::Uses { .. } => "uses",
         }
     }
@@ -1221,10 +1492,41 @@ impl fmt::Display for NotRecomposable {
                     index + 1
                 )
             }
+            NotRecomposable::DataArgument { index } => {
+                write!(
+                    f,
+                    "the template or a default value reads the value of argument {}, a list or a map",
+                    index + 1
+                )
+            }
             NotRecomposable::HookPlaceholder { reference } => {
                 write!(
                     f,
                     "the template uses ‘#{reference}’, which is not an argument or the body"
+                )
+            }
+            NotRecomposable::BlankTestOfBody => {
+                f.write_str("the template tests the content of the body")
+            }
+            NotRecomposable::BlankTestOfDefault { index } => {
+                write!(
+                    f,
+                    "the template tests the content of argument {}, and the default value of \
+                     that argument holds a conditional",
+                    index + 1
+                )
+            }
+            NotRecomposable::Foreach => {
+                f.write_str("the template or a default value holds a loop ‘\\Foreach’")
+            }
+            NotRecomposable::Function { name } => {
+                write!(f, "the template or a default value applies the placeholder function ‘{name}’")
+            }
+            NotRecomposable::ReadsPlaceholder { name } => {
+                write!(
+                    f,
+                    "the template or a default value passes a placeholder to ‘{name}’; the \
+                     output of ‘{name}’ is computed from the content of its arguments"
                 )
             }
             NotRecomposable::Uses { name } => {
@@ -1247,10 +1549,15 @@ impl ToDiagnosticValue for NotRecomposable {
                 fields.push((String::from("index"), index.to_diagnostic_value()));
                 fields.push((String::from("shape"), shape.to_diagnostic_value()));
             }
+            NotRecomposable::DataArgument { index } | NotRecomposable::BlankTestOfDefault { index } => {
+                fields.push((String::from("index"), index.to_diagnostic_value()));
+            }
             NotRecomposable::HookPlaceholder { reference } => {
                 fields.push((String::from("reference"), reference.to_diagnostic_value()));
             }
-            NotRecomposable::Uses { name } => {
+            NotRecomposable::Function { name }
+            | NotRecomposable::ReadsPlaceholder { name }
+            | NotRecomposable::Uses { name } => {
                 fields.push((String::from("name"), name.to_diagnostic_value()));
             }
             _ => {}
@@ -1479,7 +1786,7 @@ impl UserDefinition {
     /// definition on a use site, the declared block role, and the documentation.
     ///
     /// This is for a feature that expands its definitions with an [`Expand`]
-    /// implementation of its own, one that computes the content of placeholder
+    /// implementation of its own, one that computes the values of placeholder
     /// names it declares ([`Definition::extra_placeholder`]) with placeholder
     /// bindings that pass every other placeholder to [`DefinitionBindings`]. That
     /// implementation should find its compiled templates through
@@ -1588,13 +1895,13 @@ impl fmt::Debug for UserDefinition {
 /// ([`PlaceholderBindings`]): a numbered or named placeholder is replaced by the
 /// content of that argument at the use site, an argument the use site left out
 /// by its compiled default value for the use site's parsing mode, and `#{body}`
-/// by the use site's body. A placeholder name whose content an expansion hook
+/// by the use site's body. A placeholder name whose value an expansion hook
 /// computes ([`Definition::extra_placeholders`]) has no value here
 /// ([`Unresolvable`](PlaceholderValue::Unresolvable)).
 ///
 /// The [`Expand`] implementation of [`UserDefinition`] instantiates its template
 /// with these bindings. A feature that attaches an `Expand` implementation of
-/// its own to a definition's element, to compute the content of extra
+/// its own to a definition's element, to compute the values of extra
 /// placeholder names, builds its bindings on top of these: it returns the values
 /// of its own names and passes every other placeholder to
 /// [`value`](PlaceholderBindings::value) here, so that arguments, default values
@@ -1658,34 +1965,45 @@ impl PlaceholderBindings for DefinitionBindings<'_> {
         _substitution: Option<NodeSlice<'_, Flm>>,
     ) -> PlaceholderValue<'a> {
         match target {
-            PlaceholderTarget::Argument(index) => match substituted_argument_nodes(
-                &self.site,
-                *index,
-            ) {
-                Some(content) => PlaceholderValue::Provided(content),
-                None => match self.variant.default_of(*index) {
-                    Some(template) => PlaceholderValue::Default(template),
-                    None => PlaceholderValue::NoValue,
-                },
-            },
+            PlaceholderTarget::Argument(index) => {
+                match substituted_argument_nodes(&self.site, *index) {
+                    Some(content) => match self.variant.value_reader(*index) {
+                        Some(reader) => {
+                            PlaceholderValue::ProvidedArgument { site: self.site, index: *index, reader }
+                        }
+                        None if self.variant.is_marker(*index) => PlaceholderValue::Marker(content),
+                        None => PlaceholderValue::Provided(content),
+                    },
+                    None => match self.variant.default_of(*index) {
+                        Some(template) => PlaceholderValue::Default(template),
+                        None => PlaceholderValue::NoValue,
+                    },
+                }
+            }
             PlaceholderTarget::Body => match self.site.body() {
                 Some(body) => PlaceholderValue::Provided(body),
                 None => PlaceholderValue::NoValue,
             },
-            PlaceholderTarget::Extra(_) => PlaceholderValue::Unresolvable,
+            PlaceholderTarget::Extra(_) | PlaceholderTarget::LoopVariable(_) => PlaceholderValue::Unresolvable,
         }
     }
 }
 
-/// The nodes that replace a placeholder of the declared argument `index` at the
-/// use site `site`: the argument's content nodes, and nothing else. `None` when
-/// the use site did not write that argument; the argument's default value, or
-/// nothing, then takes its place.
+/// Whether an argument parsed by `kind` is a marker: one fixed mark, such as `*`, that a use
+/// site writes or leaves out.
+pub(crate) fn is_marker(kind: &dyn FlmArgumentParser) -> bool {
+    matches!(kind.std_kind(), Some(ArgStdKind::Star | ArgStdKind::Marker { .. }))
+}
+
+/// The nodes that replace a placeholder of the declared argument `index`, whose
+/// value is content, at the use site `site`: the argument's content nodes, and
+/// nothing else. `None` when the use site did not write that argument; the
+/// argument's default value, or nothing, then takes its place.
 ///
 /// The content nodes are the same regardless of the kind of argument declared
-/// (the last rule of the [module documentation](self)): for a verbatim argument,
-/// they are the characters between its delimiters, not the group the parse put
-/// around them.
+/// (the rule about the kind of an argument in the [module documentation](self)):
+/// for a verbatim argument, they are the characters between its delimiters, not
+/// the group the parse put around them.
 ///
 /// Every consumer that needs an argument's content calls this function: the
 /// expansion, through the use site's placeholder bindings

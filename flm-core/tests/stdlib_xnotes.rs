@@ -3,7 +3,8 @@
 //! xnote, the label argument, the collect stage and the table `flm.xnotes`;
 //! and the general lowering rules over the `text` workflow — the mark, the two
 //! in-place shapes, the conditions the rules report; and each kind's list:
-//! its builder, its rule, its override, a kind another feature contributes.
+//! its builder, its rule, its override, a kind another feature contributes;
+//! and the table `flm.xnotes.effective-settings` of the placement of each kind.
 //!
 //! Most tests of the tables run the `check` workflow with the table
 //! `flm.xnotes` demanded beside it, and read the tables — `flm.xnotes`,
@@ -43,7 +44,7 @@ use flm_core::model::element::ElementSpec;
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 use flm_core::stdlib::backends::{lowering, pieces, text};
 use flm_core::stdlib::features::blocks::Blocks;
-use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig};
+use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig, TITLE_ROLE};
 use flm_core::stdlib::features::numbering::{
     COUNTERS, NumberTemplate, PrefixWords, Within,
 };
@@ -395,7 +396,7 @@ fn without_numbering(xnotes: XnotesConfig) -> Arc<FlmRegistry> {
         index::feature(),
         refpoints::feature(),
         refs::feature(),
-        Arc::new(XnotesFeature::new(xnotes)),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(xnotes))),
         lowering::feature(),
         pieces::feature(),
         text::feature(),
@@ -478,7 +479,7 @@ fn the_anchors_of_a_numbered_and_of_an_unnumbered_xnote() {
 fn within_sections() -> Arc<FlmRegistry> {
     registry_with(
         StdlibConfig::new().headings(HeadingsConfig::new().numbering(HeadingNumbering::AllNumbered)),
-        XnotesConfig { kinds: vec![XnoteKind::footnote().within(Within::parent("flm.headings.section"))] },
+        XnotesConfig { kinds: vec![XnoteKind::footnote().within(Within::parent("flm.headings.section"))], ..XnotesConfig::empty() },
     )
 }
 
@@ -644,8 +645,12 @@ fn a_label_in_the_optional_argument_labels_the_xnote() {
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(labels(&run), ["fn:e"]);
     let table = run.table(LABELS).expect("declared").expect("written");
-    let point = table.by_label[&Label::new("fn", "e")];
+    let point = table.by_label[&Label::new("fn", "e").into()];
     assert_eq!(point, run.table(XNOTES).expect("declared").expect("written").of_kind("footnote")[0].point);
+    // The labeled xnote is anchored on its label; one without a label, on
+    // its number.
+    assert_eq!(anchors(&run, "footnote")[0].0.as_deref(), Some("fn-e"));
+    let (_, _, run) = label_case("A\\footnote{x}");
     assert_eq!(anchors(&run, "footnote")[0].0.as_deref(), Some("fn-1"));
 }
 
@@ -691,15 +696,17 @@ fn a_label_in_the_content_is_an_unknown_command() {
 }
 
 #[test]
-fn a_label_of_another_type_is_refused_and_the_anchor_is_unchanged() {
+fn a_label_of_another_type_is_refused_and_the_xnote_has_no_anchor() {
+    // A numbered xnote is anchored on its first label, or on its number
+    // where it wrote none; one whose every label was refused gets no anchor,
+    // as every point anchored on its label does.
     let (uses, _, run) = label_case("A\\footnote[\\label{sec:e}]{x}");
     assert_eq!(uses, ["sec:e"]);
     assert_eq!(errors(&run), ["flm.refs.label-type-not-accepted"]);
     assert!(labels(&run).is_empty());
-    assert_eq!(anchors(&run, "footnote")[0].0.as_deref(), Some("fn-1"));
+    assert_eq!(anchors(&run, "footnote")[0].0, None);
     // An unnumbered xnote is anchored on its first label, or on its position
-    // where it wrote none; one whose every label was refused gets no anchor,
-    // as every point anchored so does.
+    // where it wrote none; a refused label leaves it without an anchor too.
     let registry = registry(XnotesConfig::new().kind(sidenote()));
     let run = check_with(&registry, &["A\\sidenote[\\label{sec:e}]{x}"]);
     assert_eq!(errors(&run), ["flm.refs.label-type-not-accepted"]);
@@ -720,7 +727,7 @@ fn without_the_references_feature_a_label_is_an_unknown_command_there() {
         index::feature(),
         refpoints::feature(),
         numbering::feature(),
-        Arc::new(XnotesFeature::new(XnotesConfig::new())),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(XnotesConfig::new()))),
         check_feature(),
     ]);
     let peers: Vec<&str> =
@@ -745,7 +752,7 @@ fn without_the_references_feature_a_label_is_an_unknown_command_there() {
 
 /// The block role of every xnote of `document` under `kind`, and the run.
 fn roles(kind: XnoteKind, document: &str) -> (Vec<BlockRole>, Run) {
-    let run = check_with(&registry(XnotesConfig { kinds: vec![kind] }), &[document]);
+    let run = check_with(&registry(XnotesConfig { kinds: vec![kind], ..XnotesConfig::empty() }), &[document]);
     let roles = nodes_of(tree(&run), XNOTE).iter().map(block_role_of).collect();
     (roles, run)
 }
@@ -856,6 +863,7 @@ fn the_configuration_s_refusals_fail_the_registry_build() {
 fn a_bad_template_of_a_numbered_kind_fails_the_build_through_the_numbering_feature() {
     let error = build_error(XnotesConfig {
         kinds: vec![XnoteKind::footnote().mark(NumberTemplate::formats("#{nosuchformat}"))],
+        ..XnotesConfig::empty()
     });
     assert_eq!(refusing_features(&error), ["numbering"], "{error}");
 }
@@ -870,7 +878,7 @@ fn a_kind_with_no_command_is_accepted_and_written_by_nobody() {
 
 #[test]
 fn a_kind_with_several_commands_is_written_by_each() {
-    let registry = registry(XnotesConfig { kinds: vec![XnoteKind::footnote().commands(["footnote", "fn"])] });
+    let registry = registry(XnotesConfig { kinds: vec![XnoteKind::footnote().commands(["footnote", "fn"])], ..XnotesConfig::empty() });
     let run = check_with(&registry, &["A\\footnote{a} B\\fn{b}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(count(&run, "footnote"), 2);
@@ -878,7 +886,7 @@ fn a_kind_with_several_commands_is_written_by_each() {
 
 #[test]
 fn a_command_another_feature_defines_is_the_language_s_clash() {
-    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().commands(["section"])] });
+    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().commands(["section"])], ..XnotesConfig::empty() });
     assert_eq!(clashing_names(&error), ["section"], "{error}");
 }
 
@@ -1043,6 +1051,7 @@ fn the_configuration_enters_the_registry_digest() {
     assert_eq!(std().digest(), base);
     let placed = registry(XnotesConfig {
         kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)],
+        ..XnotesConfig::empty()
     });
     assert_ne!(placed.digest(), base);
     assert_ne!(registry(XnotesConfig::new().kind(sidenote())).digest(), base);
@@ -1096,6 +1105,7 @@ const TWO_PARAGRAPHS: &str = "Two paragraphs.\\footnote{First paragraph.\n\nSeco
 fn in_place() -> Arc<FlmRegistry> {
     registry(XnotesConfig {
         kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace), sidenote()],
+        ..XnotesConfig::empty()
     })
 }
 
@@ -1133,7 +1143,7 @@ fn the_worked_example_prints_the_mark_where_the_xnote_stands_and_the_list_after_
     assert!(printed(&run).starts_with("The claim holds in every case.\u{b9} The next"), "{}", printed(&run));
     assert!(
         printed(&run).ends_with(
-            "Footnotes\n---------\n\n\u{b9} Except the empty one, which we exclude by convention.\n\n\
+            "Footnotes\n=========\n\n\u{b9} Except the empty one, which we exclude by convention.\n\n\
              \u{b2} First paragraph.\n\n  Second paragraph.\n"
         ),
         "{}",
@@ -1301,7 +1311,7 @@ fn a_nested_xnote_in_place_is_an_xnote_with_its_mark_and_its_number() {
     assert_eq!(count(&run, "footnote"), 3);
     let spans = spans_of_role(&run, xnotes::INPLACE_ROLE);
     assert_eq!(spans.len(), 3);
-    assert_eq!(spans[1].anchor.as_deref(), Some("fn-2"));
+    assert_eq!(spans[1].anchor.as_deref(), Some("fn-in"));
     assert_eq!(spans_of_role(&run, xnotes::MARK_ROLE).len(), 3);
 }
 
@@ -1323,7 +1333,7 @@ fn xnotes_nested_ten_deep_neither_panic_nor_loop() {
     assert_eq!(identifiers(&listed), Vec::<String>::new());
     assert_eq!(count(&listed, "footnote"), 10);
     let out = printed(&listed);
-    assert!(out.starts_with("a\u{b9}\n\nFootnotes\n---------\n\n\u{b9}  a\u{b2}\n\n"), "{out}");
+    assert!(out.starts_with("a\u{b9}\n\nFootnotes\n=========\n\n\u{b9}  a\u{b2}\n\n"), "{out}");
     assert!(out.ends_with("\u{b9}\u{2070} x\n"), "{out}");
     let placed = render_with(&in_place(), &document);
     assert_eq!(identifiers(&placed), Vec::<String>::new());
@@ -1408,7 +1418,7 @@ fn the_mark_of_a_kind_numbered_within_sections_is_its_own_number() {
         links.iter().filter(|link| link.kind.as_str() == xnotes::LINK_KIND).map(|link| (link.href.as_str(), link.label.as_deref())).collect();
     assert_eq!(
         marks,
-        [("#fn-1-1", Some("Footnote 1.1")), ("#fn-2-1", Some("Footnote 2.1")), ("#fn-2-2", Some("Footnote 2.2"))]
+        [("#fn-1-1", Some("Footnote 1.1")), ("#fn-b", Some("Footnote 2.1")), ("#fn-2-2", Some("Footnote 2.2"))]
     );
 }
 
@@ -1478,7 +1488,7 @@ fn without_refs() -> Arc<FlmRegistry> {
         index::feature(),
         refpoints::feature(),
         numbering::feature(),
-        Arc::new(XnotesFeature::new(XnotesConfig::new())),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(XnotesConfig::new()))),
         lowering::feature(),
         pieces::feature(),
         text::feature(),
@@ -1533,7 +1543,7 @@ fn an_xnote_in_every_place_is_written_without_panic_under_both_placements() {
     for kind in [XnoteKind::footnote(), XnoteKind::footnote().placement(XnotePlacement::InPlace)] {
         let registry = registry_with(
             StdlibConfig::new().userdefs(definitions.clone()),
-            XnotesConfig { kinds: vec![kind] },
+            XnotesConfig { kinds: vec![kind], ..XnotesConfig::empty() },
         );
         let run = render_with(&registry, document);
         // The reference shows the title with the note's mark.
@@ -1640,8 +1650,8 @@ fn a_second_kind_gets_its_own_list_after_the_first() {
     // on its own.
     assert_eq!(
         printed(&run),
-        "A\u{b9} B\u{b9} C\u{b2}\n\nFootnotes\n---------\n\n\u{b9} f\n\n\u{b2} g\n\n\
-         Endnotes\n--------\n\n\u{b9} e\n"
+        "A\u{b9} B\u{b9} C\u{b2}\n\nFootnotes\n=========\n\n\u{b9} f\n\n\u{b2} g\n\n\
+         Endnotes\n========\n\n\u{b9} e\n"
     );
     let plan = common::stdlib::plan(&registry, text::WORKFLOW, &Overrides::none());
     assert!(scheduled(&plan, xnotes::builder_name("footnote").as_str()));
@@ -1663,16 +1673,18 @@ fn the_list_is_a_block_holding_a_heading_and_a_labeled_list_identifying_each_ent
     assert_eq!(block.doc_role, Some(DocRole::Endnotes));
     let heading = nodes_of(tree, pres::BLOCK_HEADING);
     let heading = payload_of::<HeadingPayload>(&heading[0]).expect("a heading payload").clone();
-    assert_eq!((heading.name.as_str(), heading.level, heading.in_toc), ("xnotes", 2, false));
+    assert_eq!((heading.name.as_str(), heading.level, heading.in_toc), ("backmatter", 1, false));
     let list = nodes_of(tree, pres::LIST);
     let list = payload_of::<ListPayload>(&list[0]).expect("a list payload").clone();
     let kinds: Vec<&str> = list.kinds.iter().map(|k| k.as_str()).collect();
     assert_eq!(kinds, ["numbered", "xnotes", "footnote", "labeled"]);
-    assert_eq!(list.entry_anchors, [Some("fn-1".to_string()), Some("fn-2".to_string())]);
-    let labels: Vec<SpanPayload> = nodes_of(tree, pres::SPAN)
+    assert_eq!(list.entry_anchors, [Some("fn-1".to_string()), Some("fn-y".to_string())]);
+    // The heading's title and its alternate title, then the two labels.
+    let (titles, labels): (Vec<SpanPayload>, Vec<SpanPayload>) = nodes_of(tree, pres::SPAN)
         .iter()
         .filter_map(|node| payload_of::<SpanPayload>(node).cloned())
-        .collect();
+        .partition(|span| span.role.as_ref().is_some_and(|role| role.as_str() == TITLE_ROLE));
+    assert_eq!(titles.len(), 2);
     assert_eq!(labels.len(), 2);
     assert!(labels.iter().all(|label| label.style == Some(SpanStyle::Superscript)
         && label.role.as_ref().is_some_and(|r| r.as_str() == xnotes::ENTRY_MARK_ROLE)));
@@ -1690,34 +1702,34 @@ fn an_unnumbered_block_content_xnote_is_listed_and_a_reference_to_it_shows_the_l
     );
     // The aside has neither a number nor content to show.
     assert_eq!(identifiers(&run), ["flm.refs.nothing-to-show"]);
-    assert_eq!(printed(&run), "A* B\n\nSee as:x.\n\nAsides\n------\n\n* One.\n\n  Two.\n");
+    assert_eq!(printed(&run), "A* B\n\nSee as:x.\n\nAsides\n======\n\n* One.\n\n  Two.\n");
 }
 
 #[test]
-fn a_kind_with_no_title_has_no_heading_and_a_configured_title_prints_at_its_level() {
-    let run = render_listed(&registry(XnotesConfig { kinds: vec![XnoteKind::footnote().without_title()] }), &["A\\footnote{x}"]);
+fn a_kind_with_no_title_has_no_heading_and_a_configured_title_prints_at_the_level_of_its_heading_kind() {
+    let run = render_listed(&registry(XnotesConfig { kinds: vec![XnoteKind::footnote().without_heading()], ..XnotesConfig::empty() }), &["A\\footnote{x}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(printed(&run), "A\u{b9}\n\n\u{b9} x\n");
-    let titled = XnoteKind::footnote().title("\\emph{Notes}").title_level(3);
-    let run = render_listed(&registry(XnotesConfig { kinds: vec![titled] }), &["A\\footnote{x}"]);
+    let titled = XnoteKind::footnote().heading_title("\\emph{Notes}").heading_kind("subsubsection");
+    let run = render_listed(&registry(XnotesConfig { kinds: vec![titled], ..XnotesConfig::empty() }), &["A\\footnote{x}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(printed(&run), "A\u{b9}\n\n### Notes\n\n\u{b9} x\n");
 }
 
 #[test]
 fn a_title_that_is_not_valid_flm_fails_the_registry_build() {
-    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().title("\\emph{Notes")] });
+    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().heading_title("\\emph{Notes")], ..XnotesConfig::empty() });
     assert_eq!(refusing_features(&error), [xnotes::FEATURE], "{error}");
     // A placeholder: the title's language has none.
-    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().title("Notes #{n}")] });
+    let error = build_error(XnotesConfig { kinds: vec![XnoteKind::footnote().heading_title("Notes #{n}")], ..XnotesConfig::empty() });
     assert_eq!(refusing_features(&error), [xnotes::FEATURE], "{error}");
 }
 
 #[test]
 fn a_literal_hash_in_a_title_is_written_escaped_or_doubled() {
     for title in ["Notes \\#1", "Notes ##1"] {
-        let kind = XnoteKind::footnote().title(title);
-        let run = render_listed(&registry(XnotesConfig { kinds: vec![kind] }), &["A\\footnote{x}"]);
+        let kind = XnoteKind::footnote().heading_title(title);
+        let run = render_listed(&registry(XnotesConfig { kinds: vec![kind], ..XnotesConfig::empty() }), &["A\\footnote{x}"]);
         assert_eq!(identifiers(&run), Vec::<String>::new(), "{title}");
         assert!(printed(&run).contains("Notes #1\n"), "{title}: {}", printed(&run));
     }
@@ -1737,11 +1749,11 @@ fn a_kind_with_no_xnote_and_an_in_place_kind_place_no_list() {
 }
 
 #[test]
-fn an_excluded_list_is_left_out_and_its_builder_is_not_scheduled() {
+fn an_excluded_list_is_left_out() {
+    // The list is a tree of the document, lowered with the other trees: its
+    // builder is scheduled all the same, and only its writing is skipped.
     let registry = std();
     let overrides = without_lists(&registry);
-    let plan = common::stdlib::plan(&registry, text::WORKFLOW, &overrides);
-    assert!(!scheduled(&plan, xnotes::builder_name("footnote").as_str()));
     let run = run_workflow(&registry, text::WORKFLOW, &[CLAIM], &overrides);
     assert_eq!(printed(&run), "The claim holds in every case.\u{b9} The next sentence goes on.\n");
 }
@@ -1755,7 +1767,7 @@ fn an_xnote_inside_a_listed_xnote_has_its_mark_in_the_entry_and_an_entry_of_its_
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(
         printed(&run),
-        "A\u{b9} C. See Footnote\u{a0}2.\n\nFootnotes\n---------\n\n\u{b9} a\u{b2}\n\n\u{b2} b\n"
+        "A\u{b9} C. See Footnote\u{a0}2.\n\nFootnotes\n=========\n\n\u{b9} a\u{b2}\n\n\u{b2} b\n"
     );
     assert_eq!(count(&run, "footnote"), 2);
     // With the list left out, nothing is reported either.
@@ -1771,8 +1783,8 @@ fn an_xnote_of_another_kind_inside_a_listed_xnote_lands_in_its_own_kind_s_list()
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(
         printed(&run),
-        "A\u{b9} B\u{b2}\n\nFootnotes\n---------\n\n\u{b9} As in\u{b9}.\n\n\
-         Addenda\n-------\n\n\u{b9} Knuth\n\n\u{b2} Lamport\n"
+        "A\u{b9} B\u{b2}\n\nFootnotes\n=========\n\n\u{b9} As in\u{b9}.\n\n\
+         Addenda\n=======\n\n\u{b9} Knuth\n\n\u{b2} Lamport\n"
     );
     // A footnote inside an endnote, and an endnote inside a footnote.
     let run = render_listed(
@@ -1782,8 +1794,8 @@ fn an_xnote_of_another_kind_inside_a_listed_xnote_lands_in_its_own_kind_s_list()
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(
         printed(&run),
-        "A\u{b9} B\u{b2}\n\nFootnotes\n---------\n\n\u{b9} f\n\n\u{b2} g\u{b2}\n\n\
-         Endnotes\n--------\n\n\u{b9} e\u{b9}\n\n\u{b2} h\n"
+        "A\u{b9} B\u{b2}\n\nFootnotes\n=========\n\n\u{b9} f\n\n\u{b2} g\u{b2}\n\n\
+         Endnotes\n========\n\n\u{b9} e\u{b9}\n\n\u{b2} h\n"
     );
 }
 
@@ -1885,10 +1897,10 @@ fn a_heading_inside_a_footnote_shows_its_number_and_its_anchor_where_the_list_sh
 fn an_unnumbered_listed_kind_labels_its_entries_with_its_fixed_mark_or_hangs_them_at_the_margin() {
     let run = render_listed(&registry(XnotesConfig::new().kind(aside_marked("\u{2020}"))), &["A\\aside{x} B\\aside{y}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
-    assert!(printed(&run).ends_with("Asides\n------\n\n\u{2020} x\n\n\u{2020} y\n"), "{}", printed(&run));
+    assert!(printed(&run).ends_with("Asides\n======\n\n\u{2020} x\n\n\u{2020} y\n"), "{}", printed(&run));
     let run = render_listed(&registry(XnotesConfig::new().kind(aside_marked(""))), &["A\\aside{x} B\\aside{y}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
-    assert!(printed(&run).ends_with("Asides\n------\n\nx\n\ny\n"), "{}", printed(&run));
+    assert!(printed(&run).ends_with("Asides\n======\n\nx\n\ny\n"), "{}", printed(&run));
     let lists = run.table(&pieces::lowered_pieces_table(&text::BACKEND.into())).expect("declared").expect("written");
     let tree = &lists.pieces[0].tree.tree;
     let list = payload_of::<ListPayload>(&nodes_of(tree, pres::LIST)[0]).expect("a list").clone();
@@ -1922,8 +1934,8 @@ fn a_contributed_kind_is_listed_with_the_footnotes_machinery_in_a_list_of_its_ow
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(
         printed(&run),
-        "A\u{b9} B\u{b9} C\u{b2}\n\nFootnotes\n---------\n\n\u{b9} f\n\n\
-         Addenda\n-------\n\n\u{b9} Knuth\n\n\u{b2} Lamport\n"
+        "A\u{b9} B\u{b9} C\u{b2}\n\nFootnotes\n=========\n\n\u{b9} f\n\n\
+         Addenda\n=======\n\n\u{b9} Knuth\n\n\u{b2} Lamport\n"
     );
     let plan = common::stdlib::plan(&registry, text::WORKFLOW, &Overrides::none());
     assert!(scheduled(&plan, xnotes::builder_name("addendum").as_str()));
@@ -1931,6 +1943,25 @@ fn a_contributed_kind_is_listed_with_the_footnotes_machinery_in_a_list_of_its_ow
     let addenda = lists.pieces.iter().find(|p| p.name.as_str() == "flm.xnotes.list.addendum").expect("placed");
     let list = payload_of::<ListPayload>(&nodes_of(&addenda.tree.tree, pres::LIST)[0]).expect("a list").clone();
     assert_eq!(list.entry_anchors, [Some("add-1".to_string()), Some("add-2".to_string())]);
+}
+
+#[test]
+fn the_table_of_the_effective_settings_holds_the_kinds_of_every_feature() {
+    let mut builder = RegistryBuilder::new();
+    let config = StdlibConfig::new().xnotes(XnotesConfig::new().kind(sidenote()));
+    builder.use_package(add_features(PackageEntry::new("std"), config));
+    builder.use_package(flm_core::math_passthrough::package());
+    builder.feature(Arc::new(common::xnotes::Addenda));
+    let registry = builder.build(&RegistryInputs::new()).expect("a registry");
+    let overrides = Overrides { demands: vec![xnotes::EFFECTIVE_SETTINGS.name().into()], ..Overrides::none() };
+    let run = run_workflow(&registry, CHECK_WORKFLOW, &["Text."], &overrides);
+    let expected = serde_json::json!({ "flm.xnotes.effective-settings": { "kinds": {
+        "footnote": { "placement": "list" },
+        "sidenote": { "placement": "in-place" },
+        "addendum": { "placement": "list" },
+    } } });
+    let expected = flm_core::dump::from_serde(&expected).expect("a table as data");
+    assert_eq!(projection(&run, xnotes::EFFECTIVE_SETTINGS), expected);
 }
 
 /// What the override builder of a test writes into the footnotes' piece.
@@ -1989,7 +2020,7 @@ impl Stage for OverrideBuilder {
 
 /// The footnotes' list of [`OverrideContent::Pointing`].
 fn pointing_list(cx: &StageCx<'_>, element: &str, region: NodeRegion) -> Arc<NodeTree<Flm>> {
-    let (id, tree) = cx.trees().next().expect("a tree");
+    let (id, tree) = cx.trees().find(|(id, _)| *id == TreeId::tree(0)).expect("the first tree");
     let target = tree.iter_storage_order().find(|node| node.ext().element.name == element).expect("the node");
     let spec = |name: &str| {
         let element = cx.registry().element_value(name).expect("known").expect("registered");
@@ -2029,13 +2060,13 @@ fn a_pointer_naming_what_is_no_xnote_s_content_is_refused_where_it_is_lowered() 
     let run = run_workflow(&registry, text::WORKFLOW, &["A \\textbf{bold}\\footnote{f}"], &preferring_override());
     assert_eq!(identifiers(&run), ["flm.xnotes.pointer-refused"]);
     flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.xnotes.pointer-refused").at("\\textbf{bold}").once();
-    assert_eq!(printed(&run), "A bold\u{b9}\n\nFootnotes\n---------\n");
+    assert_eq!(printed(&run), "A bold\u{b9}\n\nFootnotes\n=========\n");
     // A footnote's own content region, pointed at by hand, is accepted and
     // labeled from the record found at its address.
     let registry = overridden(OverrideContent::Pointing(XNOTE, NodeRegion::Argument(1)));
     let run = run_workflow(&registry, text::WORKFLOW, &["A \\textbf{bold}\\footnote{f}"], &preferring_override());
     assert_eq!(identifiers(&run), Vec::<String>::new());
-    assert_eq!(printed(&run), "A bold\u{b9}\n\nFootnotes\n---------\n\n\u{b9} f\n");
+    assert_eq!(printed(&run), "A bold\u{b9}\n\nFootnotes\n=========\n\n\u{b9} f\n");
     // Its labels region is no content of the xnote.
     let registry = overridden(OverrideContent::Pointing(XNOTE, NodeRegion::Argument(0)));
     let run = run_workflow(&registry, text::WORKFLOW, &["A \\footnote[\\label{fn:a}]{f}"], &preferring_override());
@@ -2075,7 +2106,7 @@ fn an_override_preferred_by_the_request_replaces_one_kind_s_list_and_no_other() 
     let registry = overridden(OverrideContent::Counted("Footnotes written:"));
     let run = run_workflow(&registry, text::WORKFLOW, &["A\\footnote{f} B\\endnote{e}"], &preferring_override());
     assert_eq!(identifiers(&run), Vec::<String>::new());
-    assert_eq!(printed(&run), "A\u{b9} B\u{b9}\n\nFootnotes written: 1.\n\nEndnotes\n--------\n\n\u{b9} e\n");
+    assert_eq!(printed(&run), "A\u{b9} B\u{b9}\n\nFootnotes written: 1.\n\nEndnotes\n========\n\n\u{b9} e\n");
     let plan = common::stdlib::plan(&registry, text::WORKFLOW, &preferring_override());
     assert!(scheduled(&plan, OVERRIDE_STAGE));
     assert!(!scheduled(&plan, xnotes::builder_name("footnote").as_str()));
@@ -2103,10 +2134,11 @@ fn an_override_without_a_preference_is_a_contest_naming_both_builders() {
 fn an_override_writing_another_feature_s_elements_or_nothing_neither_panics_nor_loops() {
     let registry = overridden(OverrideContent::Counted("\\begin{enumerate}\\item Notes:\\end{enumerate}"));
     let run = run_workflow(&registry, text::WORKFLOW, &["A\\footnote{f}"], &preferring_override());
-    // The value's own list is the value's: its item, a point no stage of the
-    // document saw, has no number and no identifier, and each table's missing
-    // entry is reported once.
-    assert_eq!(identifiers(&run), ["flm.run.missing-entry"; 2]);
+    // The value's own list is the value's: its item, a numbered point no
+    // stage of the document saw, has no number and no identifier. It is
+    // reported once as a numbered item outside the document; a point inside
+    // a value has no anchor, and nothing reports it.
+    assert_eq!(identifiers(&run), ["flm.numbering.outside-document"]);
     assert!(printed(&run).ends_with("A\u{b9}\n\nNotes:\n\n1.\n"), "{}", printed(&run));
     let registry = overridden(OverrideContent::Empty);
     let run = run_workflow(&registry, text::WORKFLOW, &["A\\footnote{f}"], &preferring_override());
@@ -2118,13 +2150,13 @@ fn an_override_writing_another_feature_s_elements_or_nothing_neither_panics_nor_
 fn the_list_is_written_without_the_references_or_the_numbering_feature() {
     let run = render_listed(&without_refs(), &["A\\footnote{x}"]);
     assert_eq!(identifiers(&run), Vec::<String>::new());
-    assert!(printed(&run).ends_with("Footnotes\n---------\n\n\u{b9} x\n"), "{}", printed(&run));
+    assert_eq!(printed(&run), "A\u{b9}\n\n\u{b9} x\n");
     let lists = run.table(&pieces::lowered_pieces_table(&text::BACKEND.into())).expect("declared").expect("written");
     let list = payload_of::<ListPayload>(&nodes_of(&lists.pieces[0].tree.tree, pres::LIST)[0]).expect("a list").clone();
     assert_eq!(list.entry_anchors, [None]);
     let run = render_listed(&without_numbering(XnotesConfig::new()), &["A\\footnote{x}"]);
     assert_eq!(errors(&run), ["flm.xnotes.no-numbering"]);
-    assert!(printed(&run).ends_with("Footnotes\n---------\n\nx\n"), "{}", printed(&run));
+    assert_eq!(printed(&run), "A\n\nx\n");
 }
 
 /// A test element whose xnote's content is a region its node does not have:
@@ -2198,7 +2230,7 @@ fn a_pointer_naming_a_region_its_node_does_not_have_is_reported_and_its_entry_is
     let run = render_listed(&registry, &["A\\tbad B\\tbad C"]);
     assert_eq!(errors(&run), ["flm.lowering.region-not-found"; 2]);
     flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.lowering.region-not-found").at("\\tbad ").count(2);
-    assert!(printed(&run).ends_with("Bads\n----\n\n\u{b9}\n\n\u{b2}\n"), "{}", printed(&run));
+    assert!(printed(&run).ends_with("Bads\n====\n\n\u{b9}\n\n\u{b2}\n"), "{}", printed(&run));
 }
 
 /// A test element carrying xnotes of two kinds on one node: `\tboth{a}{b}`,
@@ -2288,8 +2320,8 @@ fn a_node_carrying_xnotes_of_two_kinds_is_marked_and_listed_in_each_kind_s_list(
     assert_eq!(identifiers(&run), Vec::<String>::new());
     assert_eq!(
         printed(&run),
-        "A\u{b9}\u{b9} B\u{b2}\u{b2}\n\nGlosss\n------\n\n\u{b9} one\n\n\u{b2} three\n\n\
-         Sources\n-------\n\n\u{b9} two\n\n\u{b2} four\n"
+        "A\u{b9}\u{b9} B\u{b2}\u{b2}\n\nGlosss\n======\n\n\u{b9} one\n\n\u{b2} three\n\n\
+         Sources\n=======\n\n\u{b9} two\n\n\u{b2} four\n"
     );
     let lists = run.table(&pieces::lowered_pieces_table(&text::BACKEND.into())).expect("declared").expect("written");
     for (kind, anchors) in [("gloss", ["gl-1", "gl-2"]), ("source", ["src-1", "src-2"])] {
@@ -2329,7 +2361,7 @@ fn a_reference_to_a_heading_holding_an_xnote_shows_the_title_with_the_note_s_mar
     // title and the reference show, with no identifier; the note listed once.
     assert_eq!(
         printed(&run),
-        "Intro\u{b9}\n======\n\nSee Intro\u{b9}.\n\nFootnotes\n---------\n\n\u{b9} N.\n"
+        "Intro\u{b9}\n======\n\nSee Intro\u{b9}.\n\nFootnotes\n=========\n\n\u{b9} N.\n"
     );
     assert_eq!(marks_anchored(&run), [true, false, false]);
     assert_eq!(count(&run, "footnote"), 1);
@@ -2522,10 +2554,11 @@ fn with_nested_definitions() -> Arc<FlmRegistry> {
 const NESTED_DEFINITIONS_TITLE: &str = "\\section*{T\\footnote{t} \\nestj}\\label{sec:a}\n\nSee \\ref{sec:a}.";
 
 #[test]
-fn an_xnote_in_a_list_s_own_label_template_is_a_missing_entry_at_each_item() {
+fn an_xnote_in_a_list_s_own_label_template_is_reported_at_each_item() {
     // A list's own label template is content the run holds as its own,
     // lowered at each item: its xnote is not the document's, the table of
-    // xnotes records none for it, and each item reports the missing entry.
+    // xnotes records none for it, and each item reports an xnote outside the
+    // document.
     let document = "\\begin{itemize}[label={*\\footnote{x}}]\\item a\\item b\\end{itemize}";
     for workflow in [text::WORKFLOW, flm_core::stdlib::backends::html::WORKFLOW] {
         let run = run_workflow(&std(), workflow, &[document], &Overrides::none());
@@ -2534,7 +2567,7 @@ fn an_xnote_in_a_list_s_own_label_template_is_a_missing_entry_at_each_item() {
         if workflow == flm_core::stdlib::backends::html::WORKFLOW {
             expected.push((UNCHECKED_OUTPUT.to_string(), Severity::Warning));
         }
-        expected.extend(vec![(String::from("flm.run.missing-entry"), Severity::Error); 2]);
+        expected.extend(vec![(String::from("flm.xnotes.outside-document"), Severity::Error); 2]);
         assert_eq!(
             reports(&run),
             expected,

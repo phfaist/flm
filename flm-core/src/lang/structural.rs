@@ -3,7 +3,8 @@
 //! The structural elements are the elements of the node shapes no feature
 //! declares: text, comments, containers, groups of each class, paragraphs,
 //! paragraph breaks, template placeholders, the fields a construct absorbs as
-//! data (`flm.field`), and the macros and environments a parse could not
+//! data (`flm.field`), the values of the keys of a key-value argument
+//! (`flm.key-vals.value`), and the macros and environments a parse could not
 //! attribute to any feature (`flm.unknown.macro`,
 //! `flm.unknown.environment`); there is one element value per shape. See
 //! [structural elements](crate::guide::concepts_overview#structural-elements).
@@ -99,6 +100,25 @@ pub const PLACEHOLDER: &str = "flm.placeholder";
 /// ([`FieldRule`](crate::stdlib::backends::lowering::FieldRule)): the
 /// construct that absorbed it did not read its data.
 pub const FIELD: &str = "flm.field";
+/// The name of the element of the node of a value of a key-value argument:
+/// `flm.key-vals.value`.
+///
+/// A key-value argument
+/// ([`ArgStdKind::KeyVals`](crate::lang::mint::ArgStdKind::KeyVals)) is read
+/// as a list during the parse. For a key written with `=`, as in
+/// `[width=3cm]`, the parser records the value as an argument on a node of
+/// its own: a callable node with an empty name, whose one argument is the
+/// value. Its children are the `=`, the whitespace and delimiters around the
+/// value, and the value's nodes; the argument's content is the value. The
+/// list, its entries and its keys are groups without a group class, and carry
+/// [`GROUP`].
+///
+/// A value is data that the construct that declares the argument reads
+/// ([`key_vals_argument`](crate::lang::mint::key_vals_argument)). A value node
+/// that reaches a backend's lowering is reported as an error
+/// ([`KeyValueRule`](crate::stdlib::backends::lowering::KeyValueRule)): the
+/// construct did not read it.
+pub const KEY_VALS_VALUE: &str = "flm.key-vals.value";
 /// The name of the element of a macro the parse could not attribute to any
 /// feature (`\foo` where nothing defines `foo`): `flm.unknown.macro`. Such a
 /// node always comes with an error diagnostic.
@@ -134,7 +154,7 @@ pub const UNKNOWN_ENVIRONMENT: &str = "flm.unknown.environment";
 
 /// Every structural element name, in the fixed order in which the set is
 /// listed. [`StructuralElements::all`] returns the elements in the same order.
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     TEXT,
     COMMENT,
     CONTAINER,
@@ -146,6 +166,7 @@ pub const NAMES: [&str; 13] = [
     PARBREAK,
     PLACEHOLDER,
     FIELD,
+    KEY_VALS_VALUE,
     UNKNOWN_MACRO,
     UNKNOWN_ENVIRONMENT,
 ];
@@ -184,6 +205,10 @@ pub(crate) fn type_text(name: &str) -> Option<&'static str> {
              `\\label` written after a heading or the `\\tag` written in a line of displayed \
              equations.\n\nEvery field has this type, \
              whichever construct declares it; only the construct that declares a field reads it."
+        }
+        KEY_VALS_VALUE => {
+            "The value of a key of a key-value argument, with the `=` before it, as `=3cm` in \
+             `[width=3cm]`.\n\nThe command that declares the argument reads the value as data."
         }
         UNKNOWN_MACRO => "A macro that no feature of the document defines, reported as an error.",
         UNKNOWN_ENVIRONMENT => {
@@ -234,6 +259,9 @@ pub struct StructuralElementSpecs {
     pub placeholder: ElementSpec,
     /// The element of field nodes; inline content. See [`FIELD`].
     pub field: ElementSpec,
+    /// The element of the nodes of the values of a key-value argument; inline
+    /// content. See [`KEY_VALS_VALUE`].
+    pub key_vals_value: ElementSpec,
     /// The element of a macro no feature defines; inline content. See
     /// [`UNKNOWN_MACRO`].
     pub unknown_macro: ElementSpec,
@@ -259,6 +287,7 @@ impl StructuralElementSpecs {
             PARBREAK => &mut self.parbreak,
             PLACEHOLDER => &mut self.placeholder,
             FIELD => &mut self.field,
+            KEY_VALS_VALUE => &mut self.key_vals_value,
             UNKNOWN_MACRO => &mut self.unknown_macro,
             UNKNOWN_ENVIRONMENT => &mut self.unknown_environment,
             _ => return None,
@@ -270,8 +299,9 @@ impl Default for StructuralElementSpecs {
     /// Returns the set FLM starts from, with a block role
     /// ([`BlockRoleAspect`]) attached where the node shape has one.
     ///
-    /// Text, comments, groups, verbatim groups, opaque wrappers, fields and a
-    /// macro no feature defines are inline content. A mathematics group is a
+    /// Text, comments, groups, verbatim groups, opaque wrappers, fields, the
+    /// values of a key-value argument and a macro no feature defines are
+    /// inline content. A mathematics group is a
     /// displayed item or inline content, according to its form
     /// ([`math`](Self::math)). A paragraph and an environment no feature defines
     /// are blocks. The paragraph-break node and the placeholder have no block
@@ -312,6 +342,12 @@ impl Default for StructuralElementSpecs {
                 FIELD,
                 "a field: a macro that a construct absorbs as data, such as the `\\label` written \
                  after a heading; only the construct that declared the field reads it",
+            )
+            .with::<dyn BlockRoleAspect>(inline()),
+            key_vals_value: element(
+                KEY_VALS_VALUE,
+                "the value of a key of a key-value argument, which the construct that declares the \
+                 argument reads as data",
             )
             .with::<dyn BlockRoleAspect>(inline()),
             unknown_macro: element(
@@ -382,6 +418,8 @@ pub struct StructuralElements {
     pub placeholder: Arc<ElementSpec>,
     /// See [`StructuralElementSpecs::field`].
     pub field: Arc<ElementSpec>,
+    /// See [`StructuralElementSpecs::key_vals_value`].
+    pub key_vals_value: Arc<ElementSpec>,
     /// See [`StructuralElementSpecs::unknown_macro`].
     pub unknown_macro: Arc<ElementSpec>,
     /// See [`StructuralElementSpecs::unknown_environment`].
@@ -404,13 +442,14 @@ impl StructuralElements {
             parbreak: Arc::new(specs.parbreak),
             placeholder: Arc::new(specs.placeholder),
             field: Arc::new(specs.field),
+            key_vals_value: Arc::new(specs.key_vals_value),
             unknown_macro: Arc::new(specs.unknown_macro),
             unknown_environment: Arc::new(specs.unknown_environment),
         }
     }
 
     /// Returns every structural element, in the same fixed order as [`NAMES`].
-    pub fn all(&self) -> [&Arc<ElementSpec>; 13] {
+    pub fn all(&self) -> [&Arc<ElementSpec>; 14] {
         [
             &self.text,
             &self.comment,
@@ -423,6 +462,7 @@ impl StructuralElements {
             &self.parbreak,
             &self.placeholder,
             &self.field,
+            &self.key_vals_value,
             &self.unknown_macro,
             &self.unknown_environment,
         ]

@@ -11,12 +11,13 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use flm_core::core::artifact::{ArtifactId, ArtifactNamer, ArtifactRef, NamingScope, RelPath};
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{FlmFeature, FlmRegistry, PackageEntry, RegistryBuildError, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html;
 use flm_core::stdlib::backends::lowering::NAMER_SLOT;
@@ -80,7 +81,7 @@ impl TemplateModule for Tiny {
         let heading = settings.get("heading").cloned().unwrap_or_else(|| json!("Tiny"));
         let config = json!({ "heading": heading, "color": "teal", "banner": null });
         let Value::Object(config) = config else { unreachable!() };
-        Ok(TemplateDescription { accepts: Accepts::All, requires: Vec::new(), config })
+        Ok(TemplateDescription { accepts: Accepts::All, requires: Vec::new(), lowering: Vec::new(), reads: Vec::new(), config })
     }
 
     fn files(&self, data: &TemplateContext, _cx: &dyn TemplateCx) -> Result<Vec<TemplateFile>, ExtError> {
@@ -170,7 +171,7 @@ fn built(double: Double, config: Value) -> PackageEntry {
 /// the tests' naming of files.
 fn try_registry(package: PackageEntry) -> Result<Arc<FlmRegistry>, RegistryBuildError> {
     let mut standard = stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new());
-    standard.features.push(Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>);
+    standard.features.push(Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>);
     let mut builder = RegistryBuilder::new();
     builder.use_package(standard);
     builder.use_package(flm_core::math_passthrough::package());
@@ -198,7 +199,7 @@ fn render(registry: &Arc<FlmRegistry>, config: Value) -> Run {
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::for_workflow(registry, html::WORKFLOW, &overrides).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

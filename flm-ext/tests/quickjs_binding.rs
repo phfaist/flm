@@ -10,13 +10,15 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry, PackageEntry, PackageFactory};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::progress::{LogLevel, LogSink};
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::adapter::values::diagnostic_value_to_json;
@@ -99,7 +101,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], texts: &[&str]) 
     }
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -136,11 +138,20 @@ fn feature_failures(entry: PackageEntry) -> Vec<String> {
         .collect()
 }
 
-/// The `calls` of the counter probe's items after one run over one tree.
+/// The `calls` of the counter probe's items after one run over a document of one
+/// fragment: one item for each tree of the document, the author's tree and the trees of
+/// the table of contents and of the two lists, which every document has.
 fn counter_run(registry: &Arc<FlmRegistry>) -> Vec<Value> {
     let run = run_demanding(registry, &["counter.calls"], &["One tree."]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     items(&run, "counter.calls").into_iter().map(|item| item["calls"].clone()).collect()
+}
+
+/// The counts that [`counter_run`] gives on an engine that counted `before` calls: one call
+/// for each tree of its document, the author's tree and the trees of the table of contents
+/// and of the two lists, which every document has.
+fn counted(before: u64) -> Vec<Value> {
+    (before + 1..=before + 4).map(|calls| json!(calls)).collect()
 }
 
 /// `f` run on a thread marked as a worker of `flm-core`, on which a run
@@ -338,7 +349,18 @@ fn a_per_tree_stage_writes_its_table_from_javascript() {
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let mut found = items(&run, "wc.chars");
     found.sort_by_key(|item| item["tree"].as_str().map(str::to_string));
-    assert_eq!(found, [json!({ "tree": "tree#0", "chars": 7 }), json!({ "tree": "tree#1", "chars": 6 })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold no characters.
+    assert_eq!(
+        found,
+        [
+            json!({ "tree": "tree#0", "chars": 7 }),
+            json!({ "tree": "tree#1", "chars": 6 }),
+            json!({ "tree": "tree#2", "chars": 0 }),
+            json!({ "tree": "tree#3", "chars": 0 }),
+            json!({ "tree": "tree#4", "chars": 0 }),
+        ]
+    );
 }
 
 #[test]
@@ -364,7 +386,12 @@ fn a_document_stage_reads_the_structured_trees_table() {
     let run = run_demanding(&registry, &["wc.trees"], &["One.\n\nTwo.", "Three."]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let found = items(&run, "wc.trees");
-    assert_eq!(found.iter().map(|item| item["id"].clone()).collect::<Vec<_>>(), [json!("tree#0"), json!("tree#1")]);
+    // The table is in the order of the identifiers: the trees of the table of contents and
+    // of the two lists, which every document has, follow the author's.
+    assert_eq!(
+        found.iter().map(|item| item["id"].clone()).collect::<Vec<_>>(),
+        [json!("tree#0"), json!("tree#1"), json!("tree#2"), json!("tree#3"), json!("tree#4")]
+    );
     for item in &found {
         assert_eq!(item["children"], item["count"], "{item}");
     }
@@ -379,8 +406,8 @@ fn a_stage_runs_on_a_worker_thread_with_that_thread_s_engine() {
     let registry = on_worker(|| {
         let registry = registry_with([counter_package(&host(JsSettings::default()))]);
         // The building thread's engine runs the stage: the module's count grows.
-        assert_eq!(counter_run(&registry), [json!(1)]);
-        assert_eq!(counter_run(&registry), [json!(2)]);
+        assert_eq!(counter_run(&registry), counted(0));
+        assert_eq!(counter_run(&registry), counted(4));
         registry
     });
     // Another thread has an engine of its own: the feature is rehearsed there,
@@ -390,10 +417,10 @@ fn a_stage_runs_on_a_worker_thread_with_that_thread_s_engine() {
         .stack_size(64 << 20)
         .spawn(move || on_worker(|| (counter_run(&shared), counter_run(&shared))))
         .expect("the thread starts");
-    assert_eq!(other.join().expect("the thread runs"), (vec![json!(1)], vec![json!(2)]));
+    assert_eq!(other.join().expect("the thread runs"), (counted(0), counted(4)));
     // From an unmarked thread, every run has a worker thread of its own.
-    assert_eq!(counter_run(&registry), [json!(1)]);
-    assert_eq!(counter_run(&registry), [json!(1)]);
+    assert_eq!(counter_run(&registry), counted(0));
+    assert_eq!(counter_run(&registry), counted(0));
 }
 
 #[test]
@@ -402,8 +429,8 @@ fn strict_mode_gives_every_handler_call_a_fresh_engine() {
     // On one thread (see the test above), the engine would be kept.
     on_worker(|| {
         let registry = registry_with([counter_package(&host)]);
-        assert_eq!(counter_run(&registry), [json!(1)]);
-        assert_eq!(counter_run(&registry), [json!(1)]);
+        assert_eq!(counter_run(&registry), [json!(1), json!(1), json!(1), json!(1)]);
+        assert_eq!(counter_run(&registry), [json!(1), json!(1), json!(1), json!(1)]);
     });
 }
 
@@ -490,7 +517,9 @@ fn a_stale_handle_is_a_handler_failure_with_the_stale_handle_data() {
     );
     let registry = registry_with([package(&main)]);
     let run = run_demanding(&registry, &["wc.seen"], &["One.", "Two."]);
-    assert_eq!(common::identifiers(&run), ["flm.ext.handler-failed"]);
+    // Each call after the first fails. The stage runs for the author's two trees and for the
+    // trees of the table of contents and of the two lists, which every document has.
+    assert_eq!(common::identifiers(&run), ["flm.ext.handler-failed"; 4]);
     let data = data_of(&run, "flm.ext.handler-failed");
     assert_eq!(data["data"]["name"], "FlmError");
     assert_eq!(data["data"]["flm_error"]["kind"], "stale_handle");
@@ -552,7 +581,15 @@ fn a_console_line_reaches_the_log_sink_with_its_level_and_the_extension_s_name()
         [
             line(LogLevel::Warn, "loading"),
             line(LogLevel::Info, "registering words"),
+            // The tree of the table of contents, which every document has.
+            line(LogLevel::Error, "tree tree#1 2"),
+            line(LogLevel::Info, "done"),
             line(LogLevel::Error, "tree tree#0 2"),
+            line(LogLevel::Info, "done"),
+            // The trees of the two lists, which every document has.
+            line(LogLevel::Error, "tree tree#2 2"),
+            line(LogLevel::Info, "done"),
+            line(LogLevel::Error, "tree tree#3 2"),
             line(LogLevel::Info, "done"),
         ]
     );
@@ -667,7 +704,7 @@ fn toc_entries(registry: &Arc<FlmRegistry>, text: &str) -> Vec<(u32, bool)> {
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Plan::build(registry, &PlanRequest::new().demand(toc::ENTRIES.name())).expect("a plan");
-    let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run.table(toc::ENTRIES)
         .expect("declared")

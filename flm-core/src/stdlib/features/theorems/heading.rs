@@ -20,7 +20,8 @@
 //!
 //! The registry build fails, with a message that identifies the class or the
 //! kind, on a template that does not compile, uses a placeholder other than
-//! these two, writes a placeholder with keys in brackets (`#[…]{title}`), or
+//! these two, writes a placeholder `#[f]{title}` whose bracket names no
+//! [placeholder function](crate::lang::rewrites::userdefs::function), or
 //! uses `#{title}` more than once; and on a mark or a word that does not
 //! parse. `#{title}` written as the test of a conditional
 //! (`\IfValueT{#{title}}{…}`) shows nothing and is not counted.
@@ -301,20 +302,17 @@ fn is_conditional_test(node: &NodeRef<'_, Flm>) -> bool {
     false
 }
 
-/// How many times the compiled `template` shows `#{title}`: its occurrences
-/// other than the test of a conditional.
+/// How many times the compiled `template` shows `#{title}`: the references to
+/// it, those given to a function included, other than the test of a conditional.
 fn titles_shown(template: &CompiledTemplate) -> usize {
     template
         .tree()
         .root()
         .descendants()
         .filter(|node| node.callable_type() == Some(FlmCallableType::Placeholder))
-        .filter(|node| {
-            template.placeholder(node.id()).is_some_and(|reference| {
-                reference.target == PlaceholderTarget::Extra(TITLE_PLACEHOLDER.to_string())
-            })
-        })
         .filter(|node| !is_conditional_test(node))
+        .flat_map(|node| template.references_at(node.id()))
+        .filter(|reference| reference.target == PlaceholderTarget::Extra(TITLE_PLACEHOLDER.to_string()))
         .count()
 }
 

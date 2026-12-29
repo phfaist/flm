@@ -216,17 +216,7 @@ fn an_index_the_table_does_not_hold_and_an_entry_of_another_kind_are_stale() {
 fn a_token_resolves_on_two_threads_at_once() {
     let registry = registry_with([]);
     let table = DurableTable::new("ex", "_", "titles");
-    let vocabulary = PlaceholderVocabulary::new(0).extra("number", false);
-    let spec = flm_core::lang::rewrites::userdefs::TemplateSpec {
-        text: "Exercise #{number}",
-        mode: Mode::Text,
-        vocabulary: &vocabulary,
-        offset: 0,
-        definition: "the title of an exercise",
-        label: "title of an exercise",
-        origin_label: "title of an exercise",
-        user_definition: false,
-    };
+    let spec = spec("Exercise #{number}");
     let (token, _) = table.template(&spec, registry.lang()).expect("the template compiles");
     let tokens: Vec<DurableToken> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..2)

@@ -71,7 +71,7 @@ fn each_declaration_of_the_host_is_correct_alone() {
     // Each is checked as a manager that keeps nothing checks it, with the engine that the
     // handle opens it with on such a manager.
     let declarations: &[&ValuesDeclaration] = &[
-        #[cfg(feature = "graphics")]
+        #[cfg(feature = "magick")]
         &flm_host::graphics::MagickConverter::CACHE,
         #[cfg(feature = "citations")]
         &flm_host::citations::StandardProvider::CACHE,
@@ -160,9 +160,9 @@ export default function (ext) {
 #[cfg(feature = "js")]
 fn answered(manager: &Manager, scope: &str, name: &str) -> String {
     use flm_core::progress::Scope;
+    use flm_host::extensions::ExtensionFolder;
     use flm_host::files::MemoryFiles;
     use flm_host::output::{MemorySink, Sink};
-    use flm_host::packages::ExtensionFolder;
     use flm_host::session::{Input, Request, build, prepare};
 
     let path = format!("doc/{name}.flm");

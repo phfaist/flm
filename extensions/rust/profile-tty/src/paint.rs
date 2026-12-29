@@ -33,11 +33,11 @@
 //! The colors are among the sixteen standard colors of a terminal, whose values the
 //! terminal's theme chooses. Which colors are written is the choice of [`Colors`], the
 //! setting `tty.colors`: none under [`Colors::None`], which leaves the attributes and the
-//! hyperlinks; the standard colors under [`Colors::Standard`], the default, where a color
-//! given by its red, green and blue values is written as the standard color nearest to it
-//! (by the squared distance to the values of xterm's default theme); and a color given by
-//! its values as it is under [`Colors::Rich`]. No style of the palette has a color given by
-//! its values, so the last two give the same result outside the drawn images.
+//! hyperlinks; the standard colors under [`Colors::Standard`], where a color given by its
+//! red, green and blue values is written as the standard color nearest to it (by the
+//! squared distance to the values of xterm's default theme); and a color given by its
+//! values as it is under [`Colors::Rich`], the default. No style of the palette has a color
+//! given by its values, so the last two give the same result outside the drawn images.
 //!
 //! # Drawn images
 //!
@@ -247,11 +247,11 @@ pub enum Colors {
     None,
     /// The sixteen standard colors of the terminal, whose values the terminal's theme
     /// chooses; a color given by its red, green and blue values is written as the standard
-    /// color nearest to it (`standard`, the default).
-    #[default]
+    /// color nearest to it (`standard`).
     Standard,
     /// The standard colors, and a color given by its red, green and blue values written as
-    /// it is (`rich`), for a terminal that shows 24-bit colors.
+    /// it is (`rich`, the default), for a terminal that shows 24-bit colors.
+    #[default]
     Rich,
 }
 
@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(sgr(attrs.under(Colors::None)), "\u{1b}[0;1m");
         assert_eq!(sgr(attrs.under(Colors::Standard)), "\u{1b}[0;1;91;44m");
         assert_eq!(sgr(attrs.under(Colors::Rich)), "\u{1b}[0;1;38;2;250;10;10;44m");
-        assert_eq!(Colors::default(), Colors::Standard);
+        assert_eq!(Colors::default(), Colors::Rich);
         assert_eq!(["none", "standard", "rich", "blue", ""].map(Colors::named), [
             Some(Colors::None),
             Some(Colors::Standard),

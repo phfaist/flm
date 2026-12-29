@@ -1,9 +1,10 @@
 //! The stream of messages: server-sent events, `hello` first on every connection, then each
-//! message the server sends to every open stream.
+//! message the server sends to every open stream. The server of the viewer settings alone
+//! ([`super::ViewerServer`]) writes its streams with [`hello`] and [`write`] too.
 
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 
 use serde_json::{Value, json};
 use tiny_http::Request;
@@ -15,15 +16,15 @@ pub(super) fn frame(event: &str, data: &Value) -> String {
     format!("event: {event}\ndata: {data}\n\n")
 }
 
+/// The first message of every stream: `hello`, with the fields `fields`, after the time the
+/// browser waits before it connects again, a second rather than its default three.
+pub(super) fn hello(fields: &Value) -> String {
+    format!("retry: 1000\n{}", frame("hello", fields))
+}
+
 /// Opens a stream of messages over `request`'s connection: the head of the answer, then
 /// `hello`, then, while a build runs, the last `progress` message sent for it, then every
-/// message sent to the clients, on a thread of the stream's own; once
-/// the server stops, the end of the stream.
-///
-/// The answer is written by hand ([`super::http::reply`] says why): an answer of `tiny_http`
-/// whose body is a stream keeps the messages in its buffers until the body ends. Its body
-/// comes in chunks, one per message, so that the browser is told where it ends, and a page
-/// whose stream ended connects again.
+/// message sent to the clients ([`write`]); once the server stops, the end of the stream.
 pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
     let (send, messages) = channel::<String>();
     {
@@ -46,8 +47,7 @@ pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
             fields.extend(state.snapshot.fields());
             fields.extend(state.served());
         }
-        // The browser waits a second, not its default three, before it connects again.
-        let _ = send.send(format!("retry: 1000\n{}", frame("hello", &hello)));
+        let _ = send.send(self::hello(&hello));
         // A stream opened while a build runs gets the last progress text sent for it: the
         // server sends the text again only once it changes.
         if let (true, Some(text)) = (state.building, &state.told.text) {
@@ -55,6 +55,19 @@ pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
         }
         state.clients.push(send);
     }
+    write(request, messages);
+}
+
+/// Writes a stream of messages over `request`'s connection, on the calling thread: the head
+/// of the answer, then each message of `messages` as it comes, then, once every sender of
+/// `messages` is gone, the end of the stream. A stream whose page went away ends at the next
+/// message.
+///
+/// The answer is written by hand ([`super::http::reply`] says why): an answer of `tiny_http`
+/// whose body is a stream keeps the messages in its buffers until the body ends. Its body
+/// comes in chunks, one per message, so that the browser is told where it ends, and a page
+/// whose stream ended connects again.
+pub(super) fn write(request: Request, messages: Receiver<String>) {
     let mut writer = request.into_writer();
     let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
                  Connection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -67,6 +80,6 @@ pub(super) fn stream(shared: &Arc<Shared>, request: Request) {
             return;
         }
     }
-    // The server stopped: the last chunk, which ends the body.
+    // The senders are gone, the server stopped: the last chunk, which ends the body.
     let _ = writer.write_all(b"0\r\n\r\n").and_then(|()| writer.flush());
 }

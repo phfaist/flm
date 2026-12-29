@@ -31,7 +31,7 @@ use flm_core::core::lowering::{
 };
 use flm_core::core::plan::{Overrides, PlanError};
 use flm_core::core::registry::{FlmFeature, FlmRegistry, PackageEntry, UnresolvedPeer};
-use flm_core::core::run::{Run, RunOptions};
+use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::diag::{expect, expect_none};
 use flm_core::dump::to_json;
 use flm_core::lang::Flm;
@@ -55,7 +55,7 @@ use flm_core::stdlib::backends::latex_recomposed::{
 use flm_core::stdlib::features::headings::HeadingsConfig;
 use flm_core::stdlib::features::math::MathRecomposeOptions;
 use flm_core::stdlib::features::numbering::{PluralWords, PrefixWords};
-use flm_core::stdlib::features::theorems::{TheoremKind, TheoremsConfig};
+use flm_core::stdlib::features::theorems::{TheoremClass, TheoremKind, TheoremsConfig};
 use flm_core::stdlib::features::refs::{
     NO_PREFIX_KEY, RefsRecomposeOptions, SAFE_LABELS, SafeLabelMode,
 };
@@ -67,7 +67,9 @@ use common::latex::{
     COMMANDS_ON_LINES_OF_THEIR_OWN, artifacts, assert_golden, blank_lines_in_math, body, golden_text, style,
     style_if_any, output,
 };
+use common::label_rules::{self, BySource, by_source};
 use common::naming::{FixedNamer, JobNamer};
+use common::pipeline::run_with;
 use flm_core::core::artifact::ArtifactNamer;
 use flm_core::core::region::STYLE_PACKAGE;
 use flm_core::core::registry::{FeatureChain, RegistryBuilder, RegistryInputs};
@@ -114,8 +116,8 @@ fn recomposed(text: &str) -> Run {
 
 #[test]
 fn the_workflow_plans_the_raw_tree_the_safe_labels_the_checks_and_the_three_backend_stages() {
-    // A configuration holding one `always` definition: the plan's only rewrite
-    // is that expansion.
+    // A configuration holding one `always` definition: the plan expands
+    // it, and keeps the trees as parsed.
     let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(vec![
         Definition::macro_("version", Vec::new()).text("1.0").expand(ExpandPolicy::Always),
     ]));
@@ -124,18 +126,20 @@ fn the_workflow_plans_the_raw_tree_the_safe_labels_the_checks_and_the_three_back
     let names = |names: &[flm_core::model::names::StageName]| {
         names.iter().map(|name| name.to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always"]);
+    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always", "flm.blocks.raw"]);
     // The workflow demands `flm.validated` beside its output, so the three
     // checks are here beside the backend's own stages, and with them the
     // stages they read: the reference scan, anchors and resolutions.
     assert_eq!(
         names(&plan.stage_names()),
         [
-            "flm.blocks.raw",
             "flm.blocks.check-contract",
             "flm.index.build",
             "flm.refpoints.scan",
             "flm.numbering.number",
+            "flm.refs.identify-labels",
+            "flm.refs.identify-targets",
+            "flm.refs.place-targets",
             "flm.refs.scan",
             "flm.refs.anchors",
             "flm.refs.resolve",
@@ -149,7 +153,9 @@ fn the_workflow_plans_the_raw_tree_the_safe_labels_the_checks_and_the_three_back
             "flm.citations.collect",
             "flm.citations.retrieve",
             "flm.citations.check",
-            "flm.metadata.build",
+            "flm.metadata.parse",
+            "flm.metadata.check-commands",
+            "flm.pieces.find-trees",
             "flm.latex-recomposed.pieces",
             "flm.latex-recomposed.lower",
             "flm.latex-recomposed.emit",
@@ -164,8 +170,8 @@ fn the_workflow_plans_the_raw_tree_the_safe_labels_the_checks_and_the_three_back
     // definitions: that one the backend's own rules make.
     let bare = common::stdlib::registry(StdlibConfig::new());
     let plan = common::stdlib::plan(&bare, WORKFLOW, &Overrides::none());
-    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always"]);
-    assert_eq!(plan.stage_names().len(), 25);
+    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always", "flm.blocks.raw"]);
+    assert_eq!(plan.stage_names().len(), 29);
 }
 
 // --- text and escaping ---------------------------------------------------------------------
@@ -846,13 +852,33 @@ fn flms_own_reference_options_are_written_as_the_document_wrote_them() {
 /// variants `capital`, `lowercase` and `abbreviated`, and an exercise kind
 /// whose configuration declares the variant `short`.
 fn registry_with_variants() -> Arc<FlmRegistry> {
+    common::stdlib::registry(common::spine::config().theorems(theorems_with_variants()))
+}
+
+/// The theorem kinds of [`registry_with_variants`].
+fn theorems_with_variants() -> TheoremsConfig {
     let exercise = TheoremKind::new(
         "definitionlike",
         PrefixWords::new("Exercise", "Exercises").with_variant("short", PluralWords::new("Ex.", "Exs.")),
     );
-    common::stdlib::registry(
-        common::spine::config().theorems(TheoremsConfig::richset().kind("exercise", exercise)),
-    )
+    TheoremsConfig::richset().kind("exercise", exercise)
+}
+
+/// [`registry_with_variants`] with every kind of its two numbered classes
+/// counting in a counter of its own, for a document whose references are
+/// `cleveref`'s. `cleveref` names a reference by the type its label records,
+/// and for a kind in the shared counter that type depends on the LaTeX
+/// installation: `cleveref`'s own support for `amsthm` makes it the kind, but
+/// under LaTeX 2024-11-01 (TeX Live 2025) the kernel's first aid for
+/// `cleveref` makes it the counter that the environment stepped, the shared
+/// `flmtheorem`, which `cleveref` has no name for. A kind with a counter of
+/// its own steps the counter of its own name, so its labels record the kind
+/// on every installation.
+fn registry_with_variants_in_counters_of_their_own() -> Arc<FlmRegistry> {
+    let theorems = theorems_with_variants()
+        .class("theoremlike", TheoremClass::numbered().shared_counter(false))
+        .class("definitionlike", TheoremClass::numbered().shared_counter(false));
+    common::stdlib::registry(common::spine::config().theorems(theorems))
 }
 
 /// A document whose references carry every kind of option: none,
@@ -913,7 +939,10 @@ fn without_the_label_hooks_the_options_select_one_of_three_commands_and_are_not_
 /// The render options of a document whose references are `cleveref`'s: no
 /// label hook and no heading hook, `\\cref` and `\\Cref`, the package loaded
 /// through the style file's own requests after `hyperref`, which `cleveref`
-/// must follow, and the resolved form of a proof's back-reference.
+/// must follow, the name that it prints for an exercise, and the resolved form
+/// of a proof's back-reference. `cleveref` has names of its own for a section
+/// and a lemma but not for an exercise, which it names after the title of the
+/// theorem in TeX Live 2025 and not in TeX Live 2026.
 fn cleveref_options() -> LatexRecomposedRenderOptions {
     LatexRecomposedRenderOptions {
         label_hooks: false,
@@ -925,13 +954,21 @@ fn cleveref_options() -> LatexRecomposedRenderOptions {
             LatexPackageDef::new("hyperref", "loaded before cleveref"),
             LatexPackageDef::new("cleveref", "the author's reference commands"),
         ],
+        extra_preamble: ExtraPreamble {
+            after_packages: String::from("\\crefname{exercise}{exercise}{exercises}"),
+            ..ExtraPreamble::default()
+        },
         ..LatexRecomposedRenderOptions::default()
     }
 }
 
 #[test]
 fn a_reference_command_of_the_user_s_is_written_and_nothing_is_set_up_for_zref_clever() {
-    let run = recompose(&registry_with_variants(), &[REFS_NO_HOOK_DOCUMENT], &backend_options(cleveref_options()));
+    // The golden is compiled, so its theorem kinds count in counters of their
+    // own: what `cleveref` prints for them is then the same on every LaTeX
+    // installation.
+    let registry = registry_with_variants_in_counters_of_their_own();
+    let run = recompose(&registry, &[REFS_NO_HOOK_DOCUMENT], &backend_options(cleveref_options()));
     let text = body(&run);
     assert!(
         text.contains(
@@ -1036,6 +1073,24 @@ fn a_raw_label_type_is_written_as_written_and_allocates_nothing() {
     // The `sec` type is raw; `eq:b` and the untyped `nope` are named.
     assert_eq!(table.allocated, 2);
     assert_golden("refs-raw-types.tex", &run);
+}
+
+#[test]
+fn a_raw_label_that_holds_a_comma_is_written_in_a_list_of_keys_in_braces() {
+    let refs = RefsRecomposeOptions {
+        safe_label_types: [(String::from("sec"), SafeLabelMode::Raw)].into_iter().collect(),
+        ..RefsRecomposeOptions::default()
+    };
+    let document = "\\section{A}\\label{sec:a,b}\n\n\\section{C}\\label{sec:c}\n\n\\ref{{sec:a,b},sec:c}, \\ref[noprefix]{{sec:a,b}}.";
+    let run = recompose(&registry(), &[document], &refs_options(refs.clone()));
+    let text = body(&run);
+    assert!(text.contains("\\label{sec:a,b}"), "{text}");
+    assert!(text.contains("\\flmRef{{sec:a,b},sec:c}, \\flmRef[noprefix]{{sec:a,b}}."), "{text}");
+    // LaTeX's own `\ref` takes one key and reads no list.
+    let render = LatexRecomposedRenderOptions { label_hooks: false, ..LatexRecomposedRenderOptions::default() };
+    let run = recompose(&registry(), &[document], &options(OptionValues::new().with(refs).with(render)));
+    let text = body(&run);
+    assert!(text.contains("\\zcref{{sec:a,b},sec:c}, \\ref{sec:a,b}."), "{text}");
 }
 
 #[test]
@@ -1526,6 +1581,58 @@ See \\ref{sec:a}.
     let table = run.table(SAFE_LABELS).expect("declared").expect("written");
     assert_eq!(table.label_of("ref", "ref1"), Some("sec:a"));
     assert_eq!(table.label_of("ref", "ref2"), Some("bad"));
+}
+
+#[test]
+fn two_sources_that_hold_the_same_labels_get_safe_labels_of_their_own() {
+    // Under the rule by source, `sec:x`, `eq:x` and `item:x` of one source and
+    // of the other are different labels: each `\\label` and each reference
+    // writes the safe label of its own source.
+    let source = "\\section{A}\\label{sec:x}\n\n\\begin{align}\n  a &= b \\label{eq:x}\n\\end{align}\n\n\
+                  \\begin{enumerate}\n\\item\\label{item:x} One.\n\\end{enumerate}\n\n\
+                  See \\ref{sec:x}, \\ref{eq:x} and \\ref{item:x}.\n";
+    let registry = label_rules::registry(StdlibConfig::new(), Arc::new(BySource));
+    let doc = label_rules::doc(&registry, &[("a.flm", source), ("b.flm", source)]);
+    let plan = common::stdlib::plan(&registry, WORKFLOW, &by_source());
+    let run = run_with(&doc, &plan, Externals::none(), &RunOptions::sequential());
+    assert_only_unchecked_output(&run);
+    let text = body(&run);
+    for [section, equation, item] in [["ref1", "ref2", "ref3"], ["ref4", "ref5", "ref6"]] {
+        for written in [
+            format!("\\section{{A}}{{\\flmLabels{{\\label{{{section}}}}}}}"),
+            format!("a &= b\\flmLabels{{\\label{{{equation}}}}}"),
+            format!("\\item\\flmLabels{{\\label{{{item}}}}}"),
+            format!("See \\flmRef{{{section}}}, \\flmRef{{{equation}}} and \\flmRef{{{item}}}."),
+        ] {
+            assert_eq!(text.matches(&written).count(), 1, "`{written}` in:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_definition_whose_reference_depends_on_the_use_is_expanded_at_each_use() {
+    // Under the rule by source, which `eq:x` the template of `\see` refers to
+    // depends on the source of the use. The template of `\plain` holds no such
+    // reference: it is written once, and each use as a call.
+    let definitions = vec![
+        Definition::macro_("see", Vec::new()).text("See \\ref{eq:x}."),
+        Definition::macro_("plain", Vec::new()).text("A plain text."),
+    ];
+    let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(definitions));
+    let registry = label_rules::registry(config, Arc::new(BySource));
+    let source = "\\begin{equation}a\\label{eq:x}\\end{equation}\n\n\\see{} \\plain{}\n";
+    let doc = label_rules::doc(&registry, &[("a.flm", source), ("b.flm", source)]);
+    let plan = common::stdlib::plan(&registry, WORKFLOW, &by_source());
+    let run = run_with(&doc, &plan, Externals::none(), &RunOptions::sequential());
+    assert_only_unchecked_output(&run);
+    let (text, (style, _)) = (body(&run), style(&run));
+    for key in ["ref1", "ref2"] {
+        assert_eq!(text.matches(&format!("\\label{{{key}}}")).count(), 1, "{text}");
+        assert_eq!(text.matches(&format!("See \\flmRef{{{key}}}.")).count(), 1, "{text}");
+    }
+    assert!(!text.contains("A plain text."), "{text}");
+    assert!(style.contains("A plain text."), "{style}");
+    assert!(!style.contains("See "), "{style}");
 }
 
 #[test]

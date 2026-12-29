@@ -22,8 +22,11 @@
 //! [`LATEX_RULE`](super::latex::LATEX_RULE) on the `latex-recomposed`
 //! backend.
 //!
-//! An invalid option is reported as an error and ignored, and the image is
-//! otherwise written as usual. Each `width` or `height` that is used is
+//! An invalid value is reported as an error and ignored, and the image is
+//! otherwise written as usual. If a key is written several times, the last
+//! entry counts. An entry with another key is reported by the [check of the
+//! keys](crate::lang::mint::keyvals#the-check-of-the-keys) before the image is
+//! lowered, and nothing here reads it. Each `width` or `height` that is used is
 //! reported with the warning [`Resized`]. The diagnostics are reported each
 //! time the image is lowered. An image is lowered again for each copy of it
 //! in an output, for instance in the title of a heading that a `\ref` expands
@@ -31,14 +34,13 @@
 //! ([`CHECK_WORKFLOW`](crate::stdlib::CHECK_WORKFLOW)) lowers nothing, and
 //! therefore does not report them.
 
-use std::collections::BTreeSet;
-
 use techy::core::node::NodeRef;
 use techy::error::{Diagnostic, DiagnosticInfo};
-use techy::extract::parse_keyval_drop_annotations;
+use techy::extract::KeyValsArgument;
 
 use crate::core::lowering::{LowerError, Lowerer, chars_at_lowering};
 use crate::lang::Flm;
+use crate::lang::mint::key_vals_argument;
 use crate::lang::text::{is_space, plain_text_of};
 use crate::stdlib::backends::pres::{I48F16, Length};
 
@@ -53,11 +55,13 @@ pub const WIDTH_KEY: &str = "width";
 /// The key of the height, `height`.
 pub const HEIGHT_KEY: &str = "height";
 
-/// The keys that are valid in the options of `\includegraphics`: `alt`,
-/// `width` and `height`.
+/// The keys of the options of `\includegraphics`: `alt`, `width` and
+/// `height`.
 pub const KEYS: [&str; 3] = [ALT_KEY, WIDTH_KEY, HEIGHT_KEY];
 
 /// The options of an image, as returned by [`image_options`].
+///
+/// If a key is written several times, the last entry with a valid value counts.
 ///
 /// A field is `None` when its key is not written in the options, or when the
 /// option is invalid. [`report`] reports the errors for the invalid options.
@@ -79,15 +83,6 @@ pub struct ImageOptions {
 /// each finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Finding {
-    /// The optional argument is not a list of key-value pairs with
-    /// plain-text keys.
-    Unreadable,
-    /// A value written with no key before its `=`.
-    NoKey,
-    /// A key that is not one of [`KEYS`].
-    Unknown(String),
-    /// A key written a second time.
-    Repeated(String),
     /// A key written without `=` and a value.
     NoValue(String),
     /// An `alt=` value that is not plain text.
@@ -100,72 +95,6 @@ enum Finding {
     NotPositive { key: String, value: String },
     /// A `width=` or `height=` that takes effect.
     Resized(String),
-}
-
-/// Error raised when a key in the options of `\includegraphics` is not plain
-/// text (id `flm.graphics.unreadable-options`).
-///
-/// Each key must be plain text, as in
-/// `\includegraphics[alt=A plot, width=5cm]{plot.png}`. An option written
-/// without `=` consists of its key alone.
-///
-/// Reported by the lowering rule of `\includegraphics` when it is invoked.
-/// The whole optional argument is ignored, and the image is written as if it
-/// had no options.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.graphics.unreadable-options",
-    message = "Invalid key in the options of ‘\\includegraphics’: keys must be plain text"
-)]
-pub struct UnreadableOptions;
-
-/// Error raised when an option of `\includegraphics` has a value but no key
-/// (id `flm.graphics.missing-key`).
-///
-/// An option consists of a key, `=` and a value, as in `width=5cm`.
-///
-/// Reported by the lowering rule of `\includegraphics` when it is invoked.
-/// The value is ignored.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.graphics.missing-key",
-    message = "Missing key before ‘=’ in the options of ‘\\includegraphics’"
-)]
-pub struct MissingKey;
-
-/// Error raised when the options of `\includegraphics` contain an unknown key
-/// (id `flm.graphics.unknown-key`).
-///
-/// The valid keys are `alt`, `width` and `height` ([`KEYS`]).
-///
-/// Reported by the lowering rule of `\includegraphics` when it is invoked.
-/// The key and its value are ignored.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.graphics.unknown-key",
-    message = "Invalid key ‘{key}’ in the options of ‘\\includegraphics’: \
-               valid keys are ‘alt’, ‘width’ and ‘height’"
-)]
-pub struct UnknownKey {
-    /// The key as written.
-    pub key: String,
-}
-
-/// Error raised when a key is written more than once in the options of
-/// `\includegraphics` (id `flm.graphics.repeated-key`).
-///
-/// Reported by the lowering rule of `\includegraphics` when it is invoked,
-/// once for each repetition of the key. Only the first occurrence of the key
-/// is read. Each later occurrence is ignored, even when the first occurrence
-/// is itself reported as an error.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.graphics.repeated-key",
-    message = "Duplicate key ‘{key}’ in the options of ‘\\includegraphics’"
-)]
-pub struct RepeatedKey {
-    /// The key as written.
-    pub key: String,
 }
 
 /// Error raised when a key in the options of `\includegraphics` is written
@@ -298,10 +227,10 @@ pub struct Resized {
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`] when the value of `alt`,
+/// Returns [`LowerError::NeedsUseSite`] when the value of `alt`,
 /// `width` or `height` contains a placeholder of a user definition's
 /// template, such as `#1`. This happens only when the template is lowered
-/// without being expanded (see [`LowerError::PlaceholderCharacters`]).
+/// without being expanded (see [`LowerError::NeedsUseSite`]).
 pub fn image_options(node: &NodeRef<'_, Flm>) -> Result<ImageOptions, LowerError> {
     Ok(read(node)?.0)
 }
@@ -315,17 +244,13 @@ pub fn image_options(node: &NodeRef<'_, Flm>) -> Result<ImageOptions, LowerError
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`] in the same cases as
+/// Returns [`LowerError::NeedsUseSite`] in the same cases as
 /// [`image_options`].
 pub fn report(node: &NodeRef<'_, Flm>, lw: &mut dyn Lowerer) -> Result<(), LowerError> {
     let (_, findings) = read(node)?;
     for finding in findings {
         let span = node.span().clone();
         lw.diagnose(match finding {
-            Finding::Unreadable => Diagnostic::error(UnreadableOptions, span),
-            Finding::NoKey => Diagnostic::error(MissingKey, span),
-            Finding::Unknown(key) => Diagnostic::error(UnknownKey { key }, span),
-            Finding::Repeated(key) => Diagnostic::error(RepeatedKey { key }, span),
             Finding::NoValue(key) => Diagnostic::error(MissingValue { key }, span),
             Finding::AltNotText => Diagnostic::error(AltNotText, span),
             Finding::NotALength { key, value } => {
@@ -348,33 +273,15 @@ pub fn report(node: &NodeRef<'_, Flm>, lw: &mut dyn Lowerer) -> Result<(), Lower
 fn read(node: &NodeRef<'_, Flm>) -> Result<(ImageOptions, Vec<Finding>), LowerError> {
     let mut options = ImageOptions::default();
     let mut findings = Vec::new();
-    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, OPTIONS_ARG) else {
         return Ok((options, findings));
     };
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        findings.push(Finding::Unreadable);
-        return Ok((options, findings));
-    };
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for entry in keyvals.iter() {
-        let key = entry.key();
-        if key.is_empty() {
-            // An empty entry, as between the commas of `[a=1,,b=2]`, says
-            // nothing; a value with no key is refused.
-            if entry.value_content().is_some() {
-                findings.push(Finding::NoKey);
-            }
+    for entry in list.iter() {
+        // An entry with another key is reported by the check of the keys.
+        let Some(key) = KEYS.into_iter().find(|&known| entry.key().is_ok_and(|key| key == known)) else {
             continue;
-        }
-        if !KEYS.contains(&key) {
-            findings.push(Finding::Unknown(key.to_string()));
-            continue;
-        }
-        if !seen.insert(key) {
-            findings.push(Finding::Repeated(key.to_string()));
-            continue;
-        }
-        let Some(value) = entry.value_content() else {
+        };
+        let Some(value) = entry.value().and_then(|value| value.content()) else {
             findings.push(Finding::NoValue(key.to_string()));
             continue;
         };
@@ -393,13 +300,16 @@ fn read(node: &NodeRef<'_, Flm>) -> Result<(ImageOptions, Vec<Finding>), LowerEr
         match dimension(key, &written) {
             Ok(length) => {
                 // A Warning for a dimension taken, none for one refused: a
-                // refused dimension resizes nothing, and its Error says why.
+                // refused dimension resizes nothing, and its Error says why. A later
+                // entry of the key replaces an earlier one.
                 if key == WIDTH_KEY {
                     options.width = Some(length);
                 } else {
                     options.height = Some(length);
                 }
-                findings.push(Finding::Resized(key.to_string()));
+                let resized = Finding::Resized(key.to_string());
+                findings.retain(|finding| *finding != resized);
+                findings.push(resized);
             }
             Err(finding) => findings.push(finding),
         }

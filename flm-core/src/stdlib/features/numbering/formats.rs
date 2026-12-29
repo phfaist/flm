@@ -291,8 +291,10 @@ pub enum NumberTemplate {
     /// number written in the format `name`, and the rest is written as given:
     /// `#{arabic}.` writes `3.` for the number three, and
     /// `\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a
-    /// number format is refused when the counter style is compiled, and so is
-    /// a key in brackets, `#[…]{…}`, which only a within template accepts.
+    /// number format is refused when the counter style is compiled. The bracket
+    /// of `#[f]{arabic}` holds the name of a placeholder function, and a name
+    /// that no feature registers is refused too; the keys in brackets of a
+    /// within template are not accepted here.
     Formats(String),
     /// A number template in the single-letter language: the first character
     /// among `a`, `A`, `i`, `I` and `1` is the number, written in the format

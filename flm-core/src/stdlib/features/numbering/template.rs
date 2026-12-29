@@ -47,7 +47,7 @@ use crate::lang::rewrites::userdefs::template::{
     TemplateLanguage, TemplateSpec,
 };
 use crate::lang::text::is_space;
-use crate::lang::{BuiltLang, Flm, FlmSpan};
+use crate::lang::{BuiltLang, Flm, FlmDiagnostics, FlmSpan};
 use crate::model::names::Name;
 
 use super::decl::PARENT_PLACEHOLDER;
@@ -57,9 +57,9 @@ use super::style::{FormatError, StyleError};
 /// Returns the vocabulary of a number template: the eight number formats,
 /// none of which accepts keys in brackets.
 ///
-/// Keys in brackets on one of them, such as `#[Roman]{arabic}`, are therefore
-/// refused when the template is compiled, so that brackets have one meaning
-/// only: the keys of a within template.
+/// The text between the brackets of a placeholder such as `#[f]{arabic}` is
+/// therefore the name of a [placeholder
+/// function](crate::lang::rewrites::userdefs::function), not a list of keys.
 pub(crate) fn number_vocabulary() -> PlaceholderVocabulary {
     let mut vocabulary = PlaceholderVocabulary::new(0);
     for format in NumberFormat::ALL {
@@ -91,7 +91,8 @@ pub(super) fn within_vocabulary<'a>(
 ///
 /// [`StyleError::Template`], holding every diagnostic of the compilation, when
 /// any of them is an error: a text that is not valid FLM, a `#{…}` whose name
-/// is not in the vocabulary, or keys in brackets on a name that accepts none.
+/// is not in the vocabulary, or a bracket that neither holds the keys of a name
+/// that accepts them nor names a function.
 pub(crate) fn compile_text(
     text: &str,
     what: &str,
@@ -125,26 +126,40 @@ pub(crate) fn compile_text(
 ///
 /// # Errors
 ///
-/// [`FormatError::NestingTooDeep`] when the content nests too deeply, and
-/// [`FormatError::Failed`] for every other failure; such a failure is a fault
-/// in the program, since the bindings give content for every name the
-/// template was compiled with.
+/// - [`FormatError::NestingTooDeep`] when the content nests too deeply.
+/// - [`FormatError::Failed`] when the instantiation reports a problem: a
+///   [placeholder function](crate::lang::rewrites::userdefs::function) of the
+///   template returns an error, and the detail gives the name of the function and
+///   the text of its error; a function returns a list or a map that stands
+///   where a value is written; a conditional `\IfBoolean…` tests content or a text
+///   that is not a truth value; or a function returns a text or a truth value
+///   that stands in a formula, in a language that states no command for it.
+/// - [`FormatError::Failed`] for every other failure, which is a fault in the
+///   program, since the bindings give content for every name the template was
+///   compiled with.
 pub(crate) fn instantiate_template(
     site: &FlmSpan,
     template: &CompiledTemplate,
     bindings: &dyn PlaceholderBindings,
 ) -> Result<Arc<NodeTree<Flm>>, FormatError> {
-    instantiate(site, template, bindings, GuardPolicy::StackBudget).map(Arc::new).map_err(
+    let mut diags = FlmDiagnostics::new();
+    let instance = instantiate(site, template, bindings, GuardPolicy::StackBudget, &mut diags).map_err(
         |error| match error.descent_refusal() {
             Some(detail) => FormatError::NestingTooDeep { detail: detail.to_string() },
             None => FormatError::Failed { detail: error.to_string() },
         },
-    )
+    )?;
+    match diags.iter().next() {
+        Some(diagnostic) => Err(FormatError::Failed { detail: diagnostic.message() }),
+        None => Ok(Arc::new(instance)),
+    }
 }
 
-/// Returns the content written by a template that has no placeholder (a
-/// fixed list label, the title of a list), instantiated with no binding at
-/// the template's own site.
+/// Returns the content written by a template that uses no name of a vocabulary
+/// (a fixed list label, the title of a list), instantiated with no binding at
+/// the template's own site. Such a template can apply a [placeholder
+/// function](crate::lang::rewrites::userdefs::function) to no reference
+/// (`#[f]{}`); this function calls it.
 ///
 /// The instantiation descends recursively, so it runs on a worker thread
 /// ([`on_worker_thread`]): on the caller's thread when that thread is already
@@ -152,8 +167,8 @@ pub(crate) fn instantiate_template(
 ///
 /// # Errors
 ///
-/// The instantiation's failure, or the failure to create a worker thread, as
-/// text.
+/// The error of [`instantiate_template`], for example for a placeholder function
+/// that returns an error, or the failure to create a worker thread, as text.
 pub(crate) fn instantiate_fixed(template: &CompiledTemplate) -> Result<Arc<NodeTree<Flm>>, String> {
     let site = template.tree().root().span().clone();
     on_worker_thread(|| {
@@ -165,22 +180,20 @@ pub(crate) fn instantiate_fixed(template: &CompiledTemplate) -> Result<Arc<NodeT
     ))?
 }
 
-/// Returns the names of the placeholders of a compiled template, in the
-/// order of the template's tree, each with the text of its keys in brackets
-/// (the empty text where it has none).
+/// Returns the names to which the placeholders of a compiled template refer, in
+/// the order of the template's tree, each with the text of its keys in brackets
+/// (the empty text where it has none, and for a reference given to a function).
 ///
 /// The callers read a template's names once, when it is compiled, so that
 /// writing a number looks nothing up in a tree.
 pub(crate) fn occurrences_of(template: &CompiledTemplate) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for node in template.tree().root().descendants() {
-        if node.callable_type() != Some(FlmCallableType::Placeholder) {
-            continue;
+        for reference in template.references_at(node.id()) {
+            let PlaceholderTarget::Extra(name) = &reference.target else { continue };
+            let keys = node.argument_content_nodes(0).filter(|_| reference.substitution);
+            found.push((name.clone(), keys.map(slice_text).unwrap_or_default()));
         }
-        let Some(reference) = template.placeholder(node.id()) else { continue };
-        let PlaceholderTarget::Extra(name) = &reference.target else { continue };
-        let keys = node.argument_content_nodes(0).map(slice_text).unwrap_or_default();
-        found.push((name.clone(), keys));
     }
     found
 }
@@ -194,13 +207,9 @@ pub(crate) fn occurrences_of(template: &CompiledTemplate) -> Vec<(String, String
 pub(super) fn placeholder_starts(template: &CompiledTemplate) -> Vec<usize> {
     let mut starts = Vec::new();
     for node in template.tree().root().descendants() {
-        if node.callable_type() != Some(FlmCallableType::Placeholder) {
-            continue;
+        if node.callable_type() == Some(FlmCallableType::Placeholder) {
+            starts.push(node.span().start());
         }
-        if template.placeholder(node.id()).is_none() {
-            continue;
-        }
-        starts.push(node.span().start());
     }
     starts.sort_unstable();
     starts

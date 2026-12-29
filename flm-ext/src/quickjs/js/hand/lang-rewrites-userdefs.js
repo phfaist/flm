@@ -2,13 +2,15 @@
 // generated stub `api/lang/rewrites/userdefs.js` by `tests/api_surface.rs`:
 // the class of the `flm-core` type `Definition`, the class
 // `DefinitionBindings` (whose constructor answers a `PlaceholderBindings`),
-// `UserDefinition.element_def_with` (the protocol for expansion hooks), the
-// data class `TemplateSpec`, the durable class `TemplateLanguage`,
-// `ValueBindings` (a `PlaceholderBindings` whose `with` answers the same
-// instance), and the data class `ExtraValues`, whose `over` the host
-// answers. An import line here is copied into the stub.
+// the method `UserDefinition.element_def_with` (the protocol for expansion
+// hooks), the method `Expander.argument_values` (whose answer holds values of a
+// template), the data class `TemplateSpec`, the durable class
+// `TemplateLanguage`, the class `ValueBindings` (a `PlaceholderBindings` whose
+// `with` and `with_value` answer the same instance), and the data class
+// `ExtraValues`, whose `over` the host answers. An import line here is copied
+// into the stub.
 import { BlockRole } from "flm:model/aspects";
-import { Durable } from "flm:_runtime";
+import { Durable, call_form, read_template_value, template_value_form } from "flm:_runtime";
 
 // @hand export Definition
 // A user definition: `new Definition(kind, name, args)`, the static
@@ -45,7 +47,13 @@ export class Definition {
   // Mirrors `Definition::extra_placeholder`: adds a placeholder name whose
   // content an expansion hook computes; the templates may write it with a
   // substitution argument when `substitution` is `true`.
-  extra_placeholder(name, substitution) { this.extra_placeholders.push({ name, substitution }); return this; }
+  extra_placeholder(name, substitution) { return this.extra_placeholder_with_shape(name, substitution, "content"); }
+  // Mirrors `Definition::extra_placeholder_with_shape`: adds such a name with the
+  // `Shape` of its values, `"unknown"` where nothing is known of them.
+  extra_placeholder_with_shape(name, substitution, shape) {
+    this.extra_placeholders.push({ name, substitution, shape });
+    return this;
+  }
   toJSON() {
     return {
       kind: this.kind, name: this.name, args: this.args, content: this.content_, modes: this.modes_,
@@ -60,6 +68,15 @@ export class Definition {
   element_def_with(owner, element_name, hook) {
     return call(this, "element_def_with", [owner, element_name, lend_expand(element_name, hook)]);
   }
+// @hand method Expander.argument_values
+  // Mirrors `Expander::argument_values`: the value of each argument and of the
+  // body at the use site `site` of the definition of `variant`, as `{ arguments:
+  // [{ name, number, value }], body }`.
+  argument_values(site, variant) {
+    const form = call_form(this, "argument_values", [site, variant]);
+    const read = argument => ({ ...argument, value: read_template_value(argument.value) });
+    return { arguments: form.arguments.map(read), body: read_template_value(form.body) };
+  }
 // @hand export DefinitionBindings
 // The bindings of a definition's arguments at a use site:
 // `new DefinitionBindings(site, variant)` answers them, as an object of the
@@ -72,9 +89,9 @@ export class DefinitionBindings extends PlaceholderBindings {
 // Mirrors `TemplateSpec`: what to compile, `new TemplateSpec({ text, mode,
 // vocabulary, definition, label, origin_label, user_definition, offset })`,
 // writing `{ text, mode, vocabulary: { arity, names?, body?, extras?: [{
-// name, substitution }] }, definition, label, origin_label, user_definition,
-// offset }`, with `user_definition` and `offset` filled with `false` and `0`
-// when left out.
+// name, substitution?, shape? }], accepted? }, definition, label,
+// origin_label, user_definition, offset }`, with `user_definition` and
+// `offset` filled with `false` and `0` when left out.
 export class TemplateSpec {
   constructor({ text, mode, vocabulary, definition, label, origin_label, user_definition = false, offset = 0 } = {}) {
     this.text = text;
@@ -106,14 +123,20 @@ export class TemplateLanguage extends Durable {
 register_class("template_language", TemplateLanguage);
 // @hand export ValueBindings
 // Mirrors `ValueBindings`: bindings that give each extra placeholder
-// (`#{name}`) of a template the content of a finished tree: `new
-// ValueBindings()`, then `with(name, tree)` for each placeholder, `tree` a
-// `Tree` (a number segment's content, a tree `instantiate` answered). `with`
-// answers the same instance, holding the new binding.
+// (`#{name}`) of a template its value: `new ValueBindings()`, then for each
+// placeholder `with(name, tree)`, `tree` a `Tree` (a number segment's content,
+// a tree `instantiate` answered), or `with_value(name, value)`, `value` data
+// (`null` for no value) in which a `Node` or a `Nodes` is content and an array a
+// list; a loop `\Foreach` of the template writes its body for each item of a
+// list. Each answers the same instance, holding the new binding.
 export class ValueBindings extends PlaceholderBindings {
   constructor() { return call(MODULE, "ValueBindings::new", []); }
   with(name, tree) {
     this._token = call(this, "with", [name, tree])._token;
+    return this;
+  }
+  with_value(name, value) {
+    this._token = call(this, "with_value", [name, template_value_form(value, `the value of the placeholder ‘${name}’`)])._token;
     return this;
   }
 }
@@ -124,12 +147,14 @@ register_class("value_bindings", ValueBindings);
 // of its substitution argument (`null` for none): `new ExtraValues()`, then
 // `template(name, substitution, template)` (a variant's template or default
 // value, or a template that `compile_template_with` answered),
-// `tree(name, substitution, tree)` (`tree` a `Tree`) and
+// `tree(name, substitution, tree)` (`tree` a `Tree`),
+// `value(name, substitution, value)` (`value` a value of any type, as the one of
+// `ValueBindings`' `with_value`) and
 // `no_value(name, substitution)`, each answering the same instance;
 // `over(base)` answers the bindings that give an extra placeholder its value
 // and every other placeholder the value of `base`. It crosses as the list
-// `[{ name, substitution, value }]`, the value `{ template }`, `{ tree }` or
-// `"no-value"`.
+// `[{ name, substitution, value }]`, the value `{ template }`, `{ tree }`,
+// `{ value }` or `"no-value"`.
 export class ExtraValues {
   constructor() { this.entries = []; }
   template(name, substitution, template) {
@@ -138,6 +163,11 @@ export class ExtraValues {
   }
   tree(name, substitution, tree) {
     this.entries.push({ name, substitution: substitution ?? null, value: { tree } });
+    return this;
+  }
+  value(name, substitution, value) {
+    const form = template_value_form(value, `the value of the placeholder ‘${name}’`);
+    this.entries.push({ name, substitution: substitution ?? null, value: { value: form } });
     return this;
   }
   no_value(name, substitution) {

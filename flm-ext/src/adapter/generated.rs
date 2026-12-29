@@ -12,11 +12,15 @@ use std::sync::Arc;
 use crate::adapter::dispatch::{entry, extra, no_method};
 use crate::adapter::handles::{CallTable, Entry, Handle, HandleKind};
 use crate::adapter::values::{mismatch, Args, FromArg, Group, IntoReply};
+use crate::api::core::assembly::AssemblyStage;
+use crate::api::core::assembly::Position;
 use crate::api::core::lowering::DefaultMark;
 use crate::api::core::lowering::Lower;
 use crate::api::core::lowering::LoweringDecl;
 use crate::api::core::lowering::LoweringRule;
 use crate::api::core::lowering::PresTree;
+use crate::api::core::piece::BuildPieceNode;
+use crate::api::core::piece::PiecePlace;
 use crate::api::core::registry::BackendDef;
 use crate::api::core::registry::CallableKind;
 use crate::api::core::registry::Contributed;
@@ -29,19 +33,31 @@ use crate::api::core::registry::StyleDef;
 use crate::api::core::services::Arity;
 use crate::api::core::stage::RewriteStage;
 use crate::api::core::stage::Stage;
+use crate::api::lang::copy::ValueContent;
+use crate::api::lang::copy::ValuePiece;
+use crate::api::lang::mint::ArgDef;
 use crate::api::lang::mint::ElementDef;
 use crate::api::lang::mint::FallbackDef;
 use crate::api::lang::mint::Mode;
 use crate::api::lang::mint::ScopedPackageDef;
 use crate::api::lang::rewrites::userdefs::Definition;
+use crate::api::lang::rewrites::userdefs::DefinitionKind;
 use crate::api::lang::rewrites::userdefs::Expand;
+use crate::api::lang::rewrites::userdefs::PlaceholderFunction;
 use crate::api::lang::rewrites::userdefs::Staged;
+use crate::api::lang::rewrites::userdefs::TemplateValue;
 use crate::api::model::aspects::Label;
+use crate::api::model::doc::Fragment;
+use crate::api::model::doc::FragmentLayout;
 use crate::api::model::element::Aspect;
 use crate::api::progress::Unit;
+use crate::api::stdlib::backends::pieces::PieceCommand;
+use crate::api::stdlib::backends::pieces::PieceTrees;
+use crate::api::stdlib::backends::pieces::ShowsPieces;
 use crate::api::stdlib::features::citations::EntryPiece;
 use crate::api::stdlib::features::math::LineFrame;
 use crate::api::stdlib::features::refs::LabelUse;
+use crate::api::stdlib::placing::PlacingCommand;
 use crate::api::techy::error::Diagnostic;
 use crate::api::techy::node::Node;
 use crate::api::techy::node::NodeKindName;
@@ -56,7 +72,10 @@ use crate::runtime::ExtError;
 pub const MODULE_PATHS: &[&str] = &[
     "core/artifact",
     "core/lowering",
+    "core/piece",
     "host",
+    "lang",
+    "lang/copy",
     "lang/mint",
     "lang/movable",
     "lang/rewrites/blocks",
@@ -65,19 +84,26 @@ pub const MODULE_PATHS: &[&str] = &[
     "lang/text",
     "math_passthrough",
     "math_passthrough/latex",
+    "model/doc",
     "stdlib/backends/html",
     "stdlib/backends/latex",
     "stdlib/backends/latex/packages",
     "stdlib/backends/latex/preamble",
     "stdlib/backends/lowering",
+    "stdlib/backends/pieces",
     "stdlib/backends/pres",
     "stdlib/backends/text",
     "stdlib/features/citations",
     "stdlib/features/compose",
+    "stdlib/features/headings",
     "stdlib/features/math",
+    "stdlib/features/metadata",
     "stdlib/features/numbering",
+    "stdlib/features/refpoints",
     "stdlib/features/refs",
     "stdlib/features/userdefs",
+    "stdlib/features/xnotes",
+    "stdlib/placing",
     "techy/extract",
 ];
 
@@ -96,10 +122,12 @@ pub fn constants() -> Vec<(&'static str, &'static str, Value)> {
         ("lang/structural", "PARBREAK", json!(crate::api::lang::structural::PARBREAK)),
         ("lang/structural", "PLACEHOLDER", json!(crate::api::lang::structural::PLACEHOLDER)),
         ("lang/structural", "FIELD", json!(crate::api::lang::structural::FIELD)),
+        ("lang/structural", "KEY_VALS_VALUE", json!(crate::api::lang::structural::KEY_VALS_VALUE)),
         ("lang/structural", "UNKNOWN_MACRO", json!(crate::api::lang::structural::UNKNOWN_MACRO)),
         ("lang/structural", "UNKNOWN_ENVIRONMENT", json!(crate::api::lang::structural::UNKNOWN_ENVIRONMENT)),
         ("lang/structural", "NAMES", json!(crate::api::lang::structural::NAMES)),
         ("stdlib/backends/html", "TAG", json!(crate::api::stdlib::backends::html::TAG)),
+        ("stdlib/backends/html", "EFFECTIVE_SETTINGS", json!(crate::api::stdlib::backends::html::EFFECTIVE_SETTINGS)),
         ("stdlib/backends/latex", "MACRO", json!(crate::api::stdlib::backends::latex::MACRO)),
         ("stdlib/backends/latex", "ENVIRONMENT", json!(crate::api::stdlib::backends::latex::ENVIRONMENT)),
         ("stdlib/backends/latex", "RAW", json!(crate::api::stdlib::backends::latex::RAW)),
@@ -137,8 +165,11 @@ pub fn constants() -> Vec<(&'static str, &'static str, Value)> {
         ("stdlib/backends/latex/preamble", "VERBATIM", json!(crate::api::stdlib::backends::latex::preamble::VERBATIM)),
         ("stdlib/backends/latex/preamble", "MATH_ENVIRONMENT", json!(crate::api::stdlib::backends::latex::preamble::MATH_ENVIRONMENT)),
         ("stdlib/backends/latex/preamble", "IF_BLANK", json!(crate::api::stdlib::backends::latex::preamble::IF_BLANK)),
+        ("stdlib/backends/latex/preamble", "IF_TRUE", json!(crate::api::stdlib::backends::latex::preamble::IF_TRUE)),
         ("stdlib/backends/latex/preamble", "USER_ARGS", json!(crate::api::stdlib::backends::latex::preamble::USER_ARGS)),
         ("stdlib/backends/latex/preamble", "TAB_WIDTH", json!(crate::api::stdlib::backends::latex::preamble::TAB_WIDTH)),
+        ("stdlib/backends/pieces", "SLOT", json!(crate::api::stdlib::backends::pieces::SLOT)),
+        ("stdlib/backends/pieces", "TREES", json!(crate::api::stdlib::backends::pieces::TREES)),
         ("stdlib/backends/pres", "PAR", json!(crate::api::stdlib::backends::pres::PAR)),
         ("stdlib/backends/pres", "BLOCK", json!(crate::api::stdlib::backends::pres::BLOCK)),
         ("stdlib/backends/pres", "BLOCK_HEADING", json!(crate::api::stdlib::backends::pres::BLOCK_HEADING)),
@@ -171,6 +202,10 @@ pub fn constants() -> Vec<(&'static str, &'static str, Value)> {
         ("stdlib/features/citations", "PROVIDERS_SLOT", json!(crate::api::stdlib::features::citations::PROVIDERS_SLOT)),
         ("stdlib/features/compose", "TEMPLATES_SLOT", json!(crate::api::stdlib::features::compose::TEMPLATES_SLOT)),
         ("stdlib/features/compose", "ENGINES_SLOT", json!(crate::api::stdlib::features::compose::ENGINES_SLOT)),
+        ("stdlib/features/headings", "FEATURE", json!(crate::api::stdlib::features::headings::FEATURE)),
+        ("stdlib/features/headings", "HEADING", json!(crate::api::stdlib::features::headings::HEADING)),
+        ("stdlib/features/headings", "BACKMATTER", json!(crate::api::stdlib::features::headings::BACKMATTER)),
+        ("stdlib/features/headings", "EFFECTIVE_SETTINGS", json!(crate::api::stdlib::features::headings::EFFECTIVE_SETTINGS)),
         ("stdlib/features/math", "MATH", json!(crate::api::stdlib::features::math::MATH)),
         ("stdlib/features/math", "ENVIRONMENT", json!(crate::api::stdlib::features::math::ENVIRONMENT)),
         ("stdlib/features/math", "ENVIRONMENTS", json!(crate::api::stdlib::features::math::ENVIRONMENTS)),
@@ -186,22 +221,29 @@ pub fn constants() -> Vec<(&'static str, &'static str, Value)> {
         ("stdlib/features/math", "TEXT_COMMANDS", json!(crate::api::stdlib::features::math::TEXT_COMMANDS)),
         ("stdlib/features/math", "ENSUREMATH", json!(crate::api::stdlib::features::math::ENSUREMATH)),
         ("stdlib/features/math", "FORMULA_ROLE", json!(crate::api::stdlib::features::math::FORMULA_ROLE)),
+        ("stdlib/features/metadata", "FIELDS_SLOT", json!(crate::api::stdlib::features::metadata::FIELDS_SLOT)),
+        ("stdlib/features/metadata", "PARSED", json!(crate::api::stdlib::features::metadata::PARSED)),
+        ("stdlib/features/metadata", "VALUE", json!(crate::api::stdlib::features::metadata::VALUE)),
         ("stdlib/features/numbering", "COUNTERS", json!(crate::api::stdlib::features::numbering::COUNTERS)),
         ("stdlib/features/numbering", "COUNTERS_SLOT", json!(crate::api::stdlib::features::numbering::COUNTERS_SLOT)),
         ("stdlib/features/numbering", "STYLES_SLOT", json!(crate::api::stdlib::features::numbering::STYLES_SLOT)),
         ("stdlib/features/numbering", "WITHIN_JOINERS_SLOT", json!(crate::api::stdlib::features::numbering::WITHIN_JOINERS_SLOT)),
         ("stdlib/features/numbering", "NUMBER_WRITERS_SLOT", json!(crate::api::stdlib::features::numbering::NUMBER_WRITERS_SLOT)),
         ("stdlib/features/numbering", "PARENT_SETS_SLOT", json!(crate::api::stdlib::features::numbering::PARENT_SETS_SLOT)),
+        ("stdlib/features/refpoints", "REFPOINTS", json!(crate::api::stdlib::features::refpoints::REFPOINTS)),
         ("stdlib/features/refs", "ANCHORS", json!(crate::api::stdlib::features::refs::ANCHORS)),
         ("stdlib/features/refs", "SAFE_LABELS", json!(crate::api::stdlib::features::refs::SAFE_LABELS)),
         ("stdlib/features/refs", "LABELS", json!(crate::api::stdlib::features::refs::LABELS)),
         ("stdlib/features/refs", "REF_RESOLUTIONS", json!(crate::api::stdlib::features::refs::REF_RESOLUTIONS)),
+        ("stdlib/features/refs", "LABEL_IDENTITIES", json!(crate::api::stdlib::features::refs::LABEL_IDENTITIES)),
+        ("stdlib/features/refs", "TARGET_IDENTITIES", json!(crate::api::stdlib::features::refs::TARGET_IDENTITIES)),
         ("stdlib/features/refs", "FIELDS_ARG", json!(crate::api::stdlib::features::refs::FIELDS_ARG)),
         ("stdlib/features/refs", "LABEL_FIELD", json!(crate::api::stdlib::features::refs::LABEL_FIELD)),
         ("stdlib/features/refs", "TARGET_ARG", json!(crate::api::stdlib::features::refs::TARGET_ARG)),
         ("stdlib/features/refs", "LABEL_PACKAGE", json!(crate::api::stdlib::features::refs::LABEL_PACKAGE)),
         ("stdlib/features/refs", "TARGET_ARG_ROLE", json!(crate::api::stdlib::features::refs::TARGET_ARG_ROLE)),
         ("stdlib/features/refs", "DEFINED_LABEL_ARG_ROLE", json!(crate::api::stdlib::features::refs::DEFINED_LABEL_ARG_ROLE)),
+        ("stdlib/features/xnotes", "EFFECTIVE_SETTINGS", json!(crate::api::stdlib::features::xnotes::EFFECTIVE_SETTINGS)),
     ]
 }
 
@@ -224,9 +266,13 @@ pub(crate) fn dispatch_kind<'c>(table: &mut CallTable<'c>, handle: Handle, metho
         HandleKind::Node => node(table, handle, method, args),
         HandleKind::KeyVals => key_vals(table, handle, method, args),
         HandleKind::KeyValEntry => key_val_entry(table, handle, method, args),
+        HandleKind::ParsedKeyVals => parsed_key_vals(table, handle, method, args),
+        HandleKind::ParsedKeyValEntry => parsed_key_val_entry(table, handle, method, args),
+        HandleKind::ParsedKeyValValue => parsed_key_val_value(table, handle, method, args),
         HandleKind::ExpandCx => expand_cx(table, handle, method, args),
         HandleKind::Expander => expander(table, handle, method, args),
         HandleKind::UserDefinition => user_definition(table, handle, method, args),
+        HandleKind::DefinitionData => definition_data(table, handle, method, args),
         HandleKind::ModeVariant => mode_variant(table, handle, method, args),
         HandleKind::CompiledTemplate => compiled_template(table, handle, method, args),
         HandleKind::LoweringRule => lowering_rule(table, handle, method, args),
@@ -242,8 +288,19 @@ pub(crate) fn dispatch_kind<'c>(table: &mut CallTable<'c>, handle: Handle, metho
         HandleKind::ProviderCx => provider_cx(table, handle, method, args),
         HandleKind::TemplateCx => template_cx(table, handle, method, args),
         HandleKind::FlmDiagnostics => flm_diagnostics(table, handle, method, args),
+        HandleKind::AssemblyCx => assembly_cx(table, handle, method, args),
+        HandleKind::AssemblyOut => assembly_out(table, handle, method, args),
+        HandleKind::Site => site(table, handle, method, args),
+        HandleKind::Fragment => fragment(table, handle, method, args),
+        HandleKind::FlmRegistry => extra::flm_registry(table, handle, method, args),
+        HandleKind::PieceDecl => piece_decl(table, handle, method, args),
+        HandleKind::PieceCommand => piece_command(table, handle, method, args),
+        HandleKind::PieceUse => piece_use(table, handle, method, args),
         HandleKind::Counters => extra::counters(table, handle, method, args),
+        HandleKind::RefPoints => extra::ref_points(table, handle, method, args),
         HandleKind::Anchors => extra::anchors(table, handle, method, args),
+        HandleKind::RefResolutions => extra::ref_resolutions(table, handle, method, args),
+        HandleKind::ParsedMetadata => parsed_metadata(table, handle, method, args),
         HandleKind::ValueBindings => value_bindings(table, handle, method, args),
         HandleKind::Tree => tree(table, handle, method, args),
         HandleKind::ProgressScope => progress_scope(table, handle, method, args),
@@ -254,6 +311,9 @@ pub(crate) fn dispatch_kind<'c>(table: &mut CallTable<'c>, handle: Handle, metho
         HandleKind::Descendants => descendants(table, handle, method, args),
         HandleKind::Trees => trees(table, handle, method, args),
         HandleKind::Rows => rows(table, handle, method, args),
+        HandleKind::Sites => sites(table, handle, method, args),
+        HandleKind::RefPointRecords => ref_point_records(table, handle, method, args),
+        HandleKind::SiteResolutions => site_resolutions(table, handle, method, args),
         HandleKind::Nodes => nodes(table, handle, method, args),
         HandleKind::StagedNodes => staged_nodes(table, handle, method, args),
         HandleKind::PlaceholderBindings
@@ -271,8 +331,12 @@ pub(crate) fn dispatch_kind<'c>(table: &mut CallTable<'c>, handle: Handle, metho
         | HandleKind::Referenceable
         | HandleKind::Sectioning
         | HandleKind::BuiltLang
+        | HandleKind::PlaceholderFunction
         | HandleKind::LateInit
         | HandleKind::Finalizer
+        | HandleKind::AssemblyStage
+        | HandleKind::BuildPieceNode
+        | HandleKind::ShowsPieces
         | HandleKind::TemplateLanguage => Err(no_method(handle.kind, method)),
     }
 }
@@ -432,6 +496,13 @@ fn feature_builder<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, 
             this.rewrite_stage(a0)?;
             Ok(Value::Null)
         }
+        "assembly_stage" => {
+            args.arity(1)?;
+            let a0 = <Arc<dyn AssemblyStage> as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, Builder, FeatureBuilder);
+            this.assembly_stage(a0)?;
+            Ok(Value::Null)
+        }
         "capability" => {
             args.arity(3)?;
             let a0 = <String as FromArg>::from_arg(table, args, 0)?;
@@ -454,6 +525,15 @@ fn feature_builder<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, 
             let a0 = <String as FromArg>::from_arg(table, args, 0)?;
             let this = entry!(table, handle, Builder, FeatureBuilder);
             this.peer_argument_role(&a0)?;
+            Ok(Value::Null)
+        }
+        "placeholder_function" => {
+            args.arity(3)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <Arc<dyn PlaceholderFunction> as FromArg>::from_arg(table, args, 2)?;
+            let this = entry!(table, handle, Builder, FeatureBuilder);
+            this.placeholder_function(&a0, &a1, a2)?;
             Ok(Value::Null)
         }
         "lowering_rule" => {
@@ -653,6 +733,12 @@ fn stage_cx<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &
             let answer = this.progress();
             answer.into_reply(table)
         }
+        "registry" => {
+            args.arity(0)?;
+            let this = *entry!(table, handle, StageCx, StageCx);
+            let answer = this.registry();
+            answer.into_reply(table)
+        }
         _ => Err(no_method(HandleKind::StageCx, method)),
     }
 }
@@ -660,6 +746,14 @@ fn stage_cx<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &
 /// The methods of the kind `stage_out` (`StageOut`).
 fn stage_out<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
     match method {
+        "piece" => {
+            args.arity(2)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <Box<dyn Tree> as FromArg>::from_arg(table, args, 1)?;
+            let this = entry!(table, handle, StageOut, StageOut);
+            this.piece(&a0, &*a1)?;
+            Ok(Value::Null)
+        }
         "diags" => {
             args.arity(1)?;
             let a0 = <Diagnostic as FromArg>::from_arg(table, args, 0)?;
@@ -960,13 +1054,114 @@ fn key_val_entry<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, ar
             let answer = this.value_content();
             answer.into_reply(table)
         }
-        "value_pieces" => {
+        _ => Err(no_method(HandleKind::KeyValEntry, method)),
+    }
+}
+
+/// The methods of the kind `parsed_key_vals` (`ParsedKeyVals`).
+fn parsed_key_vals<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "list" => {
             args.arity(0)?;
-            let this = &**entry!(table, handle, KeyValEntry, KeyValEntry);
-            let answer = this.value_pieces();
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.list();
             answer.into_reply(table)
         }
-        _ => Err(no_method(HandleKind::KeyValEntry, method)),
+        "len" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.len();
+            answer.into_reply(table)
+        }
+        "is_empty" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.is_empty();
+            answer.into_reply(table)
+        }
+        "entry" => {
+            args.arity(1)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.entry(a0);
+            answer.into_reply(table)
+        }
+        "iter" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.iter();
+            answer.into_reply(table)
+        }
+        "get" => {
+            args.arity(1)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let this = &**entry!(table, handle, ParsedKeyVals, ParsedKeyVals);
+            let answer = this.get(&a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::ParsedKeyVals, method)),
+    }
+}
+
+/// The methods of the kind `parsed_key_val_entry` (`ParsedKeyValEntry`).
+fn parsed_key_val_entry<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "node" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValEntry, ParsedKeyValEntry);
+            let answer = this.node();
+            answer.into_reply(table)
+        }
+        "key_node" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValEntry, ParsedKeyValEntry);
+            let answer = this.key_node();
+            answer.into_reply(table)
+        }
+        "key_nodes" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValEntry, ParsedKeyValEntry);
+            let answer = this.key_nodes();
+            answer.into_reply(table)
+        }
+        "key" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValEntry, ParsedKeyValEntry);
+            let answer = this.key()?;
+            answer.into_reply(table)
+        }
+        "value" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValEntry, ParsedKeyValEntry);
+            let answer = this.value();
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::ParsedKeyValEntry, method)),
+    }
+}
+
+/// The methods of the kind `parsed_key_val_value` (`ParsedKeyValValue`).
+fn parsed_key_val_value<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "node" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValValue, ParsedKeyValValue);
+            let answer = this.node();
+            answer.into_reply(table)
+        }
+        "nodes" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValValue, ParsedKeyValValue);
+            let answer = this.nodes();
+            answer.into_reply(table)
+        }
+        "content" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, ParsedKeyValValue, ParsedKeyValValue);
+            let answer = this.content();
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::ParsedKeyValValue, method)),
     }
 }
 
@@ -1016,6 +1211,16 @@ fn expander<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &
             }?;
             answer.into_reply(table)
         }
+        "argument_values" => {
+            args.arity(2)?;
+            let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
+            let answer = match table.entries_mut(method, [handle, args.handle(1)?])? {
+                [Entry::Expander(this), Entry::ModeVariant(a1)] => this.argument_values(&*a0, &**a1),
+                [Entry::Expander(_), other] => return Err(mismatch(HandleKind::ModeVariant, other.kind())),
+                [other, _] => return Err(mismatch(HandleKind::Expander, other.kind())),
+            }?;
+            answer.into_reply(table)
+        }
         "diagnose" => {
             args.arity(1)?;
             let a0 = <Diagnostic as FromArg>::from_arg(table, args, 0)?;
@@ -1061,6 +1266,21 @@ fn user_definition<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, 
             answer.into_reply(table)
         }
         _ => Err(no_method(HandleKind::UserDefinition, method)),
+    }
+}
+
+/// The methods of the kind `definition_data` (`DefinitionData`).
+fn definition_data<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "definitions" => {
+            args.arity(2)?;
+            let a0 = <DefinitionKind as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let this = entry!(table, handle, DefinitionData, DefinitionData).clone();
+            let answer = this.definitions(a0, &a1);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::DefinitionData, method)),
     }
 }
 
@@ -1148,6 +1368,13 @@ fn lowerer<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &A
             let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
             let this = entry!(table, handle, Lowerer, Lowerer);
             let answer = this.addr_of(&*a0)?;
+            answer.into_reply(table)
+        }
+        "tree" => {
+            args.arity(1)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, Lowerer, Lowerer);
+            let answer = this.tree(&a0);
             answer.into_reply(table)
         }
         "placement" => {
@@ -1315,6 +1542,12 @@ fn element_def<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args
             args.arity(0)?;
             let this = entry!(table, handle, ElementDef, ElementDef).clone();
             let answer = this.weak();
+            answer.into_reply(table)
+        }
+        "holds_template_text" => {
+            args.arity(0)?;
+            let this = entry!(table, handle, ElementDef, ElementDef).clone();
+            let answer = this.holds_template_text();
             answer.into_reply(table)
         }
         _ => Err(no_method(HandleKind::ElementDef, method)),
@@ -1599,6 +1832,174 @@ fn flm_diagnostics<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, 
     }
 }
 
+/// The methods of the kind `assembly_cx` (`AssemblyCx`).
+fn assembly_cx<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "sites" => {
+            args.arity(0)?;
+            let this = *entry!(table, handle, AssemblyCx, AssemblyCx);
+            let answer = this.sites();
+            answer.into_reply(table)
+        }
+        "registry" => {
+            args.arity(0)?;
+            let this = *entry!(table, handle, AssemblyCx, AssemblyCx);
+            let answer = this.registry();
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::AssemblyCx, method)),
+    }
+}
+
+/// The methods of the kind `assembly_out` (`AssemblyOut`).
+fn assembly_out<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "add" => {
+            args.arity(2)?;
+            let a0 = <Position as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <Fragment as FromArg>::from_arg(table, args, 1)?;
+            let this = entry!(table, handle, AssemblyOut, AssemblyOut);
+            this.add(a0, &a1);
+            Ok(Value::Null)
+        }
+        "place" => {
+            args.arity(2)?;
+            let a1 = <Fragment as FromArg>::from_arg(table, args, 1)?;
+            match table.entries_mut(method, [handle, args.handle(0)?])? {
+                [Entry::AssemblyOut(this), Entry::Site(a0)] => this.place(&**a0, &a1),
+                [Entry::AssemblyOut(_), other] => return Err(mismatch(HandleKind::Site, other.kind())),
+                [other, _] => return Err(mismatch(HandleKind::AssemblyOut, other.kind())),
+            };
+            Ok(Value::Null)
+        }
+        "error_at" => {
+            args.arity(4)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <String as FromArg>::from_arg(table, args, 2)?;
+            let a3 = <Value as FromArg>::from_arg(table, args, 3)?;
+            match table.entries_mut(method, [handle, args.handle(0)?])? {
+                [Entry::AssemblyOut(this), Entry::Site(a0)] => this.error_at(&**a0, &a1, &a2, a3),
+                [Entry::AssemblyOut(_), other] => return Err(mismatch(HandleKind::Site, other.kind())),
+                [other, _] => return Err(mismatch(HandleKind::AssemblyOut, other.kind())),
+            }?;
+            Ok(Value::Null)
+        }
+        "report" => {
+            args.arity(1)?;
+            let a0 = <Diagnostic as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, AssemblyOut, AssemblyOut);
+            this.report(a0)?;
+            Ok(Value::Null)
+        }
+        _ => Err(no_method(HandleKind::AssemblyOut, method)),
+    }
+}
+
+/// The methods of the kind `site` (`Site`).
+fn site<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "command" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, Site, Site);
+            let answer = this.command();
+            answer.into_reply(table)
+        }
+        "record" => {
+            args.arity(0)?;
+            let this = &**entry!(table, handle, Site, Site);
+            let answer = this.record();
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::Site, method)),
+    }
+}
+
+/// The methods of the kind `fragment` (`Fragment`).
+fn fragment<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "tree" => {
+            args.arity(0)?;
+            let this = entry!(table, handle, Fragment, Fragment).clone();
+            let answer = this.tree();
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::Fragment, method)),
+    }
+}
+
+/// The methods of the kind `piece_decl` (`PieceDecl`).
+fn piece_decl<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "default_on" => {
+            args.arity(1)?;
+            let a0 = <bool as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, PieceDecl, PieceDecl).clone();
+            let answer = this.default_on(a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::PieceDecl, method)),
+    }
+}
+
+/// The methods of the kind `piece_command` (`PieceCommand`).
+fn piece_command<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "docs" => {
+            args.arity(1)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, PieceCommand, PieceCommand).clone();
+            let answer = this.docs(a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::PieceCommand, method)),
+    }
+}
+
+/// The methods of the kind `piece_use` (`PieceUse`).
+fn piece_use<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "show" => {
+            args.arity(2)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <Option<String> as FromArg>::from_arg(table, args, 1)?;
+            let this = entry!(table, handle, PieceUse, PieceUse);
+            this.show(&a0, a1);
+            Ok(Value::Null)
+        }
+        "error" => {
+            args.arity(3)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <Value as FromArg>::from_arg(table, args, 2)?;
+            let this = entry!(table, handle, PieceUse, PieceUse);
+            this.error(&a0, &a1, a2)?;
+            Ok(Value::Null)
+        }
+        _ => Err(no_method(HandleKind::PieceUse, method)),
+    }
+}
+
+/// The methods of the kind `parsed_metadata` (`ParsedMetadata`).
+fn parsed_metadata<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "value_at" => {
+            args.arity(1)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let this = &**entry!(table, handle, ParsedMetadata, ParsedMetadata);
+            let answer = this.value_at(&a0);
+            answer.into_reply(table)
+        }
+        "text" => {
+            args.arity(1)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let this = &**entry!(table, handle, ParsedMetadata, ParsedMetadata);
+            let answer = this.text(&a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::ParsedMetadata, method)),
+    }
+}
+
 /// The methods of the kind `value_bindings` (`ValueBindings`).
 fn value_bindings<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
     match method {
@@ -1608,6 +2009,14 @@ fn value_bindings<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, a
             let a1 = <Box<dyn Tree> as FromArg>::from_arg(table, args, 1)?;
             let this = entry!(table, handle, ValueBindings, ValueBindings).clone();
             let answer = this.with(&a0, &*a1);
+            answer.into_reply(table)
+        }
+        "with_value" => {
+            args.arity(2)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <TemplateValue<'c> as FromArg>::from_arg(table, args, 1)?;
+            let this = entry!(table, handle, ValueBindings, ValueBindings).clone();
+            let answer = this.with_value(&a0, a1)?;
             answer.into_reply(table)
         }
         _ => Err(no_method(HandleKind::ValueBindings, method)),
@@ -1812,6 +2221,75 @@ fn rows<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args
     }
 }
 
+/// The methods of the kind `sites` (`Sites`).
+fn sites<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "pull" => {
+            args.arity(3)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <usize as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <usize as FromArg>::from_arg(table, args, 2)?;
+            let this = entry!(table, handle, Sites, Sites);
+            let answer = this.group(a0, a1, a2);
+            Group(answer).into_reply(table)
+        }
+        "get" => {
+            args.arity(1)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, Sites, Sites);
+            let answer = this.get(a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::Sites, method)),
+    }
+}
+
+/// The methods of the kind `ref_point_records` (`RefPointRecords`).
+fn ref_point_records<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "pull" => {
+            args.arity(3)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <usize as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <usize as FromArg>::from_arg(table, args, 2)?;
+            let this = entry!(table, handle, RefPointRecords, RefPointRecords);
+            let answer = this.group(a0, a1, a2);
+            Group(answer).into_reply(table)
+        }
+        "get" => {
+            args.arity(1)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, RefPointRecords, RefPointRecords);
+            let answer = this.get(a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::RefPointRecords, method)),
+    }
+}
+
+/// The methods of the kind `site_resolutions` (`SiteResolutions`).
+fn site_resolutions<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
+    match method {
+        "pull" => {
+            args.arity(3)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <usize as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <usize as FromArg>::from_arg(table, args, 2)?;
+            let this = entry!(table, handle, SiteResolutions, SiteResolutions);
+            let answer = this.group(a0, a1, a2);
+            Group(answer).into_reply(table)
+        }
+        "get" => {
+            args.arity(1)?;
+            let a0 = <usize as FromArg>::from_arg(table, args, 0)?;
+            let this = entry!(table, handle, SiteResolutions, SiteResolutions);
+            let answer = this.get(a0);
+            answer.into_reply(table)
+        }
+        _ => Err(no_method(HandleKind::SiteResolutions, method)),
+    }
+}
+
 /// The methods of the kind `nodes` (`Nodes`, the sequence of a `Vec<Box<dyn Node>>`).
 fn nodes<'c>(table: &mut CallTable<'c>, handle: Handle, method: &str, args: &Args<'_>) -> Result<Value, ExtError> {
     match method {
@@ -1899,6 +2377,16 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             }?;
             answer.into_reply(table)
         }
+        ("core/piece", "PieceDecl::tree") => {
+            args.arity(5)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <PiecePlace as FromArg>::from_arg(table, args, 2)?;
+            let a3 = <Arc<dyn BuildPieceNode> as FromArg>::from_arg(table, args, 3)?;
+            let a4 = <String as FromArg>::from_arg(table, args, 4)?;
+            let answer = crate::api::core::piece::PieceDecl::tree(a0, a1, a2, a3, a4);
+            answer.into_reply(table)
+        }
         ("host", "path") => {
             args.arity(2)?;
             let a0 = <String as FromArg>::from_arg(table, args, 0)?;
@@ -1906,10 +2394,32 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             let answer = crate::api::host::path(&a0, &a1)?;
             answer.into_reply(table)
         }
+        ("lang", "written_origin") => {
+            args.arity(1)?;
+            let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
+            let answer = crate::api::lang::written_origin(&*a0);
+            answer.into_reply(table)
+        }
+        ("lang/copy", "copy_pieces_into_value") => {
+            args.arity(4)?;
+            let a1 = <Vec<ValuePiece<'c>> as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 2)?;
+            let a3 = <ValueContent as FromArg>::from_arg(table, args, 3)?;
+            let a0 = entry!(table, args.handle(0)?, FlmRegistry, FlmRegistry);
+            let answer = crate::api::lang::copy::copy_pieces_into_value(&**a0, &a1, &*a2, a3)?;
+            answer.into_reply(table)
+        }
         ("lang/mint", "arg_def_from_code") => {
             args.arity(1)?;
             let a0 = <String as FromArg>::from_arg(table, args, 0)?;
             let answer = crate::api::lang::mint::arg_def_from_code(&a0)?;
+            answer.into_reply(table)
+        }
+        ("lang/mint", "key_vals_argument") => {
+            args.arity(2)?;
+            let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let answer = crate::api::lang::mint::key_vals_argument(&*a0, &a1)?;
             answer.into_reply(table)
         }
         ("lang/movable", "tied_nodes") => {
@@ -1985,6 +2495,13 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             let answer = crate::api::math_passthrough::latex::environment_rule_named(&a0);
             answer.into_reply(table)
         }
+        ("model/doc", "Fragment::new") => {
+            args.arity(2)?;
+            let a0 = <Box<dyn Tree> as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <FragmentLayout as FromArg>::from_arg(table, args, 1)?;
+            let answer = crate::api::model::doc::Fragment::new(&*a0, a1);
+            answer.into_reply(table)
+        }
         ("stdlib/backends/html", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/backends/html"))
@@ -2041,6 +2558,67 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             }?;
             answer.into_reply(table)
         }
+        ("stdlib/backends/pieces", "pieces_of_tree") => {
+            args.arity(2)?;
+            let a1 = <Box<dyn Tree> as FromArg>::from_arg(table, args, 1)?;
+            let a0 = entry!(table, args.handle(0)?, FlmRegistry, FlmRegistry);
+            let answer = crate::api::stdlib::backends::pieces::pieces_of_tree(&**a0, &*a1);
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "own_trees") => {
+            args.arity(2)?;
+            let a1 = <PieceTrees as FromArg>::from_arg(table, args, 1)?;
+            let a0 = entry!(table, args.handle(0)?, StageCx, StageCx);
+            let answer = crate::api::stdlib::backends::pieces::own_trees(&**a0, &a1);
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "content_trees") => {
+            args.arity(2)?;
+            let a1 = <PieceTrees as FromArg>::from_arg(table, args, 1)?;
+            let a0 = entry!(table, args.handle(0)?, StageCx, StageCx);
+            let answer = crate::api::stdlib::backends::pieces::content_trees(&**a0, &a1);
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "trees_placed_in_pieces") => {
+            args.arity(3)?;
+            let a1 = <PieceTrees as FromArg>::from_arg(table, args, 1)?;
+            let answer = match table.entries_mut(method, [args.handle(0)?, args.handle(2)?])? {
+                [Entry::StageCx(a0), Entry::LoweredTrees(a2)] => crate::api::stdlib::backends::pieces::trees_placed_in_pieces(&**a0, &a1, &**a2),
+                [Entry::StageCx(_), other] => return Err(mismatch(HandleKind::LoweredTrees, other.kind())),
+                [other, _] => return Err(mismatch(HandleKind::StageCx, other.kind())),
+            };
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "content_trees_outside_pieces") => {
+            args.arity(3)?;
+            let a1 = <PieceTrees as FromArg>::from_arg(table, args, 1)?;
+            let answer = match table.entries_mut(method, [args.handle(0)?, args.handle(2)?])? {
+                [Entry::StageCx(a0), Entry::LoweredTrees(a2)] => crate::api::stdlib::backends::pieces::content_trees_outside_pieces(&**a0, &a1, &**a2),
+                [Entry::StageCx(_), other] => return Err(mismatch(HandleKind::LoweredTrees, other.kind())),
+                [other, _] => return Err(mismatch(HandleKind::StageCx, other.kind())),
+            };
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "PieceCommand::new") => {
+            args.arity(4)?;
+            let a0 = <String as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <Vec<ArgDef> as FromArg>::from_arg(table, args, 2)?;
+            let a3 = <Arc<dyn ShowsPieces> as FromArg>::from_arg(table, args, 3)?;
+            let answer = crate::api::stdlib::backends::pieces::PieceCommand::new(a0, a1, a2, a3);
+            answer.into_reply(table)
+        }
+        ("stdlib/backends/pieces", "piece_command") => {
+            args.arity(2)?;
+            let a1 = <PieceCommand as FromArg>::from_arg(table, args, 1)?;
+            let a0 = entry!(table, args.handle(0)?, Builder, FeatureBuilder);
+            crate::api::stdlib::backends::pieces::piece_command(&mut **a0, a1)?;
+            Ok(Value::Null)
+        }
+        ("stdlib/backends/pieces", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/backends/pieces"))
+        }
         ("stdlib/backends/pres", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/backends/pres"))
@@ -2056,6 +2634,25 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
         ("stdlib/features/compose", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/features/compose"))
+        }
+        ("stdlib/features/headings", "heading_kinds") => {
+            args.arity(1)?;
+            let a0 = entry!(table, args.handle(0)?, FlmRegistry, FlmRegistry);
+            let answer = crate::api::stdlib::features::headings::heading_kinds(&**a0);
+            answer.into_reply(table)
+        }
+        ("stdlib/features/headings", "heading_node") => {
+            args.arity(4)?;
+            let a1 = <String as FromArg>::from_arg(table, args, 1)?;
+            let a2 = <Vec<ValuePiece<'c>> as FromArg>::from_arg(table, args, 2)?;
+            let a3 = <Vec<Label> as FromArg>::from_arg(table, args, 3)?;
+            let a0 = entry!(table, args.handle(0)?, FlmRegistry, FlmRegistry);
+            let answer = crate::api::stdlib::features::headings::heading_node(&**a0, &a1, a2, &a3)?;
+            answer.into_reply(table)
+        }
+        ("stdlib/features/headings", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/features/headings"))
         }
         ("stdlib/features/math", "formula_attributes") => {
             args.arity(3)?;
@@ -2184,9 +2781,17 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             args.arity(0)?;
             Ok(names("stdlib/features/math"))
         }
+        ("stdlib/features/metadata", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/features/metadata"))
+        }
         ("stdlib/features/numbering", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/features/numbering"))
+        }
+        ("stdlib/features/refpoints", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/features/refpoints"))
         }
         ("stdlib/features/refs", "label_fields_arg") => {
             args.arity(0)?;
@@ -2205,15 +2810,10 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
             let answer = crate::api::stdlib::features::refs::point_labels(&a0);
             answer.into_reply(table)
         }
-        ("stdlib/features/refs", "stage_label") => {
-            args.arity(4)?;
-            let a2 = <String as FromArg>::from_arg(table, args, 2)?;
-            let a3 = <Option<Label> as FromArg>::from_arg(table, args, 3)?;
-            let answer = match table.entries_mut(method, [args.handle(0)?, args.handle(1)?])? {
-                [Entry::LowerCx(a0), Entry::Lowerer(a1)] => crate::api::stdlib::features::refs::stage_label(&mut **a0, &mut **a1, &a2, a3),
-                [Entry::LowerCx(_), other] => return Err(mismatch(HandleKind::Lowerer, other.kind())),
-                [other, _] => return Err(mismatch(HandleKind::LowerCx, other.kind())),
-            }?;
+        ("stdlib/features/refs", "site_targets") => {
+            args.arity(1)?;
+            let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
+            let answer = crate::api::stdlib::features::refs::site_targets(&*a0);
             answer.into_reply(table)
         }
         ("stdlib/features/refs", "stage_label_group") => {
@@ -2230,6 +2830,12 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
         ("stdlib/features/refs", "names") => {
             args.arity(0)?;
             Ok(names("stdlib/features/refs"))
+        }
+        ("stdlib/features/userdefs", "DefinitionData::new") => {
+            args.arity(1)?;
+            let a0 = <Value as FromArg>::from_arg(table, args, 0)?;
+            let answer = crate::api::stdlib::features::userdefs::DefinitionData::new(a0)?;
+            answer.into_reply(table)
         }
         ("stdlib/features/userdefs", "element_name_under") => {
             args.arity(2)?;
@@ -2253,6 +2859,24 @@ pub(crate) fn module<'c>(table: &mut CallTable<'c>, path: &str, method: &str, ar
                 [Entry::LowerCx(_), other] => return Err(mismatch(HandleKind::Lowerer, other.kind())),
                 [other, _] => return Err(mismatch(HandleKind::LowerCx, other.kind())),
             }?;
+            answer.into_reply(table)
+        }
+        ("stdlib/features/xnotes", "names") => {
+            args.arity(0)?;
+            Ok(names("stdlib/features/xnotes"))
+        }
+        ("stdlib/placing", "placing_command") => {
+            args.arity(2)?;
+            let a1 = <PlacingCommand as FromArg>::from_arg(table, args, 1)?;
+            let a0 = entry!(table, args.handle(0)?, Builder, FeatureBuilder);
+            crate::api::stdlib::placing::placing_command(&mut **a0, a1)?;
+            Ok(Value::Null)
+        }
+        ("techy/extract", "keyvals_argument") => {
+            args.arity(2)?;
+            let a0 = <Box<dyn Node<'c> + 'c> as FromArg>::from_arg(table, args, 0)?;
+            let a1 = <usize as FromArg>::from_arg(table, args, 1)?;
+            let answer = crate::api::techy::extract::keyvals_argument(&*a0, a1)?;
             answer.into_reply(table)
         }
         ("techy/extract", "parse_keyval_drop_annotations") => {

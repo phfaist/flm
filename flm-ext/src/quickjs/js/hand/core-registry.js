@@ -1,8 +1,8 @@
 // The hand-written parts of `flm:core/registry`, spliced into the generated
 // stub `api/core/registry.js` by `tests/api_surface.rs` (each marker's text
 // up to the next marker): the builder's `feature` (answered in a rehearsal
-// without calling Rust), its `stage`, `rewrite_stage` and `backend` (the
-// protocol for stage objects), its `contribute_to`, `contribute_first_to` and
+// without calling Rust), its `stage`, `rewrite_stage`, `assembly_stage` and
+// `backend` (the protocol for stage objects), its `contribute_to`, `contribute_first_to` and
 // `peer_slot` (the protocol for handler objects: a citation provider or a
 // template module is recorded by its name before the call, so that a
 // rehearsal finds it and a template module's `describe` finds it while
@@ -18,6 +18,7 @@
 //   b.stage({ decl(), needs(), run(cx, out) })            `needs` optional
 //   b.rewrite_stage({ decl(), needs(), restage(node, cx, rs) })
 //                                                          `needs` optional; `decl()` a `RewriteDecl`
+//   b.assembly_stage({ decl(), assemble(cx, out) })        `decl()` an `AssemblyDecl`
 //   b.backend(new BackendDef(name, native, lowering, emit, final_stage).docs(text))
 //                                                          each stage a stage object or a `LibraryStage`
 //                                                          (`new LoweringStage(backend)`)
@@ -25,14 +26,17 @@
 //   b.table_named(name, StandardTable.ArtifactSet, docs)
 //   b.presentation_element(name, docs)
 //   b.contribute_to(slot, value), b.contribute_first_to(slot, value), b.peer_slot(slot, value)
-//                                                          `value` data, a citation provider or a template module;
+//                                                          `value` data, a citation provider, a template module or
+//                                                          a `PieceDecl`;
 //                                                          data given to a standard data-valued slot
 //                                                          (`flm.numbering.counters`, …) is that slot's data form
 //   b.attach(element, aspect)                              `aspect` e.g. `Aspect.Sectioning({ level(node) })`
+//   b.placeholder_function(name, docs, (a, b) => …)        the function receives the values as positional parameters
 //   b.late_init({ late_init(lang, diags) }), b.finalizer({ finalize(b) })
 import { Needs } from "flm:core/stage";
-import { record_rewrite, lend_rewrite, contributed } from "flm:_runtime";
+import { record_rewrite, lend_rewrite, record_assembly, lend_assembly, contributed } from "flm:_runtime";
 import { aspect_for, record_late_init, record_finalizer, lend_late_init, lend_finalizer } from "flm:_runtime";
+import { record_placeholder_function, lend_placeholder_function } from "flm:_runtime";
 
 // @hand method FeatureBuilder.feature
   // The registering feature's name (in a rehearsal, without calling Rust).
@@ -54,6 +58,15 @@ import { aspect_for, record_late_init, record_finalizer, lend_late_init, lend_fi
     const needs = typeof stage.needs === "function" ? stage.needs() : new Needs();
     record_rewrite(decl.name, stage);
     if (this._token !== null) return call(this, "rewrite_stage", [lend_rewrite(decl, needs)]);
+  }
+// @hand method FeatureBuilder.assembly_stage
+  // An assembly stage object `{ decl(), assemble(cx, out) }`. Recorded under
+  // its stage name, so that the engine instance of the thread that makes the
+  // document finds it again.
+  assembly_stage(stage) {
+    const decl = stage.decl();
+    record_assembly(decl.name, stage);
+    if (this._token !== null) return call(this, "assembly_stage", [lend_assembly(decl)]);
   }
 // @hand method FeatureBuilder.backend
   // Mirrors `FeatureBuilder::backend`: registers the backend `def`, its three
@@ -117,22 +130,24 @@ export class OutputDef {
   }
 }
 // @hand method FeatureBuilder.contribute_to
-  // Mirrors `FeatureBuilder::contribute_to`: contributes `value` (data, a citation provider or a
-  // template module) to the service slot `slot`, after every value contributed to it so far.
+  // Mirrors `FeatureBuilder::contribute_to`: contributes `value` (data, a citation provider, a
+  // template module or a piece declaration) to the service slot `slot`, after every value
+  // contributed to it so far.
   contribute_to(slot, value) {
     const sent = contributed(slot, value, this._token === null);
     if (this._token !== null) return call(this, "contribute_to", [slot, sent]);
   }
 // @hand method FeatureBuilder.contribute_first_to
-  // Mirrors `FeatureBuilder::contribute_first_to`: contributes `value` (data) to the service slot
-  // `slot`, before every value appended to it.
+  // Mirrors `FeatureBuilder::contribute_first_to`: contributes `value` (data, or a piece
+  // declaration for `flm.pieces`) to the service slot `slot`, before every value appended to it.
   contribute_first_to(slot, value) {
     const sent = contributed(slot, value, this._token === null);
     if (this._token !== null) return call(this, "contribute_first_to", [slot, sent]);
   }
 // @hand method FeatureBuilder.peer_slot
-  // Mirrors `FeatureBuilder::peer_slot`: contributes `value` (data, a citation provider or a
-  // template module) to the service slot `slot`, which another feature is expected to declare.
+  // Mirrors `FeatureBuilder::peer_slot`: contributes `value` (data, a citation provider, a
+  // template module or a piece declaration) to the service slot `slot`, which another feature is
+  // expected to declare.
   peer_slot(slot, value) {
     const sent = contributed(slot, value, this._token === null);
     if (this._token !== null) return call(this, "peer_slot", [slot, sent]);
@@ -145,6 +160,13 @@ export class OutputDef {
     const dispatching = this._token !== null;
     const given = aspect_for(element, aspect, dispatching);
     if (dispatching) return call(this, "attach", [element, given]);
+  }
+// @hand method FeatureBuilder.placeholder_function
+  // A placeholder function `(a, b, …) => value`, recorded under its name, and
+  // lent: it receives the values of the references as positional parameters.
+  placeholder_function(name, docs, f) {
+    record_placeholder_function(name, f);
+    if (this._token !== null) return call(this, "placeholder_function", [name, docs, lend_placeholder_function(name)]);
   }
 // @hand method FeatureBuilder.late_init
   // A late-initialization hook `{ late_init(lang, diags) }`, recorded by its

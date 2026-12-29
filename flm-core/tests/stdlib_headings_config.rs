@@ -35,10 +35,10 @@ use common::stdlib::{UNCHECKED_OUTPUT, assert_no_diagnostics, assert_only_unchec
 /// and a second command `quietsection` writing a `section` left out of the
 /// table of contents by default.
 fn custom_config() -> HeadingsConfig {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.push(HeadingDecl::new("appendix", 1).number_format(NumberTemplate::formats("#{Alph}")));
-    HeadingsConfig::new()
-        .headings(kinds)
+    let mut config = HeadingsConfig::new();
+    config.headings.push(HeadingDecl::new("appendix", 1).number_format(NumberTemplate::formats("#{Alph}")));
+    config
+        .command(HeadingCommand::new("appendix", "appendix"))
         .command(HeadingCommand::new("quietsection", "section").default_value("toc", "false"))
 }
 
@@ -109,7 +109,7 @@ fn a_host_kind_and_a_second_command_are_numbered_and_carry_their_attributes() {
         html.contains(
             "<h1 class=\"flm-pres-block--heading\" id=\"sec--Intro\" data-flm-heading=\"section\" \
              data-flm-level=\"1\" data-flm-toc=\"true\"><span class=\"flm-pres-span \
-             flm-heading-number\">1</span>. Intro</h1>"
+             flm-heading-number\">1</span>. <span class=\"flm-pres-span flm-heading-title\">Intro</span></h1>"
         ),
         "{html}"
     );
@@ -117,7 +117,7 @@ fn a_host_kind_and_a_second_command_are_numbered_and_carry_their_attributes() {
         html.contains(
             "id=\"sec--Quiet\" data-flm-heading=\"section\" data-flm-level=\"1\" \
              data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-number\">2</span>. \
-             Quiet</h1>"
+             <span class=\"flm-pres-span flm-heading-title\">Quiet</span></h1>"
         ),
         "{html}"
     );
@@ -126,21 +126,21 @@ fn a_host_kind_and_a_second_command_are_numbered_and_carry_their_attributes() {
         html.contains(
             "id=\"sec-extra\" data-flm-heading=\"appendix\" data-flm-level=\"1\" \
              data-flm-toc=\"true\"><span class=\"flm-pres-span flm-heading-number\">A</span>. \
-             Extra</h1>"
+             <span class=\"flm-pres-span flm-heading-title\">Extra</span></h1>"
         ),
         "{html}"
     );
-    assert!(html.contains("flm-heading-number\">B</span>. More</h1>"), "{html}");
+    assert!(html.contains("flm-heading-number\">B</span>. <span class=\"flm-pres-span flm-heading-title\">More</span></h1>"), "{html}");
     // A reference to the appendix shows the section sign and its letter.
     assert!(html.contains(">§&#x202F;B</a>"), "{html}");
 }
 
 #[test]
 fn a_kind_with_no_counter_is_never_numbered() {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.push(HeadingDecl::new("aside", 2).no_counter());
+    let mut config = HeadingsConfig::new();
+    config.headings.push(HeadingDecl::new("aside", 2).no_counter());
     let registry = registry_with(
-        HeadingsConfig::new().headings(kinds).numbering(HeadingNumbering::AllNumbered),
+        config.command(HeadingCommand::new("aside", "aside")).numbering(HeadingNumbering::AllNumbered),
     );
     let run = run(
         &registry,
@@ -178,7 +178,7 @@ fn numbered_false_is_the_star_and_neither_leaves_the_contents() {
     let starred = html_of(&registry, "\\section{A}\\section*{T}\n", numbering.clone());
     let unnumbered = html_of(&registry, "\\section{A}\\section[numbered=false]{T}\n", numbering);
     assert_eq!(starred, unnumbered);
-    assert!(starred.contains("data-flm-level=\"1\" data-flm-toc=\"true\">T</h1>"), "{starred}");
+    assert!(starred.contains("data-flm-level=\"1\" data-flm-toc=\"true\"><span class=\"flm-pres-span flm-heading-title\">T</span></h1>"), "{starred}");
 }
 
 #[test]
@@ -187,9 +187,9 @@ fn toc_false_leaves_the_contents_and_keeps_the_number() {
     let numbering = NumberingOptions::new;
     let html = html_of(&registry, "\\section[toc=false]{T}\n", numbering());
     assert!(html.contains("data-flm-toc=\"false\"><span"), "{html}");
-    assert!(html.contains("flm-heading-number\">1</span>. T"), "{html}");
+    assert!(html.contains("flm-heading-number\">1</span>. <span class=\"flm-pres-span flm-heading-title\">T</span>"), "{html}");
     let html = html_of(&registry, "\\section*[toc=false]{T}\n", numbering());
-    assert!(html.contains("data-flm-toc=\"false\">T</h1>"), "{html}");
+    assert!(html.contains("data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">T</span></h1>"), "{html}");
     // A later key replaces an earlier one, and the bracket replaces the
     // command's defaults.
     let html = html_of(&registry, "\\section[toc=false, toc=true]{T}\n", numbering());
@@ -201,9 +201,9 @@ fn toc_false_leaves_the_contents_and_keeps_the_number() {
 
 #[test]
 fn a_kind_that_skips_the_contents_ignores_toc_true_silently() {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.push(HeadingDecl::new("aside", 2).no_counter().skip_toc(true));
-    let registry = registry_with(HeadingsConfig::new().headings(kinds));
+    let mut config = HeadingsConfig::new();
+    config.headings.push(HeadingDecl::new("aside", 2).no_counter().skip_toc(true));
+    let registry = registry_with(config.command(HeadingCommand::new("aside", "aside")));
     // `html_of` fails on any report, so nothing is reported for the key.
     let html = html_of(&registry, "\\aside[toc=true]{T}\n", NumberingOptions::new());
     assert!(html.contains("data-flm-heading=\"aside\" data-flm-level=\"2\" data-flm-toc=\"false\""));
@@ -215,10 +215,11 @@ fn a_kind_that_skips_the_contents_ignores_toc_true_silently() {
 fn each_key_the_heading_cannot_take_is_reported_once_per_render() {
     let registry = registry_with(HeadingsConfig::new());
     let text = "\\section[alt, pdfbookmark=B, color=red, numbered=maybe]{T}\n";
+    // The check of the keys comes before the lowering of the heading.
     let expected = [
+        (String::from("flm.key-vals.unknown-key"), Severity::Error),
         (String::from("flm.heading.missing-value"), Severity::Error),
         (String::from("flm.heading.key-not-implemented"), Severity::Warning),
-        (String::from("flm.heading.unknown-key"), Severity::Error),
         (String::from("flm.heading.bad-value"), Severity::Error),
     ];
     for workflow in [html::WORKFLOW, text::WORKFLOW, latex_recomposed::WORKFLOW] {
@@ -250,7 +251,7 @@ fn a_bracket_whose_keys_are_not_text_is_reported_and_ignored() {
         NumberingOptions::new(),
         OptionValues::new(),
     );
-    assert_eq!(reports(&run), [(String::from("flm.heading.unreadable-options"), Severity::Error)]);
+    assert_eq!(reports(&run), [(String::from("flm.key-vals.unknown-key"), Severity::Error)]);
     assert_eq!(printed(&run), "T\n=\n");
 }
 
@@ -307,7 +308,7 @@ fn the_html_tag_follows_the_render_option_and_the_attributes_do_not_change() {
     assert!(
         html.contains(
             "<h2 class=\"flm-pres-block--heading\" id=\"sec--A\" data-flm-heading=\"section\" \
-             data-flm-level=\"1\" data-flm-toc=\"true\">A</h2>"
+             data-flm-level=\"1\" data-flm-toc=\"true\"><span class=\"flm-pres-span flm-heading-title\">A</span></h2>"
         ),
         "{html}"
     );
@@ -322,9 +323,9 @@ fn two_configurations_that_differ_in_a_declaration_or_a_default_digest_different
     let digest = |headings: HeadingsConfig| registry_with(headings).digest();
     let shipped = digest(HeadingsConfig::new());
     assert_eq!(shipped, digest(HeadingsConfig::new()));
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds[1] = kinds[1].clone().number_format(NumberTemplate::formats("#{roman}"));
-    assert_ne!(shipped, digest(HeadingsConfig::new().headings(kinds)));
+    let mut config = HeadingsConfig::new();
+    config.headings[1] = config.headings[1].clone().number_format(NumberTemplate::formats("#{roman}"));
+    assert_ne!(shipped, digest(config));
     let quiet = |value: &str| {
         HeadingsConfig::new()
             .command(HeadingCommand::new("quietsection", "section").default_value("toc", value))
@@ -335,11 +336,11 @@ fn two_configurations_that_differ_in_a_declaration_or_a_default_digest_different
 #[test]
 fn the_parents_of_the_paragraph_kind_enter_the_digest() {
     let digest = |headings: HeadingsConfig| registry_with(headings).digest();
-    let mut kinds = HeadingsConfig::new().headings;
-    let paragraph = kinds.iter_mut().find(|kind| kind.name.as_str() == "paragraph").unwrap();
+    let mut config = HeadingsConfig::new();
+    let paragraph = config.headings.iter_mut().find(|kind| kind.name.as_str() == "paragraph").unwrap();
     *paragraph =
         paragraph.clone().within(Within::parent("flm.headings.subsubsection").displayed_bare());
-    assert_ne!(digest(HeadingsConfig::new()), digest(HeadingsConfig::new().headings(kinds)));
+    assert_ne!(digest(HeadingsConfig::new()), digest(config));
 }
 
 #[test]

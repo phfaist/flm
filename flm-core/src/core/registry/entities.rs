@@ -954,19 +954,19 @@ pub trait Finalizer: Send + Sync {
     ///
     /// Return a [`BuildError`] to refuse the build. The build records it
     /// attributed to the feature that registered this finalizer (an error
-    /// other than [`BuildError::Feature`] and
+    /// other than [`BuildError::Feature`], [`BuildError::Refused`] and
     /// [`BuildError::ContributionAfterAssembly`] is wrapped in a
     /// [`BuildError::Feature`]), runs the other finalizers, and then fails at
     /// the end of the finalize phase.
     fn finalize(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError>;
 }
 
-/// The error a [`LateInit`] hook returns when the hook itself cannot do its
-/// work.
+/// The error a [`LateInit`] hook returns to fail the registry build.
 ///
-/// A problem with the configuration the hook prepares (for example, a template
-/// that does not parse) is not a failure of the hook: the hook writes it to
-/// the build diagnostics instead (see [`LateInit::late_init`]).
+/// A hook returns it when the hook itself cannot do its work, and when a text
+/// of its configuration that its feature cannot work without does not compile
+/// (for example, a numbering template). A problem that leaves the registry
+/// usable goes to the build diagnostics instead (see [`LateInit`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LateInitError {
     /// What failed, as text for a person to read.
@@ -998,15 +998,22 @@ impl std::error::Error for LateInitError {}
 /// declare. This hook runs after the language is complete, so each template is
 /// parsed once, when the registry is built, instead of once per use.
 ///
-/// The hook keeps two kinds of problem apart. A problem with the
-/// *configuration* it prepares (a template that does not parse, or a warning
-/// about one) is not a failure of the hook: the hook writes it to `diags`, and
-/// the finished registry holds it among its **build diagnostics**
-/// ([`FlmRegistry::build_diagnostics`](super::FlmRegistry::build_diagnostics)),
-/// which the embedding program can report once per build. The registry is
-/// still built. (The user-definitions feature, for example, reports a refused
-/// definition again wherever a document uses it.) Returning `Err` means that the hook itself could not do its work, and the
-/// registry build fails.
+/// A problem the hook finds has one of two outcomes:
+///
+/// - **The registry build fails.** The hook returns `Err` when the hook itself
+///   cannot do its work, and when a text of its configuration does not compile
+///   and the feature cannot work without it (a numbering template, the
+///   heading of a theorem kind, the template of a metadata piece). Such a text
+///   is configuration: it is reported once, when the registry is built, and
+///   not again in every document.
+/// - **A diagnostic, and the registry is built.** The hook writes the problem
+///   to `diags`, and the finished registry holds it among its **build
+///   diagnostics**
+///   ([`FlmRegistry::build_diagnostics`](super::FlmRegistry::build_diagnostics)),
+///   which the embedding program can report once per build. This is the
+///   outcome of a warning, and of a fault in an item that documents use by
+///   name and whose uses are reported again: the user-definitions feature, for
+///   example, reports a refused definition again wherever a document uses it.
 ///
 /// A value that the hook builds against the language (a compiled template, a
 /// parsed tree) and that an element's data or aspect reads is stored in a
@@ -1015,12 +1022,15 @@ impl std::error::Error for LateInitError {}
 /// Register a hook with
 /// [`FeatureBuilder::late_init`](super::FeatureBuilder::late_init).
 pub trait LateInit: Send + Sync {
-    /// Prepares what needs the finished language `lang`, and writes every
-    /// problem with the configuration to `diags`.
+    /// Prepares what needs the finished language `lang`, and writes to
+    /// `diags` every problem that leaves the registry usable (see
+    /// [`LateInit`]).
     ///
     /// # Errors
     ///
-    /// A [`LateInitError`] when the hook itself fails. The build records it as
+    /// A [`LateInitError`] when the hook itself fails, or when a text of the
+    /// configuration that the feature cannot work without does not compile.
+    /// The build records it as
     /// a [`BuildError::LateInit`] attributed to the feature that registered
     /// the hook, runs the other hooks, and then fails at the end of the
     /// late-initialization phase.

@@ -7,7 +7,7 @@
       "name": "flm.heading",
       "values": [
         {
-          "number": 50,
+          "number": 51,
           "commands": [
             {
               "kind": "macro",
@@ -22,7 +22,7 @@
           ]
         },
         {
-          "number": 51,
+          "number": 52,
           "commands": [
             {
               "kind": "macro",
@@ -37,7 +37,7 @@
           ]
         },
         {
-          "number": 52,
+          "number": 53,
           "commands": [
             {
               "kind": "macro",
@@ -52,7 +52,7 @@
           ]
         },
         {
-          "number": 53,
+          "number": 54,
           "commands": [
             {
               "kind": "macro",
@@ -67,7 +67,7 @@
           ]
         },
         {
-          "number": 54,
+          "number": 55,
           "commands": [
             {
               "kind": "macro",
@@ -80,6 +80,15 @@
             "flm_core::model::aspects::Sectioning",
             "flm_core::model::aspects::Referenceable"
           ]
+        },
+        {
+          "number": 56,
+          "commands": [],
+          "aspects": [
+            "flm_core::model::aspects::BlockRoleAspect",
+            "flm_core::model::aspects::Sectioning",
+            "flm_core::model::aspects::Referenceable"
+          ]
         }
       ]
     },
@@ -87,7 +96,7 @@
       "name": "flm.heading.number",
       "values": [
         {
-          "number": 55,
+          "number": 57,
           "commands": [],
           "aspects": [
             "flm_core::model::aspects::BlockRoleAspect"
@@ -98,6 +107,33 @@
   ],
   "declares": [
     {
+      "namespace": "capability",
+      "entries": [
+        {
+          "name": "flm.headings.effective-settings",
+          "owner": "headings"
+        }
+      ]
+    },
+    {
+      "namespace": "table",
+      "entries": [
+        {
+          "name": "flm.headings.effective-settings",
+          "owner": "headings"
+        }
+      ]
+    },
+    {
+      "namespace": "stage",
+      "entries": [
+        {
+          "name": "flm.headings.write-effective-settings",
+          "owner": "headings"
+        }
+      ]
+    },
+    {
       "namespace": "lowering-rule",
       "entries": [
         {
@@ -106,6 +142,10 @@
         },
         {
           "name": "flm.heading.lower.default",
+          "owner": "headings"
+        },
+        {
+          "name": "flm.heading.lower.parts",
           "owner": "headings"
         },
         {
@@ -127,6 +167,15 @@
         },
         {
           "name": "HeadingsLatexOptions",
+          "owner": "headings"
+        }
+      ]
+    },
+    {
+      "namespace": "service-slot",
+      "entries": [
+        {
+          "name": "flm.headings.kinds",
           "owner": "headings"
         }
       ]

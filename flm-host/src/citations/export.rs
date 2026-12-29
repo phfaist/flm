@@ -2,7 +2,7 @@
 //! into one file, in BibTeX ([`BIBTEX`], `flm render -p bibtex`) or in CSL-JSON
 //! ([`CSL_JSON`], `flm render -p csl-json`).
 //!
-//! The feature `citations-standard` ([`crate::stdpkg::citations_standard`]) registers the
+//! The feature `citations-standard` ([`crate::citations::citations_standard`]) registers the
 //! two outputs, each with a workflow of the same name, and three stages:
 //!
 //! - the stage [`RECORDS_STAGE`] reads the cited citation keys from the library's table

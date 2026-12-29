@@ -125,7 +125,7 @@ fn a_provider_answers_from_a_file_and_leaves_the_rest_to_the_next() {
     let (out, diagnostics) = text_and_diagnostics(&registry, "A \\cite{knuth84}. B \\cite{lamport94,shor95}. C \\cite{unknown}.");
     assert_eq!(
         out,
-        "A\u{a0}[1]. B\u{a0}[2,3]. C\u{a0}[4].\n\nReferences\n----------\n\n[1] Knuth, The TeXbook\n\n[2] Lamport, LaTeX\n\n\
+        "A\u{a0}[1]. B\u{a0}[2,3]. C\u{a0}[4].\n\nReferences\n==========\n\n[1] Knuth, The TeXbook\n\n[2] Lamport, LaTeX\n\n\
          [3] Shor, 1995\n\n[4] unknown built\n"
     );
     // The first provider was asked about every key in one call; the second
@@ -144,7 +144,7 @@ fn two_spellings_with_one_identity_are_one_work() {
     let provider = Arc::new(FromFile { name: "bib.file".to_string(), calls: Arc::default() });
     let registry = registry_with([bib(provider, &host).package()]);
     let (out, diagnostics) = text_and_diagnostics(&registry, "A \\cite{Knuth84}. B \\cite{knuth84}. C \\cite{shor95}.");
-    assert_eq!(out, "A\u{a0}[1]. B\u{a0}[1]. C\u{a0}[2].\n\nReferences\n----------\n\n[1] Knuth, The TeXbook\n\n[2] Shor, 1995\n");
+    assert_eq!(out, "A\u{a0}[1]. B\u{a0}[1]. C\u{a0}[2].\n\nReferences\n==========\n\n[1] Knuth, The TeXbook\n\n[2] Shor, 1995\n");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
@@ -259,7 +259,7 @@ fn a_provider_speaking_json_answers_through_the_conversions() {
     // The key whose answer is an error keeps its number, its entry dropped.
     assert_eq!(
         out,
-        "A\u{a0}[1–4].\n\nReferences\n----------\n\n[1] knuth84\n\n[2] Shor, 1995\n\n[3] lamport94 built\n\n\
+        "A\u{a0}[1–4].\n\nReferences\n==========\n\n[1] knuth84\n\n[2] Shor, 1995\n\n[3] lamport94 built\n\n\
          [4] [dropped: bibliography entry]\n"
     );
     assert_eq!(

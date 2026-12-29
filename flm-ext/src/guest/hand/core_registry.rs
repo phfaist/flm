@@ -1,9 +1,10 @@
 //! The guest's own types of `flm:core/registry` that hold handler objects
 //! ([`BackendDef`], [`BackendStage`], [`Contributed`]), the handler traits
 //! [`LateInit`] and [`Finalizer`], and the record-and-lend methods of the
-//! builder (`FeatureBuilder::feature`, `stage`, `rewrite_stage`, `backend`,
+//! builder (`FeatureBuilder::feature`, `stage`, `rewrite_stage`,
+//! `assembly_stage`, `backend`,
 //! `contribute_to`, `contribute_first_to`, `peer_slot`, `attach`,
-//! `late_init`, `finalizer`), the twins of the prelude's fragment
+//! `placeholder_function`, `late_init`, `finalizer`), the twins of the prelude's fragment
 //! `core-registry.js`: each records its handler objects in the running
 //! `register`'s record, then lends them and sends the call unless the
 //! builder is a rehearsal's, which sends nothing. Compiled into a program
@@ -34,9 +35,12 @@ use crate::binding::natives::{self, Act};
 use crate::guest::abi;
 #[cfg(not(feature = "native"))]
 use crate::guest::abi::ToArg;
+use crate::guest::core::assembly::AssemblyStage;
+use crate::guest::core::piece::PieceDecl;
 use crate::guest::core::registry::{FeatureBuilder, LibraryStage};
 use crate::guest::core::stage::{RewriteStage, Stage};
 use crate::guest::model::element::Aspect;
+use crate::guest::lang::rewrites::userdefs::PlaceholderFunction;
 use crate::guest::registry;
 use crate::guest::lang::{BuiltLang, FlmDiagnostics};
 use crate::guest::stdlib::features::citations::CitationProvider;
@@ -195,6 +199,10 @@ pub enum Contributed {
     CitationProvider(Arc<dyn CitationProvider>),
     /// A compose template module, for `flm.compose.templates`.
     TemplateModule(Arc<dyn TemplateModule>),
+    /// The declaration of a piece that is a tree of the document, for
+    /// `flm.pieces`; its object was recorded and lent by
+    /// [`PieceDecl::tree`].
+    Piece(PieceDecl),
 }
 
 /// The builder's methods that contribute to a service slot.
@@ -320,6 +328,33 @@ impl FeatureBuilder {
         }
     }
 
+    /// Mirrors [`FeatureBuilder::assembly_stage`](crate::api::core::registry::FeatureBuilder::assembly_stage):
+    /// declares the assembly stage `stage`, recorded under its stage name,
+    /// and lent.
+    ///
+    /// # Errors
+    ///
+    /// The host's refusal.
+    pub fn assembly_stage(&mut self, stage: Arc<dyn AssemblyStage>) -> Result<(), ExtError> {
+        let decl = stage.decl();
+        registry::record_assembly(&decl.name, stage)?;
+        let Some(handle) = self.handle else { return Ok(()) };
+        #[cfg(not(feature = "native"))]
+        {
+            let lent = registry::lend_assembly(&decl)?;
+            abi::call(handle, "assembly_stage", vec![handle_to_value(lent)])?;
+            Ok(())
+        }
+        #[cfg(feature = "native")]
+        {
+            abi::in_frame(Act::Assembly, "assembly_stage", |view| {
+                let stage = natives::lend_assembly(view, decl);
+                let this = entry!(view.table, handle, Builder, FeatureBuilder);
+                this.assembly_stage(stage)
+            })
+        }
+    }
+
     /// Mirrors [`FeatureBuilder::backend`](crate::api::core::registry::FeatureBuilder::backend):
     /// registers the backend `def`, its three stages as this feature's own.
     /// The stages are those the fields of `def` hold: each own stage among
@@ -378,7 +413,7 @@ impl FeatureBuilder {
         #[cfg(feature = "native")]
         {
             abi::in_frame(lending.act(method), method, |view| {
-                let value = lending.contributed(view);
+                let value = lending.contributed(view)?;
                 let this = entry!(view.table, handle, Builder, FeatureBuilder);
                 contributing.call(&mut **this, slot, value)
             })
@@ -386,9 +421,10 @@ impl FeatureBuilder {
     }
 
     /// Mirrors [`FeatureBuilder::contribute_to`](crate::api::core::registry::FeatureBuilder::contribute_to):
-    /// contributes `value` (data, a citation provider or a template module)
-    /// to the service slot `slot`, after every value contributed to it so
-    /// far; a handler object is recorded under its name, and lent.
+    /// contributes `value` (data, a citation provider, a template module or
+    /// a piece declaration) to the service slot `slot`, after every value
+    /// contributed to it so far; a handler object is recorded under its name,
+    /// and lent.
     ///
     /// # Errors
     ///
@@ -444,6 +480,32 @@ impl FeatureBuilder {
                 let aspect = lending.aspect(view, element);
                 let this = entry!(view.table, handle, Builder, FeatureBuilder);
                 this.attach(element, aspect)
+            })
+        }
+    }
+
+    /// Mirrors [`FeatureBuilder::placeholder_function`](crate::api::core::registry::FeatureBuilder::placeholder_function):
+    /// registers the placeholder function `function` under the name `name`, recorded
+    /// under that name, and lent; `docs` says what it returns for which values.
+    ///
+    /// # Errors
+    ///
+    /// The host's refusal.
+    pub fn placeholder_function(&mut self, name: &str, docs: &str, function: Arc<dyn PlaceholderFunction>) -> Result<(), ExtError> {
+        registry::record_placeholder_function(name, function)?;
+        let Some(handle) = self.handle else { return Ok(()) };
+        #[cfg(not(feature = "native"))]
+        {
+            let lent = registry::lend_placeholder_function(name)?;
+            abi::call(handle, "placeholder_function", vec![ToArg::arg(name), ToArg::arg(docs), handle_to_value(lent)])?;
+            Ok(())
+        }
+        #[cfg(feature = "native")]
+        {
+            abi::in_frame(Act::PlaceholderFunction(name), "placeholder_function", |view| {
+                let function = natives::lend_placeholder_function(view, name.to_string());
+                let this = entry!(view.table, handle, Builder, FeatureBuilder);
+                this.placeholder_function(name, docs, function)
             })
         }
     }

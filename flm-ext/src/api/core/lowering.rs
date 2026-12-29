@@ -3,8 +3,11 @@
 //! rules. A rule body reads a table it declared with `get`, answered as a
 //! [`TableValue`], which a script receives as `{ ext }`, `{ trees }`,
 //! `{ projection }`, `{ counters }` (the numbering feature's table, a
-//! `Counters` façade) or `{ anchors }` (the references feature's anchors, an
-//! `Anchors` façade).
+//! `Counters` façade), `{ refpoints }` (the reference points, a `RefPoints`
+//! façade), `{ anchors }` (the references feature's anchors, an `Anchors`
+//! façade), `{ resolutions }` (the references feature's resolved
+//! references, a `RefResolutions` façade) or `{ metadata }` (the metadata
+//! feature's parsed texts, a `ParsedMetadata` façade).
 //!
 //! An extension declares a rule with [`LoweringRule::new`] and registers it
 //! with [`FeatureBuilder::lowering_rule`](crate::api::core::registry::FeatureBuilder::lowering_rule).
@@ -425,33 +428,100 @@ pub trait Lowerer: Sealed + LowererCore {
     fn comment_start(&self) -> Option<String>;
 
     /// Mirrors [`Lowerer::tree_id`](flm_core::core::lowering::Lowerer::tree_id):
-    /// the tree being lowered. What differs: the id's display text.
+    /// the tree being lowered, which is a tree of the document, or a
+    /// synthesized value (a piece lowered as a tree of its own, or a value that
+    /// [`splice`](Lowerer::splice) is lowering). What differs: the id's display
+    /// text.
+    ///
+    /// An address holds the id of its own tree, which can be another one (see
+    /// [`addr`](Lowerer::addr)). In a later round, for instance, the content of
+    /// a spliced value is part of the tree that the rule lowered, whose id this
+    /// method answers, while its addresses are in the value.
     fn tree_id(&self) -> String;
 
     /// Mirrors [`Lowerer::addr`](flm_core::core::lowering::Lowerer::addr): the
     /// address of the node being lowered. What differs: nothing here; across a
-    /// binding the address is data (`{"tree", "node"}`) that nothing takes
-    /// back, as a walk's addresses are.
+    /// binding the address is data (`{"tree", "node"}`), as a walk's addresses
+    /// are.
+    ///
+    /// In every round of the lowering, an address names a node of a frozen
+    /// tree, which is a tree of the document or a synthesized value, and is
+    /// the key of the computed data about that node. A later round lowers what
+    /// the rules of the round before it staged: the address of a node of that
+    /// round is the address of the node that it was lowered from. The index in
+    /// an address is therefore not the node's place in the round's tree.
+    ///
+    /// The tree of an address can be another one than
+    /// [`tree_id`](Lowerer::tree_id): for the content of a value that a rule
+    /// spliced ([`splice`](Lowerer::splice)), it is the value, and for the
+    /// content of a note that a list of notes shows, the tree that holds the
+    /// note. [`tree`](Lowerer::tree) answers the tree that an address names. A
+    /// table that is asked by an address answers the same in every round
+    /// ([`get`](Lowerer::get)).
     fn addr(&self) -> NodeAddr;
 
-    /// Mirrors [`Lowerer::addr_of`](flm_core::core::lowering::Lowerer::addr_of).
+    /// Mirrors [`Lowerer::addr_of`](flm_core::core::lowering::Lowerer::addr_of):
+    /// the address of `node`, in every round that of a node of a frozen tree
+    /// (see [`addr`](Lowerer::addr)). For a node of the tree that the rule
+    /// receives its node from, it is the address of the node that `node` was
+    /// lowered from; for a node of a tree that [`tree`](Lowerer::tree) answers,
+    /// it is the node's own. The nodes that a table answers are nodes of these
+    /// trees.
     ///
     /// # Errors
     ///
-    /// `node` belongs to another tree ([`ExtError::Core`] of kind `lower`).
+    /// `node` belongs to neither ([`ExtError::Core`] of kind `lower`).
     fn addr_of(&self, node: &dyn Node<'_>) -> Result<NodeAddr, ExtError>;
+
+    /// Mirrors [`Lowerer::tree`](flm_core::core::lowering::Lowerer::tree): the
+    /// tree whose nodes the addresses in the tree `id` name. For a tree of the
+    /// document, this is its frozen tree; for a synthesized value, the value as
+    /// the lowering brought it up to date. What differs: the id as text.
+    ///
+    /// The method answers every tree of the document, and the synthesized
+    /// values that the lowering of the current tree holds until its last round
+    /// has ended: that tree, when it is a value itself (a piece), and every
+    /// value that a rule spliced ([`splice`](Lowerer::splice)). The tree is the
+    /// same in every round of the lowering, and
+    /// [`addr_of`](Lowerer::addr_of) answers the own address of each of its
+    /// nodes. `None` for a text that is no tree's id, for a tree that the run
+    /// does not have, for a tree whose rewrite failed, and for any other
+    /// synthesized value.
+    fn tree(&self, id: &str) -> Option<Box<dyn Tree>>;
 
     /// Mirrors [`Lowerer::placement`](flm_core::core::lowering::Lowerer::placement).
     /// What differs: the tree id's display text.
+    ///
+    /// The run records the placements of the nodes of the document alone: in
+    /// every round, the answer is `None` where [`addr`](Lowerer::addr) is an
+    /// address in a synthesized value.
     fn placement(&self) -> Option<String>;
 
     /// Mirrors `get`, defined on `dyn Lowerer` over
     /// [`Lowerer::get_erased`](flm_core::core::lowering::Lowerer::get_erased):
     /// the table named `name`, which the rule declared it reads. What differs:
     /// the table by its name, answered as a [`TableValue`] by its type, as
-    /// [`StageCx::get`](crate::api::core::run::StageCx::get) answers it; in a
-    /// standard table's projection, a node of the tree being lowered renders
-    /// as `elem@line:col` and any other node as `?@<tree>/<node index>`.
+    /// [`StageCx::get`](crate::api::core::run::StageCx::get) answers it. In a
+    /// standard table's projection, a node is written as a description and an
+    /// address ([`ProjectCx::node_ref`](flm_core::core::data::table::ProjectCx::node_ref)),
+    /// and the description is `?` for a node of a tree that the lowering does
+    /// not reach.
+    ///
+    /// A table that is asked by the address of a node answers for the nodes of
+    /// every tree that [`tree`](Lowerer::tree) answers, one address at a time:
+    /// the rule of a reference asks for its own resolution as
+    /// `lw.get("flm.refs.resolutions").resolutions.site({ addr: lw.addr(),
+    /// index: 0 })`, and for the record of the point that it resolves to as
+    /// `lw.get("flm.refpoints").refpoints.point(resolved.point)`, whichever
+    /// tree of the document that point stands in. An address names the same
+    /// node in every round (see [`addr`](Lowerer::addr)), so the answers are
+    /// the same in every round. The rows of such a table in order are a
+    /// stage's to read, since the lowerer lends a table for one question.
+    ///
+    /// At an address in a synthesized value, the tables that are computed tree
+    /// by tree (`flm.refpoints` and `flm.refs.resolutions` among them) are
+    /// those of the value, in every round: they hold the value's own rows, and
+    /// no row of the document.
     ///
     /// # Errors
     ///
@@ -479,7 +549,8 @@ pub trait Lowerer: Sealed + LowererCore {
     /// # Errors
     ///
     /// `cx` was not lent to this call ([`ExtError::Argument`]); `flm-core`
-    /// refuses ([`ExtError::Core`] of kind `lower`).
+    /// refuses ([`ExtError::Core`] of kind `lower`), as it does for a node of
+    /// another tree than the one that the rule receives its node from.
     fn lower_children(&mut self, cx: &mut dyn LowerCx, node: &dyn Node<'_>) -> Result<Vec<Staged>, ExtError>;
 
     /// Mirrors [`Lowerer::lower_body`](flm_core::core::lowering::Lowerer::lower_body).
@@ -567,6 +638,10 @@ pub trait Lowerer: Sealed + LowererCore {
     /// content, a tree [`instantiate`](crate::api::lang::rewrites::userdefs::instantiate)
     /// answered), and `flm-core` splices the tree it shares.
     ///
+    /// The nodes of the value keep their own addresses, in the value, in every
+    /// later round, and the lowering holds the value for those rounds (see
+    /// [`addr`](Lowerer::addr) and [`tree`](Lowerer::tree)).
+    ///
     /// # Errors
     ///
     /// `cx` was not lent to this call ([`ExtError::Argument`]); `flm-core`
@@ -577,8 +652,12 @@ pub trait Lowerer: Sealed + LowererCore {
     /// What differs: no shape function; the region's content is lowered as
     /// one run of siblings, as `flm-core`'s
     /// [`lower_region_content`](flm_core::stdlib::backends::lowering::lower_region_content)
-    /// does. A binding does not offer this method, since an address crosses
-    /// as data that nothing takes back.
+    /// does. A binding does not offer this method, since a [`NodeRegion`] has
+    /// no data form.
+    ///
+    /// `at` names a node of a tree that [`tree`](Lowerer::tree) answers. The
+    /// nodes lowered there keep their own addresses, in that tree, in every
+    /// later round (see [`addr`](Lowerer::addr)).
     ///
     /// # Errors
     ///

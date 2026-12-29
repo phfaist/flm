@@ -4,9 +4,9 @@
 //! The preview's pages show more of a document than its output: the problems of the last
 //! build, the document's headings and labels, and, for a place of a source file, the
 //! commands, environments and special character sequences written around it. A
-//! [`Snapshot`] holds all of it, so that the server answers its requests from it and never
-//! from the run, which stays on the watch loop's thread. It has two parts, which come from
-//! two different builds when the last build did not hand over its output:
+//! [`Snapshot`] holds all of it, so that the preview's server answers its requests from it,
+//! without the run. It has two parts, which come from two different builds when the last
+//! build did not hand over its output:
 //!
 //! - the **problems** of the last build, each as data ([`Reported`]);
 //! - what the run of the build that gave the output served knows of the document
@@ -38,9 +38,22 @@
 //! table, no identifier without the anchors table, no kind without the table of reference
 //! points, no label without the table of targets.
 //!
-//! This module reads and writes no file, and is compiled whether or not the cargo feature
-//! `watch` is enabled, so that a host can make the snapshot of a build without the watch
-//! loop.
+//! **The addresses.** [`Heading::addr`] is the address of the node of a heading, and
+//! [`LabelEntry::point`] is the reference point that a label refers to. With the run that was
+//! given to [`Processed::of_run`], you can use them to find the node of the heading, or the
+//! node that has the reference point, in the frozen trees of the run ([`Run::frozen_tree`]).
+//! They are also keys of the tables of the run. Use them with this run only: in another run,
+//! they can designate an unrelated node, and no error is reported.
+//!
+//! The value that the watch loop hands over for a build (`watch::Built`) contains both a
+//! snapshot and a run. The addresses are valid for this run only when the build handed over
+//! its output. Otherwise ([`PageChange::Absent`](super::update::PageChange::Absent)), the
+//! processed document in the snapshot is that of an earlier build. The JSON that the
+//! preview's pages receive ([`Snapshot::fields`]) does not contain the addresses.
+//!
+//! This module reads and writes no file, and is compiled under the cargo feature
+//! `watch-update`, which `watch` turns on, so that a host can make the snapshot of a build
+//! without the watch loop.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -120,6 +133,9 @@ pub struct Processed {
 /// A heading of the document, as the outline lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heading {
+    /// The address of the node of the heading in the frozen trees of the run (see the [module
+    /// documentation](self), "The addresses"). Not part of the JSON of [`Snapshot::fields`].
+    pub addr: NodeAddr,
     /// The heading's level: the smaller the number, the outer the heading
     /// ([`Sectioning::level`]).
     pub level: u32,
@@ -143,7 +159,15 @@ impl Heading {
 /// A label of the document and what it designates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelEntry {
-    /// The label, as written (`thm:big`).
+    /// The reference point that the label refers to. It contains the address of its node in the
+    /// frozen trees of the run (see the [module documentation](self), "The addresses"). Not
+    /// part of the JSON of [`Snapshot::fields`].
+    pub point: PointId,
+    /// The label, as the text form of its identity
+    /// ([`LabelIdentity`](flm_core::stdlib::features::refs::LabelIdentity#the-text-form)).
+    /// By the standard rule for the identities of labels, this is the label as written
+    /// (`thm:big`). Another rule can give the identity a scope, or a label that differs from
+    /// the written one, and the text then differs too.
     pub label: String,
     /// What a reference to the label shows, as plain text (`Thm. 1`, `Introduction`):
     /// [`designation`]; the label itself when the designation cannot be written (a
@@ -283,7 +307,7 @@ impl Processed {
                     .and_then(|title| title.nodes(&node).map(plain_text_of))
                     .unwrap_or_default();
                 let id = anchors.and_then(|anchors| anchors.id(point)).map(String::from);
-                headings.push(Heading { level: aspect.level(&node), number, title, id });
+                headings.push(Heading { addr, level: aspect.level(&node), number, title, id });
                 heading_positions.push(position);
             }
         }
@@ -296,28 +320,28 @@ impl Processed {
             }
         }
         let points = run.table(REFPOINTS).ok().flatten();
-        let mut labels: Vec<(usize, u32, LabelEntry)> = Vec::new();
+        let mut labels: Vec<(usize, LabelEntry)> = Vec::new();
         if let Ok(Some(targets)) = run.table(REF_TARGETS) {
-            for (label, target) in &targets.by_label {
-                let shown = designation(target, label, counters)
+            for (identity, target) in &targets.by_label {
+                let shown = designation(target, identity.label(), counters)
                     .map(|designation| designation.plain_text())
-                    .unwrap_or_else(|_| label.to_string());
+                    .unwrap_or_else(|_| identity.label().to_string());
                 let id = anchors.and_then(|anchors| anchors.id(target.point)).map(String::from);
                 let kind = points.and_then(|points| points.point(target.point)).map(|record| record.point.kind.to_string());
                 let position = order.get(&target.point.addr).copied().unwrap_or(usize::MAX);
                 // The headings at or before the label's point; the last of them is its heading.
                 let before = heading_positions.partition_point(|heading| *heading <= position);
                 let heading = before.checked_sub(1);
-                let entry = LabelEntry { label: label.to_string(), designation: shown, id, kind, heading };
-                labels.push((position, target.point.index, entry));
+                let entry = LabelEntry { point: target.point, label: identity.to_string(), designation: shown, id, kind, heading };
+                labels.push((position, entry));
             }
         }
         // Document order; the labels of one point keep the order of the table, by label.
-        labels.sort_by_key(|(position, index, _)| (*position, *index));
+        labels.sort_by_key(|(position, entry)| (*position, entry.point.index));
         Processed {
             places: Places::of_run(run),
             headings,
-            labels: labels.into_iter().map(|(_, _, entry)| entry).collect(),
+            labels: labels.into_iter().map(|(_, entry)| entry).collect(),
             constructs,
         }
     }
@@ -345,7 +369,7 @@ impl Processed {
     }
 
     /// Returns the labels of the page's elements: maps the identifier of each element that
-    /// a label refers to to that label, as written. Where several labels refer to one
+    /// a label refers to to that label ([`LabelEntry::label`]). Where several labels refer to one
     /// element, the alphabetically first label is kept. A label without an identifier gives
     /// no entry.
     pub fn references(&self) -> BTreeMap<String, String> {

@@ -45,6 +45,10 @@ export interface DescribedBox {
  *   settings of the option chosen, `settingsOf` followed by the option's value: when that
  *   feature has settings, the link *options…* after the choice shows it in the advanced list;
  * - `switch`, `number`: a switch, a number field;
+ * - `member`: a switch for one entry of a list of names, on when the list at `path` holds
+ *   `entry`. Turning it on writes the whole list shown with `entry` added; turning it off
+ *   writes the list shown without it, an empty list rather than no key, since removing the
+ *   key would bring back the list of a lower source, such as a package's;
  * - `checkboxes`: a checkbox per entry of the map at `path` (a feature's entry, whose
  *   entries are its keys, or a key that holds a map); unchecking one writes `false` for its
  *   entry;
@@ -67,6 +71,7 @@ export type Described =
   }
   | { kind: 'switch'; label?: string; path: DescribedPath }
   | { kind: 'number'; label?: string; path: DescribedPath }
+  | { kind: 'member'; label: string; path: DescribedPath; entry: string }
   | { kind: 'checkboxes'; label: string; path: DescribedPath; boxes: readonly DescribedBox[] }
   | { kind: 'texts'; label: string; path: DescribedPath; unless?: DescribedPath }
   | { kind: 'links'; label: string; features: readonly string[] }
@@ -159,6 +164,8 @@ export const TOPICS: readonly Topic[] = [
           { label: 'Sections and subsections', value: { 'up-to-depth': 2 } },
         ],
       },
+      // The table of contents is a piece that a render places only when it is listed.
+      { kind: 'member', label: 'Include table of contents', path: feature('pieces', 'include'), entry: 'flm.toc' },
       { kind: 'number', label: 'Contents depth', path: feature('toc', 'depth') },
     ],
   },
@@ -191,6 +198,8 @@ export const TOPICS: readonly Topic[] = [
           { entry: 'bib', label: 'bib:', note: 'local files' },
           { entry: 'arxiv', label: 'arxiv:ID' },
           { entry: 'doi', label: 'doi:DOI' },
+          { entry: 'hexagon', label: 'hexagon:ID' },
+          { entry: 'github', label: 'github:owner/repo' },
           { entry: 'manual', label: 'manual:{citation}' },
         ],
       },

@@ -6,7 +6,7 @@
 //! args)`. The `flm` program offers it to every document; a program embedding this library
 //! offers it only when it asks, by setting
 //! [`Request::offer_programs`](crate::session::Request::offer_programs), which makes
-//! [`packages::loader`](crate::packages::loader) register a [`ProgramsService`] beside the
+//! [`prepare`](crate::session::prepare) give the extension loader a [`ProgramsService`] beside the
 //! `files` service, over the handle of the registry's caches ([`ServiceCaches`]). Without it,
 //! the loader refuses a package that declares `programs`.
 //!
@@ -182,7 +182,7 @@ use crate::cache::cachette::{Cost, FolderCacheDeclaration, FolderSession};
 use crate::cache::{ExtensionCache, Instance, ServiceCaches};
 use crate::files::system::{ToSystemError, from_system, to_system};
 use crate::files::{BuildFiles, OutsideFolder, resolved_as_text};
-use crate::host_cache::{ContentShape, content_bytes, content_value};
+use crate::host_content::{ContentShape, content_bytes, content_value};
 
 /// The service's name, as a package declares it.
 pub const NAME: &str = "programs";

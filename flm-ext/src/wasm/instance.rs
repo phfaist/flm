@@ -51,7 +51,7 @@ use wasmi::{ExternType, Memory, Module, Store, TypedFunc, TypedResumableCall, Va
 
 use super::abi::{self, Guest, Limiter};
 use super::host::{WasmHost, WasmSettings, WeakHost};
-use crate::binding::{inner_data, next_extension_id, Binding, EntryArg, Instance, Registered, Reply};
+use crate::binding::{inner_data, next_extension_id, run_load, Binding, EntryArg, Instance, Registered, Reply};
 use crate::engine::ExtensionIdentity;
 use crate::runtime::ExtError;
 
@@ -272,9 +272,8 @@ impl WasmInstance {
     }
 
     /// The features whose `register` this instance ran for `extension`,
-    /// after calling its entry `define(stem, module)` (outside any handler
-    /// call, with one call's fuel of its own,
-    /// [`WasmInstance::call_load_entry`]) when the instance has not defined
+    /// after calling its entry `define(stem, module)` (with one call's fuel of
+    /// its own, [`WasmInstance::call_load_entry`]) when the instance has not defined
     /// the extension's stem for this load; a stem defined again starts with
     /// no feature registered.
     ///
@@ -336,7 +335,7 @@ impl WasmInstance {
 
     /// Calls the load entry `entry` (`define`, `packages`) of the guest with
     /// `args`, with one call's fuel, as [`WasmInstance::call_entry`] calls a
-    /// handler's entry; the guest's own error is answered as the entry's
+    /// handler's entry, inside a frame of the load ([`run_load`]); the guest's own error is answered as the entry's
     /// failure, "the entry `packages` of the module `P` of the extension `S`
     /// must answer without an error: DETAIL".
     ///
@@ -346,7 +345,7 @@ impl WasmInstance {
     pub(crate) fn call_load_entry(&self, extension: &WasmExtension, entry: &str, args: &[EntryArg<'_>]) -> Result<Value, ExtError> {
         let what = extension.load_entry(entry);
         self.set_fuel(extension.fuel());
-        self.answer(extension, entry, args, &what, &Scope::none())?.map_err(|error| ExtError::Handler {
+        run_load(extension.id, || self.answer(extension, entry, args, &what, &Scope::none()))?.map_err(|error| ExtError::Handler {
             detail: format!("{what} must answer without an error: {error}"),
             data: inner_data(&error),
         })

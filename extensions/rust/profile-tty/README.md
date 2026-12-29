@@ -58,11 +58,12 @@ The hyperlinks follow the OSC 8 convention, which most terminals and `less` 566 
 honor; a terminal that does not shows the text without them.
 
 The setting `tty.colors` chooses which colors are written: `none` writes none, keeping
-bold, italics, underlining and hyperlinks; `standard`, the default, writes the standard
-colors; `rich` also writes a color given by its red, green and blue values as it is, for a
+bold, italics, underlining and hyperlinks; `standard` writes the standard colors; `rich`,
+the default, also writes a color given by its red, green and blue values as it is, for a
 terminal that shows 24-bit colors (with `standard`, such a color is written as the nearest
-standard color). Any other value is an error, and the document is then written without
-colors. For instance, to write no color:
+standard color). Only the drawn images have such colors, so a terminal that does not show
+24-bit colors needs `standard` for a document with images. Any other value is an error,
+and the document is then written without colors. For instance, to write no color:
 
 ```text
 flm render -p tty -O tty.colors=none -o - paper.flm

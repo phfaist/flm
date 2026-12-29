@@ -16,7 +16,7 @@
 //!
 //! This module holds the host's implementation of each service. The feature
 //! `graphics-files` of the package `std` contributes them to the library's service slots
-//! ([`crate::stdpkg::graphics_files`]).
+//! ([`graphics_files`]).
 //!
 //! # Where an image file is looked for
 //!
@@ -26,7 +26,7 @@
 //! document, or a file that the document includes with `\input`), or absolute. A document
 //! given as text, on the command line or on the standard input, has the current folder as
 //! its folder. The default search path is that folder alone
-//! ([`GraphicsFilesConfig`](crate::stdpkg::graphics_files::GraphicsFilesConfig)). No
+//! ([`GraphicsFilesConfig`](graphics_files::GraphicsFilesConfig)). No
 //! extension is added to a path that has none. Every file is read through
 //! [`crate::files`], by the build under way
 //! ([`ServiceFiles`](crate::files::ServiceFiles)), so every path looked for, found or
@@ -63,7 +63,7 @@
 //! The size of an SVG drawing is its physical size, read by the rules of the web's
 //! standards (CSS). An SVG **pixel** is 1/96 inch, the pixel of those standards, unless
 //! the setting
-//! [`svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)
+//! [`svg_pixels_per_inch`](graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)
 //! gives another number of pixels in an inch. Each of `width` and `height` is read as
 //! follows:
 //!
@@ -85,7 +85,7 @@
 //!
 //! # Converting an image
 //!
-//! The feature `graphics-files` contributes four converters, in this order:
+//! The feature `graphics-files` contributes these converters, in this order:
 //!
 //! - [`RasterConverter`], named `raster`, turns a PNG, JPEG, GIF or WebP image into a PNG
 //!   image in the program's own code; of an animated image, it converts the first frame;
@@ -96,12 +96,16 @@
 //! - [`ResvgConverter`], named `resvg` (cargo feature `resvg`), turns an SVG drawing into a
 //!   PNG image in the program's own code, with the crate `resvg`: one pixel per SVG pixel,
 //!   or the conversion rule's `dpi` pixels per inch;
-//! - [`MagickConverter`], named `magick`, turns an image of any format into any other by
-//!   running ImageMagick's program `magick`, which must be installed on the machine.
-//!   Contributed last, it converts every pair of formats that the converters before it do
-//!   not offer, such as a PDF drawing into a PNG image, an SVG drawing into a PDF file
-//!   where the host is built without the cargo feature `svg2pdf`, and an SVG drawing into a
-//!   PNG image where it is built without the cargo feature `resvg`.
+//! - [`MagickConverter`], named `magick` (cargo feature `magick`), turns an image of any
+//!   format into any other by running ImageMagick's program `magick`, which must be installed
+//!   on the machine. The feature `graphics-files` contributes this converter only when the
+//!   host adds it with
+//!   [`GraphicsFilesFeature::with_magick`](graphics_files::GraphicsFilesFeature::with_magick),
+//!   as the package `std` does ([`crate::stdpkg::factory`]). Contributed last, it converts
+//!   every pair of formats that the converters before it do not offer, such as a PDF drawing
+//!   into a PNG image, an SVG drawing into a PDF file where the host is built without the
+//!   cargo feature `svg2pdf`, and an SVG drawing into a PNG image where it is built without
+//!   the cargo feature `resvg`.
 //!
 //! The conversion rules of each output, a setting of the library's `graphics` feature,
 //! say which image is converted into which format. The library also chooses the converter
@@ -121,12 +125,16 @@
 //! - [`RasterConverter`], [`RASTER_CONVERTER`], [`Svg2PdfConverter`],
 //!   [`SVG2PDF_CONVERTER`], [`ResvgConverter`], [`RESVG_CONVERTER`], [`MagickConverter`],
 //!   [`MAGICK_CONVERTER`]: the converters.
+//! - [`graphics_files`]: the feature `graphics-files`, which contributes these services to a
+//!   registry.
 //!
 //! [`GraphicsResolver`]: flm_core::stdlib::features::graphics::GraphicsResolver
 //! [`GraphicsInspector`]: flm_core::stdlib::features::graphics::GraphicsInspector
 //! [`GraphicsConverter`]: flm_core::stdlib::features::graphics::GraphicsConverter
 
+pub mod graphics_files;
 mod inspect;
+#[cfg(feature = "magick")]
 mod magick;
 mod raster;
 mod resolve;
@@ -139,6 +147,7 @@ mod svg2pdf;
 
 pub(crate) use inspect::CSS_PIXELS_PER_INCH;
 pub use inspect::FileInspector;
+#[cfg(feature = "magick")]
 pub use magick::{MAGICK_CONVERTER, MagickConverter};
 pub use raster::{RASTER_CONVERTER, RasterConverter};
 pub use resolve::{FileResolver, UNKNOWN_MEDIA_TYPE, media_type_of};

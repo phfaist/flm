@@ -17,6 +17,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageFactory};
@@ -94,7 +95,7 @@ pub fn doc(registry: &Arc<FlmRegistry>, texts: &[&str], options: OptionValues) -
             .expect("the tree parses");
         content.place(Arc::new(fragment));
     }
-    Arc::new(Doc::with_options(content, options))
+    Arc::new(make_doc(content, options, registry))
 }
 
 /// The run of a plan demanding `demands` over a document of one tree per text of `texts`,
@@ -209,6 +210,8 @@ pub fn the_rehearsal_declares_the_same_objects(loads: &dyn Loads) {
         .join()
         .expect("the thread runs");
     assert_eq!(other, same);
+    // The two trees; the trees of the table of contents and of the two lists, which every
+    // document has, are not counted.
     assert_eq!(same.0.len(), 2, "{same:?}");
     assert_eq!(same.1, [json!({ "tree": "tree#0", "text": "check the numbers" }), json!({ "tree": "tree#1", "text": "last" })]);
 }
@@ -255,11 +258,12 @@ pub fn the_count_stage_reads_both_options(loads: &dyn Loads) {
         run.execute(&RunOptions::sequential()).expect("the run executes");
         run
     };
-    // Nothing written: every word counts, and no note.
+    // Nothing written: every word counts, and no note. The trees of the table of contents
+    // and of the two lists, which every document has, are not counted.
     let run = run_with(OptionValues::new(), OptionValues::new());
     assert_eq!(items(&run, WORDS), [json!({ "tree": "tree#0", "words": 5 })]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
-    // Both written: the words of five characters or more, and the note.
+    // Both written: the words of five characters or more, and the note of each tree.
     let run = run_with(document, render);
     assert_eq!(items(&run, WORDS), [json!({ "tree": "tree#0", "words": 3 })]);
     assert_eq!(common::diagnostics(&run), ["wordcount.count: the tree `tree#0` holds 3 words of at least 5 characters"]);
@@ -283,6 +287,8 @@ pub fn the_count_s_note_appears_under_the_plain_workflows(loads: &dyn Loads) {
         if workflow == flm_core::stdlib::backends::html::WORKFLOW {
             expected.push(common::UNCHECKED_ON_HTML);
         }
+        // The trees of the table of contents and of the two lists, which every document
+        // has, are not counted.
         expected.push("wordcount.count: the tree `tree#0` holds 5 words of at least 1 characters");
         assert_eq!(common::diagnostics(&run), expected, "{workflow}");
     }

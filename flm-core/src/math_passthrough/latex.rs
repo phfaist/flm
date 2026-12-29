@@ -138,9 +138,9 @@
 //!   [`SafeLabels`]), and [`stage_label`](crate::stdlib::features::refs::stage_label) writes it.
 //! - **Without it**, the table is absent, and [`stage_label`](crate::stdlib::features::refs::stage_label) writes the label as
 //!   the document wrote it, byte for byte and **unescaped**; what LaTeX makes of
-//!   a character it treats specially is the caller's concern. The choice between
-//!   the two cases is made by
-//!   [`label_spelling`](crate::stdlib::features::refs::label_spelling).
+//!   a character it treats specially is the caller's concern.
+//!   [`stage_label`](crate::stdlib::features::refs::stage_label) chooses between
+//!   the two cases.
 //!
 //! When the table is absent, the render option
 //! [`drop_math_labels_without_refs`](LatexRecomposedRenderOptions::drop_math_labels_without_refs)
@@ -151,7 +151,12 @@
 //!
 //! No rule here numbers a line: the recomposed LaTeX leaves the numbering to
 //! LaTeX, so the numbers of the compiled document follow its document class and
-//! not FLM's counters.
+//! not FLM's counters. For the same reason, a numbered line inside a
+//! [synthesized value](crate::guide::concepts_overview#synthesized-values),
+//! such as an equation in a text of the document's metadata, is written as
+//! any other line and is not reported: the condition
+//! [`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument)
+//! is reported by the outputs that write FLM's numbers.
 //!
 //! # Peer declarations
 //!

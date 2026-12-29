@@ -1,14 +1,14 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.8c9073d7.sty
+% flm: latex-rendered; style file flmx.5f8fee61.sty
 \documentclass{article}
-\usepackage{flmx.8c9073d7}
+\usepackage{flmx.5f8fee61}
 \begin{document}
 \begin{flmxBlock}[role=flm.floats.float, kinds={figure unnumbered}]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[display=block]{a.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure unnumbered}]
-A photo
+\flmxSpan[role=flm.floats.float.text]{A photo}
 \end{flmxBlock}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float, kinds={figure unnumbered}, anchor=figure-b]
@@ -16,7 +16,7 @@ A photo
 \flmxImage[display=block]{b.png}
 \end{flmxBlock}
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.floats.float, kinds={table numbered}, anchor=table-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={table numbered}, anchor=table-v]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \begin{flmxCells}[rows=2, cols=2, cells={{row=1, col=1, header=column}, {row=1, col=2, header=column}, {row=2, col=1}, {row=2, col=2}}]
 {Name} & {Value} \\
@@ -24,15 +24,15 @@ A photo
 \end{flmxCells}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={table numbered}]
-\flmxSpan[role=flm.floats.float.number]{Table 1}: Some values
+\flmxSpan[role=flm.floats.float.number]{Table 1}: \flmxSpan[role=flm.floats.float.text]{Some values}
 \end{flmxBlock}
 \end{flmxBlock}
 
-See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. 1}.
+See \flmxLink[kind=ref, href={\#table-v}, target=table-v]{Tab. 1}.
 \end{document}
-% ===== latex-rendered:style flmx.8c9073d7.sty =====
+% ===== latex-rendered:style flmx.5f8fee61.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.8c9073d7}
+\ProvidesPackage{flmx.5f8fee61}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -460,13 +460,14 @@ See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. 1}.
 % a block of role flm.floats.float.content and, where the float is numbered
 % or has a caption, the line under the content in a block of role
 % flm.floats.float.caption (same kind tokens), its number in a span of role
-% flm.floats.float.number:
-%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+% flm.floats.float.number and the caption's text in a span of role
+% flm.floats.float.text:
+%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-photo]
 %   \begin{flmxBlock}[role=flm.floats.float.content]
 %   \flmxImage[...]{...}
 %   \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: A photo
+%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A photo}
 %   \end{flmxBlock}
 %   \end{flmxBlock}
 %
@@ -476,7 +477,8 @@ See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. 1}.
 %   the content    as it stands;
 %   the caption    a paragraph in \small, \abovecaptionskip below the
 %                  content;
-%   the number     in \bfseries.
+%   the number     in \bfseries;
+%   the text       as it stands.
 % A float of a type the document configures has no registration: it is
 % written with the block's default, where it stands. LaTeX's own \caption
 % is not used: FLM writes the number and the caption itself, and LaTeX's
@@ -489,6 +491,7 @@ See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. 1}.
 %   \flmxDefineBlock{flm.floats.float.content}{<begin code>}{<end code>}
 %   \flmxDefineBlock{flm.floats.float.caption}{<begin code>}{<end code>}
 %   \flmxDefineSpan{flm.floats.float.number}{<code over #1>}
+%   \flmxDefineSpan{flm.floats.float.text}{<code over #1>}
 % for instance \flmxDefineBlock{video}{\begin{figure}[htbp]\centering}%
 % {\end{figure}} for a configured type video.
 
@@ -506,6 +509,7 @@ See \flmxLink[kind=ref, href={\#table-1}, target=table-1]{Tab. 1}.
   {\par}
 \flmxDefineSpan{flm.floats.float.number}%
   {\textbf{#1}}
+\flmxDefineSpan{flm.floats.float.text}{#1}
 % flm.latex.def.flmx.links
 % flm.latex.def.flmx.links -- links.
 %

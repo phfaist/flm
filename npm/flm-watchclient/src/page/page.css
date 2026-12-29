@@ -1,8 +1,10 @@
 /* The stylesheet of the live preview's page script: the outline of the elements an error
    lies in, the flash of an element shown, the outline of the element Inspect selected,
-   and the server's waiting page. Every color, size and duration is a custom property
-   declared on `:root`, so a page changes it by setting the property. The script does not
-   repeat the duration of the flash: it removes the flash when the animation ends. */
+   the server's waiting page, and a page printed at its own size whatever the zoom of the
+   tools page's frame, without these outlines. Every color, size and duration is a custom
+   property declared on `:root`, so a page changes it by setting the property. The script
+   does not repeat the duration of the flash: it removes the flash when the animation
+   ends. */
 
 :root {
   --flm-preview-font: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -50,4 +52,16 @@
 
 .flm-preview-waiting code {
   font-family: var(--flm-preview-mono);
+}
+
+/* In print, the page at its own size, without the outlines of problems and of Inspect. The
+   page script sets the zoom on the root element's own style, which this rule outweighs. */
+@media print {
+  :root {
+    zoom: 1 !important;
+  }
+  [data-flm-preview-problem="error"],
+  [data-flm-preview-inspected] {
+    outline: none;
+  }
 }

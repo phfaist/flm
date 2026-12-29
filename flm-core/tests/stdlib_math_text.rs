@@ -2,27 +2,35 @@
 //! `\text{…}` and its kin are declared for math mode only, their argument is
 //! read as ordinary document content, the same names in text mode are what they
 //! always were, an unknown macro beside them is still opaque source, and what
-//! the parse builds survives freezing and the serialized round trip.
+//! the parse builds survives freezing and the serialized round trip.  In a
+//! template for math mode the argument is text too, and one command alone may
+//! hold the text of a template in a formula.
 
 mod common;
 
 use std::sync::Arc;
 
 use flm_core::core::plan::Overrides;
-use flm_core::core::registry::FlmRegistry;
+use flm_core::core::registry::{
+    BuildError, FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs,
+};
 use flm_core::dump::project::{ProjectOptions, Projector};
-use flm_core::lang::structural;
+use flm_core::lang::mint::{ArgDef, ElementDef, MintError, SyntaxDef};
+use flm_core::lang::rewrites::userdefs::Definition;
+use flm_core::lang::{structural, LangBuildError};
 use flm_core::model::element::{element_of, element_value};
-use flm_core::stdlib::backends::text;
-use flm_core::stdlib::features::math::text::{COMMANDS, MathTextCommand, RULE, TEXT};
+use flm_core::stdlib::backends::{html, text};
+use flm_core::stdlib::features::math::text::{COMMANDS, MathTextCommand, RULE, TEMPLATE_TEXT_COMMAND, TEXT};
 use flm_core::stdlib::features::textstyles::{TEXT_STYLE, TextStyle, TextStyleElement};
 use flm_core::math_passthrough;
 use flm_core::stdlib::features::{math, refs};
-use flm_core::stdlib::{StdlibConfig, backends::pres};
+use flm_core::stdlib::features::userdefs::UserdefsConfig;
+use flm_core::stdlib::{StdlibConfig, add_features, backends::pres};
 use techy::core::node::{NodeRef, NodeTree};
 use techy::latexlike::Mode;
 
 use common::dump::round_trip;
+use common::pipeline::feature;
 use common::stdlib::{identifiers, registry, run_workflow};
 
 /// The whole standard package: the `math` feature stands beside `textstyles`,
@@ -114,6 +122,52 @@ fn a_text_argument_holds_ordinary_nodes() {
         .expect("the styled span");
     let value = element_value::<TextStyleElement>(&styled).expect("the style value");
     assert_eq!(value.style, TextStyle::Emphasis);
+}
+
+/// The template of a definition for math mode is read as mathematics, and the argument of a text
+/// command in it as text, where `\emph` is a command of FLM, also after content that was read as
+/// mathematics.
+#[test]
+fn the_argument_of_a_text_command_is_text_in_a_template_for_math_mode() {
+    let page = |definition: Definition, text: &str| {
+        let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(vec![definition]));
+        let run = run_workflow(&registry(config), html::WORKFLOW, &[text], &Overrides::none());
+        assert!(!run.diagnostics().has_errors(), "{}", run.diagnostics().render_all());
+        let output = run.table(html::DOCUMENT).unwrap().expect("the page");
+        String::from_utf8(output.entry().unwrap().as_bytes().unwrap().to_vec()).unwrap()
+    };
+    let kind = page(Definition::macro_("kind", vec![]).math(r"\text{\emph{k}}"), r"\(\kind\)");
+    assert!(kind.contains(">k</em>"), "{kind}");
+    let foo = Definition::macro_("foo", vec![ArgDef::mandatory("a")]).math(r"\text{#1 \emph{k}}");
+    let foo = page(foo, r"\(\foo{y}\)");
+    assert!(foo.contains(">k</em>"), "{foo}");
+}
+
+/// The `math` feature states that `\text` holds the text of a template in a formula; a second
+/// command with the same statement is refused.
+#[test]
+fn a_second_command_for_the_text_of_a_template_is_refused() {
+    let mut builder = RegistryBuilder::new();
+    builder.use_package(add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    builder.use_package(math_passthrough::package());
+    builder.feature(feature("other", |b| {
+        let args = vec![ArgDef::mandatory("text").mode(Mode::Text)];
+        let element = common::element("other.words");
+        b.element(
+            ElementDef::new("other", vec!["words"], SyntaxDef::Macro { args }, element)
+                .modes([Mode::Math])
+                .holds_template_text(),
+        )
+    }));
+    let error = builder.build(&RegistryInputs::new()).expect_err("two such commands");
+    assert!(
+        matches!(
+            error.errors.as_slice(),
+            [BuildError::Lang(LangBuildError::Mint(MintError::TemplateTextTwice { first, second }))]
+                if first.1.as_str() == TEMPLATE_TEXT_COMMAND && second.1.as_str() == "words"
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]

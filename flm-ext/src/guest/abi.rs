@@ -100,10 +100,10 @@
 //! - **A request.** A method of a façade and a function of a module reach
 //!   the extension API by a direct call: their body (generated, or written
 //!   by hand for the guest's own types) runs inside `typed`, which hands it
-//!   the table of the handler call the request was sent from, the innermost
-//!   frame of the current state's loaded extension
-//!   (`binding::frames::with_current`). The body is the dispatcher's arm for
-//!   the same method with the conversions swapped: the guest's values
+//!   the table of the call the request was sent from, the innermost
+//!   frame of the current state's loaded extension, a handler call's or the
+//!   load's (`binding::frames::with_current`). The body is the dispatcher's
+//!   arm for the same method with the conversions swapped: the guest's values
 //!   converted into the API's and the answer back (the crate's module
 //!   `adapter::typed`), a handle resolved and an answered object lent in the
 //!   same table.
@@ -123,10 +123,11 @@
 //!   `flm_entry` reads the same request from JSON text ([`entry`]) and
 //!   writes the reply as JSON text.
 //!
-//! Outside a handler call of the extension, `in_frame` refuses in the words
+//! Outside a call of the extension, `typed` and `in_frame` refuse in the words
 //! the host refuses the first native the same item sends as JSON: a request
-//! as the native `call`, a lending as its lending native. With no native
-//! instance's state current, it answers [`ExtError::Unsupported`].
+//! as the native `call`, a lending as its lending native; `in_frame` refuses a
+//! lending also while the extension loads. With no native
+//! instance's state current, they answer [`ExtError::Unsupported`].
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -382,26 +383,25 @@ pub fn native(request: &Value) -> Result<Value, ExtError> {
     open(&send(request.to_string().into_bytes())?)
 }
 
-/// Runs `body`, the typed route of a request or of a lending (the cargo
-/// feature `native`), on the frame of the handler call it was sent from: the
-/// innermost frame of the current state's loaded extension
-/// ([`frames::with_current`]). `body`
+/// Runs `body`, the typed route of a lending (the cargo feature `native`), on
+/// the frame of the handler call it was sent from: the innermost frame of the
+/// current state's loaded extension ([`frames::with_registration`]). `body`
 /// resolves the handles in the frame's table and lends the answered objects
 /// into it, as the dispatcher's arm does for a request sent as JSON; a
 /// lending builds its handler object over the frame's registration with the
 /// native's body (`binding::natives`), as the native does for a lending sent
 /// as JSON. `act` is what the refusal outside a handler call names: the
-/// first native the same item sends as JSON, a lending's or the call of the
-/// method.
+/// first native the same item sends as JSON, a lending's, or the call of the
+/// method for an item that lends nothing.
 ///
 /// # Errors
 ///
 /// What `body` answers, an argument error naming `method` as the
 /// dispatcher names it; the refusal of `act` when no handler call of the
-/// extension is the innermost one on this thread (sent from `define`, from a
-/// `Drop` while the engine drops the instance, or while another extension's
-/// instance is created): "the extension `S` must declare a stage from a
-/// feature's `register` or from a handler that `register` declared";
+/// extension is the innermost one on this thread (sent from `define`, or from
+/// a `Drop` while the engine drops the instance): "the extension `S` must
+/// declare a stage from a feature's `register` or from a handler that
+/// `register` declared";
 /// [`ExtError::Unsupported`] when no native instance's state is current (on a
 /// thread the extension started, while a thread ends).
 #[cfg(feature = "native")]
@@ -410,29 +410,41 @@ pub(crate) fn in_frame<T>(
     method: &str,
     body: impl for<'v, 'c> FnOnce(&mut FrameView<'v, 'c>) -> Result<T, ExtError>,
 ) -> Result<T, ExtError> {
+    answered(act, method, |load| frames::with_registration(load, body))
+}
+
+/// What `run` answers for the load's number of the current state's loaded
+/// extension, an argument error naming `method`; the refusal of `act` when it
+/// answers `None` (it found no frame), and [`ExtError::Unsupported`] when no
+/// native instance's state is current.
+#[cfg(feature = "native")]
+fn answered<T>(act: Act<'_>, method: &str, run: impl FnOnce(u64) -> Option<Result<T, ExtError>>) -> Result<T, ExtError> {
     let state = crate::guest::state::current();
     let Some(loaded) = state.loaded.as_ref() else {
         return Err(ExtError::Unsupported { what: UNANSWERED.to_string() });
     };
-    // A typed request runs inside the frame's closure, as `dispatch::call` runs for one sent
+    // The body runs inside the frame's closure, as `dispatch::call` runs for a request sent
     // as JSON, so the invariants of `binding::frames` hold for both routes.
-    frames::with_current(loaded.load, |view| body(view).map_err(|error| dispatch::named(method, error)))
+    run(loaded.load)
         .unwrap_or_else(|| Err(natives::outside(&loaded.extension.stem, act)))
+        .map_err(|error| dispatch::named(method, error))
 }
 
-/// [`in_frame`] for a request of the method or function `method`, whose
-/// `body` takes the frame's table alone: a request needs nothing else of the
-/// frame. Outside a handler call of the extension, the request is refused in
-/// the words the native `call` refuses one sent as JSON: "the extension `S`
-/// must call `M` of the extension API from a feature's `register` or from a
-/// handler that `register` declared".
+/// Runs `body`, the typed route of a request of the method or function
+/// `method` (the cargo feature `native`), on the handle table of the call it
+/// was sent from: the innermost frame of the current state's loaded extension,
+/// a handler call's or the load's ([`frames::with_current`]). A request needs
+/// nothing else of the frame.
 ///
 /// # Errors
 ///
-/// As [`in_frame`].
+/// What `body` answers, an argument error naming `method`; when no call of the
+/// extension is the innermost one on this thread (sent from a `Drop` while the
+/// engine drops the instance), the refusal of the native `call`
+/// (`binding::natives::outside`); [`ExtError::Unsupported`] as [`in_frame`].
 #[cfg(feature = "native")]
 pub(crate) fn typed<T>(method: &str, body: impl for<'c> FnOnce(&mut CallTable<'c>) -> Result<T, ExtError>) -> Result<T, ExtError> {
-    in_frame(Act::Call(method), method, |view| body(view.table))
+    answered(Act::Call(method), method, |load| frames::with_current(load, body))
 }
 
 /// Calls `method` on the object `handle` stands for, with `args`; answers

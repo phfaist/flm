@@ -1,0 +1,43 @@
+\usepackage{unicode-math,microtype,newunicodechar}
+% The fonts of TeX Live's packages stix2-otf and roboto, by the names of their
+% files; the bold of each family is its weight Bold.
+\setmainfont{STIXTwoText}[Extension=.otf,
+  UprightFont=*-Regular, ItalicFont=*-Italic,
+  BoldFont=*-Bold, BoldItalicFont=*-BoldItalic]
+\setsansfont{Roboto}[Extension=.otf,
+  UprightFont=*-Regular, ItalicFont=*-Italic,
+  BoldFont=*-Bold, BoldItalicFont=*-BoldItalic]
+\setmathfont{STIXTwoMath-Regular.otf}[Scale=MatchLowercase]
+\newunicodechar{ }{\nobreak\thinspace}
+\newunicodechar{□}{\ensuremath{\mdlgwhtsquare}}
+\ifdefined\flmxUrlFont
+  \RenewDocumentCommand\flmxUrlFont{}{\sffamily}
+\fi
+
+% All sizes follow the article class. Use tighter leading for display type
+% and the small sans-serif text in the title block and running matter.
+\linespread{<<< config.line_spacing >>>}\normalsize
+\newlength{\RecordLine}
+\setlength{\RecordLine}{\baselineskip}
+\newcommand{\RecordBodyStyle}{\normalfont}
+\newcommand{\RecordSans}{\RecordBodyStyle\sffamily\linespread{1.05}\selectfont}
+\newcommand{\RecordDisplay}{\RecordSans\addfontfeatures{LetterSpace=-1}}
+\newcommand{\RecordTitleStyle}{\RecordDisplay\huge}
+\newcommand{\RecordAuthorStyle}{\RecordSans\normalsize}
+\newcommand{\RecordAffiliationStyle}{\RecordSans\footnotesize}
+\newcommand{\RecordValueStyle}{\RecordSans\footnotesize}
+\newcommand{\RecordFieldValuesStyle}{\RecordValueStyle}
+\newcommand{\RecordAbstractName}{Abstract}
+\newcommand{\RecordAbstractStyle}{\normalfont\footnotesize}
+\newcommand{\RecordLabelStyle}{\RecordValueStyle\color{Muted}}
+\newcommand{\RecordCollectionStyle}{\RecordValueStyle\bfseries\color{Accent}\addfontfeatures{LetterSpace=2}}
+\newcommand{\RecordIDStyle}{\RecordLabelStyle\addfontfeatures{LetterSpace=3}}
+\newcommand{\RecordSmallStyle}{\RecordBodyStyle\small}
+
+\newcommand{\RecordSectionStyle}{\RecordDisplay\Large\bfseries\color{Ink}}
+\newcommand{\RecordSubsectionStyle}{\RecordSans\large\bfseries\color{SecondaryHeading}}
+\newcommand{\RecordSubsubsectionStyle}{\RecordSans\bfseries\color{SecondaryHeading}}
+\newcommand{\RecordParagraphStyle}{\RecordBodyStyle\bfseries}
+\newcommand{\RecordStatementStyle}{\RecordBodyStyle\itshape}
+\newcommand{\RecordStatementName}{\RecordBodyStyle\bfseries\color{Accent}}
+\newcommand{\RecordProofName}{\RecordBodyStyle\itshape}

@@ -16,7 +16,10 @@ use flm_core::core::registry::{
 };
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::FlmEvent;
-use flm_core::lang::mint::{ArgDef, BodyDef, CallableKind, ElementDef, SyntaxDef};
+use flm_core::lang::mint::{
+    ArgDef, ArgStdKind, BodyDef, CallableKind, ElementDef, KeyValsKey, ScopedPackageDef, SyntaxDef,
+    TackOnField,
+};
 use flm_core::model::element::ElementSpec;
 use flm_core::model::names::ElementName;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -332,6 +335,77 @@ fn the_page_of_a_declaration_shows_the_events_of_an_argument_and_of_a_body() {
     assert!(text.contains(body), "{text}");
 }
 
+/// A feature that declares the macro `\keyed[note={…},inner=[x=…]]\more[y=…]` and the scoped
+/// package `t-keyed.tags`, available in the value of `note`.
+struct Keyed;
+
+impl FlmFeature for Keyed {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("t-keyed", "A command with a key-value argument")
+    }
+
+    fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        let owner = b.feature().clone();
+        b.scoped_package(ScopedPackageDef {
+            owner: owner.clone(),
+            name: "t-keyed.tags".into(),
+            elements: Vec::new(),
+            docs: String::new(),
+        })?;
+        let list = |keys| ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false };
+        let note = ArgDef::new(ArgStdKind::KeyValue).blocks().scoped("t-keyed.tags");
+        let options = list(vec![
+            KeyValsKey::new("note").value(note),
+            KeyValsKey::new("inner").value(ArgDef::new(list(vec![KeyValsKey::new("x")]))),
+        ]);
+        let more = ArgDef::new(list(vec![KeyValsKey::new("y")]));
+        let fields = ArgDef::new(ArgStdKind::TackOn { fields: vec![TackOnField::new("more", vec![more])] });
+        b.element(ElementDef::new(
+            owner,
+            ["keyed"],
+            SyntaxDef::Macro { args: vec![ArgDef::named("options", options), fields] },
+            Arc::new(ElementSpec::new(ElementName::from("t-keyed.keyed"))),
+        ))
+    }
+}
+
+/// The view and the page of a command show the keys of its key-value argument, each with
+/// the form and the facts of its value; the view and the page of a scoped package say of
+/// which key's value it is available.
+#[test]
+fn the_keys_of_a_key_value_argument_are_shown_with_their_values() {
+    let mut builder = RegistryBuilder::new();
+    builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    builder.use_package(flm_core::math_passthrough::package());
+    builder.use_package(PackageEntry::new("keyed").feature(Arc::new(Keyed)));
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    let env = Environment::new(registry, None, Vec::new());
+    let views = env.command(CallableKind::Macro, "keyed");
+    let [view] = views.as_slice() else { panic!("one declaration of `keyed`: {views:?}") };
+    let keys: Vec<&str> = view.arguments[0].keys.iter().map(|key| key.name.as_str()).collect();
+    assert_eq!(keys, ["note", "inner"]);
+    assert_eq!(view.arguments[0].keys[1].value.keys[0].name, "x");
+    let tree = Tree::new(&env, None);
+    let page = tree.page("features/t-keyed/macros/keyed").expect("the page of `keyed`");
+    let text = source(&page, &SourceOptions::default());
+    for expected in [
+        "Keys of the argument \\verbcode{options}",
+        "note, note={…}",
+        "Keys of the value of \\verbcode{inner}",
+        "x, x={…}",
+        "Keys of argument 1 of \\verbcode{\\more}",
+        "y, y={…}",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    let [package] = &env.scoped_packages("t-keyed")[..] else { panic!("one scoped package") };
+    let [site] = &package.available_in[..] else { panic!("one place: {package:?}") };
+    assert_eq!((site.part.as_str(), site.key.as_deref()), ("options", Some("note")));
+    let page = tree.page("features/t-keyed/scopedpackages/t-keyed.tags").expect("the page of the package");
+    let text = source(&page, &SourceOptions::default());
+    assert!(text.contains("(key \\verbcode{note})"), "{text}");
+}
+
 /// A feature that declares the macro `tweak` weakly and the macro `tplain` ordinarily.
 struct Weak;
 
@@ -384,11 +458,16 @@ fn the_schema_holds_the_page_and_the_output() {
 mod host {
     use std::sync::Arc;
 
+    use flm_core::core::registry::{
+        BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, PackageFactory, WorkflowDef,
+    };
+    use flm_core::core::settings::named::{self, NamedEntry};
+    use flm_core::core::settings::{Entries, PackageSettings, SettingsDecl};
     use flm_core::progress::Scope;
     use flm_info::Environment;
     use flm_info::pages::{SourceOptions, TextHolder, TextSource, Tree, source, texts};
+    use flm_host::extensions::ExtensionFolder;
     use flm_host::files::MemoryFiles;
-    use flm_host::packages::ExtensionFolder;
     use flm_host::seed::MathChoice;
     use flm_host::session::{Input, Request, prepare};
 
@@ -564,5 +643,99 @@ mod host {
     #[test]
     fn every_page_of_an_environment_with_texts_written_as_data_links_to_pages_only() {
         check_every_page(&Tree::new(&drafted(), Some(program())), "pages-drafted");
+    }
+
+    /// The configuration of [`Terms`]: its setting `terms`, a collection of records.
+    #[derive(Debug, Clone, Default, Hash, serde::Deserialize, schemars::JsonSchema)]
+    #[serde(default, deny_unknown_fields)]
+    struct TermsConfig {
+        /// The terms, by name.
+        #[serde(deserialize_with = "flm_core::core::settings::named::deserialize")]
+        #[schemars(
+            transform = flm_core::core::settings::named::map_schema,
+            with = "std::collections::BTreeMap<String, Term>"
+        )]
+        terms: Vec<Term>,
+    }
+
+    /// A term: the workflow of its name, with the documentation text `docs`.
+    #[derive(Debug, Clone, Default, Hash, serde::Deserialize, schemars::JsonSchema)]
+    #[serde(default, deny_unknown_fields)]
+    struct Term {
+        /// The term's name, the key of its entry.
+        #[serde(skip)]
+        name: String,
+        /// The workflow's documentation text.
+        docs: String,
+        /// The workflow that the term's workflow extends.
+        extends: String,
+    }
+
+    impl NamedEntry for Term {
+        fn read_entry(name: &str, data: serde_json::Value) -> Result<Term, String> {
+            let term: Term = named::read_unnamed(name, data)?;
+            Ok(Term { name: name.to_string(), ..term })
+        }
+    }
+
+    /// A feature whose setting `terms` is a collection of records, combined field by field:
+    /// each term declares the workflow of its name, documented by the term's field `docs`.
+    struct Terms(TermsConfig);
+
+    impl FlmFeature for Terms {
+        fn info(&self) -> FeatureInfo {
+            FeatureInfo::new("t-terms", "Terms, each a workflow")
+        }
+
+        fn settings(&self) -> Option<SettingsDecl> {
+            let decl = SettingsDecl::new("t-terms").config::<TermsConfig>("The terms.");
+            Some(decl.collection("terms", Entries::Records, || Ok(serde_json::json!({}))))
+        }
+
+        fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+            for term in &self.0.terms {
+                b.workflow(WorkflowDef::new(term.name.as_str()).extends(term.extends.as_str()).docs(term.docs.as_str()))?;
+            }
+            Ok(())
+        }
+    }
+
+    /// A text that a package writes in an entry of a collection of records, whose other field
+    /// the front matter writes, comes from the package: the field that holds it, and not the
+    /// entry, gives its origin.
+    #[test]
+    fn a_text_written_in_a_field_of_an_entry_comes_from_the_source_of_the_field() {
+        let factory = PackageFactory::new("terms", |settings: &PackageSettings| {
+            let mut entry = PackageEntry::new("terms");
+            if !settings.is_off("t-terms") {
+                let config = settings.config::<TermsConfig>("t-terms").cloned().unwrap_or_default();
+                entry = entry.feature(Arc::new(Terms(config)));
+            }
+            Ok(entry)
+        })
+        .expect("the factory of `terms`");
+        let glossary = "flm:\n  use: [terms]\n  features:\n    t-terms:\n      terms:\n        qubit:\n          \
+                        docs: A quantum bit.\n          extends: html\n";
+        let document = "---\nflm:\n  use: [glossary]\n  features:\n    t-terms:\n      terms:\n        qubit: \
+                        {extends: text}\n---\nHello.\n";
+        let mut files = MemoryFiles::new();
+        files.insert("doc/terms.flm", document);
+        files.insert("doc/_flmextensions/glossary.yaml", glossary);
+        let mut request = Request::new(Input::File(String::from("doc/terms.flm")));
+        request.default_math = MathChoice::processor("passthrough");
+        request.extension_folders = vec![ExtensionFolder { path: String::from("doc/_flmextensions"), required: false }];
+        let prepared = prepare(request, Arc::new(files), &[factory], &Scope::none()).expect("the document is prepared");
+        let tree = Tree::new(&Environment::of_prepared(&prepared), None);
+        let page = tree.page("workflows/qubit").expect("the page of `qubit`");
+        let embedded = texts(&page);
+        let found = embedded.iter().find(|item| item.text == "A quantum bit.").map(|item| &item.source);
+        let Some(TextSource::Written { holder, origin }) = found else { panic!("{embedded:?}") };
+        let entry = TextHolder::Setting {
+            feature: String::from("t-terms"),
+            key: String::from("terms"),
+            entry: Some(String::from("qubit")),
+        };
+        assert_eq!(*holder, entry);
+        assert_eq!(origin.package.as_deref(), Some("doc/_flmextensions/glossary.yaml#_"), "{origin:?}");
     }
 }

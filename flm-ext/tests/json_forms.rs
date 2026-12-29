@@ -188,7 +188,7 @@ fn the_compose_values_round_trip() {
     round_trip(&Accepts::All);
     round_trips::<Accepts>(&[json!(["body", "title"])]);
     round_trips::<TemplateDescription>(&[
-        json!({ "accepts": "all", "requires": ["body"], "config": { "a": 1 } }),
+        json!({ "accepts": "all", "requires": ["body"], "lowering": ["host.quote.lower"], "reads": ["host.outline"], "config": { "a": 1 } }),
         json!({ "accepts": ["body"] }),
     ]);
     round_trips::<TemplateFile>(&[
@@ -206,6 +206,7 @@ fn the_compose_values_round_trip() {
         "html": true,
         "regions": [["main", "<p>A</p>"]],
         "pieces": [{ "name": "body", "place": "main", "text": "<p>A</p>", "words": "A" }],
+        "tables": { "host.outline": [{ "level": 1 }] },
         "metadata": { "title": "T" },
         "config": { "lang": "en" },
         "artifacts": [["logo", "logo.svg"]],
@@ -215,7 +216,7 @@ fn the_compose_values_round_trip() {
 #[test]
 fn a_wrong_field_of_the_data_of_a_compose_template_is_refused() {
     let data = |field: &str, value: Value| {
-        let mut data = json!({ "html": true, "regions": [], "pieces": [], "metadata": {}, "config": {}, "artifacts": [] });
+        let mut data = json!({ "html": true, "regions": [], "pieces": [], "tables": {}, "metadata": {}, "config": {}, "artifacts": [] });
         data[field] = value;
         TemplateContext::from_value(&data).expect_err("refused").kind()
     };
@@ -350,7 +351,10 @@ fn the_user_definition_templates_round_trip() {
     round_trips::<TemplateSpec>(&[
         json!({
             "text": "#1 and #{n}", "mode": "text",
-            "vocabulary": { "arity": 1, "names": ["a"], "body": false, "extras": [{ "name": "n", "substitution": false }] },
+            "vocabulary": { "arity": 1, "names": ["a"], "body": false, "extras": [
+                { "name": "n", "substitution": false },
+                { "name": "author", "shape": { "one_of": ["scalar", { "list": { "map": { "name": "content", "data": "unknown" } } }] } }
+            ], "accepted": "a number" },
             "definition": "\\x", "label": "the template", "origin_label": "x.flm", "user_definition": true, "offset": 4
         }),
         json!({

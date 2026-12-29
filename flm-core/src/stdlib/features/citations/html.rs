@@ -11,7 +11,9 @@
 //! feature's style identifier [`STYLE`] (`flm.citations.style`), which on
 //! this backend names the stylesheet, so a page holding no citation does not
 //! carry it. The list of cited works is lowered by its general rule
-//! ([`BibliographyRule`](super::BibliographyRule)).
+//! ([`BibliographyRule`](super::BibliographyRule)), which requires the same
+//! style identifier, inside the block that the rule of the list marker writes
+//! ([`LIST_MARKER_RULE`](super::LIST_MARKER_RULE)).
 //!
 //! # The markup
 //!
@@ -45,14 +47,18 @@
 //! The list of cited works is placed after the document's content (after the
 //! lists of xnotes among the standard features; an xnote is a note set apart from
 //! the running text, such as a footnote, see
-//! [`xnotes`](crate::stdlib::features::xnotes)): a block with the document
-//! role `doc-bibliography`, holding the title as a heading and a labeled list
-//! whose entries carry the works' identifiers. The entries carry no document
-//! role:
+//! [`xnotes`](crate::stdlib::features::xnotes)), or where `\printbibliography`
+//! shows it ([`PRINT_COMMAND`](super::PRINT_COMMAND)): a block with the
+//! document role `doc-bibliography`, holding the heading of the list (the
+//! title of the list, named after its heading kind, `backmatter` by default, or
+//! a heading of the document where
+//! [`document_heading`](super::CitationsConfig::document_heading) is on) and a
+//! labeled list whose entries carry the works' identifiers. The entries carry
+//! no document role:
 //!
 //! ```html
 //! <div class="flm-pres-block flm-citations-bibliography" role="doc-bibliography" data-flm-kind="citations">
-//!   <h2 class="flm-pres-block--heading" data-flm-heading="citations" data-flm-level="2" data-flm-toc="false">References</h2>
+//!   <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">References</span></h1>
 //!   <ol class="flm-pres-list" data-flm-kind="numbered citations labeled">
 //!     <li id="citation-1"><span class="flm-pres-list-label"><span class="flm-pres-span flm-citations-entry-number">[1]</span></span>
 //!       <p class="flm-pres-par">Knuth, The Art of Computer Programming, 1984</p>
@@ -64,13 +70,22 @@
 //! # The stylesheet
 //!
 //! The stylesheet [`STYLE`] (`flm.citations.style`, [`stylesheet`]) is one
-//! cascade layer that keeps a raised citation mark from pushing its line apart
+//! cascade layer with two rules.
+//!
+//! The first rule keeps a raised citation mark from pushing its line apart
 //! from the lines around it. It sets the line height of a raised citation mark
 //! to the custom property `--flm-citations-raised-line-height`, declared in it
 //! with the value `0`, which a page's own stylesheet sets to change that line
 //! height without repeating the selector. A citation mark wraps where text
 //! does. The raising itself, and the size of the raised numbers, come from the
 //! backend's own stylesheet, for every span of the superscript style.
+//!
+//! The second rule sets the list of cited works apart from what comes before
+//! it on the page. It sets the space above the list's block to the custom
+//! property `--flm-citations-list-space`, declared in the stylesheet with the
+//! value `2em`. The list's heading is the first child of the block and takes
+//! no space above it, as the stylesheet `flm.html.style.headings` sets for
+//! every heading that is the first child of its container.
 
 use crate::core::registry::{BuildError, DefContent, FeatureBuilder, StyleDef};
 use crate::model::names::Name;
@@ -81,16 +96,16 @@ pub const STYLE: &str = "flm.citations.style";
 
 /// Returns the style definition of the feature's stylesheet,
 /// `flm.citations.style` ([`StyleDef`]): one cascade layer that keeps a raised
-/// citation mark from pushing its line apart, with its one value held in a
-/// custom property it declares. See the [module
-/// documentation](self#the-stylesheet).
+/// citation mark from pushing its line apart, and that leaves a space above
+/// the list of cited works, with each of the two values held in a custom
+/// property it declares. See the [module documentation](self#the-stylesheet).
 pub fn stylesheet() -> StyleDef {
     StyleDef {
         id: Name::from(STYLE),
         content: vec![DefContent::Inline(String::from(include_str!("css/citations.css")))],
         docs: String::from(
             "the line height of a raised citation mark, which keeps the mark from pushing its \
-             line apart from the lines around it",
+             line apart from the lines around it, and the space above the list of cited works",
         ),
     }
 }

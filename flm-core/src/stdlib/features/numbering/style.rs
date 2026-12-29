@@ -54,8 +54,9 @@ use super::writer::{
 pub enum StyleError {
     /// A template did not compile: it is not valid FLM, it holds a `#{…}`
     /// whose name the template does not accept (a name that is not a number
-    /// format, a counter no feature declares), or it puts keys in brackets on
-    /// a name that accepts none.
+    /// format, a counter no feature declares), or it holds a bracket that is
+    /// neither the keys of a name that accepts them nor the name of a
+    /// placeholder function.
     Template {
         /// The template, as it was declared.
         text: String,
@@ -177,7 +178,7 @@ impl std::error::Error for StyleError {}
 /// ancestors it is written with do not fit each other; the numbering stage
 /// refuses such a record when it makes it, so for a record of the counter
 /// table they reveal a fault in the program. The last two are failures of the
-/// writing itself, not of any input.
+/// writing itself.
 #[derive(Clone, Debug)]
 pub enum FormatError {
     /// A value has a sub-number at a level for which its counter style
@@ -206,9 +207,10 @@ pub enum FormatError {
         /// What the recursion guard reported.
         detail: String,
     },
-    /// Building the result failed, or no worker thread was available. This
-    /// reveals a fault in the program or a refusal of the operating system,
-    /// not a problem of any input.
+    /// Building the result failed, a placeholder of a template has a value that
+    /// cannot be written, a [placeholder
+    /// function](crate::lang::rewrites::userdefs::function) returned an error, or no
+    /// worker thread was available.
     Failed {
         /// What failed.
         detail: String,

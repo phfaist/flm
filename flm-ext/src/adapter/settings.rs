@@ -45,12 +45,13 @@ use crate::runtime::ExtRuntime;
 /// A [`LoadError::Load`] for every problem found, each naming the extension,
 /// the feature and the key path under `settings`: a declaration that is not
 /// one or contradicts itself (a schema without `properties`, a key declared
-/// twice, a key named `enabled`, which is reserved, a mark that names no mark
-/// or lies where no setting reaches, an object combined key by key whose
-/// `default` is not a map, a reader without a configuration, a setting of a
-/// template module that states a `default`), an option whose
-/// part cannot be read, and an option name that does not begin with one of the
-/// extension's namespaces and a dot ([`names::namespaces`]).
+/// twice, a key named `enabled`, which is reserved, a reference that names no
+/// definition of its schema, a mark that names no mark or lies where no setting
+/// reaches, an object combined key by key whose `default` is not a map, a reader
+/// without a configuration, a setting of a template module that states a
+/// `default`), an option whose part cannot be read, and an option name that does
+/// not begin with one of the extension's namespaces and a dot
+/// ([`names::namespaces`]).
 pub(crate) fn settings_decl(
     extension: &ExtensionIdentity,
     package: &str,

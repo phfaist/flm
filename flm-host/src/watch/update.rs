@@ -5,7 +5,7 @@
 //! compares the new output with the last one and hands the result to its caller in the
 //! event `Event::Built`. The preview's server (`Server::tell`) sends it to every open page,
 //! where the page script applies it. The page script is the script that the preview's page
-//! carries, declared by the feature [`preview`](crate::stdpkg::preview).
+//! carries, declared by the feature [`preview`](crate::preview).
 //! Bringing the page up to date in place, instead of loading it anew, keeps the reader's
 //! place in the page.
 //!
@@ -16,7 +16,7 @@
 //! ([`ComposedRegions`]). That table holds the text of the output regions that the page
 //! can bring up to date on its own (an output region is one named part of an output's
 //! entry artifact: [`Regions`](flm_core::core::region::Regions)): the document's content
-//! and each [piece](flm_core::core::piece::Piece) placed beside it, each as the HTML
+//! and each [piece](flm_core::core::piece) placed beside it, each as the HTML
 //! inside an element with a stable identifier, and the words of the page's title. The
 //! table also holds the rest of the page: everything else, including the head, the
 //! stylesheets, the scripts, the language, the template's own markup, and each piece's
@@ -57,8 +57,8 @@
 //! build. [`Update::to_json`] gives it as the fields of the JSON message the page script
 //! reads; the problems of the build and what the page script reads of the document are the
 //! [document snapshot](super::snapshot)'s. This module reads and writes no file, and is
-//! compiled whether or not the cargo feature `watch` is enabled, so that a host can compare
-//! two builds without the watch loop.
+//! compiled under the cargo feature `watch-update`, which `watch` turns on, so that a host
+//! can compare two builds without the watch loop.
 
 use std::collections::BTreeMap;
 

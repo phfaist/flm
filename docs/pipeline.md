@@ -40,8 +40,8 @@ Three properties explain most of the design:
 
 ## What a stage is
 
-There are two kinds of stage, which differ by when they run relative to the moment
-the trees are frozen ([The document model](crate::guide::document_model)).
+A plan schedules two kinds of stage, which differ by when they run relative to the
+moment the trees are frozen ([The document model](crate::guide::document_model)).
 
 A [`RewriteStage`](crate::core::stage::RewriteStage) runs **before** the trees are
 frozen and turns one tree into another. The runner applies the plan's rewrite stages
@@ -74,6 +74,12 @@ A stage is registered once and may run many times, over many documents. It holds
 its own configuration and modifies nothing: the runner may run the per-tree calls of
 one stage in parallel, and the result must not depend on that.
 
+A third kind of stage runs before any run, and no plan schedules it. An [assembly
+stage](crate::core::assembly::AssemblyStage) adds trees to a document when a program
+makes the document with [`make_doc`](crate::core::assembly::make_doc); every run of the
+document then reads these trees as trees of the document. See [making a
+document](crate::guide::document_model#making-a-document).
+
 ### Declaration and needs
 
 What a stage states about itself comes in two parts, because the two are fixed at
@@ -104,7 +110,9 @@ plan cannot act on two different results from one stage.
 
 Declaring a written table also provides that table's capability, and declaring a table
 read also requires it. Both are derived, so a stage author lists reads and writes and
-nothing else.
+nothing else. A stage may not read a table that it writes, not even as an optional read:
+it reads the tables as they are before it runs. A plan refuses such a declaration
+([below](#what-a-plan-refuses)).
 
 ### What a stage works through
 
@@ -307,7 +315,7 @@ assert!(stages.contains(&"flm.refs.check-labels"));
 assert!(plan.active_backends().iter().any(|backend| backend.as_str() == "text"));
 
 // Nothing here mentions a document: the same plan renders any of them.
-assert_eq!(plan.demands().len(), 9);
+assert_eq!(plan.demands().len(), 10);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -362,6 +370,12 @@ again, until nothing is left to decide ([`crate::core::plan::selection`]). In de
    order, so the outcome and every message are the same regardless of the order in
    which the features registered.
 
+For instance, the `refs` feature registers two stages that decide which labels are the same
+label, `flm.refs.identify-labels` and `flm.refs.identify-targets`. A feature that supplies
+another rule registers two stages that write the same two tables. Each table then has two
+candidates, and the plan request prefers the two stages of one rule ([A rule for the
+identities of labels](crate::guide::extending#a-rule-for-the-identities-of-labels)).
+
 The plan keeps a record of these choices.
 [`Plan::excluded`](crate::core::plan::Plan::excluded) lists each
 [`Excluded`](crate::core::plan::Excluded) stage together with the stage that ruled it
@@ -404,6 +418,8 @@ refuses:
   that a stage running after the trees are frozen provides, because rewrites run
   before anything is computed;
 - a stage that requires a collection, which may only be demanded;
+- a stage that reads a table that the stage itself writes, as a required or as an optional
+  read ([`ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable));
 - a stage that requires a capability that scheduling the stage itself would rule out
   ([`SelfExclusion`](crate::core::plan::PlanError::SelfExclusion));
 - a capability with no provider left, or with several and nothing to choose between
@@ -446,6 +462,27 @@ Two placement rules complete the order:
   cannot change any placement, and it states no data dependency. A rewrite that needs a
   computed table is a different matter, and is refused.
 
+The stages of the [`refs`](crate::stdlib::features::refs) feature that resolve the
+references of a document show how the declared reads and writes order the stages. Each
+stage reads a table that an earlier one writes:
+
+| Stage | Runs once for | Reads | Writes |
+|---|---|---|---|
+| `flm.refs.identify-labels` | each tree | the reference points `flm.refpoints` | the identities of the labels, `flm.refs.label-identities` |
+| `flm.refs.identify-targets` | each tree | the element index `flm.element-index` | the identities of the targets of references, `flm.refs.target-identities` |
+| `flm.refs.place-targets` | the document | `flm.refs.target-identities` | the same identities by the place where each target is written, `flm.refs.target-places` |
+| `flm.refs.scan` | the document | `flm.refpoints`, `flm.refs.label-identities`, `flm.element-index` | the label table `flm.labels` |
+| `flm.refs.anchors` | the document | `flm.refpoints`, `flm.refs.label-identities`, `flm.labels`, the counter table `flm.counters` | the anchors `flm.anchors` and the targets of the labels `flm.refs.targets` |
+| `flm.refs.resolve` | each tree | `flm.element-index`, `flm.refs.target-identities`, `flm.refs.target-places`, `flm.refs.targets`, the external table `flm.refs.external-index` if installed | the resolved references `flm.refs.resolutions` |
+| `flm.refs.check-labels` | the document | `flm.labels`, `flm.refs.resolutions` | no table; provides the capability of its own name |
+
+The identity of a label is the value by which two mentions of a label are compared
+([reference points, labels and
+anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors)). A plan for
+the recomposed LaTeX contains two more stages of the feature, `flm.refs.safe-labels` and
+`flm.refs.value-safe-labels` ([References and safe
+labels](crate::guide::rendering#references-and-safe-labels)).
+
 ## Running a plan
 
 A run is one execution of one plan over one document; it owns the frozen trees, the
@@ -477,8 +514,8 @@ Execution then proceeds in the batches the plan fixed:
    order, and the tables of each stage in table-identifier order. The whole batch is collected before anything is installed, so
    a stage that panics leaves the store untouched and the run where it was.
 3. **The error gate.** Before the first batch that holds a stage with effects outside
-   the store, a run that has recorded any error diagnostic — from parsing or from the
-   stages — stops, unless
+   the store, a run that has recorded any error diagnostic — from parsing, from the
+   assembly of the document, or from the stages — stops, unless
    [`RunOptions::continue_with_errors`](crate::core::run::RunOptions#structfield.continue_with_errors)
    is set. A document with errors therefore produces no effects outside the store unless
    the caller asks for them. The standard features register no `Io` stage — their
@@ -563,7 +600,8 @@ produces the table. Nothing lists the stages to run: the stage's requirement of
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Plan, PlanCx, PlanRequest};
 use flm_core::core::registry::{
     BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, RegistryBuilder, RegistryInputs,
@@ -573,6 +611,7 @@ use flm_core::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use flm_core::core::data::store::StageOut;
 use flm_core::core::data::table::{Table, TableName};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::{self, StdlibConfig};
 
 // The table: one typed value. `absorb` says how the pieces of the per-tree
@@ -647,7 +686,7 @@ let fragment = parse_fragment(
 )?;
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
 // One batch at a time, to show what stepping does; `execute` runs them all.
 let mut run = Run::new(doc, plan, Externals::none())?;
@@ -724,7 +763,9 @@ Two consequences are easy to overlook; both are also stated at
   table and nothing of the document's. A stage that must also work inside a value *and*
   needs data about the whole document reads a table that no per-tree stage of the
   catch-up writes — in practice, a table written once for the whole document. The
-  `refs` feature's resolve stage is written that way.
+  `refs` feature's resolve stage is written that way: it reads the labels of the document in
+  `flm.refs.targets`, and the identity of the target of a copied reference in
+  `flm.refs.target-places`.
 - **A synthesized value states no fact about the document.** The store refuses a table
   piece classified as a fact about the document when it comes from a catch-up
   ([`StoreError::DocumentFactInValue`](crate::core::data::store::StoreError::DocumentFactInValue)),

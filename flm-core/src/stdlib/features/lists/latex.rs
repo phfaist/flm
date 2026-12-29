@@ -16,8 +16,7 @@
 //! | `\begin{<kind>}[label={\textbf{#{arabic}}.}]` | `\begin{<kind>}[label={\textbf{\arabic*}.}]` |
 //! | `\begin{<kind>}[label=#{fnsymbol}]` | `\begin{<kind>}`, reported: `enumitem` has no command for the number format |
 //! | `\item` | `\item` followed by a space |
-//! | `\item[My tag]`, `\item[tag=My tag]` | `\item[My tag]`, the tag as the document wrote it |
-//! | `\item[tag={My tag}]` | `\item[{My tag}]`, with the braces the document wrote |
+//! | `\item[My tag]`, `\item[tag=My tag]`, `\item[tag={My tag}]` | `\item[My tag]` |
 //! | `\label{item:x}` after an `\item` | inside the LaTeX hook `\flmLabels` (see below) after the `\item`, as every label is written |
 //!
 //! A LaTeX hook ([LaTeX hooks](crate::stdlib::backends::latex::preamble)) is
@@ -42,31 +41,37 @@
 //! `\Roman*`. The value is written as one brace group, `label={…}`, so that
 //! a comma, an equals sign or a closing bracket in it belongs to the label.
 //!
-//! The key is not written, and the problem is reported, in two cases:
+//! A template that writes no number format is a fixed label, and the value is
+//! the content that the label shows on every backend, the results of its
+//! placeholder functions (`#[f]{}`) included.
+//!
+//! The key is not written, and the problem is reported, in three cases:
 //!
 //! - the template writes a number format for which the package has no
 //!   command, such as `#{fnsymbol}`, which the numbering feature can write
 //!   ([`NoEnumitemFormat`]);
+//! - the template writes a number format and applies a placeholder function
+//!   (`#[f]{arabic}`): LaTeX computes the number, so the function has no value
+//!   to receive when the LaTeX is written ([`NoEnumitemFunction`]);
 //! - the template writes a number format inside content whose characters are
 //!   read as written, such as verbatim content ([`NumberReadAsCharacters`]):
 //!   the package's command is LaTeX that runs as each label is set, and
 //!   verbatim characters are read before that.
 //!
 //! A template that does not compile, and a template that writes a number on
-//! an unnumbered list, are reported as the general rule reports them, and
+//! an unnumbered list or applies a placeholder function there, are reported as the general rule reports them, and
 //! the list is written without `label=`: LaTeX then sets its labels, as the
 //! depth's template does on other backends.
 //!
-//! The rule compiles the templates of the optional argument from their
-//! source text. A list inside the template of a kept definition (a user
-//! definition that the recomposed LaTeX writes as a LaTeX macro or
-//! environment; see [`kept`](crate::stdlib::features::userdefs::kept)),
-//! whose optional argument holds a placeholder of that template
-//! (`\begin{enumerate}[label={(#1)}]`), therefore cannot be written inside
-//! the kept definition:
-//! the rule returns [`LowerError::PlaceholderCharacters`]
-//! ([`spelling_at_lowering`]), and each use site of the definition is
-//! expanded instead, its list written with the label the call gives.
+//! The rule compiles the templates of the optional argument from their source
+//! text. A list inside the template of a kept definition (a user definition
+//! that the recomposed LaTeX writes as a LaTeX macro or environment; see
+//! [`kept`](crate::stdlib::features::userdefs::kept)), whose optional argument
+//! holds a placeholder of that template (`\begin{enumerate}[label={(#1)}]`),
+//! therefore cannot be written inside the kept definition: the rule returns
+//! [`LowerError::NeedsUseSite`] ([`spelling_at_lowering`]), and each use site
+//! of the definition is expanded instead, its list written with the label the
+//! call gives.
 //!
 //! # A numbered list's own reference template
 //!
@@ -113,14 +118,14 @@ use techy::transform::{Restage, RestageContext, RestageVisitor};
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
-    spelling_at_lowering,
+    UseSiteReason, spelling_at_lowering,
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::flm::FlmCallableType;
 use crate::lang::guard::{self, on_worker_thread, GuardPolicy};
 use crate::lang::rewrites::userdefs::{CompiledTemplate, PlaceholderTarget};
 use crate::lang::{Flm, FlmGroupType};
-use crate::model::aspects::is_whitespace_of;
+use crate::model::aspects::{PointId, is_whitespace_of};
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::latex::construct::{stamp_point, ARG_SLOT, ENVIRONMENT, MACRO, RAW};
@@ -134,7 +139,7 @@ use crate::stdlib::backends::pres::BODY_SLOT;
 use crate::stdlib::features::numbering::{occurrences_of, COUNTERS};
 use crate::stdlib::features::refs::{self, SafeLabels, SAFE_LABELS};
 
-use super::diagnostics::{NoEnumitemFormat, NumberReadAsCharacters};
+use super::diagnostics::{NoEnumitemFormat, NoEnumitemFunction, NumberReadAsCharacters};
 use super::items::{is_item, list_items};
 use super::labels::{CompiledLabel, Labels};
 use super::lower::{own_label, own_ref, report_no_numbering, report_reading, stage_tag};
@@ -260,22 +265,26 @@ fn copy_failed(error: impl std::fmt::Display) -> LowerError {
 }
 
 /// The content of `label` as the value of an `enumitem` key: a tree holding
-/// one brace group around a copy of the template's content, each number
-/// format it writes replaced by the package's command for it, ready to be
-/// lowered through the ordinary rules. Every number format the template
-/// writes must be one of [`ENUMITEM_FORMATS`]; the caller checks this.
+/// one brace group around a copy of the label's content, ready to be lowered
+/// through the ordinary rules. For a fixed label, this is the content that the
+/// label shows ([`CompiledLabel::fixed`]). For a template that writes number
+/// formats, it is the template's content, each number format replaced by the
+/// package's command for it; every placeholder of the template must then be one
+/// of [`ENUMITEM_FORMATS`], which the caller checks.
 ///
 /// # Errors
 ///
-/// The failure of the copy: the content nests too deeply, or no worker
-/// thread could be made for it.
+/// The failure of the copy, or of the instantiation of a fixed label: the
+/// content nests too deeply, or no worker thread could be made for it.
 fn label_value(label: &CompiledLabel) -> Result<Arc<NodeTree<Flm>>, LowerError> {
     let template = label.template();
+    let fixed = label.fixed().map_err(LowerError::other)?;
+    let content = fixed.as_deref().unwrap_or_else(|| template.tree());
     // The copy descends recursively: it runs on a worker thread, which the
     // lowering stage's own thread already is.
     on_worker_thread(|| {
         guard::restager(&mut Braced { template }, GuardPolicy::StackBudget)
-            .restage(template.tree())
+            .restage(content)
             .map(Arc::new)
             .map_err(copy_failed)
     })
@@ -295,9 +304,10 @@ fn raw(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str) -> Result<BuildId
 /// `key={…}`, the value being the template's content lowered through the
 /// ordinary rules; it records a package request for `enumitem`. A template
 /// that writes a number format for which the package has no command is
-/// reported as [`NoEnumitemFormat`], and one that writes a number format
-/// where characters are read as [`NumberReadAsCharacters`]; in either case
-/// the key is not written, and the function returns `None`.
+/// reported as [`NoEnumitemFormat`], one that writes a number format and
+/// applies a placeholder function as [`NoEnumitemFunction`], and one that
+/// writes a number format where characters are read as
+/// [`NumberReadAsCharacters`]; in each case the key is not written, and the function returns `None`.
 fn stage_label_key(
     node: &NodeRef<'_, Flm>,
     key: &str,
@@ -316,6 +326,17 @@ fn stage_label_key(
         ));
         return Ok(None);
     }
+    // LaTeX computes the number, so a function beside it, whose argument the
+    // number may be, cannot be called here.
+    if let Some(placeholder) = label.function_placeholder().filter(|_| label.names_number()) {
+        let condition = NoEnumitemFunction {
+            key: key.to_string(),
+            template: template.to_string(),
+            placeholder,
+        };
+        lw.diagnose(Diagnostic::error(condition, node.span().clone()));
+        return Ok(None);
+    }
     // The key is LaTeX's key-value syntax, a raw piece; the value is the
     // template's content, lowered through the rules as any content is, in a
     // brace group, so that a comma or a bracket in it is the value's.
@@ -323,7 +344,7 @@ fn stage_label_key(
     // A number format where the content's characters are read — inside
     // verbatim content — has no LaTeX to stand for it.
     let content = match lw.splice(cx, &value) {
-        Err(LowerError::PlaceholderCharacters) => {
+        Err(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters)) => {
             let condition =
                 NumberReadAsCharacters { key: key.to_string(), template: template.to_string() };
             lw.diagnose(Diagnostic::error(condition, node.span().clone()));
@@ -419,8 +440,10 @@ impl Lower for ListLatexRule {
                 item_slots,
             )?);
             let mut labels = Vec::new();
-            for written in &item.labels {
-                labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
+            // The point is the item's, not the list's.
+            let point = PointId { addr: lw.addr_of(&item.node)?, index: 0 };
+            for (mention, written) in item.labels.iter().enumerate() {
+                labels.push(refs::stage_label(cx, lw, point, mention, &written.text)?);
             }
             content.extend(refs::stage_label_group(cx, lw, labels, false)?);
             content.extend(lower_run(cx, lw, &item.content)?);

@@ -10,9 +10,11 @@
 //! typed. Minting places one where the declaration asks for it
 //! ([`ArgDef::opaque_wrapper`](super::ArgDef::opaque_wrapper),
 //! [`BodyDef::opaque_wrapper`](super::BodyDef::opaque_wrapper)), and the
-//! reader of the characters-only group always does
-//! ([`ArgStdKind::CharsGroup`](super::ArgStdKind::CharsGroup)). A reader that
-//! decides from what it read whether to place one stages it through
+//! readers of the characters-only group
+//! ([`ArgStdKind::CharsGroup`](super::ArgStdKind::CharsGroup)) and of the
+//! comma-separated argument of plain characters
+//! ([`ArgStdKind::CommaList`](super::ArgStdKind::CommaList)) always do. A
+//! reader that decides from what it read whether to place one stages it through
 //! [`wrap_argument`].
 //!
 //! The wrapper changes the shape of the nodes, never which nodes are the
@@ -31,6 +33,9 @@ use techy::core::node::{BuildId, ContentNodes, GroupData, NodeBuildError, NodeKi
 use techy::core::specs::ArgumentSpec;
 use techy::core::ParsingStateDelta;
 use techy::error::{HookFailed, ParseError};
+use techy::serialize::{
+    DeserializeContext, DeserializeError, SerialValue, SerializeContext, SerializeError,
+};
 use techy::source::SourceSpan;
 
 use crate::lang::flm::{Flm, FlmGroupType};
@@ -49,6 +54,12 @@ use crate::lang::origin::{FlmOrigin, FlmSpan};
 /// reader's. An argument the inner reader reports absent stays absent, and an
 /// argument the inner reader already returns as one opaque wrapper is returned
 /// as it is, so that a reader is never wrapped twice.
+///
+/// The inner reader may hold argument specifications of its own, as the
+/// reader of a key-value argument holds one for the value of each key. A
+/// serialized tree finds such a specification again through the reader
+/// (techy's `serialize_nested_argument_spec` and its counterpart), so this
+/// reader passes both calls on to the inner one.
 #[derive(Debug)]
 pub(crate) struct OpaqueWrapperReader {
     inner: Arc<dyn ArgumentParser<Flm>>,
@@ -76,6 +87,22 @@ impl ArgumentParser<Flm> for OpaqueWrapperReader {
 
     fn can_match_empty(&self) -> bool {
         self.inner.can_match_empty()
+    }
+
+    fn serialize_nested_argument_spec(
+        &self,
+        argument_spec: &Arc<ArgumentSpec<Flm>>,
+        cx: &mut SerializeContext<'_, Flm>,
+    ) -> Result<Option<SerialValue>, SerializeError> {
+        self.inner.serialize_nested_argument_spec(argument_spec, cx)
+    }
+
+    fn deserialize_nested_argument_spec(
+        &self,
+        value: &SerialValue,
+        cx: &mut DeserializeContext<'_, Flm>,
+    ) -> Result<Arc<ArgumentSpec<Flm>>, DeserializeError> {
+        self.inner.deserialize_nested_argument_spec(value, cx)
     }
 }
 

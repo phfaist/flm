@@ -189,8 +189,9 @@ fn a_star_argument_is_absent_without_the_star() {
 }
 
 #[test]
-fn a_keyvals_argument_parses_as_an_optional_group() {
-    let lang = lang(vec![macro_with("t", "foo", vec![ArgDef::new(ArgStdKind::KeyVals)])]);
+fn the_content_of_a_key_value_argument_spans_its_entries() {
+    let list = ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: true };
+    let lang = lang(vec![macro_with("t", "foo", vec![ArgDef::new(list)])]);
     let fragment = parse(&lang, r"\foo[a=b,c]");
     let node = callables(&fragment).into_iter().next().unwrap();
     assert_eq!(node.argument_content_nodes(0).unwrap().source_text(), Some("a=b,c"));

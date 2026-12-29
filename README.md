@@ -126,6 +126,12 @@ warning, set the key `"open_in"` to `"watch"` in your settings file
 To render the document to a file, use `flm render surface-code.flm -o
 surface-code.html`, or the short form with `-o`.
 
+`flm lsp` is a language server: a text editor or an AI agent that supports the
+Language Server Protocol starts it to show the problems of a document while you
+type, the documentation of commands, and completions. The guide's chapter
+[The flm command-line tool](https://docs.rs/flm-core/latest/flm_core/guide/command_line/index.html)
+describes how to set it up.
+
 
 ## FLM syntax
 

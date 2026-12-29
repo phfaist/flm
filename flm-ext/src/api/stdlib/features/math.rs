@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 use flm_core::core::lowering::LowerError;
 use flm_core::lang::Flm;
+use flm_core::model::aspects::PointId;
 use flm_core::model::element::element_value;
 use flm_core::stdlib::features::math::{
     self as core_math, frame as core_frame, latex as core_latex, lines as core_lines, tex as core_tex,
@@ -352,7 +353,12 @@ fn frames_of<'t>(site: &dyn Node<'t>, frames: &[core_frame::LineFrame<'_>]) -> V
 /// optional read the caller declared (an absent table is read as `flm-core`
 /// reads `None`); `false` leaves the table out, as a caller does that numbers
 /// the lines itself (the recomposed LaTeX). The node's address is the one the
-/// reader answers for it. A stage and a rule call it alike.
+/// reader answers for it. A stage and a rule call it alike. A frame carries
+/// no condition ([`LineFrame::outside`](flm_core::stdlib::features::math::frame::LineFrame::outside)):
+/// in a rule, the condition of a numbered line inside a synthesized value
+/// that copies no line of the document is reported at `node`, once for the
+/// line, when the rule's call ends, as the readers of [`Counters`](crate::api::stdlib::features::numbering::Counters)
+/// report theirs.
 ///
 /// # Errors
 ///
@@ -380,16 +386,33 @@ pub fn line_frames<'t>(
                 Ok(frames_of(node, &frames))
             })());
         }),
-        FrameReader::Rule(lw) => lw.with_core(Token::new(), &mut |lw| {
-            answer = Some((|| {
-                let addr = lw.addr_of(&core).map_err(|_| outside())?;
-                let anchors = if anchors { lw.get(refs::ANCHORS).map_err(|e| library_error("access", e))? } else { None };
-                let counters =
-                    if counters { lw.get(numbering::COUNTERS).map_err(|e| library_error("access", e))? } else { None };
-                let frames = core_frame::line_frames(anchors, counters, addr, &core).map_err(|e| library_error("format", e))?;
-                Ok(frames_of(node, &frames))
-            })());
-        }),
+        FrameReader::Rule(lw) => {
+            // The conditions of the lines are kept after the read, which
+            // borrows the lowerer, and reported when the rule call ends.
+            let mut met = Vec::new();
+            lw.with_core(Token::new(), &mut |core_lw| {
+                answer = Some((|| {
+                    let addr = core_lw.addr_of(&core).map_err(|_| outside())?;
+                    let anchors =
+                        if anchors { core_lw.get(refs::ANCHORS).map_err(|e| library_error("access", e))? } else { None };
+                    let counters = if counters {
+                        core_lw.get(numbering::COUNTERS).map_err(|e| library_error("access", e))?
+                    } else {
+                        None
+                    };
+                    let frames =
+                        core_frame::line_frames(anchors, counters, addr, &core).map_err(|e| library_error("format", e))?;
+                    met.extend(frames.iter().enumerate().filter_map(|(index, frame)| {
+                        let point = PointId { addr, index: index as u32 };
+                        frame.outside.clone().map(|condition| (point, condition))
+                    }));
+                    Ok(frames_of(node, &frames))
+                })());
+            });
+            for (point, condition) in met {
+                lw.keep_number_condition(Token::new(), point, condition, core.span());
+            }
+        }
     }
     // `with_core` calls its closure exactly once (the seal's contract), so the
     // answer is always set.
@@ -422,6 +445,12 @@ fn core_shows<'a>(frame: &'a LineFrame<'_>) -> core_frame::LineShows<'a> {
     }
 }
 
+/// The reference point of the line `frame` names: the address of the frame's
+/// environment and the frame's index.
+fn line_point(frame: &LineFrame<'_>, lw: &dyn Lowerer) -> Result<PointId, ExtError> {
+    Ok(PointId { addr: lw.addr_of(&*frame.environment)?, index: frame.index as u32 })
+}
+
 /// Stages through `flm-core`'s part `f`, as the call of `lw`.
 fn stage(
     method: &str,
@@ -444,7 +473,13 @@ fn stage(
 /// `cx` not the call's context ([`ExtError::Argument`]), or `flm-core`'s
 /// refusal ([`ExtError::Core`]).
 pub fn stage_tag_content(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, frame: &LineFrame<'_>) -> Result<Vec<Staged>, ExtError> {
-    let core = core_frame::LineFrame { line: core_lines::EquationLine::default(), anchor: None, shows: core_shows(frame) };
+    let core = core_frame::LineFrame {
+        line: core_lines::EquationLine::default(),
+        point: line_point(frame, lw)?,
+        anchor: None,
+        shows: core_shows(frame),
+        outside: None,
+    };
     stage("stage_tag_content", cx, lw, |cx, lw| core_frame::stage_tag_content(cx, lw, &core))
 }
 
@@ -468,13 +503,14 @@ pub fn environment_opening(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, node: &dy
 /// environment at its index, without an anchor and showing nothing: what the
 /// parts that write a line in the recomposed LaTeX read (`method` names the
 /// calling function in the error).
-fn core_line_frame<'a>(frame: &'a LineFrame<'_>, method: &str) -> Result<core_frame::LineFrame<'a>, ExtError> {
+fn core_line_frame<'a>(frame: &'a LineFrame<'_>, lw: &dyn Lowerer, method: &str) -> Result<core_frame::LineFrame<'a>, ExtError> {
     let environment = frame.environment.core_node_ref(Token::new());
     let line = core_lines::equation_lines(&environment).into_iter().nth(frame.index).ok_or_else(|| ExtError::Argument {
         method: method.to_string(),
         detail: format!("the frame's `index` must be the index of a line of its environment, not {}", frame.index),
     })?;
-    Ok(core_frame::LineFrame { line, anchor: None, shows: core_frame::LineShows::Nothing })
+    let point = line_point(frame, lw)?;
+    Ok(core_frame::LineFrame { line, point, anchor: None, shows: core_frame::LineShows::Nothing, outside: None })
 }
 
 /// Mirrors [`line_closing`](flm_core::stdlib::features::math::latex::line_closing):
@@ -488,7 +524,7 @@ fn core_line_frame<'a>(frame: &'a LineFrame<'_>, method: &str) -> Result<core_fr
 /// call's context ([`ExtError::Argument`]), or `flm-core`'s refusal
 /// ([`ExtError::Core`]).
 pub fn line_closing(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, frame: &LineFrame<'_>) -> Result<Vec<Staged>, ExtError> {
-    let core = core_line_frame(frame, "line_closing")?;
+    let core = core_line_frame(frame, lw, "line_closing")?;
     stage("line_closing", cx, lw, |cx, lw| core_latex::line_closing(cx, lw, &core))
 }
 
@@ -509,7 +545,7 @@ pub fn line_closing(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, frame: &LineFram
 /// call's context ([`ExtError::Argument`]), or `flm-core`'s refusal
 /// ([`ExtError::Core`]).
 pub fn stage_lines(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, frames: &[LineFrame<'_>]) -> Result<Vec<Staged>, ExtError> {
-    let core = frames.iter().map(|frame| core_line_frame(frame, "stage_lines")).collect::<Result<Vec<_>, _>>()?;
+    let core = frames.iter().map(|frame| core_line_frame(frame, lw, "stage_lines")).collect::<Result<Vec<_>, _>>()?;
     stage("stage_lines", cx, lw, |cx, lw| core_latex::stage_lines(cx, lw, &core))
 }
 

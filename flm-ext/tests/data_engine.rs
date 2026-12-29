@@ -120,9 +120,10 @@ fn its_templates_reach_the_compose_slot_and_are_chosen_by_name() {
     let loader = loader_of(json!({ "extension": { "description": "Fancy pages." } }), files);
     let factory = loader.resolve("myext").unwrap().unwrap();
     let package = factory.build(&PackageSettings::new()).expect("the package");
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = common::registry_with([compose, package]);
-    let templates: Vec<&Template> = registry.services().services_named::<Template>(TEMPLATES_SLOT).collect();
+    let templates: Vec<&Template> =
+        registry.services().services_named::<Template>(TEMPLATES_SLOT).filter(|template| template.package != "compose").collect();
     let mut names: Vec<(&str, &str)> = templates.iter().map(|t| (t.name.as_str(), t.package.as_str())).collect();
     names.sort();
     let package_name = format!("{ID}#_");
@@ -142,10 +143,14 @@ fn a_file_of_the_templates_folder_is_left_out_and_the_templates_load() {
     let loader = loader_of(Value::Null, files);
     let factory = loader.resolve("myext").expect("the load").expect("found");
     let package = factory.build(&PackageSettings::new()).expect("the package");
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = common::registry_with([compose, package]);
-    let names: Vec<&str> =
-        registry.services().services_named::<Template>(TEMPLATES_SLOT).map(|template| template.name.as_str()).collect();
+    let names: Vec<&str> = registry
+        .services()
+        .services_named::<Template>(TEMPLATES_SLOT)
+        .filter(|template| template.package != "compose")
+        .map(|template| template.name.as_str())
+        .collect();
     assert_eq!(names, ["fancy"]);
 }
 
@@ -158,7 +163,7 @@ fn shipping_folder(icons: Value, files: MemoryFiles) -> Result<Template, Vec<Str
     let loader = loader_of(Value::Null, files.with_value("templates/html/t/flmtemplate.yaml", description));
     let factory = loader.resolve("myext").map_err(details)?.expect("found");
     let package = factory.build(&PackageSettings::new()).expect("the package");
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = common::registry_with([compose, package]);
     let options = ComposeOptions { template: TemplateChoice::Name("t".to_string()), ..ComposeOptions::default() };
     Ok(chosen_template(&registry, &options, "html").expect("chosen").clone())
@@ -344,7 +349,7 @@ fn a_template_states_the_place_of_its_text_under_the_root_of_its_extension() {
     let loader = loader_of(Value::Null, files);
     let factory = loader.resolve("myext").unwrap().expect("found");
     let package = factory.build(&PackageSettings::new()).expect("the package");
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = common::registry_with([compose, package]);
     let options = ComposeOptions { template: TemplateChoice::Name("t".to_string()), ..ComposeOptions::default() };
     let template = chosen_template(&registry, &options, "html").expect("chosen");

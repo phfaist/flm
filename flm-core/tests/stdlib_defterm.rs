@@ -107,7 +107,7 @@ fn point_labels(run: &Run) -> Vec<Vec<String>> {
 fn anchor_of(run: &Run, label: &Label) -> Option<String> {
     let labels = run.table(LABELS).expect("declared").expect("written");
     let anchors = run.table(ANCHORS).expect("declared").expect("written");
-    let point = labels.by_label.get(label)?;
+    let point = labels.by_label.get(&label.clone().into())?;
     anchors.id(*point).map(String::from)
 }
 

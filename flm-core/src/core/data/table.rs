@@ -84,17 +84,21 @@ use crate::model::names::{CapName, FeatureName};
 use crate::model::options::short_type_name;
 
 /// The context through which a table writes node addresses, tree identifiers
-/// and trees when it serializes itself for inspection ([`Table::project`]).
+/// and trees when it serializes itself as plain data ([`Table::project`]).
 ///
 /// A table that holds node addresses or tree identifiers calls these methods
 /// rather than writing an address itself, so that the serialized form of every
-/// table writes addresses the same way. The library's implementation is
-/// [`TableProjection`](crate::dump::project::TableProjection), which resolves
-/// each address against the trees it was built over.
+/// table writes addresses the same way. The library has two implementations:
+/// [`TableProjection`](crate::dump::project::TableProjection), for the
+/// inspection dumps and the tests, which resolves each address against the trees
+/// it was built over; and
+/// [`StageProjection`](crate::dump::project::StageProjection), for a stage that
+/// reads a table as plain data, which resolves each address against the trees of
+/// the stage's context.
 ///
 /// A table that holds a [synthesized
 /// value](crate::guide::concepts_overview#synthesized-values) writes that tree
-/// in full through [`ProjectCx::tree`], never by its identifier: value catch-up
+/// through [`ProjectCx::tree`], never by its identifier: value catch-up
 /// gives a synthesized value its identifier, numbered per stage call
 /// ([`StageCx::resolve_value`](crate::core::run::StageCx::resolve_value)), so the
 /// identifier means something only inside the stage call that brought the value
@@ -103,17 +107,45 @@ use crate::model::options::short_type_name;
 ///
 /// See also [`crate::dump::project`].
 pub trait ProjectCx {
-    /// Writes a node address; the library's implementation writes the node's
-    /// element name and source position, as `element@line:col`.
+    /// Writes a node address. The library's implementations write it as a text
+    /// `ELEMENT@LINE:COL tree#N/NODE`, which consists of a description of the
+    /// node, one space, and the address of the node. For instance,
+    /// `flm.heading@1:1 tree#0/5` is the text of a heading.
+    ///
+    /// - The *description* is meant for a person who reads the data. It consists
+    ///   of the name of the node's element, and the line and the column at which
+    ///   the node begins in its own source text. For a source text that is too
+    ///   large to be indexed by line, it is `ELEMENT@b<offset>`, with the offset
+    ///   in bytes. The description does not identify the node, since several
+    ///   nodes can have the same description. For instance, if a document
+    ///   consists of two files that each begin with a heading, the description of
+    ///   both headings is `flm.heading@1:1`. If the implementation cannot find the
+    ///   node, the description is `?`, as in `? value#1/5`. For instance, the data
+    ///   that a lowering rule of an extension reads describes the nodes of the
+    ///   trees that [`Lowerer::tree`](crate::core::lowering::Lowerer::tree)
+    ///   returns.
+    /// - The *address* identifies the node among the nodes of all trees of the
+    ///   document in one run. It consists of the identifier of the tree
+    ///   ([`TreeId`]), a slash, and the index of the node in the tree. If the text
+    ///   is used as a map key, the map therefore has one entry for each node.
+    ///
+    /// The address of a node is the same in every run of the same input with the
+    /// same plan. It depends on the rewrites in the plan, because a rewrite
+    /// builds a tree anew. Compare addresses within one run, and not between the
+    /// outputs of two workflows.
     fn node_ref(&self, addr: NodeAddr) -> SerialValue;
 
     /// Writes a tree identifier.
     fn tree_ref(&self, id: TreeId) -> SerialValue;
 
-    /// Writes a synthesized value that a table holds: the tree itself, in
-    /// full. The library's implementation writes its nodes as it writes any
-    /// tree; the default implementation writes the tree's plain text
-    /// ([`plain_text`](crate::lang::text::plain_text)).
+    /// Writes a synthesized value that a table holds. The default
+    /// implementation writes the tree's plain text
+    /// ([`plain_text`](crate::lang::text::plain_text)), which is what a stage
+    /// that reads the table as plain data obtains
+    /// ([`StageProjection`](crate::dump::project::StageProjection)). For the
+    /// inspection dumps and the tests,
+    /// [`TableProjection`](crate::dump::project::TableProjection) writes the tree
+    /// in full, its nodes as those of any tree.
     fn tree(&self, tree: &NodeTree<Flm>) -> SerialValue {
         SerialValue::Str(crate::lang::text::plain_text(tree))
     }
@@ -202,8 +234,20 @@ pub trait Table: Any + Send + Sync + Default {
     /// report it.
     fn absorb(&mut self, piece: Self);
 
-    /// Serializes the table as plain data, for the inspection dumps
-    /// ([`crate::dump`]) and tests.
+    /// Serializes the table as plain data: the *data form* of the table.
+    ///
+    /// The data form is read without the table's Rust type:
+    ///
+    /// - by the inspection dumps ([`crate::dump`]) and the tests;
+    /// - by a stage of an extension that reads the table (crate `flm-ext`),
+    ///   unless the extension interface has a form of its own for the table's
+    ///   type;
+    /// - by a compose template that lists the table in its description
+    ///   ([`Template::reads`](crate::stdlib::features::compose::Template::reads)).
+    ///
+    /// An author of an extension or of a compose template therefore relies on
+    /// the keys and the values that this method writes. Document the data form
+    /// on the value type of the table.
     ///
     /// The default implementation returns a placeholder holding the short name
     /// of the Rust type, `<TypeName>`. A table with a readable serialized form
@@ -369,7 +413,7 @@ impl TableType {
         (self.absorb)(acc, piece)
     }
 
-    /// Serializes `table` for inspection, through the value type's
+    /// Serializes `table` as plain data, through the value type's
     /// [`Table::project`].
     ///
     /// # Panics
@@ -432,6 +476,16 @@ pub struct TableDef {
     pub docs: String,
     /// The feature that declared the table.
     pub owner: FeatureName,
+}
+
+impl TableDef {
+    /// Returns the type-erased reference to this table, with the value type
+    /// that the table is declared with. A stage that knows a table only by its
+    /// name declares a read of it with this reference
+    /// ([`Needs::reads`](crate::core::stage::Needs#structfield.reads)).
+    pub fn table_ref(&self) -> TableRef {
+        TableRef { name: self.name.clone(), type_id: self.ty.type_id(), type_name: self.ty.type_name() }
+    }
 }
 
 /// The number of a declared table within one registry; the store keys its

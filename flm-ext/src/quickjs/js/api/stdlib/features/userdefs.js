@@ -2,11 +2,27 @@
 // `flm-ext/src/api/stdlib/features/userdefs.rs`; do not edit.
 //
 // Mirrors `flm_core::stdlib::features::userdefs`: the helpers of the user-definitions feature an
-// extension declares definitions with.
+// extension declares definitions with, and the reader of a definition written as data.
 import { Handle, Traversal, Sequence, call, module, register_class, record_stage, registering_feature, lend_stage, lend_expand, record_lower, lend_lower } from "flm:_runtime";
 export { LoweringRule } from "flm:core/lowering";
 
 const MODULE = module("stdlib/features/userdefs");
+
+// Mirrors `DefinitionData`: a user definition as data gives it, under its name in a map of
+// definitions such as the settings `macros`, `environments` and `specials` of the feature
+// `userdefs`.
+export class DefinitionData extends Handle {
+  // Mirrors `DefinitionData::read`: reads the entry `data`.
+  constructor(data) { return call(MODULE, "DefinitionData::new", [data]); }
+  // Mirrors `DefinitionData::entry_schema`: the JSON Schema of an entry as data, with the types it
+  // refers to under `$defs` and the marks written on its nodes (`x-flm-marks`).
+  static entry_schema() { return call(MODULE, "DefinitionData::entry_schema", []); }
+  // Mirrors `DefinitionData::definitions`: the definitions the entry declares, of the kind `kind`,
+  // with the name `name`: one, or one per parsing mode for which the key `content` gives a
+  // template.
+  definitions(kind, name) { return call(this, "definitions", [kind, name]); }
+}
+register_class("definition_data", DefinitionData);
 
 // Mirrors `element_name_under`: the element name of `definition` under the prefix `prefix`.
 export function element_name_under(prefix, definition) { return call(MODULE, "element_name_under", [prefix, definition]); }

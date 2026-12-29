@@ -130,7 +130,7 @@ fn a_declaration_without_syntax_is_synthesized() {
     let synthesized: Vec<_> = env.features().iter().flat_map(|feature| env.commands(&feature.name).synthesized).collect();
     assert!(!synthesized.is_empty());
     for view in &synthesized {
-        assert!(view.synthesized && view.kind.is_none() && view.modes.is_empty() && view.arguments.is_empty(), "{view:?}");
+        assert!(view.synthesized && view.kind.is_none() && view.modes.is_empty(), "{view:?}");
     }
     // The number of a heading, which the heading's lowering rule inserts.
     let number = env
@@ -203,6 +203,7 @@ fn the_namespaces_are_listed_in_order_each_with_its_text() {
             "script",
             "settings-key",
             "argument-role",
+            "placeholder-function",
         ]
     );
     assert!(namespaces.iter().all(|namespace| !namespace.what.is_empty()));

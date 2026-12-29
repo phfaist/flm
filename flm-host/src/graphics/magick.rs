@@ -1,5 +1,5 @@
 //! The host's external converter, which runs ImageMagick's program `magick` to turn an
-//! image of any format into any other.
+//! image of any format into any other (cargo feature `magick`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -21,8 +21,8 @@ use crate::cache::{Instance, ServiceCaches, ValuesDeclaration, ValuesEngine};
 /// it.
 pub const MAGICK_CONVERTER: &str = "magick";
 
-/// The external converter, named [`MAGICK_CONVERTER`]: it turns an image of one format
-/// into another by running ImageMagick's program `magick`.
+/// The external converter, named [`MAGICK_CONVERTER`] (cargo feature `magick`): it turns an
+/// image of one format into another by running ImageMagick's program `magick`.
 ///
 /// **Which program.** The converter runs the program it is made with
 /// ([`MagickConverter::new`]), which the program embedding the host gives

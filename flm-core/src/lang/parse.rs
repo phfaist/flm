@@ -92,6 +92,12 @@ pub struct ParseOptions {
     /// standard state to the parsing state of templates in text mode, which
     /// contains the package of the placeholders. The placeholders therefore
     /// remain available in content read in the standard state.
+    ///
+    /// The event
+    /// [`FlmEvent::ExitMathContext`](crate::lang::FlmEvent::ExitMathContext),
+    /// which the argument of `\text` carries, restores the mode and the
+    /// tokenizer rules of the standard state where no text encloses the
+    /// mathematics: in a parse from a state in math mode.
     pub standard_state: Option<Arc<ParsingState<Flm>>>,
 }
 
@@ -371,27 +377,28 @@ pub fn parse_fragment_with_state(
     options: &ParseOptions,
     state: Arc<ParsingState<Flm>>,
 ) -> Result<Fragment, FragmentError> {
-    let run = || parse_on_worker_thread(lang, Arc::clone(&source), layout, options, state);
-    match guard::on_worker_thread(run) {
-        Ok(result) => result,
-        Err(error) => Err(FragmentError::WorkerThread(Diagnostic::error(
-            WorkerThreadUnavailable::new(error.to_string()),
-            SourceSpan::new(&source, 0..0),
-        ))),
-    }
+    parse_fragment_with_root(lang, source, layout, options, state, None)
 }
 
-/// Performs the parse of [`parse_fragment_with_state`]. The calling thread must
-/// be a worker thread; see [`crate::lang::guard`].
-fn parse_on_worker_thread(
+/// A parser of the top level of a source, which a parse runs instead of the root parser of
+/// the language.
+pub(crate) type RootParser<'p> = dyn ConstructParser<Flm, Output = BuildId> + Send + 'p;
+
+/// Same as [`parse_fragment_with_state`], but parses the top level of `source` with `root`
+/// where it is given.
+///
+/// # Errors
+///
+/// Returns the same errors as [`parse_fragment`].
+pub(crate) fn parse_fragment_with_root(
     lang: &BuiltLang,
     source: Arc<FlmSource>,
     layout: FragmentLayout,
     options: &ParseOptions,
     state: Arc<ParsingState<Flm>>,
+    root: Option<&mut RootParser<'_>>,
 ) -> Result<Fragment, FragmentError> {
-    let language = language_for(lang, options);
-    parse_in(language.get(), source, layout, state, None)
+    parse_with(language_for(lang, options).get(), source, layout, state, root)
 }
 
 /// Returns the language with which [`crate::model::assemble`] parses each file
@@ -425,7 +432,7 @@ pub(crate) fn parse_with(
     source: Arc<FlmSource>,
     layout: FragmentLayout,
     state: Arc<ParsingState<Flm>>,
-    root: Option<&mut (dyn ConstructParser<Flm, Output = BuildId> + Send)>,
+    root: Option<&mut RootParser<'_>>,
 ) -> Result<Fragment, FragmentError> {
     let run = || parse_in(language, Arc::clone(&source), layout, state, root);
     match guard::on_worker_thread(run) {
@@ -437,14 +444,14 @@ pub(crate) fn parse_with(
     }
 }
 
-/// Performs the parse of [`parse_with`] and of [`parse_fragment_with_state`].
+/// Performs the parse of [`parse_with`].
 /// The calling thread must be a worker thread; see [`crate::lang::guard`].
 fn parse_in(
     language: &Language<Flm>,
     source: Arc<FlmSource>,
     layout: FragmentLayout,
     state: Arc<ParsingState<Flm>>,
-    root: Option<&mut (dyn ConstructParser<Flm, Output = BuildId> + Send)>,
+    root: Option<&mut RootParser<'_>>,
 ) -> Result<Fragment, FragmentError> {
     let setup = language.parse_setup(Arc::clone(&source)).with_initial_state(state);
     let result = match root {

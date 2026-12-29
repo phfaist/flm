@@ -1,15 +1,15 @@
 {
   "flm.refs.resolutions": {
-    "flm.ref@3:5#0": {
+    "flm.ref@3:5 tree#0/6#0": {
       "resolved": {
-        "point": "flm.heading@1:1#0",
+        "point": "flm.heading@1:1 tree#0/1#0",
         "href": "#sec-intro",
         "display": {
           "content": "Intro"
         }
       }
     },
-    "flm.ref@3:25#0": {
+    "flm.ref@3:25 tree#0/8#0": {
       "unresolved": "sec:nowhere"
     }
   }

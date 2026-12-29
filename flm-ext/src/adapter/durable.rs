@@ -33,20 +33,17 @@
 //! implement the crate's sealed trait `DurableOwner`.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flm_core::lang::rewrites::userdefs::{
-    compile_template_with, CompiledTemplate as CoreCompiledTemplate, PlaceholderVocabulary, TemplateLanguage,
-    TemplateSpec,
+    compile_template_with, CompiledTemplate as CoreCompiledTemplate, TemplateLanguage,
 };
 use flm_core::lang::{BuiltLang, LangOwned};
 use serde_json::Value;
-use flm_core::techy::latexlike::Mode;
 
 use crate::adapter::expand::placeholder_refs;
-use crate::api::lang::rewrites::userdefs::{CompiledTemplate, PlaceholderRef};
+use crate::api::lang::rewrites::userdefs::{CompiledTemplate, PlaceholderRef, TemplateSpec};
 use crate::runtime::ExtError;
 use crate::sealed::{CompiledTemplateCore, Token};
 
@@ -134,57 +131,6 @@ impl DurableEntry {
     }
 }
 
-/// The key of a compiled template in a [`DurableTable`]: the data of its
-/// [`TemplateSpec`], owned. The table's template language is the table's
-/// one, so two compilations with equal keys give the same template.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TemplateKey {
-    text: String,
-    mode: Mode,
-    vocabulary: PlaceholderVocabulary,
-    offset: usize,
-    definition: String,
-    label: String,
-    origin_label: String,
-    user_definition: bool,
-}
-
-impl TemplateKey {
-    /// The key of `spec`.
-    pub fn of(spec: &TemplateSpec<'_>) -> TemplateKey {
-        TemplateKey {
-            text: spec.text.to_string(),
-            mode: spec.mode,
-            vocabulary: spec.vocabulary.clone(),
-            offset: spec.offset,
-            definition: spec.definition.to_string(),
-            label: spec.label.to_string(),
-            origin_label: spec.origin_label.to_string(),
-            user_definition: spec.user_definition,
-        }
-    }
-}
-
-impl Hash for TemplateKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        // `PlaceholderVocabulary` is not `Hash`: its fields are hashed here.
-        self.text.hash(state);
-        self.mode.hash(state);
-        self.vocabulary.arity.hash(state);
-        self.vocabulary.names.hash(state);
-        self.vocabulary.body.hash(state);
-        for extra in &self.vocabulary.extras {
-            extra.name.hash(state);
-            extra.substitution.hash(state);
-        }
-        self.offset.hash(state);
-        self.definition.hash(state);
-        self.label.hash(state);
-        self.origin_label.hash(state);
-        self.user_definition.hash(state);
-    }
-}
-
 /// The source of the tables' numbers: process-wide, so that a token names one
 /// table of one registry.
 static NEXT_TABLE: AtomicU64 = AtomicU64::new(1);
@@ -196,8 +142,9 @@ struct Entries {
     list: Vec<Kept>,
     /// The index of the template language, once built.
     language: Option<u32>,
-    /// The index of each compiled template, by its key.
-    templates: HashMap<TemplateKey, u32>,
+    /// The index of each compiled template, by its specification. The table has
+    /// one template language, so equal specifications give the same template.
+    templates: HashMap<TemplateSpec, u32>,
 }
 
 /// The durable objects of one feature of one registration: a list of shared
@@ -270,8 +217,8 @@ impl DurableTable {
     /// template language ([`language`](DurableTable::language), built first
     /// if need be): compiled at the first call with that specification,
     /// answered again at every later call with an equal one, from any
-    /// thread (the dedup key is the specification's data, [`TemplateKey`];
-    /// the language is the table's one, so equal keys give equal templates).
+    /// thread (the language is the table's one, so equal specifications give
+    /// equal templates).
     /// The mutex is held while the template compiles, so that two threads
     /// asking for one specification compile it once and get one index.
     ///
@@ -284,24 +231,23 @@ impl DurableTable {
     /// again.
     pub fn template(
         &self,
-        spec: &TemplateSpec<'_>,
+        spec: &TemplateSpec,
         lang: &BuiltLang,
     ) -> Result<(DurableToken, Arc<CoreCompiledTemplate>), ExtError> {
         let (_, language) = self.language(lang)?;
-        let key = TemplateKey::of(spec);
         let mut entries = self.lock();
-        if let Some(&index) = entries.templates.get(&key)
+        if let Some(&index) = entries.templates.get(spec)
             && let Some(Kept::CompiledTemplate(template)) = entries.list.get(index as usize)
             && let Some(template) = template.get()
         {
             return Ok((self.token(DurableKind::CompiledTemplate, index), template));
         }
-        let template = compile_template_with(spec, lang, &language).map_err(|diagnostics| {
+        let template = spec.with_core(|spec| compile_template_with(spec, lang, &language)).map_err(|diagnostics| {
             failure("compile_template", diagnostics.iter().map(|diagnostic| diagnostic.message()).collect())
         })?;
         let (kept, template) = LangOwned::with_value(lang, template);
         let index = push(&mut entries, Kept::CompiledTemplate(kept));
-        entries.templates.insert(key, index);
+        entries.templates.insert(spec.clone(), index);
         Ok((self.token(DurableKind::CompiledTemplate, index), template))
     }
 

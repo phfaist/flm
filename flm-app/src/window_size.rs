@@ -1,8 +1,8 @@
-//! The sizes of the windows of documents and of the help browser, in points (logical
-//! pixels). A window opens at the size wanted for it ([`DOCUMENT`], [`HELP`]), made smaller
-//! to fit the work area of its monitor less a margin ([`MARGIN`]), and cannot be made
-//! smaller than [`MINIMUM`]. A window's size is not kept from one start of the app to the
-//! next.
+//! The sizes of the windows of documents, of the help browser and of the Preferences
+//! window, in points (logical pixels). A window opens at the size wanted for it
+//! ([`DOCUMENT`], [`HELP`], [`PREFERENCES`]), made smaller to fit the work area of its
+//! monitor less a margin ([`MARGIN`]), and cannot be made smaller than [`MINIMUM`]. A
+//! window's size is not kept from one start of the app to the next.
 
 use tauri::{AppHandle, LogicalSize, Manager, WebviewWindowBuilder, Wry};
 
@@ -11,6 +11,9 @@ pub const DOCUMENT: LogicalSize<f64> = LogicalSize { width: 1100.0, height: 800.
 
 /// The size wanted for a window of the help browser.
 pub const HELP: LogicalSize<f64> = LogicalSize { width: 760.0, height: 800.0 };
+
+/// The size wanted for the Preferences window.
+pub const PREFERENCES: LogicalSize<f64> = LogicalSize { width: 640.0, height: 560.0 };
 
 /// The size below which a window cannot be made smaller.
 pub const MINIMUM: LogicalSize<f64> = LogicalSize { width: 480.0, height: 360.0 };

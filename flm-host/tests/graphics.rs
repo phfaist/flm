@@ -477,7 +477,11 @@ fn with_image(front: &str) -> MemoryFiles {
 #[test]
 fn the_search_path_is_a_setting_the_schema_lists() {
     let std = stdpkg::factory(StdParts::new(Arc::new(Naming::Folder))).unwrap();
-    let schema = flm_host::seed::front_matter_schema(&[&std], &[]);
+    let schema = flm_host::seed::front_matter_schema(
+        &flm_core::stdlib::features::metadata::DeclaredFields::defaults(),
+        &[&std],
+        &[],
+    );
     let text = schema.to_string();
     assert!(text.contains("search_path"), "{text}");
 }

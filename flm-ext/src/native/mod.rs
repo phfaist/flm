@@ -86,7 +86,8 @@
 //! typed call in the same process:
 //!
 //! - **Requests.** A request of the extension runs inside the frame of the
-//!   handler call it was sent from: the innermost handler call of the
+//!   call it was sent from (a handler call, or one of the load's entries
+//!   `define` and `packages`): the innermost call of the
 //!   extension on the thread, whose handle table the engine recorded when it
 //!   entered the instance. A call of an API method resolves the handles of
 //!   its receiver and arguments in that table, converts the guest's values
@@ -97,13 +98,12 @@
 //!   shares, and hands it to the API method that takes it. A line of
 //!   `console` output goes to the log sink the engine gave the instance.
 //!   No JSON value is built or read.
-//! - **A request outside a handler call.** A request sent while no handler
-//!   call of the extension is the innermost one on the thread (from
-//!   `define`, from the `Drop` of an object the instance recorded) is
-//!   refused in the words a text binding uses for the same request: "the
-//!   extension `S` must call `M` of the extension API from a feature's
-//!   `register` or from a handler that `register` declared" (for a lending,
-//!   "must declare a stage", and the like). A request sent while no
+//! - **A request outside a call.** A request sent while no call of the
+//!   extension is the innermost one on the thread (from the `Drop` of an
+//!   object the instance recorded) is refused in the words a text binding
+//!   uses for the same request. So is a lending sent while the extension
+//!   loads, since a handler object belongs to a feature's registration. A
+//!   request sent while no
 //!   instance's state is current (below) answers
 //!   [`ExtError::Unsupported`](crate::ExtError::Unsupported).
 //! - **Entries.** The engine calls the guest's entry points (`define`,
@@ -141,10 +141,9 @@
 //! instance: after a panic (below); when no one holds the loaded extension any
 //! more (at the next handler call on the thread); when the instance's entry
 //! `define` fails, or the load's `packages`; and when the thread ends. That
-//! code runs with the instance's own state current and outside any handler
-//! call: a request it sends that needs a running handler call (an API method,
-//! the lending of a handler object) is refused, as one sent from `define` is,
-//! and when the thread ends every request it sends answers
+//! code runs with the instance's own state current and outside any call of the
+//! extension: a request it sends that needs a running call (an API method,
+//! the lending of a handler object) is refused, and when the thread ends every request it sends answers
 //! [`ExtError::Unsupported`](crate::ExtError::Unsupported). A panic in such a
 //! `Drop` is caught and fails no handler call, since none is running: Rust's
 //! panic hook alone reports it (the default hook prints it to standard error).
@@ -165,10 +164,15 @@
 //! each as it is, in a request's arguments, in its answer and in a template
 //! module's data, where the engines `js` and `wasm` refuse, in each of them,
 //! a number that is not an integer and a reserved map key (one beginning
-//! with `$`, for instance). On every engine, the extension API itself
-//! refuses such a value where it keeps it as data: an item of an
-//! extension's table, a presentation node's data payload, a diagnostic's
-//! data, the data contributed to a service slot.
+//! with `$`, for instance), but in a value of a template
+//! ([`TemplateValue`](crate::api::lang::rewrites::userdefs::TemplateValue)), which holds
+//! both on every engine, and in the JSON Schema that
+//! [`DefinitionData::entry_schema`](crate::api::stdlib::features::userdefs::DefinitionData::entry_schema)
+//! answers, which has the keys `$ref` and `$defs`. On every engine, the
+//! extension API itself refuses a value with such a number or such a key
+//! where it keeps the value as data: an item of an extension's table, a
+//! presentation node's data payload, a diagnostic's data, the data
+//! contributed to a service slot.
 //!
 //! A panic during an entry fails the handler call with an
 //! [`ExtError::Handler`](crate::ExtError::Handler) carrying the panic's

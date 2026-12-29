@@ -10,13 +10,15 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use flm_core::core::artifact::{Artifact, ArtifactData, ArtifactId, ArtifactNamer, ArtifactRef, ArtifactSet, FileRef, NamingScope, RelPath};
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::{TableHandle, TableType};
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::region::Regions;
 use flm_core::core::registry::{FlmRegistry, OutputDef, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::lowering::{LoweredTrees, NAMER_SLOT};
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_core::stdlib::backends::pieces::stage::LoweredPieces;
@@ -50,7 +52,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], text: &str) -> R
     content.place(Arc::new(fragment));
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -394,9 +396,9 @@ fn without_a_naming_of_files_only_a_fixed_path_is_known() {
     assert_eq!(paths, [&Value::Null, &json!("figures"), &Value::Null]);
 }
 
-/// A stage run once per tree writes, in each of two trees, a different file of one
-/// identity: the set combining the two runs' files keeps one and records the violation,
-/// which the read gives in `violations`.
+/// A stage run once per tree writes, in each tree, a different file of one identity: the
+/// set combining the runs' files keeps one and records each violation, which the read
+/// gives in `violations`.
 #[test]
 fn a_read_gives_the_violations_the_set_recorded() {
     let (log, seen): (Log, Seen) = Default::default();
@@ -428,12 +430,14 @@ fn a_read_gives_the_violations_the_set_recorded() {
         content.place(Arc::new(fragment));
     }
     let plan = Arc::new(Plan::build(&registry, &PlanRequest::new().demand("aw.seen")).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     assert!(log.lock().expect("the log").is_empty(), "{log:?}");
     let read = seen.lock().expect("seen").clone().expect("read");
     assert_eq!(read["artifacts"].as_array().map(Vec::len), Some(1), "{read}");
-    assert_eq!(read["violations"].as_array().map(Vec::len), Some(1), "{read}");
+    // The stage also writes the file in the trees of the table of contents and of the two
+    // lists, which every document has.
+    assert_eq!(read["violations"].as_array().map(Vec::len), Some(4), "{read}");
 }
 
 #[test]

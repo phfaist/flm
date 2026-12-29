@@ -211,10 +211,18 @@ pub struct Function {
 }
 
 impl Function {
-    /// Whether the function is a constructor: an inherent function with no
-    /// receiver.
-    pub fn is_constructor(&self) -> bool {
+    /// Whether the function is an associated function: an inherent function
+    /// with no receiver, a constructor or a static function.
+    pub fn is_associated(&self) -> bool {
         self.receiver.is_none() && self.first.is_some()
+    }
+
+    /// Whether the function, of the type `owner`, is a constructor: an
+    /// associated function named `new`, or one that answers an `owner`. Any
+    /// other associated function is a static function.
+    pub fn is_constructor(&self, owner: &str) -> bool {
+        let answered = self.output.strip_prefix("Result<").and_then(|rest| rest.split(',').next()).unwrap_or(&self.output);
+        self.is_associated() && (self.name == "new" || answered == owner)
     }
 }
 

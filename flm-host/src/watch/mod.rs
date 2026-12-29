@@ -15,9 +15,9 @@
 //! | Item | What it does | Compiled |
 //! |---|---|---|
 //! | [`Watch`] (the *watch loop*), with [`Event`], [`Built`], [`Preparation`], [`FailedPreparation`], [`Handle`] | builds the document through [`crate::session`], waits for a change or a call to [`Handle::build_again`], builds again, and hands each event to its caller | cargo feature `watch` |
-//! | [`build_settings`], [`source_spans_setting`], [`required_definitions_setting`] | the settings of a page served by the preview, which a host gives the watch loop | always |
-//! | [`update`] | compares the outputs of two builds, and gives what an open page must change, as a value and as the message the page script (below) reads | always; it reads and writes nothing |
-//! | [`snapshot`] | gives what the preview's pages need of the last processed document: the problems of the last build, the sources by name, the headings, the labels and the constructs written in each file | always; it reads and writes nothing |
+//! | [`build_settings`], [`source_spans_setting`], [`required_definitions_setting`] | the settings of a page served by the preview, which a host gives the watch loop | cargo feature `watch-update` |
+//! | [`update`] | compares the outputs of two builds, and gives what an open page must change, as a value and as the message the page script (below) reads | cargo feature `watch-update`; it reads and writes nothing |
+//! | [`snapshot`] | gives what the preview's pages need of the last processed document: the problems of the last build, the sources by name, the headings, the labels and the constructs written in each file | cargo feature `watch-update`; it reads and writes nothing |
 //! | [`watcher`] | reports which files of a set changed on the disk, after a short delay | cargo feature `watch` |
 //! | [`server`] | serves the last output and the tools page from memory to a browser on this machine, with a stream of messages to every open page | cargo feature `watch` |
 //! | [`editor`] | finds the editors on this machine, and the editor of the author's own command, and opens a file in one of them at a line and a column | cargo feature `watch` |
@@ -28,7 +28,7 @@
 //! | [`settings`] and [`front_matter`] | give the settings state of the document for the server's requests of settings, and write the changes of one request into the document's [front matter](crate::seed) in place | cargo feature `watch` |
 //!
 //! The page script and its stylesheet, which keep the page in the browser up to date, are
-//! declared by the feature [`preview`](crate::stdpkg::preview) of the package `std`. The
+//! declared by the feature [`preview`](crate::preview) of the package `std`. The
 //! tools page, which shows the page in a frame beside the preview's tools and sends most of
 //! the requests to the server, is served by the [`server`]. The page script, its stylesheet
 //! and the tools page are the *watch client*, the npm package `flm-watchclient` of FLM's
@@ -40,17 +40,17 @@
 //! **One build at a time.** The watch loop runs one build at a time. A change reported
 //! while a build runs makes that build useless: it is cancelled, the changes reported
 //! meanwhile are collected, and one more build follows it. A call to
-//! [`Handle::build_again`] or [`Handle::set_profile`] made while a build runs counts as
-//! one such change, and a call to [`Handle::stop`] cancels the build too before the watch
-//! loop ends. A cancelled build hands nothing to the caller's function, leaves the output
-//! current as it is, and adds the paths it read to the watched set; the build that
-//! follows it names the files whose change caused either. Each build:
+//! [`Handle::build_again`], [`Handle::change_request`] or [`Handle::set_profile`] made
+//! while a build runs counts as one such change, and a call to [`Handle::stop`] cancels the
+//! build too before the watch loop ends. A cancelled build hands nothing to the caller's
+//! function, leaves the output current as it is, and adds the paths it read to the watched
+//! set; the build that follows it names the files whose change caused either. Each build:
 //!
 //! - prepares again (reads the front matter and the packages, builds the registry and the
 //!   plan: [`crate::session::prepare`]) when the last preparation is out of date
-//!   ([`Prepared::is_current`](crate::session::Prepared::is_current)); otherwise builds
-//!   over the last preparation, so that its registry and plan are reused from one build to
-//!   the next;
+//!   ([`Prepared::is_current`](crate::session::Prepared::is_current)) or the session
+//!   request was changed ([`Handle::change_request`]); otherwise builds over the last
+//!   preparation, so that its registry and plan are reused from one build to the next;
 //! - continues through the document's errors when the session request says so
 //!   ([`Request::continue_with_errors`](crate::session::Request::continue_with_errors)),
 //!   so that the output shows the document as it is now, with the HTML backend's error
@@ -101,17 +101,23 @@
 //! watched set nor the output current. A change does not cancel an export, and a request
 //! for an export does not cancel the build under way: the export waits for it.
 //!
+//! **The request.** [`Handle::change_request`] changes the session request of a running
+//! watch loop with a function that the caller provides, and asks for a build. The next build
+//! prepares the document again from the changed request. A change stays in effect until
+//! another call changes the same fields. Some fields cannot be changed, for instance the
+//! document that the watch loop builds; the documentation of the method lists them. The
+//! exports use the request that the watch loop was created with.
+//!
 //! **The profile.** The builds run the profile of the session request, resolved as
 //! [`crate::session::prepare`] resolves it: the request's
 //! [`profile`](crate::session::Request::profile), else the front matter's
-//! `default_profile`, else `html`. A call to [`Handle::set_profile`] sets the request's
-//! profile for the builds that follow and clears its
-//! [`format`](crate::session::Request::format); the next build prepares again. The profile
-//! chosen this way belongs to the watch loop alone: nothing is written into the document.
-//! The *default profile* is the one the builds run when no profile is set this way: the
-//! profile of the request the watch loop was created with, else the front matter's
-//! `default_profile`, else `html`, as the last preparation that succeeded found them
-//! ([`Built::default_profile`]).
+//! `default_profile`, else `html`. A call to [`Handle::set_profile`] is a change of the
+//! request that sets its profile and clears its
+//! [`format`](crate::session::Request::format). The profile chosen this way belongs to the
+//! watch loop alone: nothing is written into the document. The *default profile* is the
+//! one the builds run when no profile is set through a handle: the profile of the request
+//! the watch loop was created with, else the front matter's `default_profile`, else
+//! `html`, as the last preparation that succeeded found them ([`Built::default_profile`]).
 //! The profiles a document can run are those its preparation lists
 //! ([`Prepared::profiles`](crate::session::Prepared::profiles)); a profile whose
 //! preparation fails gives a build that stops there, and the last output stays current.
@@ -130,18 +136,17 @@
 //! **What the caller receives.** The watch loop prints nothing, handles no signal of the
 //! process and does not depend on a terminal. It hands each [`Event`] to the function its
 //! caller gave: a build starting, with the files that caused it; a build done, with its
-//! [`update::Update`], its diagnostics and the output now current; a problem of the
-//! watcher. A build that was cancelled hands no build done. With a build done comes its
-//! [document snapshot](snapshot::Snapshot), computed
-//! on the watch loop's thread; and, when the build's preparation failed, the document's
-//! packages as [`crate::session::document_packages`] finds them ([`FailedPreparation`]),
-//! found on that thread too. It ends when its caller asks through a [`Handle`], which can
-//! also ask for a build now. When a build does not hand over its output (it stops at the
-//! preparation or at the document's errors, fails as a program, or its output cannot be
-//! produced), the output before it stays current, and the next build is compared with it. A
-//! build of a profile that
-//! declares no output hands over the output without files, which becomes the current
-//! output.
+//! [`update::Update`], its diagnostics, the output now current and the run of its plan; a
+//! problem of the watcher. A build that was cancelled hands no build done. With a build
+//! done comes its [document snapshot](snapshot::Snapshot), computed on the watch loop's
+//! thread; and, when the build's preparation failed, the document's packages as
+//! [`crate::session::document_packages`] finds them ([`FailedPreparation`]), found on that
+//! thread too. It ends when its caller asks through a [`Handle`], which can also ask for a
+//! build now. When a build does not hand over its output (it stops at the preparation or
+//! at the document's errors, fails as a program, or its output cannot be produced), the
+//! output before it stays current, and the next build is compared with it. A build of a
+//! profile that declares no output hands over the output without files, which becomes the
+//! current output.
 //!
 //! ```no_run
 //! # #[cfg(feature = "watch")] {
@@ -208,7 +213,7 @@ pub fn source_spans_setting(on: bool) -> CommandLineSetting {
 
 /// Returns the command-line setting `html.required_definitions=[flm.preview.script,
 /// flm.preview.style, flm.html.style.errors]`: the page as a whole requires the preview's
-/// page script and its stylesheet (declared by the feature [`preview`](crate::stdpkg::preview)
+/// page script and its stylesheet (declared by the feature [`preview`](crate::preview)
 /// of the package `std`) and the HTML backend's stylesheet of the error marks
 /// ([`STYLE_ERRORS`](flm_core::stdlib::backends::html::conventions::STYLE_ERRORS))
 /// ([`required_definitions`](flm_core::stdlib::backends::html::HtmlRenderOptions::required_definitions)).
@@ -223,7 +228,7 @@ pub fn source_spans_setting(on: bool) -> CommandLineSetting {
 /// The setting's label, which a diagnostic about the setting quotes, is `the preview's`
 /// followed by the setting.
 pub fn required_definitions_setting() -> CommandLineSetting {
-    use crate::stdpkg::preview::{SCRIPT, STYLE};
+    use crate::preview::{SCRIPT, STYLE};
     use flm_core::stdlib::backends::html::conventions::STYLE_ERRORS;
     preview_setting(format!("html.required_definitions=[{SCRIPT}, {STYLE}, {STYLE_ERRORS}]"))
 }
@@ -233,9 +238,9 @@ pub fn required_definitions_setting() -> CommandLineSetting {
 /// ([`Watch::preview_settings`]), before the settings of its own session request, so that
 /// a setting of the request wins over them.
 ///
-/// This function, like the two it calls, is available whether or not the cargo feature
-/// `watch` is enabled, so that a host can build a document with the same settings, and
-/// compare two such builds ([`update`]), without the watch loop.
+/// This function, like the two it calls, is compiled under the cargo feature
+/// `watch-update`, which `watch` turns on, so that a host can build a document with the
+/// same settings, and compare two such builds ([`update`]), without the watch loop.
 pub fn build_settings() -> Vec<CommandLineSetting> {
     vec![source_spans_setting(true), required_definitions_setting()]
 }
@@ -253,6 +258,7 @@ mod running {
     use std::time::{Duration, Instant};
 
     use flm_core::core::registry::PackageFactory;
+    use flm_core::core::run::Run;
     use flm_core::lang::FlmDiagnostic;
     use flm_core::progress::{Expected, Kind, Observer, Scope, Sheet, Task, measure};
 
@@ -263,7 +269,8 @@ mod running {
     use super::written::{Destination, WriteError, Written};
     use crate::files::{BuildFiles, FileRead, Files};
     use crate::output::{DiskSink, NamedFile, Naming, OutputError, OutputFolder, Sink};
-    use crate::report::{ContentOffsets, Reported, expected_durations};
+    use crate::place::ContentOffsets;
+    use crate::report::{Reported, expected_durations};
     use crate::session::{
         BUILD_KIND, DocumentPackages, Input, PrepareError, PrepareErrorKind, Prepared, Request, build, document_packages,
         prepare,
@@ -274,14 +281,17 @@ mod running {
     /// `flm.watch.build`, with no title.
     const ROOT_KIND: Kind = Kind::new("flm.watch.build");
 
+    /// A change of the session request, given to [`Handle::change_request`].
+    type RequestChange = Box<dyn FnOnce(&mut Request) + Send>;
+
     /// A message to the watch loop from its handle or from the watcher.
     enum Signal {
         /// These files of the watched set changed.
         Changed(Vec<String>),
         /// Build again now.
         Again,
-        /// Build with this profile from now on.
-        Profile(String),
+        /// Change the session request with this function, then prepare and build again.
+        Change(RequestChange),
         /// Carry out this request about an export, between two builds.
         Export(Job),
         /// The watcher met a problem.
@@ -298,9 +308,9 @@ mod running {
         /// A build starts. `changed` lists the files whose change caused it, each once,
         /// with each path spelled as in [`FileRead::path`](crate::files::FileRead::path),
         /// those that caused a build cancelled before it included; it is empty for the
-        /// first build and for a build requested through [`Handle::build_again`] or
-        /// [`Handle::set_profile`] with nothing changed. A build that starts is followed by
-        /// [`Event::Built`], unless it is cancelled.
+        /// first build and for a build requested through [`Handle::build_again`],
+        /// [`Handle::change_request`] or [`Handle::set_profile`] with no file changed. A
+        /// build that starts is followed by [`Event::Built`], unless it is cancelled.
         Building {
             /// The files that changed.
             changed: Vec<String>,
@@ -320,15 +330,23 @@ mod running {
         pub changed: Vec<String>,
         /// The build's preparation ([`Preparation`]): reused from an earlier build,
         /// prepared again, or failed. A build prepares again the first time, whenever the
-        /// last preparation is out of date, and after a change of profile
-        /// ([`Handle::set_profile`]).
+        /// last preparation is out of date, and after a change of the session request
+        /// ([`Handle::change_request`], [`Handle::set_profile`]).
         pub preparation: Preparation,
-        /// The profile that the session's builds run: the profile the request names, set
-        /// at start or by the last [`Handle::set_profile`]; else the profile of the last
-        /// preparation that succeeded ([`Prepared::profile`]); `None` when neither exists.
-        /// A failed preparation does not change it, and the following builds run it again.
-        /// [`Built::output`] can then be the output of another profile, kept from an
-        /// earlier build, when this build did not hand over its output.
+        /// The profile that the builds run. This is the profile of the session request, set at
+        /// the start or by the last call of [`Handle::set_profile`] or
+        /// [`Handle::change_request`] that changed it. When the session request gives no
+        /// profile, it is the profile of the last preparation that succeeded
+        /// ([`Prepared::profile`]), or `None` when no preparation succeeded.
+        ///
+        /// When a preparation fails, the following builds run the same profile again.
+        /// [`Built::output`] can be the output of another profile, kept from an earlier
+        /// build, when this build did not hand over its output.
+        ///
+        /// There is one case in which the following builds run another profile than this one:
+        /// when a change of the session request removes its profile, and the next preparation
+        /// fails. The following builds then run the profile that the front matter gives, or
+        /// `html`.
         pub profile: Option<String>,
         /// The default profile: the profile that the request given to [`Watch::new`] names;
         /// else the front matter's `default_profile`, else `html`, as the last preparation
@@ -375,6 +393,16 @@ mod running {
         /// the build stopped before the document was processed, whose diagnostics and
         /// problems have no byte offset.
         pub content_offsets: ContentOffsets,
+        /// The run of the build ([`Run`]): the processed document, with its trees, and the
+        /// tables that the stages of the build computed. `None` when the build stopped with
+        /// an error ([`Built::outcome`]): at its preparation, before the document was
+        /// processed, or in a run that failed. The watch loop keeps no other handle to it: its
+        /// memory is freed once the caller drops the last handle.
+        ///
+        /// The addresses of the headings and of the labels in [`Built::snapshot`] can be used
+        /// with this run only when the build handed over its output: see the documentation of
+        /// [`snapshot`](super::snapshot), "The addresses".
+        pub run: Option<Arc<Run>>,
         /// How long the build took: from its start, preparation included, to the end of its
         /// comparison with the last output.
         pub duration: Duration,
@@ -471,14 +499,14 @@ mod running {
     }
 
     /// A handle to a watch loop, through which its caller stops the loop, asks for a
-    /// build, sets the profile of the next builds, names and carries out an export
-    /// ([`Watch::handle`]), or reads the progress of the build under way. It is cheap to
-    /// clone and can be used from any thread. Once the watch loop has ended,
-    /// [`stop`](Handle::stop), [`build_again`](Handle::build_again) and
-    /// [`set_profile`](Handle::set_profile) do nothing, [`progress`](Handle::progress)
-    /// returns `None`, and [`export_name`](Handle::export_name),
-    /// [`export_place`](Handle::export_place) and [`export`](Handle::export) return
-    /// [`ExportError::Ended`].
+    /// build, changes the session request or its profile for the next builds, names and
+    /// carries out an export ([`Watch::handle`]), or reads the progress of the build under
+    /// way. It is cheap to clone and can be used from any thread. Once the watch loop has
+    /// ended, [`stop`](Handle::stop), [`build_again`](Handle::build_again),
+    /// [`change_request`](Handle::change_request) and [`set_profile`](Handle::set_profile)
+    /// do nothing, [`progress`](Handle::progress) returns `None`, and
+    /// [`export_name`](Handle::export_name), [`export_place`](Handle::export_place) and
+    /// [`export`](Handle::export) return [`ExportError::Ended`].
     #[derive(Debug, Clone)]
     pub struct Handle {
         signals: Sender<Signal>,
@@ -508,21 +536,57 @@ mod running {
             self.under_way.lock().clone()
         }
 
-        /// Sets the profile of the next builds to `profile` and asks for a build now: the
-        /// watch loop prepares the document again with the session request's
-        /// [`profile`](crate::session::Request::profile) set to `profile` and its
-        /// [`format`](crate::session::Request::format) cleared, so that every output of the
-        /// profile's workflow is produced, then builds. The choice lasts until the next
-        /// call and is never written into the document. While a build runs, the call
-        /// cancels it, and the change applies to the build that follows; of several calls
-        /// before that build, the last counts.
+        /// Changes the session request of the next builds, and asks for a build now.
+        ///
+        /// The watch loop calls `change` once, on its own thread, between two builds. The
+        /// argument is the request that the builds use: the request given to [`Watch::new`],
+        /// with the settings of [`Watch::preview_settings`] first in its
+        /// [`options`](crate::session::Request::options), and with the changes made so far.
+        /// The watch loop then prepares the document again and builds it. The change stays in
+        /// effect until another call changes the same fields.
+        ///
+        /// If a build is running, the call cancels it, and the change applies to the build that
+        /// follows. If there are several calls before that build, the changes are applied in
+        /// the order of the calls.
+        ///
+        /// The following fields cannot be changed: once the watch loop has applied the changes
+        /// for the next build, it restores the values that these fields had before.
+        ///
+        /// - [`input`](crate::session::Request::input): a watch loop builds one document.
+        /// - [`sink`](crate::session::Request::sink) and
+        ///   [`output_folder`](crate::session::Request::output_folder): the watch loop sets
+        ///   them itself, as [`Watch::new`] describes.
+        /// - [`naming`](crate::session::Request::naming), when the watch loop writes its files
+        ///   to disk: [`Watch::writing_to`] sets it.
+        ///
+        /// The changes have no effect on the exports ([`Handle::export`]) and on the default
+        /// profile ([`Built::default_profile`]), which depend on the request given to
+        /// [`Watch::new`].
+        ///
+        /// If the changed request cannot be prepared, the next build stops at the preparation
+        /// and reports the problems. The last output stays current ([`Built::output`]).
+        pub fn change_request(&self, change: impl FnOnce(&mut Request) + Send + 'static) {
+            self.under_way.cancel();
+            let _ = self.signals.send(Signal::Change(Box::new(change)));
+        }
+
+        /// Sets the profile of the next builds to `profile`, and asks for a build now.
+        ///
+        /// The call [changes the session request](Handle::change_request): it sets its
+        /// [`profile`](crate::session::Request::profile) to `profile`, and clears its
+        /// [`format`](crate::session::Request::format), so that every output of the profile's
+        /// workflow is produced. The profile is never written into the document. If there are
+        /// several calls before the next build, the last one counts.
         ///
         /// A profile that cannot be prepared (unknown, or whose extension fails) gives a
         /// build that stops at the preparation, with its problems; the last output stays
         /// current ([`Built::output`]).
         pub fn set_profile(&self, profile: impl Into<String>) {
-            self.under_way.cancel();
-            let _ = self.signals.send(Signal::Profile(profile.into()));
+            let profile = profile.into();
+            self.change_request(move |request| {
+                request.profile = Some(profile);
+                request.format = None;
+            });
         }
 
         /// Returns the name of the export of the build type `profile`, `STEM.EXT` ([module
@@ -602,13 +666,13 @@ mod running {
     }
 
     /// The watch loop of the live preview: builds a document, then builds it again at
-    /// each change of a file it read and at each call to [`Handle::build_again`] or
-    /// [`Handle::set_profile`], and hands each [`Event`] to its caller. See the [module
-    /// documentation](super).
+    /// each change of a file it read and at each call to [`Handle::build_again`],
+    /// [`Handle::change_request`] or [`Handle::set_profile`], and hands each [`Event`] to
+    /// its caller. See the [module documentation](super).
     ///
     /// Create it with [`Watch::new`], add [`Watch::watching_files`] to watch the disk,
-    /// keep a [`Handle`] ([`Watch::handle`]) to stop it, ask for a build or set the
-    /// profile, and start it with [`Watch::run`].
+    /// keep a [`Handle`] ([`Watch::handle`]) to stop it, ask for a build or change the
+    /// session request, and start it with [`Watch::run`].
     pub struct Watch {
         request: Request,
         /// The profile that the request given to [`Watch::new`] names.
@@ -641,10 +705,9 @@ mod running {
         /// output in memory is read from the current folder, and a file it refers to keeps
         /// the path the build gives it, absolute or relative to the current folder:
         /// [`OutputFolder::address_of`]); a watch loop that writes its files sets it to their
-        /// place ([`Watch::writing_to`]). At each call to [`Handle::set_profile`], it also
-        /// replaces `profile` by the name given and clears `format`. Every other field is
-        /// used as the caller set it, `continue_with_errors` and `options` among them: the
-        /// settings of a page served by the preview are given with
+        /// place ([`Watch::writing_to`]). Every other field is used as the caller set it, here
+        /// or through a handle ([`Handle::change_request`]), `continue_with_errors` and
+        /// `options` among them: the settings of a page served by the preview are given with
         /// [`Watch::preview_settings`]. The exports ([`Handle::export`]) start from
         /// `request` as given, its `output_folder`'s current folder included. The watch loop
         /// watches no file until [`Watch::watching_files`] is called.
@@ -704,7 +767,7 @@ mod running {
         /// Returns the same watch loop, set to watch on the disk the files each build
         /// read and to build again when one changes ([`watcher`](super::watcher)).
         /// Without this call the watch loop builds once when it starts, and after that
-        /// only when asked ([`Handle::build_again`]), which suits a test or a host whose
+        /// only when asked through a [`Handle`], which suits a test or a host whose
         /// files are not on a disk.
         pub fn watching_files(mut self) -> Watch {
             self.watching = true;
@@ -720,8 +783,8 @@ mod running {
 
         /// Runs the watch loop on the current thread until a [`Handle`] stops it, handing
         /// each event to `on_event`: builds the document once, then builds again at each
-        /// change and each call to [`Handle::build_again`] or [`Handle::set_profile`]. See
-        /// the [module documentation](super).
+        /// change and each call to [`Handle::build_again`], [`Handle::change_request`] or
+        /// [`Handle::set_profile`]. See the [module documentation](super).
         ///
         /// # Errors
         ///
@@ -776,21 +839,35 @@ mod running {
                         changed.push(path);
                     }
                 }
-                if let Some(profile) = next.profile {
-                    self.request.profile = Some(profile);
-                    self.request.format = None;
+                if !next.changes.is_empty() {
+                    self.change(next.changes);
                     state.prepared = None;
                 }
             }
         }
 
-        /// Waits for a change or a call to [`Handle::build_again`] or
-        /// [`Handle::set_profile`], and collects every signal already waiting with it: what
-        /// the next build is to do, or `None` when the watch loop is to end. A request
+        /// Applies `changes` to the session request, in order, then restores the fields that
+        /// cannot be changed ([`Handle::change_request`] lists them).
+        fn change(&mut self, changes: Vec<RequestChange>) {
+            let before = self.request.clone();
+            for change in changes {
+                change(&mut self.request);
+            }
+            self.request.input = before.input;
+            self.request.sink = before.sink;
+            self.request.output_folder = before.output_folder;
+            if self.destination.is_some() {
+                self.request.naming = before.naming;
+            }
+        }
+
+        /// Waits for a changed file or a call to [`Handle::build_again`] or
+        /// [`Handle::change_request`], and collects every signal already waiting with it:
+        /// what the next build is to do, or `None` when the watch loop is to end. A request
         /// about an export is carried out as it comes, between the two builds.
         fn wait(&mut self, on_event: &mut impl FnMut(Event)) -> Option<Next> {
             let mut changed: Vec<String> = Vec::new();
-            let mut profile = None;
+            let mut changes = Vec::new();
             let mut build = false;
             // The loop holds a sender itself, so the channel never closes while it waits.
             let mut next = self.incoming.recv().ok();
@@ -805,8 +882,8 @@ mod running {
                         build = true;
                     }
                     Signal::Again => build = true,
-                    Signal::Profile(name) => {
-                        profile = Some(name);
+                    Signal::Change(change) => {
+                        changes.push(change);
                         build = true;
                     }
                     Signal::Watcher(error) => on_event(Event::Watcher(error)),
@@ -819,7 +896,7 @@ mod running {
                     Err(_) => self.incoming.recv().ok(),
                 };
             }
-            build.then_some(Next { changed, profile })
+            build.then_some(Next { changed, changes })
         }
 
         /// One build, over what `state` holds, caused by the change of `changed`, started
@@ -878,9 +955,6 @@ mod running {
                         return self.cancelled(state, changed, &error);
                     }
                     Err(error) => {
-                        if self.request.profile.is_some() {
-                            state.profile.clone_from(&self.request.profile);
-                        }
                         let packages = document_packages(self.request.clone(), Arc::clone(&self.files), &self.compiled).ok();
                         let preparation = Preparation::Failed(FailedPreparation { packages });
                         return Attempt::Built(self.failed(state, changed, preparation, error, started));
@@ -934,7 +1008,7 @@ mod running {
             Attempt::Built(Box::new(Built {
                 changed,
                 preparation,
-                profile: state.profile.clone(),
+                profile: self.profile(state),
                 default_profile: state.default_profile.clone(),
                 update,
                 output: state.last.clone(),
@@ -942,9 +1016,15 @@ mod running {
                 outcome: Ok(built.diagnostics),
                 files_read: built.files_read,
                 content_offsets: built.content_offsets,
+                run: Some(Arc::new(built.run)),
                 duration: started.elapsed(),
                 written,
             }))
+        }
+
+        /// The profile that the builds run ([`Built::profile`]).
+        fn profile(&self, state: &State) -> Option<String> {
+            self.request.profile.clone().or_else(|| state.profile.clone())
         }
 
         /// The build caused by the change of `changed`, cancelled with `error`, which
@@ -985,7 +1065,7 @@ mod running {
             Box::new(Built {
                 changed,
                 preparation,
-                profile: state.profile.clone(),
+                profile: self.profile(state),
                 default_profile: state.default_profile.clone(),
                 update,
                 output: state.last.clone(),
@@ -993,6 +1073,7 @@ mod running {
                 outcome: Err(error),
                 files_read,
                 content_offsets: ContentOffsets::new(),
+                run: None,
                 duration: started.elapsed(),
                 written: None,
             })
@@ -1041,25 +1122,28 @@ mod running {
     struct Next {
         /// The files that changed, each once.
         changed: Vec<String>,
-        /// The profile set through [`Handle::set_profile`], the last one when several were.
-        profile: Option<String>,
+        /// The changes of the session request, in the order of the calls to
+        /// [`Handle::change_request`].
+        changes: Vec<RequestChange>,
     }
 
-    // A caller may keep the preparation a build hands over ([`Preparation::Prepared`]) for the
-    // threads of its own, as the server's requests are answered on.
+    // A caller may keep the preparation and the run a build hands over
+    // ([`Preparation::Prepared`], [`Built::run`]) for threads of its own, as the server's
+    // requests are answered on.
     const _: fn() = || {
         fn shared<T: Send + Sync>() {}
         shared::<Prepared>();
+        shared::<Run>();
     };
 
     /// What the watch loop keeps from one build to the next.
     struct State {
-        /// The last preparation, until it is out of date or the profile changes.
+        /// The last preparation, until it is out of date or the session request changes.
         prepared: Option<Arc<Prepared>>,
         /// The last preparation when it succeeded in a build that was cancelled, and no
         /// build handed it over since ([`Preparation::Prepared`]).
         unreported: Option<Arc<Prepared>>,
-        /// The profile in use ([`Built::profile`]).
+        /// The profile of the last preparation that succeeded.
         profile: Option<String>,
         /// The default profile ([`Built::default_profile`]).
         default_profile: Option<String>,

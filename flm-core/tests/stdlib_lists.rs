@@ -20,11 +20,11 @@ use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, Regis
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::mint::ArgDef;
-use flm_core::lang::rewrites::userdefs::Definition;
+use flm_core::lang::rewrites::userdefs::{Definition, TemplateValue};
 use flm_core::model::addr::TreeId;
 use flm_core::model::aspects::Label;
 use flm_core::stdlib::backends::lowering::feature as lowering_feature;
-use flm_core::stdlib::backends::text;
+use flm_core::stdlib::backends::{latex_recomposed, text};
 use flm_core::stdlib::features::blocks::Blocks;
 use flm_core::stdlib::features::lists::{self, ListKind, ListsConfig};
 use flm_core::stdlib::features::numbering::{
@@ -38,7 +38,7 @@ use techy::error::Severity;
 
 use common::layout::assert_no_trailing_ws;
 use common::lowering::{lowered, text as printed};
-use common::stdlib::{assert_only_unchecked_output, golden_path, identifiers, registry, registry_over, reports, run_workflow};
+use common::stdlib::{assert_only_unchecked_output, golden_path, identifiers, registry, registry_over, registry_with, reports, run_workflow};
 
 // ---------------------------------------------------------------------------------------------
 // running a document
@@ -86,7 +86,7 @@ const NBSP: &str = "\u{a0}";
 /// without the word before it, or `-` for an item the run did not number.
 fn number_of(run: &Run, name: &str) -> String {
     let labels = run.table(&LABELS).expect("declared").expect("collected");
-    let point = *labels.by_label.get(&Label::new("item", name)).unwrap_or_else(|| panic!("no item `{name}`"));
+    let point = *labels.by_label.get(&Label::new("item", name).into()).unwrap_or_else(|| panic!("no item `{name}`"));
     let counters = run.table(&COUNTERS).expect("declared").expect("numbered");
     match counters.format(point, &FormatOptions::new().without_word()) {
         None => "-".to_string(),
@@ -303,14 +303,14 @@ fn a_short_form_with_two_number_characters_is_an_error_naming_both_readings() {
 fn a_unicode_bullet_is_written_with_label_and_is_no_short_form() {
     assert_eq!(clean("\\begin{itemize}[label={\u{25e6}}]\\item x\\end{itemize}"), "\u{25e6} x\n");
     let run = render("\\begin{itemize}[\u{25e6}]\\item x\\end{itemize}");
-    assert_eq!(errors(&run), ["flm.lists.unknown-key"]);
+    assert_eq!(errors(&run), ["flm.lists.not-a-label-form"]);
     assert_eq!(printed(&run), "• x\n");
 }
 
 #[test]
 fn an_unknown_key_is_an_error_and_the_label_beside_it_still_applies() {
     let run = render("\\begin{enumerate}[start=3, label=#{Roman}.]\\item x\\end{enumerate}");
-    assert_eq!(errors(&run), ["flm.lists.unknown-key"]);
+    assert_eq!(errors(&run), ["flm.key-vals.unknown-key"]);
     assert_eq!(printed(&run), "I. x\n");
 }
 
@@ -320,34 +320,36 @@ fn a_key_without_a_value_is_an_error() {
     assert_eq!(
         errors(&run),
         [
+            "flm.key-vals.unknown-key",
+            "flm.key-vals.unknown-key",
             "flm.lists.missing-value",
-            "flm.lists.unknown-key",
-            "flm.lists.missing-value",
-            "flm.lists.unknown-key"
+            "flm.lists.missing-value"
         ]
     );
     // A list is named by its environment, an item by its command as written.
-    for (construct, key, unknown) in [("enumerate", "label", "x"), ("\\item", "tag", "y")] {
+    let keys: [(&str, &str, &str, &[&str]); 2] =
+        [("enumerate", "label", "x", &["label", "ref"]), ("\\item", "tag", "y", &["tag"])];
+    for (construct, key, unknown, declared) in keys {
         flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.lists.missing-value")
             .data(serde_json::json!({ "construct": construct, "key": key }))
             .once();
-        flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.lists.unknown-key")
-            .data(serde_json::json!({ "construct": construct, "key": unknown }))
+        flm_core::dump::diag::expect(run.diagnostics().iter(), "flm.key-vals.unknown-key")
+            .data(serde_json::json!({ "command": construct, "key": unknown, "within": null, "declared": declared }))
             .once();
     }
     assert_eq!(printed(&run), "1. x\n");
     // A bracket holding no `=` is a short form or nothing: `[label]` is not a
     // key without a value but a text that is no short form.
     let run = render("\\begin{enumerate}[label]\\item x\\end{enumerate}");
-    assert_eq!(errors(&run), ["flm.lists.unknown-key"]);
+    assert_eq!(errors(&run), ["flm.lists.not-a-label-form"]);
 }
 
 #[test]
-fn the_python_spelling_of_a_template_reaches_the_unknown_key_error() {
+fn the_python_spelling_of_a_template_is_no_label_form() {
     let run = render("\\begin{enumerate}[(${alph})]\\item x\\end{enumerate}");
     // The dollar sign is refused by the parse, and the bracket is neither a
     // short form nor a key.
-    assert_eq!(errors(&run), ["flm.lang.dollar-math-disabled", "flm.lists.unknown-key"]);
+    assert_eq!(errors(&run), ["flm.lang.dollar-math-disabled", "flm.lists.not-a-label-form"]);
     assert_eq!(printed(&run), "1. x\n");
 }
 
@@ -401,7 +403,7 @@ fn a_label_value_followed_by_a_run_of_spaces_is_the_value_alone() {
     // space, and the next key is still read as a key of its own.
     let run =
         render("\\begin{enumerate}[label=(#{alph}),  start=2]\\item x\\item y\\end{enumerate}");
-    assert_eq!(errors(&run), ["flm.lists.unknown-key"]);
+    assert_eq!(errors(&run), ["flm.key-vals.unknown-key"]);
     assert_eq!(printed(&run), "(a) x\n\n(b) y\n");
 }
 
@@ -491,7 +493,7 @@ fn a_fixed_label_on_a_numbered_list_still_numbers_the_items() {
     // The record holds the number; the template writes the star.
     let counters = run.table(&COUNTERS).expect("declared").expect("numbered");
     let labels = run.table(&LABELS).expect("declared").expect("collected");
-    let point = labels.by_label[&Label::new("item", "b")];
+    let point = labels.by_label[&Label::new("item", "b").into()];
     assert_eq!(counters.record(point).expect("a record").value.number(), 2);
 }
 
@@ -896,11 +898,11 @@ fn the_recomposed_latex_reports_a_list_s_mistakes_as_the_other_backends_do() {
                     \\begin{enumerate} stray \\item d\\end{enumerate}\
                     \\begin{itemize}\\item[x=1] e\\end{itemize}";
     let expected = [
-        "flm.lists.unknown-key",
+        "flm.key-vals.unknown-key",
+        "flm.lists.not-a-label-form",
         "flm.lists.bad-label-form",
         "flm.lists.missing-tag",
         "flm.lists.content-before-item",
-        "flm.lists.unknown-key",
     ];
     for workflow in [text::WORKFLOW, html::WORKFLOW, latex_recomposed::WORKFLOW] {
         let run = run_workflow(&std(), workflow, &[document], &Overrides::none());
@@ -1116,6 +1118,50 @@ fn a_reference_to_an_item_of_an_unnumbered_list_whose_own_label_is_refused_shows
         assert_eq!(errors(&run), [error], "{bracket}");
         assert_eq!(printed(&run), "\u{2022} x\n\n\u{2022}\n", "{bracket}");
     }
+}
+
+/// The standard features beside one that registers the placeholder function `f`.
+fn std_with_a_function() -> Arc<FlmRegistry> {
+    let function = common::pipeline::feature("t", |b| {
+        b.placeholder_function("f", "No value.", |_| Ok(TemplateValue::Absent))
+    });
+    registry_with(StdlibConfig::new(), vec![function])
+}
+
+#[test]
+fn a_placeholder_function_in_the_label_of_an_unnumbered_list_is_refused_beside_the_item_and_in_a_reference() {
+    let registry = std_with_a_function();
+    for (bracket, error) in [
+        ("label={#[f]{}}", "flm.lists.bad-label"),
+        ("label={#[f]{arabic}}", "flm.lists.label-names-number"),
+    ] {
+        let document =
+            format!("\\begin{{itemize}}[{bracket}]\\item\\label{{item:a}} x\\end{{itemize}} \\ref{{item:a}}");
+        let run = render_with(&registry, &document);
+        assert_eq!(errors(&run), [error], "{bracket}");
+        assert_eq!(printed(&run), "\u{2022} x\n\n\u{2022}\n", "{bracket}");
+    }
+}
+
+#[test]
+fn a_placeholder_function_in_a_label_template_leaves_the_list_in_the_recomposed_latex() {
+    let registry = std_with_a_function();
+    let recompose = |label: &str| {
+        let document = format!("\\begin{{enumerate}}[label={{{label}}}]\\item a\\end{{enumerate}}");
+        run_workflow(&registry, latex_recomposed::WORKFLOW, &[&document], &Overrides::none())
+    };
+    // LaTeX computes the number, so nothing can be given to the function.
+    for label in ["(#[f]{arabic})", "#{arabic}#[f]{}"] {
+        let run = recompose(label);
+        assert_eq!(errors(&run), ["flm.lists.no-enumitem-function"], "{label}");
+        let body = common::latex::body(&run);
+        assert!(body.contains("\\begin{enumerate}\\item a\\end{enumerate}"), "{body}");
+    }
+    // A label without a number is a fixed label.
+    let run = recompose("(#[f]{})");
+    assert_eq!(errors(&run), Vec::<String>::new());
+    let body = common::latex::body(&run);
+    assert!(body.contains("\\begin{enumerate}[label={()}]\\item a\\end{enumerate}"), "{body}");
 }
 
 #[test]

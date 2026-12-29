@@ -47,8 +47,10 @@ item states in its `# Panics` section. These requirements fall into six groups:
   that the compiler cannot catch, because the type has been erased.
 - **A panic in another component's code passing through.** The items that run a
   [stage](crate::core::stage::Stage), a
-  [rewrite stage](crate::core::stage::RewriteStage) or a closure that the caller
-  passes (in [`core::run`](crate::core::run), [`core::plan`](crate::core::plan)
+  [rewrite stage](crate::core::stage::RewriteStage), an
+  [assembly stage](crate::core::assembly::AssemblyStage) or a closure that the
+  caller passes (in [`core::run`](crate::core::run),
+  [`core::plan`](crate::core::plan), [`core::assembly`](crate::core::assembly)
   and [`lang::guard`](crate::lang::guard)) do not catch a panic. A stage that
   panics has a defect, and continuing the run over data left in an unknown
   condition would turn that defect into a wrong result instead of a clear
@@ -89,6 +91,8 @@ neither are private helpers.
   [`TreeId`](crate::model::addr::TreeId) can tell apart from synthesized values.
 - [`DocContent::place`](crate::model::doc::DocContent::place) — the same
   condition as `add_tree`.
+- [`DocContent::place_first`](crate::model::doc::DocContent::place_first) — the
+  same condition as `add_tree`.
 
 ## `model::element`
 
@@ -144,6 +148,16 @@ registry checked the value type when the table was declared.
   [`StageOut`](crate::core::data::store::StageOut) nor the store can produce
   such a table piece.
 
+## `core::assembly`
+
+- [`make_doc`](crate::core::assembly::make_doc) — an
+  [`AssemblyStage::assemble`](crate::core::assembly::AssemblyStage::assemble)
+  method of a stage of the registry, or the
+  [`RecordUse`](crate::core::assembly::RecordUse) aspect of a placing command,
+  panics, and the panic propagates out of this call; or the trees of the content
+  and the trees that the stages add are more than
+  [`DocContent::add_tree`](crate::model::doc::DocContent::add_tree) accepts.
+
 ## `core::registry`
 
 Each of these accessors reads an entry of a
@@ -177,22 +191,29 @@ itself is a mistake in that code, and the methods below panic on it.
 - [`SettingsDecl::config`](crate::core::settings::SettingsDecl::config) and
   [`SettingsDecl::config_from`](crate::core::settings::SettingsDecl::config_from)
   — a field of the configuration type has the name of a key already declared,
-  a field is named `enabled`, the declaration already has a configuration, or
-  the type is not read from a map of named fields.
+  a field is named `enabled`, the declaration already has a configuration, the
+  type is not read from a map of named fields, or its JSON Schema holds a
+  reference into the schema that names no definition of it.
 - [`SettingsDecl::options`](crate::core::settings::SettingsDecl::options) —
   `bind` is [`Bind::Registry`](crate::model::options::Bind::Registry) (a value
   fixed when the registry is built belongs in the feature's configuration), a
   field of the option type has the name of a key already declared, a field is
-  named `enabled`, or the option type is not read from a map of named fields.
+  named `enabled`, the option type is not read from a map of named fields, or
+  its JSON Schema holds a reference into the schema that names no definition of
+  it.
 - [`SettingsDecl::merge_entries`](crate::core::settings::SettingsDecl::merge_entries)
   — `path` reaches no node of the declaration's schema, or `default_entries`
   fails or returns something other than a map.
-- [`SettingsDecl::remove_false`](crate::core::settings::SettingsDecl::remove_false),
-  [`SettingsDecl::sort_keys`](crate::core::settings::SettingsDecl::sort_keys),
-  [`SettingsDecl::default_on_null`](crate::core::settings::SettingsDecl::default_on_null),
-  [`SettingsDecl::markup`](crate::core::settings::SettingsDecl::markup) and
+- [`SettingsDecl::collection`](crate::core::settings::SettingsDecl::collection)
+  — as `merge_entries`, and, for a collection of records, the entries below
+  `path` reach no node of the declaration's schema.
+- [`SettingsDecl::sort_keys`](crate::core::settings::SettingsDecl::sort_keys),
+  [`SettingsDecl::default_on_null`](crate::core::settings::SettingsDecl::default_on_null) and
   [`SettingsDecl::path`](crate::core::settings::SettingsDecl::path) — `path`
   reaches no node of the declaration's schema.
+- [`SettingsDecl::markup`](crate::core::settings::SettingsDecl::markup) — `path`
+  reaches no node of the declaration's schema, or a node of a part declared
+  from data marks the same path `markup` with another reading.
 - [`SettingsDecl::open_entries`](crate::core::settings::SettingsDecl::open_entries)
   — `path` reaches no node of the declaration's schema.
 
@@ -375,8 +396,8 @@ only values from two registries paired by hand can reach this panic.
   [`Stage::run`](crate::core::stage::Stage::run) implementations — the condition
   of [`rules_needs`](crate::stdlib::backends::lowering::rules_needs) above. Its
   `run` also lets through a panic of a rewrite stage or of a stage run again
-  while a [piece](crate::core::piece::Piece) (a document-level value a backend
-  places beside the content) is brought up to date, as
+  while the value of a [piece](crate::core::piece) (a part of the output a
+  backend places beside the content) is brought up to date, as
   [`StageCx::resolve_value`](crate::core::run::StageCx::resolve_value) does.
 
 ## `stdlib::backends::text`

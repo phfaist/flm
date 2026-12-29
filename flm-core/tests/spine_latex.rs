@@ -16,8 +16,6 @@
 
 mod common;
 
-use std::sync::Arc;
-
 use flm_core::core::plan::{Overrides, Plan, PlanError, PlanRequest};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::golden::{assert_json_golden, assert_text_golden};
@@ -70,16 +68,18 @@ fn the_workflow_plans_the_raw_tree_the_safe_labels_the_kept_definitions_and_the_
     let names = |names: &[flm_core::model::names::StageName]| {
         names.iter().map(|name| name.to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always"]);
+    assert_eq!(names(&plan.rewrite_names()), ["flm.input.splice", "flm.userdefs.expand-always", "flm.blocks.raw"]);
     // The workflow demands `flm.validated` beside its output, so the three
     // checks and the stages they read are planned with the backend's own.
     assert_eq!(
         names(&plan.stage_names()),
         [
-            "flm.blocks.raw",
             "flm.index.build",
             "flm.refpoints.scan",
             "flm.numbering.number",
+            "flm.refs.identify-labels",
+            "flm.refs.identify-targets",
+            "flm.refs.place-targets",
             "flm.refs.scan",
             "flm.refs.anchors",
             "flm.refs.resolve",
@@ -95,7 +95,9 @@ fn the_workflow_plans_the_raw_tree_the_safe_labels_the_kept_definitions_and_the_
             "flm.citations.check",
             "flm.userdefs.keep",
             "flm.blocks.check-contract",
-            "flm.metadata.build",
+            "flm.metadata.parse",
+            "flm.metadata.check-commands",
+            "flm.pieces.find-trees",
             "flm.latex-recomposed.pieces",
             "flm.latex-recomposed.lower",
             "flm.latex-recomposed.emit",
@@ -225,7 +227,7 @@ fn one_document_serves_both_backends_from_one_registry_in_two_runs() {
     assert_eq!(count_element(raw, "flm.paragraph"), 0);
     assert!(count_element(raw, "flm.parbreak") > 0);
     assert_eq!(count_element(raw, "flm.userdefs.macro.hello"), 1, "kept for the rule");
-    assert!(!Arc::ptr_eq(structured, raw), "two plans, two frozen trees");
+    assert_ne!(structured.root().id(), raw.root().id(), "two plans, two frozen trees");
 
     // Each run holds its own output and not the other's.
     assert!(text_run.table(latex_recomposed::DOCUMENT).expect("declared").is_none());
@@ -281,6 +283,7 @@ fn a_request_demanding_both_outputs_is_refused_naming_the_two_exclusive_provider
             "flm.citations.check",
             "flm.floats.check-handlers",
             "flm.input.spliced", "flm.math.content",
+            "flm.metadata.check-commands",
             "flm.metadata.read",
             TEXT_DOCUMENT.name(),
             "flm.refs.check-labels",
@@ -294,6 +297,7 @@ fn a_request_demanding_both_outputs_is_refused_naming_the_two_exclusive_provider
             "flm.citations.check",
             "flm.floats.check-handlers",
             "flm.input.spliced", "flm.math.content",
+            "flm.metadata.check-commands",
             "flm.metadata.read",
             latex_recomposed::DOCUMENT.name(),
             "flm.refs.check-labels",

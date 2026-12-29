@@ -91,9 +91,10 @@
 //!
 //! An `\item` takes an optional key-value argument with one key, `tag`: FLM
 //! content shown as the item's label in place of the list's template, in a
-//! numbered list as in an unnumbered one. A bracket holding no `=` outside
-//! braces is the whole tag: `\item[My tag]` is `\item[tag={My tag}]`, and
-//! `\item[tag={a=b}]` protects a `=`. See [`item_options`].
+//! numbered list as in an unnumbered one. A bracket holding no comma and no
+//! `=` outside braces, commands and formulas is the whole tag: `\item[My tag]`
+//! is `\item[tag={My tag}]`. A tag that holds a comma or a `=` is written in
+//! braces, as in `\item[{a, b}]` or `\item[tag={a=b}]`. See [`item_options`].
 //!
 //! After an `\item` and its bracket, `\label{item:…}` fields attach labels to
 //! the item, several of them if needed, as they do after a heading's title.
@@ -131,8 +132,9 @@
 //! since `label=` alone sets the reference template too. An explicit empty
 //! `label={}` shows no label at all. Whether a list is numbered depends on
 //! its list kind, never on its template: a template that writes a number on
-//! an unnumbered list is the error [`LabelNamesNumber`], and the depth's
-//! template is used instead.
+//! an unnumbered list is the error [`LabelNamesNumber`], a template that
+//! applies a placeholder function there is the error [`BadLabel`], and the
+//! depth's template is used instead of either.
 //!
 //! # Numbers
 //!
@@ -260,17 +262,19 @@
 //!
 //! A list inside a
 //! [synthesized value](crate::guide::concepts_overview#synthesized-values)
-//! (for example a label template that holds a list) has items that the
-//! references feature's stage
+//! (for example a label template that holds a list) has items without an
+//! anchor, and nothing reports it: the references feature's stage
 //! [`ANCHORS_STAGE`](crate::stdlib::features::refs::ANCHORS_STAGE), which
-//! gives each reference point its anchor, and the numbering stage never saw.
-//! The list is reported once for each table that holds no entry for those
-//! items (`flm.run.missing-entry`), and it is still written, those items
-//! without an anchor and without a number. Where the synthesized value is a
-//! copy of the document's content, shown again away from where it is
-//! written, an item that copies an item of the document is not missing from
-//! the counter table: it shows that item's number
-//! ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+//! gives each reference point its anchor, gives none to a point inside a
+//! value ([`own_anchor`](crate::stdlib::features::refs::own_anchor)). The
+//! numbering stage never saw those items either: an item of a numbered list
+//! that copies no item of the document is written without a number and
+//! reported as the Error
+//! [`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument),
+//! once for each such item. Where the synthesized value is a copy of the
+//! document's content, shown again away from where it is written, an item
+//! that copies an item of the document shows that item's number
+//! ([`own_number`](crate::stdlib::features::numbering::own_number)).
 //!
 //! [`ITEM_RULE`] ([`ItemRule`]), the default on every backend, lowers an
 //! `\item` that is inside a list but not directly in its body, which begins
@@ -296,18 +300,19 @@
 //!
 //! Every condition is reported under `flm.lists.*` by the lowering rules;
 //! each is an Error except the Note [`RefIgnored`], and each item's
-//! documentation states the recovery: [`UnknownKey`], [`MissingValue`],
+//! documentation states the recovery: [`NotALabelForm`], [`MissingValue`],
 //! [`BadLabelForm`], [`BadLabel`], [`LabelNamesNumber`], [`RefIgnored`],
 //! [`ContentBeforeItem`], [`MissingTag`], [`NoNumbering`],
-//! [`ItemOutsideList`], [`NoEnumitemFormat`], [`NumberReadAsCharacters`].
+//! [`ItemOutsideList`], [`NoEnumitemFormat`], [`NoEnumitemFunction`],
+//! [`NumberReadAsCharacters`].
 //!
 //! The mistakes in how a list is written (its optional arguments, the
 //! content before its first item, an item missing its tag) and the problems
 //! of the label beside its items (a template that cannot be used, a numbered
 //! list that nothing numbers) are reported by whichever rule lowers the
 //! list, so every backend reports them alike, the recomposed LaTeX included.
-//! The recomposition rule alone reports [`NoEnumitemFormat`] and
-//! [`NumberReadAsCharacters`], since only it writes a list's own templates as
+//! The recomposition rule alone reports [`NoEnumitemFormat`],
+//! [`NoEnumitemFunction`] and [`NumberReadAsCharacters`], since only it writes a list's own templates as
 //! LaTeX. A list's own template that does not compile is reported once: the
 //! reference template of a numbered list in a registry with the numbering
 //! feature by the numbering stage, which compiles it
@@ -346,13 +351,15 @@ use std::sync::Arc;
 
 use techy::core::node::NodeRef;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::lowering::{DefaultMark, LoweringDecl, LoweringRule};
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::lang::copy::{ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value};
 use crate::lang::guard::on_worker_thread;
 use crate::lang::Flm;
-use crate::lang::mint::{ArgDef, ArgStdKind, BodyDef, ElementDef, ScopedPackageDef, SyntaxDef};
+use crate::lang::mint::{
+    ArgDef, ArgStdKind, BodyDef, ElementDef, KeyValsKey, ScopedPackageDef, SyntaxDef,
+};
 use crate::model::aspects::{
     AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, ContentRef, FixedBlockRole,
     NumberSource, RefPoint, Referenceable,
@@ -366,8 +373,8 @@ use crate::stdlib::features::refs;
 pub use config::{ListKind, ListsConfig};
 pub use diagnostics::{
     BadLabel, BadLabelForm, ContentBeforeItem, ItemOutsideList, LabelNamesNumber, MissingTag,
-    MissingValue, NoEnumitemFormat, NoNumbering, NumberReadAsCharacters, RefIgnored,
-    UnknownKey,
+    MissingValue, NoEnumitemFormat, NoEnumitemFunction, NoNumbering, NotALabelForm, NumberReadAsCharacters,
+    RefIgnored,
 };
 pub use items::{enclosing_list, is_item, item_of, list_items, nesting_chain, ListBody, ListItem};
 
@@ -394,8 +401,7 @@ fn settings() -> SettingsDecl {
             list kind) by nesting depth, and its nesting joiner. \
             Fixed when the registry is built: it cannot vary per document or per render.",
         )
-        .merge_entries("environments", || serde_json::to_value(&ListsConfig::default().environments).map_err(|error| error.to_string()))
-        .remove_false("environments")
+        .collection("environments", Entries::Records, || serde_json::to_value(&ListsConfig::default().environments).map_err(|error| error.to_string()))
         .markup("environments.*.labels")
         .markup("environments.*.ref_labels")
         .markup("environments.*.nesting.joined")
@@ -510,7 +516,8 @@ pub struct ItemElement {
 ///   `[label={--}]`), and otherwise the label template its list kind
 ///   declares for the depth, by default the bullet `•` of an `itemize`. A
 ///   list's own label that holds a placeholder (`label=#{arabic}`, `[1.]`)
-///   is an error on an unnumbered list ([`LabelNamesNumber`]); the item
+///   is an error on an unnumbered list ([`LabelNamesNumber`], or
+///   [`BadLabel`] for one that writes no number, such as `#[f]{}`); the item
 ///   shows the depth's label instead, and a reference to the item shows the
 ///   same;
 /// - for any other item, nothing: its number is what a reference shows.
@@ -640,8 +647,18 @@ fn package(owner: &crate::model::names::FeatureName, labels: Arc<Labels>) -> Sco
         [ITEM_COMMAND],
         SyntaxDef::Macro {
             args: vec![
-                ArgDef::named(OPTIONS_ARG, ArgStdKind::KeyVals)
-                    .docs("The item's tag, `tag={…}`, or the tag whole where no `=` is written."),
+                ArgDef::named(
+                    OPTIONS_ARG,
+                    ArgStdKind::KeyVals {
+                        plain_form: true,
+                        keys: vec![KeyValsKey::new(TAG_KEY).docs("The item's tag.")],
+                        additional_keys: false,
+                    },
+                )
+                .docs(
+                    "The item's tag, `tag={…}`, or the tag whole where no comma and no `=` is \
+                     written outside braces, commands and formulas.",
+                ),
                 // The labels are the `\item`'s own tack-on fields, as a
                 // heading's are: an inline field read from the item's
                 // content would stand inside its first paragraph.
@@ -721,7 +738,19 @@ impl FlmFeature for Lists {
                     owner.clone(),
                     [name.as_str()],
                     SyntaxDef::Environment {
-                        args: vec![ArgDef::named(OPTIONS_ARG, ArgStdKind::KeyVals).docs(
+                        args: vec![ArgDef::named(
+                            OPTIONS_ARG,
+                            ArgStdKind::KeyVals {
+                                plain_form: true,
+                                keys: vec![
+                                    KeyValsKey::new(LABEL_KEY).docs("The list's own label template."),
+                                    KeyValsKey::new(REF_KEY)
+                                        .docs("The list's own reference template."),
+                                ],
+                                additional_keys: false,
+                            },
+                        )
+                        .docs(
                             "The list's own label template, `label=…`, or a short form such as \
                              `(i)`, and its own reference template, `ref=…`.",
                         )],

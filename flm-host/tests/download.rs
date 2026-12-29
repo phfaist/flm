@@ -1,7 +1,7 @@
 //! The program's downloads: the host service `download` in a handler written in
 //! JavaScript, the cache of the downloaded files across builds and past a value's hard
-//! expiry, the record of failed requests on the clock of the downloads, and the refusal of
-//! a download by a program that gave no downloader. No test opens a connection to the
+//! expiry, the record of failed requests on the clock of the downloads, the offline mode, and
+//! the refusal of a download by a program that gave no downloader. No test opens a connection to the
 //! network: each gives the program a stand-in for it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -93,11 +93,17 @@ fn in_memory(clock: &Clock) -> flm_host::cache::cachette::Manager {
 /// `manager` with the extension [`DOWNLOADING`], downloading through `network`.
 #[cfg(feature = "js")]
 fn downloaded(manager: &flm_host::cache::cachette::Manager, network: &Arc<Network>) -> String {
+    downloaded_by(manager, network, false)
+}
+
+/// The output of [`downloaded`], in offline mode when `offline`.
+#[cfg(feature = "js")]
+fn downloaded_by(manager: &flm_host::cache::cachette::Manager, network: &Arc<Network>, offline: bool) -> String {
     use flm_core::progress::Scope;
     use flm_host::cache::CacheHost;
+    use flm_host::extensions::ExtensionFolder;
     use flm_host::files::MemoryFiles;
     use flm_host::output::{MemorySink, Sink};
-    use flm_host::packages::ExtensionFolder;
     use flm_host::session::{Input, Request, build, prepare};
 
     let files = MemoryFiles::new()
@@ -110,6 +116,7 @@ fn downloaded(manager: &flm_host::cache::cachette::Manager, network: &Arc<Networ
     request.extension_folders = vec![ExtensionFolder { path: String::from("defs"), required: true }];
     request.cache = CacheHost { manager: manager.clone(), document: None };
     request.downloads = Downloads::new(Arc::clone(network) as Arc<dyn Downloader>);
+    request.offline = offline;
     let sink = Arc::new(MemorySink::new());
     request.sink = Some(Arc::clone(&sink) as Arc<dyn Sink>);
     let prepared = prepare(request, Arc::new(files), &[], &Scope::none()).expect("prepared");
@@ -161,6 +168,21 @@ fn a_value_past_its_hard_expiry_whose_request_fails_is_used_with_a_warning() {
     // The answer carries a warning.
     assert!(!text.contains("; warning: none"), "{text}");
     assert_eq!(unreachable.requested(), [ADDRESS]);
+}
+
+#[cfg(feature = "js")]
+#[test]
+fn an_offline_build_loads_the_package_and_uses_the_kept_file_without_a_request() {
+    let clock = Clock::default();
+    clock.set_days(0);
+    let manager = in_memory(&clock);
+    let network = Network::new(true);
+    downloaded(&manager, &network);
+    // Past the lifetime of seven days, whatever its jitter.
+    clock.set_days(30);
+    let text = downloaded_by(&manager, &network, true);
+    assert!(text.contains("got notes for print"), "{text}");
+    assert_eq!(network.requested(), [ADDRESS]);
 }
 
 #[test]
@@ -228,4 +250,33 @@ fn downloads_without_a_clock_request_again_at_each_call() {
         assert!(fails(&downloads));
     }
     assert_eq!(network.requested(), [ADDRESS, ADDRESS, ADDRESS]);
+}
+
+/// Whether `downloads` refuses [`ADDRESS`] for the offline mode, over caches that keep
+/// nothing.
+fn is_offline(downloads: &Downloads) -> bool {
+    let error = downloads.get(&ServiceCaches::default(), ADDRESS).unwrap_err();
+    error.kind == DownloadErrorKind::Offline
+}
+
+#[test]
+fn an_address_refused_offline_is_requested_by_the_next_build_that_is_not_offline() {
+    let network = Network::new(true);
+    let downloads = Downloads::new(Arc::clone(&network) as Arc<dyn Downloader>);
+    assert!(is_offline(&downloads.clone().offline()));
+    assert!(network.requested().is_empty());
+    assert!(downloads.get(&ServiceCaches::default(), ADDRESS).is_ok());
+    assert_eq!(network.requested(), [ADDRESS]);
+}
+
+#[test]
+fn the_offline_mode_keeps_the_record_of_a_failed_request() {
+    let millis = Millis::default();
+    let network = Network::new(false);
+    let downloads = Downloads::new(Arc::clone(&network) as Arc<dyn Downloader>).with_clock(millis.clock());
+    assert!(fails(&downloads));
+    assert!(is_offline(&downloads.clone().offline()));
+    millis.set(RETRY_AFTER - Duration::from_millis(1));
+    assert!(fails(&downloads));
+    assert_eq!(network.requested().len(), 1);
 }

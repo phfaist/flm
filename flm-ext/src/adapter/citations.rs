@@ -153,7 +153,7 @@ fn entry_error(error: CitationProviderError) -> ExtError {
 
 impl ProviderCx for ProviderCxFacade<'_, '_> {
     fn parse_entry(&self, source: &str, origin: &str) -> Result<Box<dyn CitationEntry>, ExtError> {
-        let source = Arc::new(FlmSource::new(source).with_origin(FlmOrigin::new(origin)));
+        let source = Arc::new(FlmSource::new(source).with_origin(FlmOrigin::synthetic(origin)));
         let entry = self.cx.parse_entry(source).map_err(entry_error)?;
         Ok(Box::new(CitationEntryFacade(entry)))
     }
@@ -180,7 +180,7 @@ fn piece_to_core(piece: &EntryPiece, origin: &str) -> CoreEntryPiece {
     match piece {
         EntryPiece::Text(text) => CoreEntryPiece::Text(text.clone()),
         EntryPiece::Source(text) => {
-            CoreEntryPiece::Source(Arc::new(FlmSource::new(text.as_str()).with_origin(FlmOrigin::new(origin))))
+            CoreEntryPiece::Source(Arc::new(FlmSource::new(text.as_str()).with_origin(FlmOrigin::synthetic(origin))))
         }
         EntryPiece::Emphasized(pieces) => CoreEntryPiece::Emphasized(list(pieces)),
         EntryPiece::Strong(pieces) => CoreEntryPiece::Strong(list(pieces)),

@@ -41,13 +41,14 @@ pub enum TextSource {
     /// A text written as data in a settings value, by a package of an extension, in a
     /// document's front matter, or on the command line (cargo feature `flm-host`): the
     /// documentation text of a workflow given as data, or a text in the value of a feature's
-    /// settings key, such as that of a user definition, when that key or entry alone holds it
-    /// (see [`texts`]).
+    /// settings key, such as that of a user definition, when that key, entry or field of an
+    /// entry alone holds it (see [`texts`]).
     #[cfg(feature = "flm-host")]
     Written {
         /// What holds the text.
         holder: TextHolder,
-        /// Where it was written, as the settings cascade gives it.
+        /// Where it was written, as the settings cascade gives it: for a field of an entry of
+        /// a collection of records, where that field was written.
         origin: Box<OriginView>,
     },
     /// A text that no feature declares and that no settings source wrote: the language's
@@ -103,12 +104,16 @@ pub enum TextHolder {
 /// - a text that a feature declares from its settings (a user definition's, for example),
 ///   when exactly one key of the feature's settings, or one entry of a key combined entry by
 ///   entry, holds it whole or as its first paragraph under a key `docs`, and a settings
-///   source wrote that key or entry: the key's origin, or the entry's. The registry does not
-///   record from which entry a declaration was made, so the text is found by comparison;
-///   when several keys or entries hold it (two user definitions with the same text, or one
-///   whose text is the first paragraph of another's), or when the one that holds it is an
-///   entry of the feature's own, the text has the source of any other text a feature
-///   declares: the feature and its package.
+///   source wrote that key or entry: the key's origin, or the entry's. In an entry of a
+///   collection of records, whose fields the sources combine one at a time, each field
+///   that holds the text counts in place of the entry, with the field's origin: a text that
+///   a package writes in an entry whose other fields the front matter changes comes from
+///   the package. The registry does not record from which entry a declaration was made, so
+///   the text is found by comparison; when several keys, entries or fields hold it (two
+///   user definitions with the same text, or one whose text is the first paragraph of
+///   another's), or when the one that holds it is an entry or a field of the feature's
+///   own, the text has the source of any other text a feature declares: the feature and
+///   its package.
 ///
 /// A text that no feature declares has the source [`TextSource::Flm`].
 pub fn texts(page: &Page) -> Vec<EmbeddedText> {
@@ -179,32 +184,48 @@ fn workflow_docs_origin<'a>(env: &'a Environment, name: &str) -> Option<&'a Orig
 #[cfg(feature = "flm-host")]
 const DOCS_KEY: &str = "docs";
 
-/// The source of `text` when it was written in the settings of `owner`: when exactly one key
-/// or entry of those settings holds it (whole or as its summary) under a key `docs`, at any
-/// depth, and a settings source wrote that key or entry, the key (or, for a key combined
-/// entry by entry, the entry) with its origin.
+/// The source of `text` when it was written in the settings of `owner`: when exactly one key,
+/// entry or field of those settings holds it (whole or as its summary) under a key `docs`,
+/// at any depth, and a settings source wrote that key, entry or field, the key (or, for a key
+/// combined entry by entry, the entry) with the origin of what holds the text.
 ///
 /// Every key that a source wrote counts, and every entry of a key combined entry by entry,
 /// the feature's own entries included (its default entries that no source replaced, in the
 /// keys that a source wrote and in those that none wrote); the default value of any other
-/// key, which the feature's settings declaration does not hold as data, is not compared. The
-/// result is `None` when no key or entry holds the text, when several do, or when the one
-/// that holds it is one of the feature's own: the registry does not record from which entry a
-/// declaration was made, so a text with more than one possible place is credited to the
-/// feature, never to a guess.
+/// key, which the feature's settings declaration does not hold as data, is not compared. An
+/// entry that is itself combined key by key (an entry of a collection of records) counts
+/// field by field, each field with its own origin, since the sources that wrote the entry may
+/// each have written some of its fields. The result is `None` when nothing holds the text,
+/// when several keys, entries or fields do, or when the one that holds it is one of the
+/// feature's own: the registry does not record from which entry a declaration was made, so a
+/// text with more than one possible place is credited to the feature, never to a guess.
 #[cfg(feature = "flm-host")]
 fn written_in_settings(env: &Environment, owner: &str, text: &str) -> Option<TextSource> {
     let in_effect = env.host()?.settings.get(owner)?;
     let decl = env.factories().iter().find_map(|factory| factory.settings(owner));
-    // Each key or entry that holds the text: the key, the entry, and where a source wrote it
-    // (`None` for an entry of the feature's own).
+    // Each key, entry or field that holds the text: the key, the entry, and where a source
+    // wrote what holds it (`None` for an entry or a field of the feature's own).
     let mut found: Vec<(&str, Option<&str>, Option<&OriginView>)> = Vec::new();
     for (key, value) in &in_effect.keys {
-        if decl.is_some_and(|decl| decl.default_entries(key).is_some()) {
+        if let Some(decl) = decl.filter(|decl| decl.default_entries(key).is_some()) {
             let Value::Object(entries) = &value.value else { continue };
             for (entry, entry_value) in entries {
-                if holds(entry_value, text) {
-                    found.push((key.as_str(), Some(entry.as_str()), value.entry_origins.get(entry)));
+                match entry_value {
+                    // An entry combined field by field: each field that holds the text, with
+                    // where that field was written.
+                    Value::Object(fields) if decl.is_marked(&[key.clone(), entry.clone()], Mark::MergeObjectKeyValues) => {
+                        let written = value.below.get(entry).map(|level| &level.entry_origins);
+                        for (field, field_value) in fields {
+                            if held(field, field_value, text) {
+                                let origin = written.and_then(|origins| origins.get(field));
+                                found.push((key.as_str(), Some(entry.as_str()), origin));
+                            }
+                        }
+                    }
+                    _ if holds(entry_value, text) => {
+                        found.push((key.as_str(), Some(entry.as_str()), value.entry_origins.get(entry)));
+                    }
+                    _ => {}
                 }
             }
         } else if holds(&value.value, text) {
@@ -234,11 +255,19 @@ fn written_in_settings(env: &Environment, owner: &str, text: &str) -> Option<Tex
 #[cfg(feature = "flm-host")]
 fn holds(value: &Value, text: &str) -> bool {
     match value {
-        Value::Object(map) => map.iter().any(|(key, entry)| match entry {
-            Value::String(written) if key == DOCS_KEY => written == text || summary_of(written) == text,
-            _ => holds(entry, text),
-        }),
+        Value::Object(map) => map.iter().any(|(key, entry)| held(key, entry, text)),
         Value::Array(items) => items.iter().any(|item| holds(item, text)),
         _ => false,
+    }
+}
+
+/// Whether `value`, the value of the key `key` of a map, holds `text` as [`holds`] finds it:
+/// `value` is `text`, or a text whose summary is `text`, under the key `docs`, or holds it
+/// below.
+#[cfg(feature = "flm-host")]
+fn held(key: &str, value: &Value, text: &str) -> bool {
+    match value {
+        Value::String(written) if key == DOCS_KEY => written == text || summary_of(written) == text,
+        _ => holds(value, text),
     }
 }

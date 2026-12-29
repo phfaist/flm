@@ -108,7 +108,7 @@ describe() { # describe <part>
         clippy)   echo "clippy with warnings denied, on the workspace and on the guest client without the feature native" ;;
         docs)     echo "the API documentation with warnings denied" ;;
         msrv)     echo "the crates build with the oldest Rust versions they declare" ;;
-        features) echo "the builds and tests with default features turned off, and the parallel build on one thread" ;;
+        features) echo "the builds and tests with default features turned off, clippy on flm-host with each of its cargo features alone (warnings denied), the parts of flm-host for a program with its own host services, and the parallel build on one thread" ;;
         wasm)     echo "the builds for WebAssembly, the JavaScript engine among them, and the tests of extensions compiled to WebAssembly" ;;
         latex)    echo "the tests that compile the generated LaTeX documents" ;;
         browser)  echo "the tests of the live preview's page in Chrome without a window" ;;
@@ -355,6 +355,28 @@ check_versions() {
     echo "Every crate of the workspace, the desktop app and every output header have the version $version."
 }
 
+# A program with its own host services takes the template engine `minijinja` and the built-in
+# compose templates from flm-host (its feature `compose-minijinja-templates`) without the
+# crates that only the processing of documents in files needs. This checks that the two
+# largest of them, `jsonschema` and `cachette`, are not among the dependencies of that build.
+check_custom_host_tree() {
+    local crates found
+    crates=$(cargo tree $locked -p flm-host --no-default-features --features compose-minijinja-templates -e normal --prefix none --format '{p}') || return 1
+    found=$(printf '%s\n' "$crates" | awk '$1 == "jsonschema" || $1 == "cachette" { print "    " $1 " " $2 }' | LC_ALL=C sort -u)
+    if [ -n "$found" ]; then
+        echo "The build of flm-host with the feature compose-minijinja-templates alone depends on:"
+        printf '%s\n' "$found"
+        return 1
+    fi
+    echo "The build of flm-host with the feature compose-minijinja-templates alone depends on neither jsonschema nor cachette."
+}
+
+# The cargo features of flm-host, one per line: the names of the table `[features]` of its
+# manifest, without `default`. Each entry of the table begins at the start of a line.
+host_features() {
+    awk '/^\[/ { inside = ($0 ~ /^\[features\]/) } inside && /^[A-Za-z0-9_-]+ *=/ { sub(/ *=.*/, ""); if ($0 != "default") print }' flm-host/Cargo.toml
+}
+
 if selected test; then
     part test
     # The crates outside the workspace (the guest crates of flm-ext/tests/, which the tests
@@ -405,16 +427,32 @@ if selected features; then
     run clippy-core-nodefault  cargo clippy $locked -p flm-core --all-targets --no-default-features -- -D warnings
     # The parallel build on a pool of one thread.
     run_tests test-core-1thread env RAYON_NUM_THREADS=1 cargo test $locked -p flm-core
-    # The host library without its default features: no disk, no thread pool and no
-    # documentation texts (`one_thread` builds a document on one marked thread), then with
-    # each optional feature alone. Package-scoped on purpose, as above.
-    run test-host-nodefault    cargo test $locked -p flm-host --no-default-features --test watch_update --test one_thread --no-fail-fast
-    run check-host-graphics    cargo check $locked -p flm-host --no-default-features --features graphics
-    run check-host-svg2pdf     cargo check $locked -p flm-host --no-default-features --features svg2pdf
-    run check-host-resvg       cargo check $locked -p flm-host --no-default-features --features resvg
-    run check-host-citations   cargo check $locked -p flm-host --no-default-features --features citations
-    run check-host-watch       cargo check $locked -p flm-host --no-default-features --features watch
-    run check-host-download    cargo check $locked -p flm-host --no-default-features --features download
+    # The host library with one of its cargo features at a time: each part compiles with
+    # what its feature turns on, and leaves no code unused. This builds the library without
+    # its tests. The features are read from the manifest, so that one added there is checked
+    # too. Package-scoped on purpose, as above.
+    while IFS= read -r feature; do
+        run "clippy-host-$feature" cargo clippy $locked -p flm-host --no-default-features --features "$feature" -- -D warnings
+    done < <(host_features)
+    # The host library for documents in files (its feature `session`) without the other
+    # default features: no disk, no thread pool and no documentation texts (`one_thread`
+    # builds a document on one marked thread). The test `watch_update` needs the features
+    # `watch-update` and `report` beside it. Then `session` with one optional feature at a
+    # time, which compiles the code of the assembly that this feature selects.
+    run test-host-nodefault    cargo test $locked -p flm-host --no-default-features --features session,report,watch-update --test watch_update --test one_thread --no-fail-fast
+    run check-host-graphics    cargo check $locked -p flm-host --no-default-features --features session,graphics
+    run check-host-svg2pdf     cargo check $locked -p flm-host --no-default-features --features session,svg2pdf
+    run check-host-resvg       cargo check $locked -p flm-host --no-default-features --features session,resvg
+    run check-host-citations   cargo check $locked -p flm-host --no-default-features --features session,citations
+    run check-host-watch       cargo check $locked -p flm-host --no-default-features --features session,watch
+    run check-host-download    cargo check $locked -p flm-host --no-default-features --features session,download-ureq
+    # The parts of the host library for a program with its own host services, without
+    # `session`: the template engine `minijinja` alone, then with the built-in compose
+    # templates, whose test plays such a program; and the crates that this last build leaves
+    # out.
+    run check-host-minijinja   cargo check $locked -p flm-host --no-default-features --features compose-minijinja
+    run test-host-custom       cargo test $locked -p flm-host --no-default-features --features compose-minijinja-templates --test custom_host --no-fail-fast
+    run tree-host-custom       check_custom_host_tree
     # The program without its default engines (`js`, `wasm`) and without the extensions
     # shipped with FLM (`bundled-extensions`).
     run check-cli-nodefault    cargo check $locked -p flm --no-default-features
@@ -427,7 +465,7 @@ fi
 if selected wasm; then
     part wasm
     run wasm-core              cargo check $locked -p flm-core --no-default-features --target $wasm_target
-    run wasm-host              cargo check $locked -p flm-host --no-default-features --target $wasm_target
+    run wasm-host              cargo check $locked -p flm-host --no-default-features --features session --target $wasm_target
     run wasm-info              cargo check $locked -p flm-info --no-default-features --target $wasm_target
     # The extension layer without its bindings, and the guest client that an extension
     # compiled to WebAssembly is written against.
@@ -437,7 +475,7 @@ if selected wasm; then
     # without the disk: the crate `rquickjs-sys` compiles QuickJS's C sources for the target,
     # with a `clang` that has the target `wasm32` and the `llvm-ar` beside it.
     run wasm-ext-quickjs       cargo check $locked -p flm-ext --no-default-features --features quickjs --target $wasm_target
-    run wasm-host-js           cargo check $locked -p flm-host --no-default-features --features js --target $wasm_target
+    run wasm-host-js           cargo check $locked -p flm-host --no-default-features --features session,js --target $wasm_target
     # The extension `phfpack` (written in Rust) in its WebAssembly form: the package
     # `flm-extensions` selected alone with the extension's feature, so that `flm-ext` has the
     # guest client without the feature `native`, as extensions/rust/build-wasm.sh builds it.

@@ -1,31 +1,33 @@
 // The pages of a PDF file, drawn by pdf.js into a scrolling element: one under the other,
-// each a canvas with the text layer above it, so that the text can be selected. A page is
-// drawn when it comes near the visible part, and its drawing is released when it moves away
-// from it, so that only the pages near the view hold a canvas. A changed file is drawn
-// beside the one shown, which stays until the changed pages at the reading position are
-// drawn; the reading position (the page and the place in it) and the zoom are kept across
-// files. The wheel turned with Ctrl or Cmd held, a pinch that Chrome and Firefox report as
-// wheel events, and a pinch that WebKit reports as gesture events change the zoom about the
-// point under the pointer: the pages are resized while the zoom changes, at most once an
-// animation frame, and drawn again once the wheel rests or the pinch ends. A page's size
-// follows from its own size and from one custom property of the scrolling element, which the
-// style sheet reads, so that a change of the zoom writes one style whatever the number of
-// pages.
+// each a canvas with the text layer above it, so that the text can be selected, and the layer
+// of its links above that (`pdf-links.ts`). A page is drawn when it comes near the visible
+// part, and its drawing is released when it moves away from it, so that only the pages near
+// the view hold a canvas; its links are read when it is first drawn, and stay. A link to
+// another place of the file scrolls there, once the view is told of the jump, for its
+// history. A changed file is drawn beside the one shown, which stays until the changed pages
+// at the reading position are drawn; the reading position (the page and the place in it) and
+// the zoom are kept across files. The wheel turned with Ctrl or Cmd held, a pinch that Chrome
+// and Firefox report as wheel events, and a pinch that WebKit reports as gesture events
+// change the zoom about the point under the pointer: the pages are resized while the zoom
+// changes, at most once an animation frame, and drawn again once the wheel rests or the pinch
+// ends. A page's size follows from its own size and from one custom property of the
+// scrolling element, which the style sheet reads, so that a change of the zoom writes one
+// style whatever the number of pages.
 
 import type * as PdfJs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask, TextLayer } from 'pdfjs-dist';
 import { PDFJS, PDFJS_FONTS, PDFJS_WORKER } from '../../shared/protocol';
+import { zoomPercent } from '../../shared/viewer';
+import type { Box, Point, ZoomAction } from '../../shared/zoom';
+import { placeIn, scrollKeeping } from '../../shared/zoom';
+import { ZOOMS, boundedZoom, wheelPixels, zoomAfter } from '../state/zoom';
+import type { Annotation, InnerLink, Place } from './pdf-links';
+import { destinationFraction, destinationOf, linkLayer, namedPage } from './pdf-links';
 
 type Library = typeof PdfJs;
 
 /** The CSS pixels of a PDF unit at the zoom 1: a PDF unit is 1/72 in, a CSS pixel 1/96 in. */
 const CSS_UNITS = 96 / 72;
-
-/** The zooms the buttons step through. */
-export const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-
-/** The smallest zoom, for a page fitted to a narrow view. */
-const LEAST_ZOOM = 0.25;
 
 /** The margin around the pages, in CSS pixels, as the stylesheet sets it. */
 const MARGIN = 24;
@@ -44,36 +46,29 @@ const WHEEL_PIXELS_PER_E = 300;
  */
 const PINCH_PIXELS_PER_E = 100;
 
-/** The pixels of a line of wheel delta (`WheelEvent.DOM_DELTA_LINE`). */
-const WHEEL_LINE_PIXELS = 16;
-
 /** The time, in milliseconds, after the last change by the wheel, at which the pages are drawn again. */
 const REST_MS = 200;
 
-/** The next zoom of `ZOOMS` above `zoom`, or below it when `direction` is -1; `zoom` at the end. */
-export function steppedZoom(zoom: number, direction: 1 | -1): number {
-  const next = direction > 0 ? ZOOMS.find((step) => step > zoom + 1e-9) : [...ZOOMS].reverse().find((step) => step < zoom - 1e-9);
-  return next ?? zoom;
-}
+/**
+ * The most pixels that a page's canvas holds, and the most pixels of its width or of its
+ * height: the defaults of the viewer of pdf.js (`maxCanvasPixels`, `maxCanvasDim`). A page
+ * that would need more at the zoom shown is drawn with fewer pixels, and the stylesheet
+ * stretches the canvas to the page's size.
+ */
+const MAX_CANVAS_PIXELS = 2 ** 25;
+const MAX_CANVAS_SIDE = 32767;
 
 /**
- * `zoom` within the bounds of `ZOOMS`, changed from the zoom `from`: a zoom outside them (a
- * page fitted to a narrow view) does not move further out.
+ * The pixels of a page's canvas per CSS pixel, for a page of `width` by `height` CSS pixels
+ * and the device's pixel ratio `ratio`: `ratio`, or less when the canvas would otherwise
+ * hold more than `MAX_CANVAS_PIXELS` pixels, or be wider or higher than `MAX_CANVAS_SIDE`.
  */
-export function boundedZoom(zoom: number, from: number): number {
-  const least = Math.min(ZOOMS[0], from);
-  const most = Math.max(ZOOMS[ZOOMS.length - 1], from);
-  return Math.min(most, Math.max(least, zoom));
-}
-
-/**
- * The wheel's vertical delta in pixels, given its unit (`WheelEvent.deltaMode`: pixels,
- * lines or pages) and the height of a page of the view.
- */
-export function wheelPixels(delta: number, mode: number, pageHeight: number): number {
-  if (mode === 1) return delta * WHEEL_LINE_PIXELS;
-  if (mode === 2) return delta * pageHeight;
-  return delta;
+export function canvasRatio(width: number, height: number, ratio: number): number {
+  const area = width * height;
+  const side = Math.max(width, height);
+  const byArea = area > 0 ? Math.sqrt(MAX_CANVAS_PIXELS / area) : Infinity;
+  const bySide = side > 0 ? MAX_CANVAS_SIDE / side : Infinity;
+  return Math.min(ratio, byArea, bySide);
 }
 
 /** The fields of a wheel event that tell what it does to the zoom. */
@@ -108,39 +103,6 @@ export function wheelFactor(wheel: Wheel, context: WheelContext, pageHeight: num
   if (context.pinching && wheel.ctrlKey) return 1;
   if (isPinch(wheel, context.ctrlHeld)) return Math.exp(-wheel.deltaY / PINCH_PIXELS_PER_E);
   return Math.exp(-wheelPixels(wheel.deltaY, wheel.deltaMode, pageHeight) / WHEEL_PIXELS_PER_E);
-}
-
-/** A point, or a pair of scroll offsets, in CSS pixels. */
-export interface Point {
-  x: number;
-  y: number;
-}
-
-/** The place and size of a page's element in the scrolled content, in CSS pixels. */
-export interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Where the point `point` of the visible part (from its top left corner) lies in the page
- * `box`, for the scroll offsets `scroll`: as fractions of the page's width and height.
- */
-export function placeIn(box: Box, scroll: Point, point: Point): Point {
-  return {
-    x: box.width > 0 ? (scroll.x + point.x - box.left) / box.width : 0,
-    y: box.height > 0 ? (scroll.y + point.y - box.top) / box.height : 0,
-  };
-}
-
-/**
- * The scroll offsets that bring the place `place` of the page `box` (fractions of its size,
- * as `placeIn` gives them) under the point `point` of the visible part.
- */
-export function scrollKeeping(box: Box, place: Point, point: Point): Point {
-  return { x: box.left + place.x * box.width - point.x, y: box.top + place.y * box.height - point.y };
 }
 
 /**
@@ -185,6 +147,9 @@ export interface Reading {
   zoom: number;
 }
 
+/** What failed, as the pages report it: showing the file (drawing a page), or following a link. */
+export type Failure = 'show' | 'follow';
+
 /** A page of the file, its element, and the drawing it shows. */
 interface Page {
   proxy: PDFPageProxy;
@@ -196,12 +161,12 @@ interface Page {
   drawn: number | null;
   /** The drawing under way, and the zoom it is for. */
   drawing: { zoom: number; task: RenderTask | null; text: TextLayer | null } | null;
+  /** The layer of the page's links, made at its first drawing; `null` before it. */
+  links: HTMLDivElement | null;
 }
 
-/** A place in the pages: the page at the top of the visible part, and how far down it. */
-interface Position {
-  index: number;
-  fraction: number;
+/** The place (`Place`) at the top of the visible part, and how far the view is scrolled sideways, in CSS pixels. */
+interface Position extends Place {
   left: number;
 }
 
@@ -226,12 +191,19 @@ interface Sheet {
 export class PdfPages {
   private readonly scroller: HTMLElement;
   private readonly report: (reading: Reading) => void;
-  private readonly failed: (error: unknown) => void;
+  private readonly failed: (error: unknown, failure: Failure) => void;
+  private readonly zoomed: (zoom: number | null) => void;
+  private readonly jumping: (from: Place, to: Place) => void;
   private readonly observer: IntersectionObserver;
   private library: Library | null = null;
   private sheet: Sheet | null = null;
   /** The zoom the pages are sized for; `null` until the first file is shown, which sets it. */
   private zoom: number | null = null;
+  /**
+   * The level of the viewer settings (`follow`), at which the first file shows; `null` for
+   * the zoom that fits the first page to the view's width (`fitted`).
+   */
+  private setting: number | null = null;
   /** The change of the zoom that the next animation frame applies, and that frame; `null` when none is wanted. */
   private wanted: Wanted | null = null;
   private frame: number | null = null;
@@ -252,13 +224,24 @@ export class PdfPages {
   private pointer: Point | null = null;
 
   /**
-   * The pages drawn into `scroller`, which tells `report` what it shows, and `failed` of a
-   * page that pdf.js could not draw.
+   * The pages drawn into `scroller`, which tells `report` what it shows, `failed` of a page
+   * that pdf.js could not draw (`'show'`) and of a link it could not follow (`'follow'`),
+   * `zoomed` of each change of the zoom by a command, the wheel or a pinch (the zoom chosen,
+   * or `null` for the reset to the zoom that fits), and `jumping` of each jump by a link,
+   * before it scrolls: from the reading position to the place of the link.
    */
-  constructor(scroller: HTMLElement, report: (reading: Reading) => void, failed: (error: unknown) => void) {
+  constructor(
+    scroller: HTMLElement,
+    report: (reading: Reading) => void,
+    failed: (error: unknown, failure: Failure) => void,
+    zoomed: (zoom: number | null) => void,
+    jumping: (from: Place, to: Place) => void,
+  ) {
     this.scroller = scroller;
     this.report = report;
     this.failed = failed;
+    this.zoomed = zoomed;
+    this.jumping = jumping;
     // Pages are drawn when they come within one height of the view of the visible part, and
     // released when they leave it; a page's element keeps its size, so nothing moves. While
     // the wheel changes the zoom, and during a pinch, no page is drawn: they are once the
@@ -268,7 +251,7 @@ export class PdfPages {
         const page = this.sheet?.pages.find((candidate) => candidate.element === entry.target);
         if (page === undefined) continue;
         if (!entry.isIntersecting) release(page);
-        else if (this.resting === null && this.pinch === null) this.draw(page).catch(this.failed);
+        else if (this.resting === null && this.pinch === null) this.draw(page).catch((error: unknown) => this.failed(error, 'show'));
       }
     }, { root: scroller, rootMargin: '100% 0px' });
     scroller.addEventListener('scroll', this.scrolled, { passive: true });
@@ -312,7 +295,7 @@ export class PdfPages {
     element.className = 'flm-pdf-pages';
     const pages = proxies.map((proxy): Page => {
       const { width, height } = proxy.getViewport({ scale: 1 });
-      const page: Page = { proxy, element: document.createElement('div'), width, height, drawn: null, drawing: null };
+      const page: Page = { proxy, element: document.createElement('div'), width, height, drawn: null, drawing: null, links: null };
       page.element.className = 'flm-pdf-page';
       page.element.dataset.page = String(proxy.pageNumber);
       // The style sheet sizes the page from these and from the zoom of the scrolling element.
@@ -321,7 +304,7 @@ export class PdfPages {
       element.append(page.element);
       return page;
     });
-    const zoom = this.zoom ?? this.fitted(pages[0]);
+    const zoom = this.zoom ?? this.setting ?? this.fitted(pages[0]);
     // The pages at the reading position are drawn before they replace those shown.
     const before = this.position();
     const at = before === null ? 0 : Math.min(before.index, pages.length - 1);
@@ -330,8 +313,9 @@ export class PdfPages {
       void file.loadingTask.destroy();
       return;
     }
-    // A zoom chosen while the pages were drawn applies to them, as the pages shown are sized for it.
-    const chosen = this.zoom ?? zoom;
+    // A zoom chosen while the pages were drawn applies to them, as the pages shown are sized
+    // for it; before the first file, so does a level of the viewer settings that changed.
+    const chosen = this.zoom ?? this.setting ?? this.fitted(pages[0]);
     if (this.zoom === null) this.scale(chosen);
     // The reading position as it is now: the view can have scrolled while the pages were drawn.
     const position = this.position();
@@ -354,8 +338,36 @@ export class PdfPages {
   }
 
   /** Changes the zoom and draws the pages at it; the page read stays at the top of the visible part. */
-  setZoom(zoom: number): void {
+  private setZoom(zoom: number): void {
     this.zoomTo(zoom, null);
+  }
+
+  /**
+   * Runs the zoom command `action` once a file is shown: one step of the levels in or out
+   * from the zoom of the last change wanted, so that each of several commands within one
+   * animation frame makes its step, or back to the zoom that fits the file's first page to
+   * the view's width (`fitted`).
+   */
+  command(action: ZoomAction): void {
+    const zoom = this.wantedZoom();
+    if (this.sheet === null || zoom === null) return;
+    const after = zoomAfter(zoom, action, this.fitted(this.sheet.pages[0]));
+    this.setZoom(after);
+    this.zoomed(action === 'reset' ? null : after);
+  }
+
+  /**
+   * Takes `zoom`, the level of the viewer settings, `null` for the zoom that fits the first
+   * page to the view's width: the first file shows at it, and once a file is shown, the zoom
+   * changes to it as `setZoom` changes it, unless the zoom wanted rounds to the same whole
+   * percent.
+   */
+  follow(zoom: number | null): void {
+    this.setting = zoom;
+    const wanted = this.wantedZoom();
+    if (this.sheet === null || wanted === null) return;
+    const level = zoom ?? this.fitted(this.sheet.pages[0]);
+    if (zoomPercent(level) !== zoomPercent(wanted)) this.setZoom(level);
   }
 
   /**
@@ -370,6 +382,13 @@ export class PdfPages {
     if (this.sheet === null || this.zoom === null || zoom === this.wantedZoom()) return;
     this.wanted = { zoom, point };
     this.frame ??= requestAnimationFrame(this.apply);
+  }
+
+  /** Changes the zoom by the wheel or a pinch (`zoomTo`), and tells `zoomed` of it. */
+  private choose(zoom: number, point: Point): void {
+    if (this.sheet === null || this.zoom === null) return;
+    this.zoomTo(zoom, point);
+    this.zoomed(zoom);
   }
 
   /** The zoom of the last change wanted, or the zoom when none is; `null` before the first file. */
@@ -468,7 +487,7 @@ export class PdfPages {
     event.preventDefault();
     const zoom = this.wantedZoom();
     if (zoom === null) return;
-    this.zoomTo(boundedZoom(zoom * factor, zoom), this.pointKept(event.clientX, event.clientY));
+    this.choose(boundedZoom(zoom * factor), this.pointKept(event.clientX, event.clientY));
   };
 
   /**
@@ -489,7 +508,7 @@ export class PdfPages {
     const from = this.pinch?.from ?? null;
     const gesture = event as GestureEvent;
     if (from === null || !finite(gesture.scale) || gesture.scale <= 0) return;
-    this.zoomTo(boundedZoom(from * gesture.scale, from), this.pointKept(gesture.clientX, gesture.clientY));
+    this.choose(boundedZoom(from * gesture.scale), this.pointKept(gesture.clientX, gesture.clientY));
   };
 
   /** A pinch ends: the zoom stays as it left it, and the pages are drawn at it. */
@@ -562,13 +581,13 @@ export class PdfPages {
     this.sheet = null;
   }
 
-  /** The zoom at which `page` fits the width of the view, or 1 when it fits at 1. */
+  /** The zoom at which `page` fits the width of the view, or 1 when it fits at 1; never below the least level. */
   private fitted(page: Page | undefined): number {
     if (page === undefined) return 1;
     const room = this.scroller.clientWidth - 2 * MARGIN;
     const width = page.width * CSS_UNITS;
     if (room <= 0 || width <= room) return 1;
-    return Math.max(LEAST_ZOOM, Math.floor((room / width) * 100) / 100);
+    return Math.max(ZOOMS[0], Math.floor((room / width) * 100) / 100);
   }
 
   /** Draws `page` at the zoom of the view, unless it shows that zoom or is being drawn at it. */
@@ -583,7 +602,7 @@ export class PdfPages {
     const drawing: NonNullable<Page['drawing']> = { zoom, task: null, text: null };
     page.drawing = drawing;
     const viewport: PageViewport = page.proxy.getViewport({ scale: zoom * CSS_UNITS });
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = canvasRatio(viewport.width, viewport.height, window.devicePixelRatio || 1);
     const canvas = document.createElement('canvas');
     canvas.width = Math.floor(viewport.width * ratio);
     canvas.height = Math.floor(viewport.height * ratio);
@@ -595,6 +614,12 @@ export class PdfPages {
       if (page.drawing !== drawing) return;
       drawing.text = new library.TextLayer({ textContentSource: page.proxy.streamTextContent(), container: text, viewport });
       await drawing.text.render();
+      if (page.links === null) {
+        const annotations = (await page.proxy.getAnnotations({ intent: 'display' })) as Annotation[];
+        if (page.drawing !== drawing) return;
+        const follow = (link: InnerLink) => void this.followLink(page, link).catch((error: unknown) => this.failed(error, 'follow'));
+        page.links = linkLayer(annotations, library.AnnotationType.LINK, page.proxy.getViewport({ scale: 1 }), follow);
+      }
     } catch (error) {
       // A drawing given up for a later one, or for a closed file, is not a failure.
       if (page.drawing !== drawing || this.closed) return;
@@ -603,7 +628,7 @@ export class PdfPages {
     if (page.drawing !== drawing) return;
     page.drawing = null;
     page.drawn = zoom;
-    page.element.replaceChildren(canvas, text);
+    page.element.replaceChildren(canvas, text, ...linksOf(page));
   }
 
   /** The place at the top of the visible part; `null` when no page is shown. */
@@ -616,6 +641,55 @@ export class PdfPages {
     const { offsetTop, offsetHeight } = pages[index].element;
     const fraction = offsetHeight > 0 ? Math.max(0, (top - offsetTop) / offsetHeight) : 0;
     return { index, fraction, left: this.scroller.scrollLeft };
+  }
+
+  /** The reading position: the page at the top of the visible part, and how far down it; `null` when no page is shown. */
+  place(): Place | null {
+    const position = this.position();
+    return position === null ? null : { index: position.index, fraction: position.fraction };
+  }
+
+  /**
+   * Scrolls the place `place` to the top of the visible part, sideways as it is: on the last
+   * page when the file has fewer pages, as the reading position after a build.
+   */
+  goTo(place: Place): void {
+    this.restore({ ...place, left: this.scroller.scrollLeft });
+  }
+
+  /**
+   * Follows the link `link` of the page `page`: resolves the place it goes to, tells
+   * `jumping` of the jump, and scrolls there. A link to a destination that the file does not
+   * hold does nothing; so does a link of a file replaced before the link is resolved, whose
+   * failure to resolve is then not reported.
+   */
+  private async followLink(page: Page, link: InnerLink): Promise<void> {
+    const sheet = this.sheet;
+    const from = sheet?.pages.indexOf(page) ?? -1;
+    if (sheet === null || from < 0) return;
+    let to: Place | null;
+    try {
+      to = await this.placeOf(sheet, from, link);
+    } catch (error) {
+      if (this.sheet !== sheet) return;
+      throw error;
+    }
+    const now = this.place();
+    if (to === null || now === null || this.sheet !== sheet) return;
+    this.jumping(now, to);
+    this.goTo(to);
+  }
+
+  /** The place that the link `link` of the page `from` of `sheet` goes to; `null` for none. */
+  private async placeOf(sheet: Sheet, from: number, link: InnerLink): Promise<Place | null> {
+    if ('action' in link) {
+      const index = namedPage(link.action, from, sheet.pages.length);
+      return index === null ? null : { index, fraction: 0 };
+    }
+    const target = await destinationOf(sheet.file, link.destination);
+    const page = target === null ? undefined : sheet.pages[target.index];
+    if (target === null || page === undefined) return null;
+    return { index: target.index, fraction: destinationFraction(target.destination, page.proxy.getViewport({ scale: 1 })) };
   }
 
   private restore(position: Position): void {
@@ -653,10 +727,15 @@ function giveUp(page: Page): void {
   page.drawing = null;
 }
 
-/** Gives up the drawing of `page` and removes the one it shows; its element keeps its size. */
+/** The layer of the links of `page`, as a list of none or one element. */
+function linksOf(page: Page): HTMLDivElement[] {
+  return page.links === null ? [] : [page.links];
+}
+
+/** Gives up the drawing of `page` and removes the one it shows, keeping its links; its element keeps its size. */
 function release(page: Page): void {
   giveUp(page);
   if (page.drawn === null) return;
   page.drawn = null;
-  page.element.replaceChildren();
+  page.element.replaceChildren(...linksOf(page));
 }

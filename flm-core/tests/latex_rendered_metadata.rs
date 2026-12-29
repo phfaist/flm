@@ -19,7 +19,7 @@ use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::{html, latex_rendered};
 use flm_core::stdlib::features::metadata::latex_rendered::PIECE;
-use flm_core::stdlib::features::metadata::{DocMeta, MetaAuthor, MetaText, STYLE};
+use flm_core::stdlib::features::metadata::{DocMeta, STYLE};
 
 use common::latex_rendered::{assert_golden, document, style};
 use common::stdlib::assert_only_unchecked_output;
@@ -32,11 +32,11 @@ fn registry() -> Arc<FlmRegistry> {
 /// A title with markup and a formula, two authors, one with markup, and a
 /// date.
 fn meta() -> DocMeta {
-    DocMeta::default()
-        .title(MetaText::new(r"On \emph{flexible} markup and \(x^2\)"))
-        .author(MetaAuthor::new(MetaText::new("Ada Lovelace")))
-        .author(MetaAuthor::new(MetaText::new(r"Grace \textbf{Hopper}")))
-        .date(MetaText::new("September 2026"))
+    common::metadata::read(serde_json::json!({
+        "title": r"On \emph{flexible} markup and \(x^2\)",
+        "author": ["Ada Lovelace", r"Grace \textbf{Hopper}"],
+        "date": "September 2026",
+    }))
 }
 
 /// The run of `workflow` over `text` carrying `meta`; any diagnostic but the

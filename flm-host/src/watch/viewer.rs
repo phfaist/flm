@@ -4,7 +4,8 @@
 //! The viewer settings concern the preview alone, never a document: the editor that a place
 //! opens in, the theme of the tools page, whether the page scrolls to what changed, whether
 //! the *Problems* tab opens when a build has errors, whether a text output wraps its long
-//! lines, and the edge and the sizes of the tools page's panel. They hold across documents,
+//! lines, the edge and the sizes of the tools page's panel, the levels of the zoom of the
+//! output, and the size of the tools page's controls. They hold across documents,
 //! ports and browsers, which the browser's own storage would not. The file never affects a
 //! build.
 //!
@@ -21,7 +22,10 @@
 //!   "wrap_lines": true,
 //!   "panel_side": "right",
 //!   "panel_width": 420,
-//!   "panel_height": 300
+//!   "panel_height": 300,
+//!   "html_zoom": 125,
+//!   "pdf_zoom": null,
+//!   "controls_size": "normal"
 //! }
 //! ```
 //!
@@ -29,9 +33,9 @@
 //! otherwise ignored. A [`ViewerFile`] reads the file ([`ViewerFile::read`]) and changes it
 //! ([`ViewerFile::change`]): a change writes the keys it names into the file as it is at that
 //! moment, and keeps every other key, known or not. A file that cannot be read (it is not a
-//! JSON object, or a known key has a value of the wrong kind) is never written: the defaults
-//! apply and every change is refused, with the reason, until the file can be read. Without a
-//! file (no home folder), the settings live in memory.
+//! JSON object, or a known key has a value of the wrong kind or out of its range) is never
+//! written: the defaults apply and every change is refused, with the reason, until the file
+//! can be read. Without a file (no home folder), the settings live in memory.
 //!
 //! **The editor command** (`editor_command`) is an editor of the author's own: the command
 //! that opens a file at a line and a column ([`EditorCommand`]); an empty one is no command.
@@ -50,6 +54,7 @@
 //! other's changes until it reads the file again, at a change.
 
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -106,6 +111,35 @@ impl PanelSide {
     }
 }
 
+/// The size of the tools page's controls ([`ViewerSettings::controls_size`]): the status bar,
+/// the panel's tab row and content, the lines above an output, the line shown in place of an
+/// output, the Inspect card and the help browser, scaled together; never the output or the
+/// panel's own size.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ControlsSize {
+    /// Small (`"small"`): 90% of the normal size.
+    Small,
+    /// Normal (`"normal"`).
+    #[default]
+    Normal,
+    /// Large (`"large"`): 120% of the normal size.
+    Large,
+}
+
+impl ControlsSize {
+    const NAMES: [(&'static str, ControlsSize); 3] =
+        [("small", ControlsSize::Small), ("normal", ControlsSize::Normal), ("large", ControlsSize::Large)];
+
+    /// The size's name in the file: `small`, `normal` or `large`.
+    pub fn name(self) -> &'static str {
+        ControlsSize::NAMES.iter().find(|(_, size)| *size == self).map_or("normal", |(name, _)| name)
+    }
+}
+
+/// The levels of the zoom that [`ViewerSettings::html_zoom`] and [`ViewerSettings::pdf_zoom`]
+/// take, in whole percent: from 25% to 500%.
+pub const ZOOM_PERCENTS: RangeInclusive<u32> = 25..=500;
+
 /// The viewer settings: each key of the file, as read, or its default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewerSettings {
@@ -135,6 +169,16 @@ pub struct ViewerSettings {
     /// `panel_height`: the panel's height at the bottom edge, in pixels; `None` (the
     /// default) for the page's own.
     pub panel_height: Option<u32>,
+    /// `html_zoom`: the level of the zoom of an HTML or a text output, in whole percent
+    /// within [`ZOOM_PERCENTS`]; 100 by default.
+    pub html_zoom: u32,
+    /// `pdf_zoom`: the level of the zoom of a PDF output, in whole percent within
+    /// [`ZOOM_PERCENTS`]; `None` (the default) for the level that fits the width of the PDF's
+    /// first page in a view narrower than that page, else 100%.
+    pub pdf_zoom: Option<u32>,
+    /// `controls_size`: the size of the tools page's controls; [`ControlsSize::Normal`] by
+    /// default.
+    pub controls_size: ControlsSize,
 }
 
 impl Default for ViewerSettings {
@@ -149,12 +193,15 @@ impl Default for ViewerSettings {
             panel_side: PanelSide::Right,
             panel_width: None,
             panel_height: None,
+            html_zoom: 100,
+            pdf_zoom: None,
+            controls_size: ControlsSize::Normal,
         }
     }
 }
 
 /// The keys of the file, in the order the file and the pages list them.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 12] = [
     "editor",
     EDITOR_COMMAND,
     "theme",
@@ -164,6 +211,9 @@ const KEYS: [&str; 9] = [
     "panel_side",
     "panel_width",
     "panel_height",
+    "html_zoom",
+    "pdf_zoom",
+    "controls_size",
 ];
 
 impl ViewerSettings {
@@ -172,7 +222,8 @@ impl ViewerSettings {
     ///
     /// # Errors
     ///
-    /// The reason, in one line, when a key of the settings has a value of the wrong kind.
+    /// The reason, in one line, when a key of the settings has a value of the wrong kind or
+    /// out of its range.
     pub fn of_json(object: &Map<String, Value>) -> Result<ViewerSettings, String> {
         let mut settings = ViewerSettings::default();
         for (key, value) in object {
@@ -234,6 +285,21 @@ impl ViewerSettings {
                     self.panel_height = size;
                 }
             }
+            "html_zoom" => match zoom_percent(value) {
+                Some(zoom) => self.html_zoom = zoom,
+                None => return invalid(&format!("a whole number from {} to {}", ZOOM_PERCENTS.start(), ZOOM_PERCENTS.end())),
+            },
+            "pdf_zoom" => match (value, zoom_percent(value)) {
+                (Value::Null, _) => self.pdf_zoom = None,
+                (_, Some(zoom)) => self.pdf_zoom = Some(zoom),
+                (_, None) => {
+                    return invalid(&format!("a whole number from {} to {}, or null", ZOOM_PERCENTS.start(), ZOOM_PERCENTS.end()));
+                }
+            },
+            "controls_size" => match value.as_str().and_then(|name| ControlsSize::NAMES.iter().find(|(known, _)| *known == name)) {
+                Some((_, size)) => self.controls_size = *size,
+                None => return invalid("‘small’, ‘normal’ or ‘large’"),
+            },
             _ => {}
         }
         Ok(())
@@ -242,7 +308,9 @@ impl ViewerSettings {
     /// The settings as the preview's pages read them, every key but the editor command
     /// (`editor` is left to the caller, which knows the editor in effect):
     /// `{"theme", "scroll_to_changes", "open_problems_on_errors", "wrap_lines",
-    /// "panel_side", "panel_width", "panel_height"}`, a size `null` when it is the page's own.
+    /// "panel_side", "panel_width", "panel_height", "html_zoom", "pdf_zoom",
+    /// "controls_size"}`, a size `null` when it is the page's own, and `pdf_zoom` `null` for
+    /// the level that fits the width of the PDF's first page in a narrower view, else 100%.
     pub fn to_json(&self) -> Map<String, Value> {
         let mut fields = Map::new();
         fields.insert(String::from("theme"), json!(self.theme.name()));
@@ -252,6 +320,9 @@ impl ViewerSettings {
         fields.insert(String::from("panel_side"), json!(self.panel_side.name()));
         fields.insert(String::from("panel_width"), json!(self.panel_width));
         fields.insert(String::from("panel_height"), json!(self.panel_height));
+        fields.insert(String::from("html_zoom"), json!(self.html_zoom));
+        fields.insert(String::from("pdf_zoom"), json!(self.pdf_zoom));
+        fields.insert(String::from("controls_size"), json!(self.controls_size.name()));
         fields
     }
 }
@@ -260,11 +331,12 @@ impl ViewerSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewerError {
     /// The change is not one a page may make: it names the editor command, a key that is
-    /// not a viewer setting, or a value of the wrong kind. The text says which, in one line.
+    /// not a viewer setting, or a value of the wrong kind or out of its range. The text says
+    /// which, in one line.
     Refused(String),
     /// The file cannot be read or written ([`AuthorSettingsError`]). A file in which a
-    /// viewer setting has a value of the wrong kind cannot be read, and nothing is written
-    /// into a file until it can be read.
+    /// viewer setting has a value of the wrong kind or out of its range cannot be read, and
+    /// nothing is written into a file until it can be read.
     File(AuthorSettingsError),
 }
 
@@ -341,7 +413,8 @@ impl ViewerFile {
     /// # Errors
     ///
     /// [`ViewerError::Refused`] for a change that names the editor command, a key that is
-    /// not a viewer setting, an editor not among `editors` or a value of the wrong kind;
+    /// not a viewer setting, an editor not among `editors` or a value of the wrong kind or out
+    /// of its range;
     /// [`ViewerError::File`] with [`AuthorSettingsError::Unreadable`] when the file cannot be
     /// read (it is then left as it is), and with [`AuthorSettingsError::Unwritable`] when it
     /// cannot be written. Nothing is changed in any of these cases.
@@ -509,6 +582,12 @@ fn refusal(changes: &Map<String, Value>, editors: &[&str]) -> Option<String> {
     None
 }
 
+/// The level of the zoom that `value` gives: a whole number within [`ZOOM_PERCENTS`]; `None`
+/// for any other value.
+fn zoom_percent(value: &Value) -> Option<u32> {
+    value.as_u64().and_then(|zoom| u32::try_from(zoom).ok()).filter(|zoom| ZOOM_PERCENTS.contains(zoom))
+}
+
 /// Whether `changes` choose the editor command: their `editor` is [`CUSTOM`].
 fn chooses_custom(changes: &Map<String, Value>) -> bool {
     changes.get("editor").and_then(Value::as_str) == Some(CUSTOM)
@@ -635,5 +714,68 @@ mod tests {
         }
         assert!(!path.exists(), "nothing was written");
         assert_eq!(file.settings(), &ViewerSettings::default());
+    }
+
+    #[test]
+    fn the_zoom_levels_are_whole_percents_from_25_to_500_and_the_size_of_the_controls_one_of_three() {
+        let defaults = ViewerSettings::default();
+        assert_eq!((defaults.html_zoom, defaults.pdf_zoom, defaults.controls_size), (100, None, ControlsSize::Normal));
+        let fields = defaults.to_json();
+        assert_eq!((&fields["html_zoom"], &fields["pdf_zoom"], &fields["controls_size"]), (&json!(100), &json!(null), &json!("normal")));
+        // The ends of the range, and `null` for the PDF's level that fits the view.
+        for (written, html, pdf, size) in [
+            (json!({ "html_zoom": 25, "pdf_zoom": 500, "controls_size": "small" }), 25, Some(500), ControlsSize::Small),
+            (json!({ "html_zoom": 500, "pdf_zoom": 25, "controls_size": "large" }), 500, Some(25), ControlsSize::Large),
+            (json!({ "html_zoom": 133, "pdf_zoom": null, "controls_size": "normal" }), 133, None, ControlsSize::Normal),
+        ] {
+            let settings = ViewerSettings::of_json(&object(written.clone())).unwrap();
+            assert_eq!((settings.html_zoom, settings.pdf_zoom, settings.controls_size), (html, pdf, size), "{written}");
+            let fields = settings.to_json();
+            for (key, value) in object(written.clone()) {
+                assert_eq!(fields[&key], value, "{written}");
+            }
+        }
+        // Out of the range, not a whole number, or of another kind: the file cannot be read,
+        // and a change is refused.
+        for wrong in [
+            json!({ "html_zoom": 24 }),
+            json!({ "html_zoom": 501 }),
+            json!({ "html_zoom": 150.5 }),
+            json!({ "html_zoom": -100 }),
+            json!({ "html_zoom": null }),
+            json!({ "html_zoom": "150" }),
+            json!({ "pdf_zoom": 0 }),
+            json!({ "pdf_zoom": 4_294_967_396_u64 }),
+            json!({ "pdf_zoom": 1.5 }),
+            json!({ "pdf_zoom": "fit" }),
+            json!({ "controls_size": "huge" }),
+            json!({ "controls_size": null }),
+            json!({ "controls_size": 1.2 }),
+        ] {
+            assert!(ViewerSettings::of_json(&object(wrong.clone())).is_err(), "{wrong}");
+            let mut file = ViewerFile::in_memory();
+            assert!(matches!(file.change(&object(wrong.clone()), &EDITORS), Err(ViewerError::Refused(_))), "{wrong}");
+            assert_eq!(file.settings(), &ViewerSettings::default(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_change_writes_the_zoom_levels_and_the_size_of_the_controls() {
+        let home = folder("zoom");
+        let path = author_settings::path_in(&home);
+        let mut file = ViewerFile::read(Some(path.clone()));
+        file.change(&object(json!({ "html_zoom": 150, "pdf_zoom": 67, "controls_size": "large" })), &EDITORS).unwrap();
+        assert_eq!((file.settings().html_zoom, file.settings().pdf_zoom, file.settings().controls_size), (150, Some(67), ControlsSize::Large));
+        // The reset of the PDF's level writes `null`, which the file keeps.
+        file.change(&object(json!({ "pdf_zoom": null })), &EDITORS).unwrap();
+        assert_eq!(file.settings().pdf_zoom, None);
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written, json!({ "html_zoom": 150, "pdf_zoom": null, "controls_size": "large" }));
+        assert_eq!(ViewerFile::read(Some(path.clone())).settings(), file.settings());
+        // A level out of the range writes nothing.
+        assert!(matches!(file.change(&object(json!({ "html_zoom": 600 })), &EDITORS), Err(ViewerError::Refused(_))));
+        let unchanged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(unchanged, written);
+        assert_eq!(file.settings().html_zoom, 150);
     }
 }

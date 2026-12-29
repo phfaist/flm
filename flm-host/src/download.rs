@@ -5,11 +5,12 @@
 //! [`Downloads`]. By default it gives none; [`Downloads::get`] then refuses every download
 //! with the words of [`NO_NETWORK`] (this is what a compose template's `https` path
 //! meets), and the loader does not offer the host service `download`
-//! ([`crate::host_download`]), so a package that declares it does not load. Under the cargo feature `download`, `network_downloader` connects
-//! to the internet; the `flm` program gives it in every request.
+//! ([`crate::host_download`]), so a package that declares it does not load. Under the cargo
+//! feature `download-ureq`, `network_downloader` connects to the internet; the `flm` program
+//! gives it in every request.
 //!
 //! A download is one `GET` of an address that begins with `https://`. The downloader of
-//! the feature `download` waits at most 60 seconds for the whole request, takes at most
+//! the feature `download-ureq` waits at most 60 seconds for the whole request, takes at most
 //! 32 MiB, follows at most five redirects, each to an `https` address, and honors the
 //! proxy variables of the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, in
 //! capitals or in lowercase), as the fetcher of the citations does. A status other than a
@@ -36,6 +37,27 @@
 //!
 //! The citations do not download through this module: they keep their own fetcher, cache
 //! and limits.
+//!
+//! # The offline mode
+//!
+//! In *offline mode*, [`Downloads::get`] returns files from the cache only, and sends no
+//! request to the network. Set the field
+//! [`Request::offline`](crate::session::Request::offline) to build a document in this mode,
+//! for instance when the user of your program chose to work offline. The field applies to
+//! the citations too. You do not have to remove the downloader from the request.
+//!
+//! - If the cache contains the file, the file is returned, however old it is. A file that
+//!   is past its hard expiry is returned with a warning.
+//! - If the cache does not contain the file, the download fails with the reason
+//!   [`OFFLINE`].
+//!
+//! The extension loader offers the host service `download` in offline mode too, so the same
+//! packages load. Without a downloader, every download fails with the reason
+//! [`NO_NETWORK`], whether offline mode is on or not.
+//!
+//! A download that fails in offline mode is not recorded as a failed request. The next
+//! build that is not in offline mode therefore requests the address, unless a request for
+//! it failed less than five minutes earlier ([`RETRY_AFTER`]).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -51,6 +73,11 @@ use crate::cache::{Instance, ServiceCaches, ValuesDeclaration, ValuesEngine};
 /// The words with which a download is refused when the program gave no downloader, the
 /// words of the citations' fetch in the same case.
 pub const NO_NETWORK: &str = "this program was given no access to the network";
+
+/// The reason given in the error for a download that is not in the cache in [offline
+/// mode](self#the-offline-mode). The same reason is given for a citation whose record
+/// would have to be fetched from the network.
+pub const OFFLINE: &str = "the network is off (offline mode)";
 
 /// The time during which an address whose request failed is not requested again, measured
 /// with the clock of the [`Downloads`] value.
@@ -109,6 +136,9 @@ pub enum DownloadErrorKind {
     Address,
     /// The program gave no downloader ([`NO_NETWORK`]).
     NoNetwork,
+    /// The file is not in the cache, and was not requested because [offline
+    /// mode](self#the-offline-mode) is on ([`OFFLINE`]).
+    Offline,
     /// The request failed and no value was kept: the downloader's text.
     Failed(String),
 }
@@ -117,8 +147,10 @@ impl fmt::Display for DownloadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let url = &self.url;
         match &self.kind {
+            // The host service `download` writes the same words (`host_download.rs`).
             DownloadErrorKind::Address => write!(f, "Unsupported address ‘{url}’: addresses must begin with ‘https://’"),
             DownloadErrorKind::NoNetwork => write!(f, "Failed to download ‘{url}’: {NO_NETWORK}"),
+            DownloadErrorKind::Offline => write!(f, "Failed to download ‘{url}’: {OFFLINE}"),
             DownloadErrorKind::Failed(detail) => write!(f, "Failed to download ‘{url}’: {detail}"),
         }
     }
@@ -126,8 +158,38 @@ impl fmt::Display for DownloadError {
 
 impl std::error::Error for DownloadError {}
 
-/// What the program gives the host to download files: the [`Downloader`], or none, and the
-/// addresses whose request failed lately. See the [module documentation](self).
+/// The reason why [`Downloads::request`] returns no response.
+enum NoResponse {
+    /// No request was sent, because offline mode is on.
+    Offline,
+    /// The request failed, in this call or less than [`RETRY_AFTER`] ago. The text is the
+    /// error text of the downloader.
+    Failed(String),
+}
+
+impl NoResponse {
+    /// Returns the reason as a text, for the warning about a kept file past its hard expiry.
+    fn detail(&self) -> &str {
+        match self {
+            NoResponse::Offline => OFFLINE,
+            NoResponse::Failed(detail) => detail,
+        }
+    }
+}
+
+impl From<NoResponse> for DownloadErrorKind {
+    fn from(failure: NoResponse) -> DownloadErrorKind {
+        match failure {
+            NoResponse::Offline => DownloadErrorKind::Offline,
+            NoResponse::Failed(detail) => DownloadErrorKind::Failed(detail),
+        }
+    }
+}
+
+/// The access to the network that the program gives the host for downloading files. It
+/// consists of an optional [`Downloader`], the record of the requests that failed lately, and
+/// a flag that is set in [offline mode](self#the-offline-mode). See the [module
+/// documentation](self).
 ///
 /// The default gives no downloader. The clones of a value share the record of the failed
 /// requests, so every preparation made from one request, and every build of the live
@@ -147,6 +209,8 @@ pub struct Downloads {
     /// The failed requests: for each address, the time on `clock` when the request failed,
     /// and why.
     failed: Arc<Mutex<HashMap<String, (Duration, String)>>>,
+    /// Whether no request is made.
+    offline: bool,
 }
 
 /// A clock of the record of failed requests: the time elapsed since an origin of the
@@ -169,7 +233,7 @@ fn default_clock() -> Option<Clock> {
 
 impl Default for Downloads {
     fn default() -> Downloads {
-        Downloads { downloader: None, clock: default_clock(), failed: Arc::default() }
+        Downloads { downloader: None, clock: default_clock(), failed: Arc::default(), offline: false }
     }
 }
 
@@ -179,7 +243,7 @@ impl Downloads {
     /// `wasm32-unknown-unknown`, whose standard library has no clock, the value has none
     /// ([`Downloads::with_clock`] gives one).
     pub fn new(downloader: Arc<dyn Downloader>) -> Downloads {
-        Downloads { downloader: Some(downloader), clock: default_clock(), failed: Arc::default() }
+        Downloads { downloader: Some(downloader), ..Downloads::default() }
     }
 
     /// These downloads with `clock`, which answers the time elapsed since an origin of its
@@ -196,29 +260,44 @@ impl Downloads {
     /// [`Duration`], and captures no JavaScript value; it can give the same function to
     /// the JavaScript host.
     pub fn with_clock(self, clock: impl Fn() -> Duration + Send + Sync + 'static) -> Downloads {
-        Downloads { downloader: self.downloader, clock: Some(Arc::new(clock)), failed: Arc::default() }
+        Downloads { clock: Some(Arc::new(clock)), failed: Arc::default(), ..self }
     }
 
     /// These downloads without a clock, as on a target whose standard library has none,
     /// with an empty record of their own. For the tests. Not part of the interface.
     #[doc(hidden)]
     pub fn without_clock(self) -> Downloads {
-        Downloads { downloader: self.downloader, clock: None, failed: Arc::default() }
+        Downloads { clock: None, failed: Arc::default(), ..self }
+    }
+
+    /// Returns these downloads in [offline mode](self#the-offline-mode), in which no request
+    /// is sent. The record of the failed requests, which the clones of these downloads share,
+    /// is neither read nor changed in this mode.
+    ///
+    /// The host calls this method when the field
+    /// [`Request::offline`](crate::session::Request::offline) is set. You need to call it
+    /// only if your program creates its own [`Roots`](crate::roots::Roots).
+    pub fn offline(self) -> Downloads {
+        Downloads { offline: true, ..self }
     }
 
     /// Whether the program gave a downloader: the host then offers the host service
-    /// `download` ([`crate::host_download`]).
+    /// `download` ([`crate::host_download`]), also in [offline
+    /// mode](self#the-offline-mode).
     pub fn is_given(&self) -> bool {
         self.downloader.is_some()
     }
 
     /// Returns the file at `url`, from the cache [`CACHE`] opened through `caches` or from
-    /// the network, by the rules of the [module documentation](self#the-cache).
+    /// the network, by the rules of the [module documentation](self#the-cache); in [offline
+    /// mode](self#the-offline-mode), from the cache alone.
     ///
     /// # Errors
     ///
     /// [`DownloadErrorKind::Address`] for an address that does not begin with `https://`;
     /// [`DownloadErrorKind::NoNetwork`] when the program gave no downloader;
+    /// [`DownloadErrorKind::Offline`] in offline mode, when the program gave a downloader and
+    /// no value is kept;
     /// [`DownloadErrorKind::Failed`] for a failed request with no kept value.
     pub fn get(&self, caches: &ServiceCaches, url: &str) -> Result<Downloaded, DownloadError> {
         let refused = |kind| DownloadError { url: url.to_string(), kind };
@@ -233,32 +312,47 @@ impl Downloads {
         if let Some(kept) = kept.as_ref().filter(|kept| kept.freshness == Some(Freshness::Fresh)) {
             return Ok(kept.answer(None));
         }
-        let error = match self.failed_lately(url) {
-            Some(error) => error,
-            None => match downloader.get(url) {
-                Ok(response) => {
-                    lock(&self.failed).remove(url);
-                    if let Some(session) = &session {
-                        store(session, &key, url, &response);
-                    }
-                    let Response { bytes, media_type } = response;
-                    return Ok(Downloaded { bytes, media_type, warning: None });
+        let failure = match self.request(&**downloader, url) {
+            Ok(response) => {
+                if let Some(session) = &session {
+                    store(session, &key, url, &response);
                 }
-                Err(error) => {
-                    if let Some(clock) = &self.clock {
-                        lock(&self.failed).insert(url.to_string(), (clock(), error.clone()));
-                    }
-                    error
-                }
-            },
+                let Response { bytes, media_type } = response;
+                return Ok(Downloaded { bytes, media_type, warning: None });
+            }
+            Err(failure) => failure,
         };
         match kept {
             Some(kept) => {
                 let warning = (kept.freshness == Some(Freshness::Expired))
-                    .then(|| format!("Failed to refresh the expired download of ‘{url}’: {error}"));
+                    .then(|| format!("Failed to refresh the expired download of ‘{url}’: {}", failure.detail()));
                 Ok(kept.answer(warning))
             }
-            None => Err(refused(DownloadErrorKind::Failed(error))),
+            None => Err(refused(failure.into())),
+        }
+    }
+
+    /// Requests `url` through `downloader`, and updates the record of the failed requests. No
+    /// request is sent in offline mode, or when a request for `url` failed less than
+    /// [`RETRY_AFTER`] ago.
+    fn request(&self, downloader: &dyn Downloader, url: &str) -> Result<Response, NoResponse> {
+        if self.offline {
+            return Err(NoResponse::Offline);
+        }
+        if let Some(error) = self.failed_lately(url) {
+            return Err(NoResponse::Failed(error));
+        }
+        match downloader.get(url) {
+            Ok(response) => {
+                lock(&self.failed).remove(url);
+                Ok(response)
+            }
+            Err(error) => {
+                if let Some(clock) = &self.clock {
+                    lock(&self.failed).insert(url.to_string(), (clock(), error.clone()));
+                }
+                Err(NoResponse::Failed(error))
+            }
         }
     }
 
@@ -277,6 +371,7 @@ impl fmt::Debug for Downloads {
         f.debug_struct("Downloads")
             .field("downloader", &self.downloader.as_ref().map(|_| "…"))
             .field("clock", &self.clock.is_some())
+            .field("offline", &self.offline)
             .finish_non_exhaustive()
     }
 }
@@ -340,15 +435,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Returns the downloader that connects to the internet (cargo feature `download`), by the
-/// limits of the [module documentation](self).
-#[cfg(feature = "download")]
+/// Returns the downloader that connects to the internet (cargo feature `download-ureq`),
+/// by the limits of the [module documentation](self).
+#[cfg(feature = "download-ureq")]
 pub fn network_downloader() -> Arc<dyn Downloader> {
     Arc::new(network::NetworkDownloader::new())
 }
 
-/// The downloader over the crate `ureq` (cargo feature `download`).
-#[cfg(feature = "download")]
+/// The downloader over the crate `ureq` (cargo feature `download-ureq`).
+#[cfg(feature = "download-ureq")]
 mod network {
     use std::io::Read;
     use std::time::Duration;

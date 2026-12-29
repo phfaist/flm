@@ -160,8 +160,51 @@ export function revive(value) {
 // One call into Rust: `target` is a handle (a façade instance or a module's
 // token) or a durable object (a compiled template), `args` a list; answers
 // the revived result.
-export function call(target, method, args) {
-  return revive(native("call", JSON.stringify(target), method, JSON.stringify(args)));
+export function call(target, method, args) { return revive(call_form(target, method, args)); }
+
+// The same call, its result in the data form that crosses: for a result that holds values of
+// a template, which `read_template_value` reads.
+export function call_form(target, method, args) {
+  return native("call", JSON.stringify(target), method, JSON.stringify(args));
+}
+
+// The keys with which the data form of a template's value writes an object of the
+// interface, content, and a map that holds one of these keys: the last is written as
+// its entries, `{"@map": [[key, value], …]}`, so that data is never read as one of the
+// others.
+const FORM_KEYS = ["@handle", "@durable", "@content", "@map"];
+
+// The value of a template that `form`, its data form, writes, as a script receives it.
+export function read_template_value(form) {
+  if (Array.isArray(form)) return form.map(read_template_value);
+  if (form === null || typeof form !== "object") return form;
+  if ("@handle" in form) return revive(form);
+  const entries = "@map" in form ? form["@map"] : Object.entries(form);
+  return Object.fromEntries(entries.map(([key, item]) => [key, read_template_value(item)]));
+}
+
+// The data form of the template's value `value`, in which `undefined` is `null`, an array is a
+// list, and content is a `Node` or a `Nodes`, each in the form in which it crosses. A value
+// that is not one of a template is refused: a function, a symbol, a BigInt, a number that is
+// not finite, an object of a class (a `Map`, a `Date`, a promise), and a value that contains
+// itself. `where` says in the refusal where the value stands; `open` holds the arrays and the
+// objects around it.
+export function template_value_form(value, where, open = []) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) return value;
+  if (value instanceof Handle || value instanceof Durable) return value.toJSON();
+  const plain = Array.isArray(value) || (typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)));
+  if (!plain || open.includes(value)) {
+    const found = typeof value === "function" ? `function ${value.name}`.trim()
+      : typeof value === "object" ? Object.prototype.toString.call(value) : String(value);
+    const reason = plain ? "the value contains itself" : "allowed values: null, a boolean, a finite number, a string, content, an array, an object";
+    throw new FlmError({ kind: "handler", detail: `Invalid value ‘${found}’ in ${where} (${reason})` });
+  }
+  const inside = [...open, value];
+  if (Array.isArray(value)) return Array.from(value, item => template_value_form(item, where, inside));
+  const entries = Object.entries(value).filter(([, item]) => item !== undefined);
+  const forms = entries.map(([key, item]) => [key, template_value_form(item, where, inside)]);
+  return forms.some(([key]) => FORM_KEYS.includes(key)) ? { "@map": forms } : Object.fromEntries(forms);
 }
 
 // The token of the API module `path` ("lang/text", …), on which its free
@@ -169,22 +212,26 @@ export function call(target, method, args) {
 export function module(path) { return native("module_handle", path); }
 
 // What `register` declares while it runs: the extension's stem, the package
-// and the feature, whether this run is a rehearsal (a builder that
-// dispatches nothing), the stage, hook, rule-body, rewrite-stage, citation
-// provider and template module objects recorded by name, the handler aspects
-// recorded by element (`aspects`: element → { Referenceable, Sectioning }),
-// and the late-initialization hooks and finalizers recorded by position
-// (`late_inits`, `finalizers`: the n-th call of `b.late_init` or
-// `b.finalizer` is at n). Set by flm/_entry around every `register`, and
-// around every finalizer (which records into the same object).
+// and the feature, whether this run is a rehearsal (a builder that dispatches
+// nothing), the stage, hook, rule-body, rewrite-stage, assembly-stage,
+// citation provider and template module objects recorded by name, the objects
+// that build the nodes of pieces recorded by piece (`piece_nodes`), the
+// objects of the commands that place pieces recorded by command (`shows`),
+// the handler aspects recorded by element (`aspects`: element →
+// { Referenceable, Sectioning }), the placeholder functions recorded by name
+// (`placeholder_functions`), and the late-initialization hooks and finalizers
+// recorded by position (`late_inits`, `finalizers`: the n-th call of
+// `b.late_init` or `b.finalizer` is at n). Set by flm/_entry around every
+// `register`, and around every finalizer (which records into the same
+// object).
 let REGISTERING = null;
 
 export function begin_registering(stem, pkg, feature, rehearsal) {
   REGISTERING = {
     stem, pkg, feature, rehearsal,
     stages: new Map(), hooks: new Map(), lowers: new Map(), rewrites: new Map(),
-    providers: new Map(), templates: new Map(),
-    aspects: new Map(), late_inits: [], finalizers: [],
+    assemblies: new Map(), piece_nodes: new Map(), shows: new Map(), providers: new Map(), templates: new Map(),
+    aspects: new Map(), placeholder_functions: new Map(), late_inits: [], finalizers: [],
   };
 }
 
@@ -254,6 +301,38 @@ export function record_rewrite(name, stage) {
 export function lend_rewrite(decl, needs) {
   return revive(native("lend_rewrite", JSON.stringify(decl), JSON.stringify(needs)));
 }
+
+// Records the assembly stage object `stage` under its stage name `name`.
+export function record_assembly(name, stage) {
+  registering(`the assembly stage \`${name}\` must be declared`).assemblies.set(name, stage);
+}
+
+// Lends an assembly stage of the script's own, its declaration given:
+// answers the handle of kind `assembly_stage` that
+// `FeatureBuilder.assembly_stage` takes.
+export function lend_assembly(decl) {
+  return revive(native("lend_assembly", JSON.stringify(decl)));
+}
+
+// Records the object `node` that builds the node of the piece `piece`.
+export function record_piece_node(piece, node) {
+  registering(`the piece \`${piece}\` must be declared`).piece_nodes.set(piece, node);
+}
+
+// Lends the object that builds the node of the piece `piece`, recorded by
+// `record_piece_node`: answers the handle of kind `build_piece_node` that
+// `PieceDecl::tree` takes.
+export function lend_piece_node(piece) { return revive(native("lend_piece_node", piece)); }
+
+// Records the object `shows` of the command `command` that places pieces.
+export function record_shows(command, shows) {
+  registering(`the command \`${command}\` that places pieces must be declared`).shows.set(command, shows);
+}
+
+// Lends the object of the command `command` that places pieces, recorded by
+// `record_shows`: answers the handle of kind `shows_pieces` that
+// `PieceCommand::new` takes.
+export function lend_shows(command) { return revive(native("lend_shows_pieces", command)); }
 
 // Records the citation provider `provider` under its name `name`; a
 // second object under one name in one `register` is refused.
@@ -385,6 +464,21 @@ export function aspect_for(element, aspect, lend) {
   }
   return aspect;
 }
+
+// Records the placeholder function `f` under its name `name`; a value that is not a function
+// is refused.
+export function record_placeholder_function(name, f) {
+  const done = registering(`the placeholder function ‘${name}’ must be registered`);
+  if (typeof f !== "function") {
+    throw new FlmError({ kind: "handler", detail: `Invalid placeholder function ‘${name}’: a value of the type ${f === null ? "null" : typeof f} is not a function` });
+  }
+  done.placeholder_functions.set(name, f);
+}
+
+// Lends the placeholder function named `name`, recorded by
+// `record_placeholder_function`: answers the handle of kind
+// `placeholder_function` that `FeatureBuilder::placeholder_function` takes.
+export function lend_placeholder_function(name) { return revive(native("lend_placeholder_function", name)); }
 
 // Records the late-initialization hook `hook`: answers its position.
 export function record_late_init(hook) {

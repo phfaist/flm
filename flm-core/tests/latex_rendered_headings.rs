@@ -3,8 +3,10 @@
 //! `level`, `toc`, `anchor`, `number`, `plain`, `alt`, and the run-in heading's
 //! `stop`), headings of every standard kind numbered and not, out of the table
 //! of contents, with an alternative title, with a formula in the title, of a
-//! level above the standard ones, and the HTML and text output of a heading
-//! with `alt=`, which the alternative title does not change.
+//! level above the standard ones, headings under the rule that writes the
+//! number and the title without the heading title template, and the HTML and
+//! text output of a heading with `alt=`, which the alternative title does not
+//! change.
 //!
 //! Goldens live under `tests/goldens/latex-rendered/`, in the shape of
 //! `tests/latex_rendered.rs` (the document, then the style file, each under a
@@ -18,26 +20,28 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use flm_core::core::plan::Overrides;
-use flm_core::core::registry::FlmRegistry;
+use flm_core::core::registry::{FlmRegistry, LoweringSelection};
 use flm_core::core::run::Run;
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::latex_rendered::{
-    DOCUMENT, LatexRenderedRenderOptions, WORKFLOW, style_artifact,
+    BACKEND, DOCUMENT, LatexRenderedRenderOptions, WORKFLOW, style_artifact,
 };
 use flm_core::stdlib::backends::{html, text};
-use flm_core::stdlib::features::headings::{HeadingDecl, HeadingNumbering, HeadingsConfig};
+use flm_core::stdlib::features::headings::{
+    HeadingCommand, HeadingDecl, HeadingNumbering, HeadingsConfig, PARTS_RULE,
+};
 
 // --- helpers -------------------------------------------------------------------------------
 
 /// The standard kinds with a `chapter` of level 0 in front of them, every
 /// kind numbered, and the kinds of the levels `run_in` set run in.
 fn headings(run_in: &[u8]) -> HeadingsConfig {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.insert(0, HeadingDecl::new("chapter", 0));
-    HeadingsConfig::new()
-        .headings(kinds)
+    let mut config = HeadingsConfig::new();
+    config.headings.insert(0, HeadingDecl::new("chapter", 0));
+    config
+        .command(HeadingCommand::new("chapter", "chapter"))
         .numbering(HeadingNumbering::AllNumbered)
         .run_in_levels(run_in.iter().copied())
 }
@@ -146,7 +150,7 @@ fn headings_of_every_kind_write_their_keys_and_the_golden_holds_them() {
     assert!(
         headings[1].starts_with(
             "\\flmxHeading[kind=section, level=1, toc=true, anchor=sec-intro, number={1}, \
-             plain={1. Introduction}, alternate={\\flmxSpan[role=flm.heading.number]{1}. Introduction}]\
+             plain={1. Introduction}, alternate={\\flmxSpan[role=flm.heading.number]{1}. \\flmxSpan[role=flm.heading.title]{Introduction}}]\
              {\\flmxSpan[role=flm.heading.number]{1}."
         ),
         "{}",
@@ -158,7 +162,7 @@ fn headings_of_every_kind_write_their_keys_and_the_golden_holds_them() {
     // content; its plain text with its runs of white space collapsed.
     assert!(
         headings[2].contains(
-            "plain={2. Short title}, alternate={\\flmxSpan[role=flm.heading.number]{2}. Short \\flmxSpan[style=emph]{title}}]"
+            "plain={2. Short title}, alternate={\\flmxSpan[role=flm.heading.number]{2}. \\flmxSpan[role=flm.heading.title]{Short \\flmxSpan[style=emph]{title}}}]"
         ),
         "{}",
         headings[2]
@@ -172,6 +176,36 @@ fn headings_of_every_kind_write_their_keys_and_the_golden_holds_them() {
     // A formula in the title: the formula's source in the plain text, as text.
     assert!(headings[9].contains("plain={4. The formula x\\textasciicircum{}2 + y\\_1}"), "{}", headings[9]);
     assert_golden("headings.tex", &run);
+}
+
+#[test]
+fn the_parts_rule_writes_the_number_and_the_title_without_the_title_template() {
+    let mut config = headings(&[]);
+    for kind in &mut config.headings {
+        *kind = kind.clone().title_number_format("\\emph{#{number}}. ");
+    }
+    let overrides = Overrides {
+        lowering: [(BACKEND.into(), LoweringSelection::new().prefer(PARTS_RULE))].into(),
+        ..Overrides::none()
+    };
+    let run = common::stdlib::run_workflow(
+        &registry_of(config),
+        WORKFLOW,
+        &["\\section{One}\n\n\\section*{Two}\n"],
+        &overrides,
+    );
+    assert_only_unchecked_output(&run);
+    let headings = lines_starting(&run, "\\flmxHeading");
+    assert_eq!(headings.len(), 2, "{headings:#?}");
+    // The number span and the title span and nothing else, in the alternate
+    // title and in the title; the title span alone where there is no number.
+    // In the plain text, one space joins the number and the title.
+    let numbered = "\\flmxSpan[role=flm.heading.number]{1}\\flmxSpan[role=flm.heading.title]{One}";
+    assert!(headings[0].contains("number={1}, plain={1 One}, "), "{}", headings[0]);
+    assert!(headings[0].ends_with(&format!("alternate={{{numbered}}}]{{{numbered}}}")), "{}", headings[0]);
+    let unnumbered = "\\flmxSpan[role=flm.heading.title]{Two}";
+    assert!(headings[1].contains("plain={Two}, "), "{}", headings[1]);
+    assert!(headings[1].ends_with(&format!("alternate={{{unnumbered}}}]{{{unnumbered}}}")), "{}", headings[1]);
 }
 
 #[test]
@@ -212,12 +246,12 @@ fn a_run_in_heading_writes_the_stop_as_a_key_unless_the_title_ends_in_punctuatio
         latex.contains(
             "\\flmxDecoRunin[role=flm.heading.runin, stop={.}]{\\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, \
              number={a}, plain={a. A run-in title}, \
-             alternate={\\flmxSpan[role=flm.heading.number]{a}. A run-in title}, stop={.}]{"
+             alternate={\\flmxSpan[role=flm.heading.number]{a}. \\flmxSpan[role=flm.heading.title]{A run-in title}}, stop={.}]{"
         ),
         "{latex}"
     );
-    assert!(latex.contains("{b}. Ends in a question?}]{"), "{latex}");
-    assert!(!latex.contains("question?}, stop="), "{latex}");
+    assert!(latex.contains("{b}. \\flmxSpan[role=flm.heading.title]{Ends in a question?}}]{"), "{latex}");
+    assert!(!latex.contains("question?}}, stop="), "{latex}");
     // A theorem's run-in decoration carries the stop too.
     assert!(latex.contains("\\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\\flmxSpan[role=flm.theorems.name]{Theorem"), "{latex}");
     assert_golden("headings-runin.tex", &run);
@@ -268,14 +302,13 @@ fn the_heading_rule_brings_in_the_number_span_s_piece() {
 }
 
 /// A heading another feature writes (the title of the list of footnotes) needs
-/// nothing of the headings feature: in a registry without it, the document
-/// renders on this backend without an Error, its style file holding the
-/// headings chunk and not the headings feature's piece.
+/// nothing of the headings feature's rule: the document renders on this backend
+/// without an Error, its style file holding the headings chunk and not the
+/// headings feature's piece.
 #[test]
-fn a_heading_another_feature_writes_renders_without_the_headings_feature() {
+fn a_heading_another_feature_writes_needs_the_headings_chunk_alone() {
     use flm_core::stdlib::features::headings::latex_rendered::PIECE;
-    let registry =
-        common::stdlib::registry_over(common::stdlib::package_features_but(StdlibConfig::new(), "headings"));
+    let registry = registry_of(HeadingsConfig::new());
     let run = render_with(&registry, "Text.\\footnote{A note.}", OptionValues::new());
     assert!(document(&run).contains("\\flmxHeading"), "{}", document(&run));
     let (text, _) = style(&run);

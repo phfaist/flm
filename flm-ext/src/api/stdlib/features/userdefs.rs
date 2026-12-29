@@ -1,16 +1,72 @@
 //! Mirrors [`flm_core::stdlib::features::userdefs`]: the helpers of the
-//! user-definitions feature an extension declares definitions with.
+//! user-definitions feature an extension declares definitions with, and the
+//! reader of a definition written as data.
 
 use flm_core::lang::Flm;
 use flm_core::techy::core::node::NodeRef;
+use serde_json::Value;
 
 use crate::api::core::lowering::{LowerCx, Lowerer, Staged};
-use crate::api::lang::rewrites::userdefs::Definition;
+use crate::api::lang::rewrites::userdefs::{Definition, DefinitionKind};
 use crate::api::techy::node::Node;
 use crate::runtime::ExtError;
 use crate::sealed::Token;
 
 pub use crate::api::core::lowering::LoweringRule;
+
+/// Mirrors [`DefinitionData`](flm_core::stdlib::features::userdefs::DefinitionData):
+/// a user definition as data gives it, under its name in a map of definitions
+/// such as the settings `macros`, `environments` and `specials` of the
+/// feature `userdefs`.
+///
+/// An extension whose settings hold definitions reads each entry with it, so
+/// that an entry has the keys, the meaning and the refusals that it has in
+/// `userdefs`, and composes the schema of its entries from
+/// [`entry_schema`](DefinitionData::entry_schema) while it loads.
+///
+/// What differs: an opaque value, made from the entry with
+/// [`DefinitionData::new`]; its fields are read in the definitions that
+/// [`definitions`](DefinitionData::definitions) answers.
+#[derive(Debug, Clone)]
+pub struct DefinitionData {
+    entry: flm_core::stdlib::features::userdefs::DefinitionData,
+}
+
+impl DefinitionData {
+    /// Mirrors [`DefinitionData::read`](flm_core::stdlib::features::userdefs::DefinitionData::read):
+    /// reads the entry `data`.
+    ///
+    /// # Errors
+    ///
+    /// `data` is not an entry ([`ExtError::Core`], of the kind
+    /// `definition-data`, with the text of `flm-core`): it is not a map, a key is
+    /// not one of an entry's, or the value of a key is not of its form. The text
+    /// begins with the path of the value at fault, where it is not the entry
+    /// itself: `args[0]: …`.
+    pub fn new(data: Value) -> Result<DefinitionData, ExtError> {
+        let entry = flm_core::stdlib::features::userdefs::DefinitionData::read(data).map_err(|error| ExtError::Core {
+            kind: String::from("definition-data"),
+            detail: if error.path.is_empty() { error.detail } else { format!("{}: {}", error.path, error.detail) },
+            data: Value::Null,
+        })?;
+        Ok(DefinitionData { entry })
+    }
+
+    /// Mirrors [`DefinitionData::entry_schema`](flm_core::stdlib::features::userdefs::DefinitionData::entry_schema):
+    /// the JSON Schema of an entry as data, with the types it refers to under
+    /// `$defs` and the marks written on its nodes (`x-flm-marks`).
+    pub fn entry_schema() -> Value {
+        flm_core::stdlib::features::userdefs::DefinitionData::entry_schema()
+    }
+
+    /// Mirrors [`DefinitionData::definitions`](flm_core::stdlib::features::userdefs::DefinitionData::definitions):
+    /// the definitions the entry declares, of the kind `kind`, with the name
+    /// `name`: one, or one per parsing mode for which the key `content` gives a
+    /// template.
+    pub fn definitions(&self, kind: DefinitionKind, name: &str) -> Vec<Definition> {
+        self.entry.clone().definitions(kind, name)
+    }
+}
 
 /// Mirrors [`element_name_under`](flm_core::stdlib::features::userdefs::element_name_under):
 /// the element name of `definition` under the prefix `prefix`. What differs:

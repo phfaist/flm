@@ -20,28 +20,27 @@ use techy::core::node::{BuildId, NodeRef, NodeTree};
 use techy::error::Diagnostic;
 
 use crate::core::lowering::{Lower, LowerCx, LowerError, Lowerer, Lowering};
-use crate::core::run::MissingEntry;
 use crate::lang::movable::written_name;
 use crate::lang::{Flm, FlmSpan};
 use crate::model::aspects::PointId;
 use crate::model::element::element_value;
-use crate::model::names::{CapName, ElementName, Name};
+use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::lowering::lower_run;
 use crate::stdlib::backends::pres::{self, ListPayload, ITEM_SLOT, LABEL_SLOT};
 use crate::stdlib::features::numbering::{
-    CounterStyle, Counters, FormatOptions, NumberSegment, NumberTemplate, COUNTERS,
+    own_number, CounterStyle, Counters, FormatOptions, NumberSegment, NumberTemplate, COUNTERS,
 };
-use crate::stdlib::features::refs::ANCHORS;
+use crate::stdlib::features::refs::own_anchor;
 
 use super::diagnostics::{
     BadLabel, BadLabelForm, ContentBeforeItem, ItemOutsideList, LabelNamesNumber, MissingTag,
-    MissingValue, NoNumbering, RefIgnored, UnknownKey,
+    MissingValue, NoNumbering, NotALabelForm, RefIgnored,
 };
 use super::items::{list_items, ListBody};
 use super::labels::{CompiledLabel, Labels};
 use super::syntax::{item_options, list_options, ItemTag, OptionProblem};
 use crate::lang::copy::WrittenPiece;
-use super::{ListElement, ITEM, ITEM_COMMAND, LABEL_KEY, REF_KEY};
+use super::{ListElement, ITEM_COMMAND, LABEL_KEY, REF_KEY};
 
 /// What the items of one list show beside them where they carry no tag.
 enum ListLabel {
@@ -77,8 +76,8 @@ enum ItemLabel<'a, 't> {
 
 /// Reports the mistakes in how the list `node` is written, its body read as
 /// `body`: what its optional argument and its items' optional arguments hold
-/// that their readers cannot read ([`UnknownKey`], [`MissingValue`],
-/// [`BadLabelForm`]); a `ref=` on a list whose list kind is not numbered (the
+/// that their readers cannot read ([`NotALabelForm`],
+/// [`MissingValue`], [`BadLabelForm`]); a `ref=` on a list whose list kind is not numbered (the
 /// Note [`RefIgnored`]); content written before its first `\item`
 /// ([`ContentBeforeItem`]); and each item carrying no tag in a list that
 /// writes no label, because its list kind declares no template for the depth
@@ -132,8 +131,8 @@ fn report_problems(problems: &[OptionProblem], construct: &str, span: &FlmSpan, 
     for problem in problems {
         let construct = construct.to_string();
         lw.diagnose(match problem.clone() {
-            OptionProblem::UnknownKey(key) => {
-                Diagnostic::error(UnknownKey { construct, key }, span.clone())
+            OptionProblem::NotALabelForm(written) => {
+                Diagnostic::error(NotALabelForm { environment: construct, written }, span.clone())
             }
             OptionProblem::MissingValue(key) => {
                 Diagnostic::error(MissingValue { construct, key }, span.clone())
@@ -240,59 +239,43 @@ impl ListRule {
     /// The number of every untagged item of the list `body`, written through
     /// its label template ([`label_style`](Self::label_style)), without the
     /// word and the delimiters, which belong to a reference to the item and
-    /// not to its label; `None` for an item with no number to write. An item
-    /// of content copied to be shown again shows the number of the item it
-    /// copies
-    /// ([`Counters::own_point`]). The result also says whether an item's
-    /// reference point is missing from the counter table altogether.
+    /// not to its label; `None` for an item with no number to write. `points`
+    /// holds, for each item, the point whose number it shows as its own, as
+    /// [`own_number`] gave it ([`item_number_points`]).
     ///
     /// # Errors
     ///
-    /// [`LowerError`] when an item is not a node of the tree being lowered,
-    /// or a recorded number cannot be written in its style.
+    /// [`LowerError`] when a recorded number cannot be written in its style.
     fn numbers(
         &self,
         body: &ListBody<'_>,
         counters: &Counters,
+        points: &[Option<PointId>],
         own: Option<&str>,
         lw: &dyn Lowerer,
-    ) -> Result<LabelNumbers, LowerError> {
-        let mut out = LabelNumbers { numbers: vec![None; body.items.len()], missing: false };
+    ) -> Result<Vec<Option<Vec<NumberSegment>>>, LowerError> {
+        let mut numbers = vec![None; body.items.len()];
         let options = FormatOptions::new().without_word().without_delimiters();
         // Every item of one list is recorded in one style; the label style is
         // derived from it once, and again only for a record carrying another.
         let mut derived: Option<(Arc<CounterStyle>, Option<CounterStyle>)> = None;
-        for (index, item) in body.items.iter().enumerate() {
-            if item.tag.is_some() {
-                continue;
-            }
-            let point = PointId { addr: lw.addr_of(&item.node)?, index: 0 };
-            let point = counters.own_point(point, item.node.span());
-            let record = match counters.lookup(point) {
-                // A point the stage never saw and that copies none it saw —
-                // an item of a list inside a synthesized value that is not a
-                // copy of the document — has no number: the list is reported
-                // once, and the item shows no label.
-                None => {
-                    out.missing = true;
-                    continue;
-                }
-                // A point the stage saw and did not number, which the stage
-                // reported: the item shows no label.
-                Some(None) => continue,
-                Some(Some(record)) => record,
-            };
+        for (index, point) in points.iter().enumerate() {
+            // An item with a tag, or with no number to show (`own_number`
+            // reported the ones that should have one), or that the stage read
+            // and did not number (the stage reported it), shows no number.
+            let Some(point) = *point else { continue };
+            let Some(record) = counters.record(point) else { continue };
             if !derived.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, &record.style)) {
                 let style = self.label_style(body, &record.style, own, lw);
                 derived = Some((Arc::clone(&record.style), style));
             }
             let Some((_, Some(style))) = &derived else { continue };
-            out.numbers[index] = counters
+            numbers[index] = counters
                 .format_in_style(point, style, &options)
                 .transpose()
                 .map_err(|error| LowerError::structure(error.to_string()))?;
         }
-        Ok(out)
+        Ok(numbers)
     }
 
     /// Stages one item's label.
@@ -316,13 +299,6 @@ impl ListRule {
     }
 }
 
-/// What [`ListRule::numbers`] returns: the number of each item, and whether
-/// an item's reference point is missing from the counter table.
-struct LabelNumbers {
-    numbers: Vec<Option<Vec<NumberSegment>>>,
-    missing: bool,
-}
-
 /// Whether the numbering stage compiles `text` for the list `value`, `body`,
 /// and reports it where it does not compile: true when `counted` (a numbered
 /// list in a registry with the numbering feature) and `text` is the list's own
@@ -334,12 +310,15 @@ fn stage_compiles(value: &ListElement, body: &ListBody<'_>, counted: bool, text:
 /// The list `node`'s own label template, compiled, where the list writes one
 /// that can be used; `None` where it writes none, or one that cannot be used,
 /// which is reported: a template that writes a number on an unnumbered list
-/// ([`LabelNamesNumber`]), and a template that does not compile
-/// ([`BadLabel`]), unless the numbering stage compiles the same text and
-/// reports it. `counted` says that the list is numbered in a registry with
-/// the numbering feature, whose stage compiles the list's reference template;
-/// a mistake is therefore reported once. The warnings raised when compiling
-/// a template that can be used are reported under the same rule.
+/// ([`LabelNamesNumber`]), a template that applies a placeholder function on
+/// an unnumbered list ([`BadLabel`]; an item's reference point could not show
+/// it, see [`holds_placeholder`](super::holds_placeholder)), and a template
+/// that does not compile ([`BadLabel`]), unless the numbering stage compiles
+/// the same text and reports it. `counted` says that the list is numbered in a
+/// registry with the numbering feature, whose stage compiles the list's
+/// reference template; a mistake is therefore reported once. The warnings
+/// raised when compiling a template that can be used are reported under the
+/// same rule.
 ///
 /// The template is compiled against the language the [`Lowerer`] gives the
 /// rule, since nothing else compiles it where the numbering stage does not.
@@ -352,18 +331,19 @@ pub(super) fn own_label(
     lw: &mut dyn Lowerer,
 ) -> Option<CompiledLabel> {
     let own = body.own_label.as_ref()?;
+    let bad_label = |detail: String| {
+        let condition = BadLabel {
+            environment: value.name.to_string(),
+            key: LABEL_KEY.to_string(),
+            template: own.template.clone(),
+            detail,
+        };
+        Diagnostic::error(condition, node.span().clone())
+    };
     match labels.compile(&own.template, LABEL_KEY, lw.lang()) {
         Err(detail) => {
             if !stage_compiles(value, body, counted, &own.template) {
-                lw.diagnose(Diagnostic::error(
-                    BadLabel {
-                        environment: value.name.to_string(),
-                        key: LABEL_KEY.to_string(),
-                        template: own.template.clone(),
-                        detail,
-                    },
-                    node.span().clone(),
-                ));
+                lw.diagnose(bad_label(detail));
             }
             None
         }
@@ -378,6 +358,14 @@ pub(super) fn own_label(
             None
         }
         Ok(label) => {
+            if !value.kind.numbered {
+                if let Some(placeholder) = label.function_placeholder() {
+                    lw.diagnose(bad_label(format!(
+                        "Placeholder functions may not be used in the label of an unnumbered list (‘{placeholder}’)"
+                    )));
+                    return None;
+                }
+            }
             report_warnings(&label, stage_compiles(value, body, counted, &own.template), lw);
             Some(label)
         }
@@ -497,51 +485,21 @@ fn kind_tokens(value: &ListElement) -> Vec<Name> {
     vec![Name::from(structure), value.name.clone(), Name::from(pres::LIST_LABELED)]
 }
 
-/// The anchor of each item of the list `node`, read from the references
-/// feature's anchors table ([`ANCHORS`]): the identifier that the references
-/// feature's stage
-/// [`ANCHORS_STAGE`](crate::stdlib::features::refs::ANCHORS_STAGE), which
-/// gives each reference point its anchor, gave the item's reference point;
-/// `None` for an item whose anchor an earlier point had already taken. Without an anchors table (a registry
-/// without the references feature, or a plan that computes no anchors), no
-/// item has an anchor, and nothing is reported.
-///
-/// An item for which the table holds no entry at all has no anchor either:
-/// its reference point is one the anchors stage never saw, an item of a list
-/// inside a
-/// [synthesized value](crate::guide::concepts_overview#synthesized-values)
-/// (for example a label template that holds a list).
-/// The list is then reported once ([`report_missing_entry`]) and still
-/// written, since an item without an identifier shows nothing wrong.
+/// The anchor of each item of the list `node`, as the references feature
+/// gives it to the item's reference point
+/// ([`own_anchor`](crate::stdlib::features::refs::own_anchor)): `None` for an
+/// item whose anchor an earlier point had already taken, for an item of a
+/// list inside a
+/// [synthesized value](crate::guide::concepts_overview#synthesized-values),
+/// and without an anchors table (a registry without the references feature,
+/// or a plan that computes no anchors). Nothing is reported.
 ///
 /// # Errors
 ///
 /// [`LowerError`] when an item is not a node of the tree being lowered, or
 /// the rule did not declare that it reads the anchors table.
-fn item_anchors(
-    node: &NodeRef<'_, Flm>,
-    body: &ListBody<'_>,
-    lw: &mut dyn Lowerer,
-) -> Result<Vec<Option<String>>, LowerError> {
-    let points = item_points(body, lw)?;
-    let mut missing = false;
-    let anchors = {
-        let Some(anchors) = lw.get(ANCHORS)? else { return Ok(vec![None; body.items.len()]) };
-        points
-            .into_iter()
-            .map(|point| match anchors.lookup(point) {
-                None => {
-                    missing = true;
-                    None
-                }
-                Some(anchor) => anchor.map(String::from),
-            })
-            .collect::<Vec<_>>()
-    };
-    if missing {
-        report_missing_entry(node, ANCHORS.name(), lw);
-    }
-    Ok(anchors)
+fn item_anchors(body: &ListBody<'_>, lw: &mut dyn Lowerer) -> Result<Vec<Option<String>>, LowerError> {
+    item_points(body, lw)?.into_iter().map(|point| Ok(own_anchor(lw, point)?)).collect()
 }
 
 /// The reference point of each item of `body`, in order.
@@ -556,20 +514,26 @@ fn item_points(body: &ListBody<'_>, lw: &mut dyn Lowerer) -> Result<Vec<PointId>
         .collect()
 }
 
-/// Reports, at the list `node`, that the table `table` holds no entry at all
-/// for the reference point of one or more of its items ([`MissingEntry`]),
-/// giving the stage the plan scheduled to write the table: the list is
-/// inside a synthesized value, which that stage never saw. The list's rule
-/// calls it once per list and table, and still writes the list, with no
-/// anchor or no label for those items.
-fn report_missing_entry(node: &NodeRef<'_, Flm>, table: &str, lw: &mut dyn Lowerer) {
-    let table = CapName::from(table);
-    let producer =
-        lw.producer_of(&table).map(|stage| stage.to_string()).unwrap_or_else(|| "nobody".to_string());
-    lw.diagnose(Diagnostic::error(
-        MissingEntry { table: table.to_string(), producer, element: ITEM.to_string() },
-        node.span().clone(),
-    ));
+/// For each item of `body`, the point whose number it shows as its own
+/// ([`own_number`], which reports an item of a numbered list inside a
+/// synthesized value that copies no item of the document); `None` for an
+/// item with a tag, and for an item with no number to show.
+///
+/// # Errors
+///
+/// [`LowerError`] when an item is not a node of the tree being lowered, or
+/// the rule did not declare that it reads the counter table.
+fn item_number_points(body: &ListBody<'_>, lw: &mut dyn Lowerer) -> Result<Vec<Option<PointId>>, LowerError> {
+    let mut points = Vec::with_capacity(body.items.len());
+    for item in &body.items {
+        if item.tag.is_some() {
+            points.push(None);
+            continue;
+        }
+        let point = PointId { addr: lw.addr_of(&item.node)?, index: 0 };
+        points.push(own_number(lw, &item.node, point)?);
+    }
+    Ok(points)
 }
 
 /// Stages an item's tag: each node of the document the tag is written as,
@@ -610,21 +574,15 @@ impl Lower for ListRule {
         // table borrows the façade the staging needs.
         let mut numbers: Vec<Option<Vec<NumberSegment>>> = vec![None; body.items.len()];
         if let ListLabel::Numbers(own) = &list_label {
-            let read = match lw.get(COUNTERS)? {
-                Some(counters) => Some(self.numbers(&body, counters, own.as_deref(), lw)?),
-                None => None,
-            };
-            if let Some(read) = read {
-                numbers = read.numbers;
-                if read.missing {
-                    report_missing_entry(&node, COUNTERS.name(), lw);
-                }
+            let points = item_number_points(&body, lw)?;
+            if let Some(counters) = lw.get(COUNTERS)? {
+                numbers = self.numbers(&body, counters, &points, own.as_deref(), lw)?;
             }
         }
         // Each item is a link target, anchored as its reference point is. The
         // entries are slots of the list node, not nodes of their own, so their
         // anchors travel on the list's payload, one per entry.
-        let anchors = item_anchors(&node, &body, lw)?;
+        let anchors = item_anchors(&body, lw)?;
         let mut entry_anchors: Vec<Option<String>> = Vec::new();
         let mut slots: Vec<(String, Vec<BuildId>)> = Vec::new();
         if !body.before.is_empty() {

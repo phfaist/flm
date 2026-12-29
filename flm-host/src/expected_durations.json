@@ -85,7 +85,7 @@
     "per_unit": 2.53e-05,
     "per_row": 2.53e-05
   },
-  "flm.metadata.build": {
+  "flm.metadata.parse": {
     "per_row": 0.000142
   },
   "flm.numbering.number": {

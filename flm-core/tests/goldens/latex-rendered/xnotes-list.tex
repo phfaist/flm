@@ -1,7 +1,7 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.6f979e95.sty
+% flm: latex-rendered; style file flmx.13dd158a.sty
 \documentclass{article}
-\usepackage{flmx.6f979e95}
+\usepackage{flmx.13dd158a}
 \begin{document}
 The claim holds in every case.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
 The next sentence goes on.
@@ -10,7 +10,7 @@ Two paragraphs.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=f
 And on.
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 Except the empty one, which we exclude by convention.
@@ -23,9 +23,9 @@ Second paragraph.
 \end{flmxBlock}
 
 \end{document}
-% ===== latex-rendered:style flmx.6f979e95.sty =====
+% ===== latex-rendered:style flmx.13dd158a.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.6f979e95}
+\ProvidesPackage{flmx.13dd158a}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -449,16 +449,16 @@ Second paragraph.
 % note's mark in the running text, a superscript span of role
 % flm.xnotes.xnote.mark holding a link of kind xnote to the note; the notes
 % are a block of role flm.xnotes.<kind>.list, kind tokens xnotes and the
-% kind's name, holding the kind's title as an unnumbered heading and a
-% labeled list, each item's label a superscript span of role
-% flm.xnotes.entry.mark:
+% kind's name, holding the heading of the list (by default its title, an
+% unnumbered heading of the heading kind backmatter) and a labeled list,
+% each item's label a superscript span of role flm.xnotes.entry.mark:
 %   Text.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark,
 %     anchor=fnref-1]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1,
 %     doc-role=noteref, label={Footnote 1}]{1}}
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
@@ -589,7 +589,8 @@ Second paragraph.
 %   number    the heading's number as plain text, where the document numbered
 %             it (it also stands in the title);
 %   plain     the alternate title's characters as plain text, the number
-%             included;
+%             included, with one space between the number and the title where
+%             nothing stands between their two spans;
 %   alternate the alternate title: the title as it is shown away from the
 %             heading, composed as the title is, the number included, from
 %             the author's alt text where there is one, else from the title.

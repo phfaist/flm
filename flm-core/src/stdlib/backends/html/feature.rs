@@ -15,13 +15,16 @@
 //!   artifact set (`flm.output.html.document`) with its capability
 //!   [`flm.output.html.singlefile`](super::stages::SINGLEFILE), the artifact
 //!   table `flm.output.html.artifacts` that the final stage reads, the lowered
-//!   pieces (the document-level values a backend places beside the content,
-//!   such as the title; [`Piece`](crate::core::piece::Piece))
+//!   pieces (the parts of the output a backend places beside the content,
+//!   such as the title; [`crate::core::piece`])
 //!   (`flm.lowered.html.pieces`), the HTML of each piece
 //!   (`flm.output.html.pieces`) and the regions (`flm.output.html.regions`);
 //! - the stage that builds the lowered pieces ([`PiecesStage`] for the `html`
 //!   backend), the stage `flm.html.emit-pieces` and the regions stage
 //!   `flm.html.regions`;
+//! - the table of the effective settings of the feature
+//!   ([below](self#the-table-of-the-effective-settings)) and the stage that
+//!   writes it;
 //! - the backend's regions output
 //!   ([`RegionsOutput`]), contributed to
 //!   the service slot `flm.output.regions`, so that a host's own page assembler
@@ -79,6 +82,21 @@
 //! `text` and `latex-recomposed` is, because those backends need different
 //! tree states.
 //!
+//! # The table of the effective settings
+//!
+//! The table `flm.html.effective-settings`
+//! ([`EFFECTIVE_SETTINGS`]) contains one setting of this feature, with the value that the
+//! backend uses during the render: the value given in the render request, or the default. A
+//! compose template that lists the table in its description
+//! ([`Template::reads`](crate::stdlib::features::compose::Template::reads)) receives it as a
+//! map with one key:
+//!
+//! - `root_heading_level`: The heading level that the page writes as `<h1>`
+//!   ([`HtmlRenderOptions::root_heading_level`]), such as `1`.
+//!
+//! The table contains no other setting of the feature. The stage
+//! [`EFFECTIVE_SETTINGS_STAGE`](super::EFFECTIVE_SETTINGS_STAGE) writes the table.
+//!
 //! # What the `html` workflow demands
 //!
 //! The `html` [workflow](crate::core::registry::WorkflowDef) lists the `html`
@@ -117,6 +135,7 @@ use crate::stdlib::backends::lowering::REGIONS_SLOT;
 use super::address::HtmlAllowedUrlSchemes;
 use super::construct;
 use super::defs;
+use super::effective_settings::{EFFECTIVE_SETTINGS, WriteEffectiveSettings};
 use super::stages::{
     HtmlEmitPiecesStage, HtmlRegionsStage, PIECES_TABLE, REGIONS,
     ARTIFACTS, DOCUMENT, EXTENSION, MEDIA_TYPE, OUTPUT_TABLE, SINGLEFILE, stages,
@@ -278,8 +297,9 @@ pub enum DefinitionOverride {
 /// ([`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options())),
 /// so two runs asking for different titles use two plans. The emit stages
 /// (`flm.html.emit`, `flm.html.emit-pieces`), the resolve stage
-/// `flm.html.resolve-definitions` and the regions stage `flm.html.regions` read
-/// them; the final stage reads only the regions.
+/// `flm.html.resolve-definitions`, the regions stage `flm.html.regions` and the
+/// stage `flm.html.write-effective-settings` read them; the final stage reads
+/// only the regions.
 ///
 /// # Examples
 ///
@@ -377,13 +397,16 @@ pub struct HtmlRenderOptions {
     /// list is written `<h1>` to `<h6>` by its level
     /// ([`root_heading_level`](Self::root_heading_level)).
     ///
-    /// The title above every list of xnotes (notes set apart from the running
+    /// The title above a list of xnotes (notes set apart from the running
     /// text, such as footnotes; see
-    /// [`xnotes`](crate::stdlib::features::xnotes)) is a heading of the
-    /// heading kind `xnotes`
-    /// ([`TITLE_HEADING`](crate::stdlib::features::xnotes::TITLE_HEADING)),
-    /// for every xnote kind: mapping `xnotes` to `h3` writes every such title
-    /// `<h3>`.
+    /// [`xnotes`](crate::stdlib::features::xnotes)), above the list of cited
+    /// works or above the table of contents is a heading named after the
+    /// heading kind of the list
+    /// ([`XnoteKind::heading_kind`](crate::stdlib::features::xnotes::XnoteKind::heading_kind),
+    /// [`CitationsConfig::heading_kind`](crate::stdlib::features::citations::CitationsConfig::heading_kind),
+    /// [`TocConfig::heading_kind`](crate::stdlib::features::toc::TocConfig::heading_kind),
+    /// `backmatter` by default): mapping `backmatter` to `h3` writes every
+    /// such title `<h3>`, with every heading of that kind.
     ///
     /// The tag is not part of the [HTML contract](super::CONVENTIONS): the
     /// attributes a block heading carries (`data-flm-heading`,
@@ -508,6 +531,12 @@ impl FlmFeature for HtmlBackend {
         b.table(REGIONS, "the parts the page is made of: the content, the pieces, the stylesheets \
                           and the scripts")?;
         b.stage(Arc::new(HtmlRegionsStage))?;
+        b.table(
+            EFFECTIVE_SETTINGS,
+            "the setting `root_heading_level` of the `html` feature, with its value in effect for \
+             the render; no other setting",
+        )?;
+        b.stage(Arc::new(WriteEffectiveSettings))?;
         b.contribute_to::<RegionsOutput>(
             REGIONS_SLOT,
             Arc::new(RegionsOutput {

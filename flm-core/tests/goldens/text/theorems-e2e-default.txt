@@ -55,6 +55,6 @@ A note holds a remark.¹ See Remark 16 and Lemma 15.
 Theorem 17 (Kept). A theorem inside a user definition’s template.
 
 Footnotes
----------
+=========
 
 ¹ Remark 16. A remark in a footnote.

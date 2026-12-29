@@ -21,10 +21,14 @@
 //! Each document's window shows the tools page that the preview's server serves on this
 //! machine's loopback address, as a browser shows it. The app has two pages of its own, the
 //! welcome page and the page of the updates window, and grants the pages it shows none of
-//! Tauri's commands. A document's window
-//! stays on its preview's pages: the help browser opens in a window of the app, and every
+//! Tauri's commands. A document's window stays on its preview's pages: the help browser
+//! opens in a window of the app, the Preferences page in the Preferences window, and every
 //! other address in the system's browser ([`navigation`]). *Export as…* asks for the place
 //! in the system's dialog for saving a file ([`chooser`]).
+//!
+//! The viewer settings, which every document shares, are in the Preferences window
+//! (*Settings* on macOS), which belongs to no document ([`mod@preferences`]); a document's
+//! window offers no *Viewer* tab.
 //!
 //! File > New copies a starter document to a place chosen in the system's dialog for saving
 //! a file, then opens its window ([`mod@starter`]). File > Open
@@ -47,6 +51,7 @@ mod chooser;
 mod documents;
 mod menu;
 mod navigation;
+mod preferences;
 mod recent;
 mod reveal;
 #[cfg(unix)]
@@ -64,6 +69,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use documents::{Documents, documents};
 use menu::{Zooms, zooms};
+use preferences::Preferences;
 use recent::Recent;
 
 fn main() {
@@ -91,6 +97,7 @@ fn main() {
         .manage(Documents::new())
         .manage(Zooms::default())
         .manage(Recent::new())
+        .manage(Preferences::default())
         .menu(menu::menu)
         .on_menu_event(menu::on_menu_event)
         .setup(move |app| {
@@ -133,8 +140,9 @@ fn main() {
             zooms(app).forget(&label);
             // Off macOS, Tauri ends the app after this event when no window is open: the
             // welcome window is made here, before. The author leaves the app by closing the
-            // welcome window, and the updates window alone keeps no app open.
-            if label != welcome::LABEL && label != updates::LABEL {
+            // welcome window, and the updates window or the Preferences window alone keeps
+            // no app open.
+            if label != welcome::LABEL && counts_as_open(&label) {
                 welcome_with_no_window(app);
             }
         }
@@ -242,12 +250,18 @@ fn open_chosen_document(app: &AppHandle) {
     });
 }
 
-/// Shows the welcome window when no window is open and no document is being opened. The
-/// updates window does not count as a window open.
+/// Shows the welcome window when no window is open ([`counts_as_open`]) and no document is
+/// being opened.
 fn welcome_with_no_window(app: &AppHandle) {
-    if documents(app).is_empty() && app.webview_windows().keys().all(|label| label == updates::LABEL) {
+    if documents(app).is_empty() && !app.webview_windows().keys().any(|label| counts_as_open(label)) {
         welcome::show(app);
     }
+}
+
+/// Whether the window `label` counts as a window open: every window but the updates window
+/// and the Preferences window.
+fn counts_as_open(label: &str) -> bool {
+    label != updates::LABEL && label != preferences::LABEL
 }
 
 /// Shows `message` in a native message dialog. When the dialog closes and no window is

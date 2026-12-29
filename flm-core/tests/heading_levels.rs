@@ -1,13 +1,14 @@
 //! Heading levels counted from zero, and the render option
-//! `root_heading_level`: every level accepted by the three features that set
-//! one (a heading kind's level, an xnote kind's `title_level`, the citations
-//! feature's `heading_level`); the page's tags and the text output's marks
+//! `root_heading_level`: every level accepted by a heading kind, and by the
+//! titles of the lists of xnotes and of cited works, which take the level of
+//! their heading kind; the page's tags and the text output's marks
 //! counted from the root; a heading above the root reported as
 //! `flm.pres.heading-above-root` and written as a first-level heading; the
 //! attribute of the true level, the numbering depth, the run-in levels, the
 //! identifiers, a reference's display and the recomposed LaTeX untouched by
 //! the option; the titles "Footnotes" and "References" following the root like
-//! any heading; the extreme values rendering without a panic.
+//! any heading; the extreme values rendering without a panic; and the table
+//! `flm.html.effective-settings`, which holds the root of the page.
 
 mod common;
 
@@ -20,12 +21,12 @@ use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::pres::DEFAULT_ROOT_HEADING_LEVEL;
 use flm_core::stdlib::backends::{html, latex_recomposed, text};
 use flm_core::stdlib::features::citations::CitationsConfig;
-use flm_core::stdlib::features::headings::{HeadingDecl, HeadingNumbering, HeadingsConfig};
+use flm_core::stdlib::features::headings::{HeadingCommand, HeadingDecl, HeadingNumbering, HeadingsConfig};
 use flm_core::stdlib::features::xnotes::{XnoteKind, XnotesConfig};
 use flm_core::stdlib::StdlibConfig;
 use techy::error::Severity;
 
-use common::stdlib::{UNCHECKED_OUTPUT, assert_only_unchecked_output, reports, run_workflow};
+use common::stdlib::{UNCHECKED_OUTPUT, assert_only_unchecked_output, projection, reports, run_workflow};
 
 /// The identifier of the condition a heading above the root is reported as.
 const ABOVE_ROOT: &str = "flm.pres.heading-above-root";
@@ -34,9 +35,9 @@ const ABOVE_ROOT: &str = "flm.pres.heading-above-root";
 
 /// The shipped heading kinds with a `chapter` of level 0 in front of them.
 fn with_chapter() -> HeadingsConfig {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.insert(0, HeadingDecl::new("chapter", 0));
-    HeadingsConfig::new().headings(kinds)
+    let mut config = HeadingsConfig::new();
+    config.headings.insert(0, HeadingDecl::new("chapter", 0));
+    config.command(HeadingCommand::new("chapter", "chapter"))
 }
 
 /// The standard package under `headings`, the test citation provider
@@ -113,17 +114,17 @@ const LADDER: &str = "\\chapter{C}\n\n\\section{S}\n\n\\subsection{U}\n\n\\subsu
 // --- every level accepted ----------------------------------------------------------------------
 
 #[test]
-fn the_three_settings_that_take_a_level_accept_zero() {
-    let xnotes = XnotesConfig::empty().kind(XnoteKind::footnote().title_level(0));
-    let citations = CitationsConfig::new().heading_level(0);
+fn a_heading_kind_and_the_titles_of_the_lists_of_its_kind_accept_level_zero() {
+    let xnotes = XnotesConfig::empty().kind(XnoteKind::footnote().heading_kind("chapter"));
+    let citations = CitationsConfig::new().heading_kind("chapter");
     let registry = common::citations::registry(
         StdlibConfig::new().headings(with_chapter()).xnotes(xnotes).citations(citations),
     );
     let (page, reports) = page_of(&registry, "\\chapter{C}\n\nA\\footnote{N} \\cite{k}.\n", 0);
     assert_eq!(reports, unchecked_then(Vec::new()), "{page}");
     assert!(page.contains(&heading_open("h1", "chapter", "sec--C", 0)), "{page}");
-    assert!(page.contains("data-flm-heading=\"xnotes\" data-flm-level=\"0\""), "{page}");
-    assert!(page.contains("data-flm-heading=\"citations\" data-flm-level=\"0\""), "{page}");
+    let titles = page.matches("data-flm-heading=\"chapter\" data-flm-level=\"0\" data-flm-toc=\"false\"").count();
+    assert_eq!(titles, 2, "{page}");
 }
 
 // --- the default root ------------------------------------------------------------------------
@@ -254,13 +255,14 @@ fn the_recomposed_latex_does_not_follow_the_root() {
 fn the_footnotes_and_references_titles_follow_the_root_like_any_heading() {
     let registry = registry();
     let source = "A\\footnote{N} \\cite{k}.\n";
-    let footnotes = |tag: &str| format!("<{tag} class=\"flm-pres-block--heading\" data-flm-heading=\"xnotes\" data-flm-level=\"2\"");
-    let references = |tag: &str| format!("<{tag} class=\"flm-pres-block--heading\" data-flm-heading=\"citations\" data-flm-level=\"2\"");
-    for (level, tag, count) in [(DEFAULT_ROOT_HEADING_LEVEL, "h2", 0), (2, "h1", 0), (3, "h1", 2)] {
+    let title = |tag: &str, title: &str| {
+        format!("<{tag} class=\"flm-pres-block--heading\" data-flm-heading=\"backmatter\" data-flm-level=\"1\" data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">{title}</span></{tag}>")
+    };
+    for (level, tag, count) in [(DEFAULT_ROOT_HEADING_LEVEL, "h1", 0), (0, "h2", 0), (2, "h1", 2)] {
         let (page, reports) = page_of(&registry, source, level);
         assert_eq!(reports, unchecked_then(above_root(count)), "root {level}");
-        assert!(page.contains(&footnotes(tag)), "root {level}: {page}");
-        assert!(page.contains(&references(tag)), "root {level}: {page}");
+        assert!(page.contains(&title(tag, "Footnotes")), "root {level}: {page}");
+        assert!(page.contains(&title(tag, "References")), "root {level}: {page}");
         let (text, reports) = text_of(&registry, source, level);
         assert_eq!(reports, above_root(count), "root {level}");
         let rule = if tag == "h2" { "-" } else { "=" };
@@ -310,9 +312,9 @@ fn a_heading_with_a_host_mapped_tag_at_or_below_the_root_reports_nothing() {
 
 #[test]
 fn a_level_of_255_and_a_root_of_255_render_without_a_panic() {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.push(HeadingDecl::new("deepest", 255));
-    let registry = registry_of(HeadingsConfig::new().headings(kinds));
+    let mut config = HeadingsConfig::new();
+    config.headings.push(HeadingDecl::new("deepest", 255));
+    let registry = registry_of(config.command(HeadingCommand::new("deepest", "deepest")));
     let source = "\\section{S}\n\n\\deepest{D}\n";
     let (html, reports) = html_of(&registry, source, DEFAULT_ROOT_HEADING_LEVEL);
     assert_eq!(reports, unchecked_then(Vec::new()));
@@ -326,4 +328,20 @@ fn a_level_of_255_and_a_root_of_255_render_without_a_panic() {
     let (text, reports) = text_of(&registry, source, 255);
     assert_eq!(reports, above_root(1));
     assert_eq!(text, "S\n=\n\nD\n=\n");
+}
+
+// --- the table of the effective settings --------------------------------------------------------
+
+#[test]
+fn the_table_of_the_effective_settings_of_html_holds_the_root_in_effect() {
+    let held = |overrides: Overrides| {
+        let overrides = Overrides { demands: vec![html::EFFECTIVE_SETTINGS.name().into()], ..overrides };
+        projection(&run_workflow(&registry(), html::WORKFLOW, &["Text."], &overrides), html::EFFECTIVE_SETTINGS)
+    };
+    let table = |root: u8| {
+        let table = serde_json::json!({ "flm.html.effective-settings": { "root_heading_level": root } });
+        flm_core::dump::from_serde(&table).expect("a table as data")
+    };
+    assert_eq!(held(Overrides::none()), table(1));
+    assert_eq!(held(root(0)), table(0));
 }

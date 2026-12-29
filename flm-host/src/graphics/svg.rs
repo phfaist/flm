@@ -35,7 +35,7 @@ pub(crate) fn pixel_size(tree: &usvg::Tree, scale: f64) -> Result<(u32, u32), Gr
 }
 
 /// How a converter reads an SVG drawing: with a number of SVG pixels in an inch
-/// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
+/// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
 ///
 /// - The pixels per inch size the unit `px`, a number written with no unit and the numbers
 ///   of the `viewBox`, as the inspector reads them ([`super::FileInspector`]), so that the

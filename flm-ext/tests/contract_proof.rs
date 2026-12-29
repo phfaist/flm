@@ -155,14 +155,14 @@ impl flm_core::stdlib::features::compose::TemplateEngine for HostEngine {
 }
 
 /// A host's feature contributing its engine and its templates, as `std`'s
-/// `compose-standard` does.
-struct ComposeStandard {
+/// `compose-minijinja` does.
+struct ComposeMinijinja {
     templates: Vec<flm_core::stdlib::features::compose::Template>,
 }
 
-impl flm_core::core::registry::FlmFeature for ComposeStandard {
+impl flm_core::core::registry::FlmFeature for ComposeMinijinja {
     fn info(&self) -> flm_core::core::registry::FeatureInfo {
-        flm_core::core::registry::FeatureInfo::new("compose-standard", "A host's templates")
+        flm_core::core::registry::FeatureInfo::new("compose-minijinja", "A host's templates")
     }
 
     fn register(
@@ -198,13 +198,13 @@ fn a_host_engine_and_template_reach_the_compose_slots() {
     )
     .expect("a template");
     let registry = build_registry([
-        Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>,
-        Arc::new(ComposeStandard { templates: vec![template] }),
+        Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>,
+        Arc::new(ComposeMinijinja { templates: vec![template] }),
     ])
     .expect("the registry builds");
     let engines: Vec<&dyn TemplateEngine> = registry.services().services_named::<dyn TemplateEngine>(ENGINES_SLOT).collect();
     let templates: Vec<&Template> = registry.services().services_named::<Template>(TEMPLATES_SLOT).collect();
-    assert_eq!((engines.len(), templates.len()), (2, 1));
+    assert_eq!((engines.len(), templates.len()), (2, 5));
 }
 
 // --- the restage façade -------------------------------------------------------------------
@@ -372,7 +372,7 @@ mod durable_and_aspects {
     use flm_core::core::registry::{BuildError, FeatureBuilder as CoreFeatureBuilder, FeatureInfo, FlmFeature, PackageEntry};
     use flm_core::lang::rewrites::userdefs::{
         CompiledTemplate as CoreCompiledTemplate, PlaceholderBindings as CorePlaceholderBindings, PlaceholderTarget,
-        PlaceholderValue, PlaceholderVocabulary, TemplateLanguage as CoreTemplateLanguage, TemplateSpec as CoreTemplateSpec,
+        PlaceholderValue, TemplateLanguage as CoreTemplateLanguage,
         ValueBindings as CoreValueBindings,
     };
     use flm_core::lang::{parse_fragment, Flm, FlmOrigin, FlmSource, ParseOptions};
@@ -389,8 +389,8 @@ mod durable_and_aspects {
     use flm_ext::api::core::lowering::{DefaultMark, Lower, LowerCx, Lowerer, Lowering, LoweringDecl, LoweringRule};
     use flm_ext::api::lang::mint::{ArgDef, ElementDef, SyntaxDef};
     use flm_ext::api::lang::rewrites::userdefs::{
-        compile_template_with, instantiate, Expand, ExpandCx, Expander, Expansion, TemplateLanguage, TemplateSpec,
-        ValueBindings,
+        compile_template_with, instantiate, Expand, ExpandCx, Expander, Expansion, PlaceholderVocabulary, TemplateLanguage,
+        TemplateSpec, ValueBindings,
     };
     use flm_ext::api::model::aspects::{
         AcceptedRefTypes, AnchorPolicy, ContentRef, Label, RefPoint, Referenceable,
@@ -402,25 +402,6 @@ mod durable_and_aspects {
     use super::common;
 
     fn assert_send_sync<T: Send + Sync>() {}
-
-    /// The template a title is written with: a value placeholder the feature
-    /// fills (`#{number}`), as `myhead` and the `headings` feature write theirs.
-    fn title_vocabulary() -> PlaceholderVocabulary {
-        PlaceholderVocabulary::new(0).extra("number", false)
-    }
-
-    fn title_spec(vocabulary: &PlaceholderVocabulary) -> CoreTemplateSpec<'_> {
-        CoreTemplateSpec {
-            text: "Exercise #{number}",
-            mode: Mode::Text,
-            vocabulary,
-            offset: 0,
-            definition: "the title of an exercise",
-            label: "title of an exercise",
-            origin_label: "title of an exercise",
-            user_definition: false,
-        }
-    }
 
     // --- 1. A durable table shared across threads --------------------------------------
 
@@ -439,8 +420,7 @@ mod durable_and_aspects {
         let (again, _) = table.language(lang).expect("kept");
         assert_eq!(again, language_token);
 
-        let vocabulary = title_vocabulary();
-        let spec = title_spec(&vocabulary);
+        let spec = title_spec_data();
         let tokens: Vec<DurableToken> = std::thread::scope(|scope| {
             let threads: Vec<_> = (0..2)
                 .map(|_| {
@@ -466,8 +446,7 @@ mod durable_and_aspects {
     fn item_3_a_token_of_another_table_is_stale() {
         let registry = common::registry_with([]);
         let lang = registry.lang();
-        let vocabulary = title_vocabulary();
-        let spec = title_spec(&vocabulary);
+        let spec = title_spec_data();
         let compile = |table: &DurableTable| -> DurableToken { table.template(&spec, lang).expect("the template compiles").0 };
         // The table of this registration, and the table of the same feature
         // under another registry: the same specification, the same index.
@@ -522,12 +501,14 @@ mod durable_and_aspects {
 
     // --- 2. A durable template through the per-call façade -----------------------------
 
-    /// The title's specification, as a handler writes it.
+    /// The title's specification, as a handler writes it: a value placeholder the
+    /// feature fills (`#{number}`), as `myhead` and the `headings` feature write
+    /// theirs.
     fn title_spec_data() -> TemplateSpec {
         TemplateSpec {
             text: "Exercise #{number}".to_string(),
             mode: Mode::Text,
-            vocabulary: title_vocabulary(),
+            vocabulary: PlaceholderVocabulary::new(0).extra("number", false),
             definition: "the title of an exercise".to_string(),
             label: "title of an exercise".to_string(),
             origin_label: "title of an exercise".to_string(),

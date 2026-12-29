@@ -7,8 +7,10 @@ use serde_json::Value;
 
 use crate::api::core::stage::TreesTable;
 use crate::api::stdlib::backends::lowering::LoweredTrees;
+use crate::api::stdlib::features::metadata::ParsedMetadata;
 use crate::api::stdlib::features::numbering::Counters;
-use crate::api::stdlib::features::refs::Anchors;
+use crate::api::stdlib::features::refpoints::RefPoints;
+use crate::api::stdlib::features::refs::{Anchors, RefResolutions};
 use crate::sealed::Sealed;
 
 /// No flm-core counterpart: an extension's own table, read by a stage (the
@@ -37,10 +39,23 @@ pub trait ExtTableRead: Sealed {
 /// Mirrors the value [`StageCx::get`](flm_core::core::run::StageCx::get)
 /// answers, a reference to the table typed by its key. What differs: the
 /// table's type decides the variant, since a script names a table by its name
-/// alone; the numbering feature's counters and the references feature's
-/// anchors are read through their façades, any other table of `flm-core` as
-/// its projection. `'t` is the lifetime of what the table lends, the context's for
-/// [`StageCx::get`](crate::api::core::run::StageCx::get).
+/// alone; the numbering feature's counters, the reference points, the
+/// references feature's anchors and resolutions, and the metadata feature's
+/// parsed texts are read through their façades, any other table of `flm-core`
+/// as its projection. `'t` is the lifetime of what the table lends: the
+/// context's, for [`StageCx::get`][stage-get].
+///
+/// Across a JSON binding, a façade is an object that a script asks. A stage
+/// that holds a reference node at the address `addr` asks for its resolution:
+/// `cx.get("flm.refs.resolutions").resolutions.site({ addr, index: 0 })`
+/// answers `{ resolved: { point, href, display } }`, `{ unresolved: { target }
+/// }`, or `null` for a node that is no reference and for a `\ref` without a
+/// target of the form `type:label`. Likewise
+/// `cx.get("flm.refpoints").refpoints.point({ addr, index: 0 })` answers the
+/// record `{ id, point, span, construct }` of the first reference point of a
+/// node, or `null` for a node that has none.
+///
+/// [stage-get]: crate::api::core::run::StageCx::get
 pub enum TableValue<'t> {
     /// A table of an extension's own.
     Ext(Box<dyn ExtTableRead + 't>),
@@ -52,7 +67,10 @@ pub enum TableValue<'t> {
     Lowered(Box<dyn LoweredTrees + 't>),
     /// Any other table, as its projection
     /// ([`Table::project`](flm_core::core::data::table::Table::project)) in its
-    /// JSON form. A table of an output's files
+    /// JSON form. A node is written in it as a text such as
+    /// `flm.heading@1:1 tree#0/5`, a description of the node and its address
+    /// ([`ProjectCx::node_ref`](flm_core::core::data::table::ProjectCx::node_ref)).
+    /// A table of an output's files
     /// ([`StandardTable::ArtifactSet`](crate::api::core::registry::StandardTable::ArtifactSet))
     /// is answered in a form of its own: `{ artifacts: [ARTIFACT, …],
     /// violations: [text, …] }`, each artifact in the data form of
@@ -63,10 +81,23 @@ pub enum TableValue<'t> {
     /// ([`Counters`](flm_core::stdlib::features::numbering::Counters)), read
     /// through its façade.
     Counters(Box<dyn Counters + 't>),
+    /// The table of the document's reference points, `flm.refpoints`
+    /// ([`RefPoints`](flm_core::stdlib::features::refpoints::RefPoints)),
+    /// read through its façade.
+    RefPoints(Box<dyn RefPoints + 't>),
     /// The references feature's table of the points' anchors
     /// ([`Anchors`](flm_core::stdlib::features::refs::Anchors)), read through
     /// its façade.
     Anchors(Box<dyn Anchors + 't>),
+    /// The references feature's table of the resolved references,
+    /// `flm.refs.resolutions`
+    /// ([`RefResolutions`](flm_core::stdlib::features::refs::RefResolutions)),
+    /// read through its façade.
+    Resolutions(Box<dyn RefResolutions + 't>),
+    /// The metadata feature's table of the parsed texts, `flm.metadata.parsed`
+    /// ([`ParsedMetadata`](flm_core::stdlib::features::metadata::ParsedMetadata)),
+    /// read through its façade.
+    Metadata(Box<dyn ParsedMetadata + 't>),
 }
 
 /// No flm-core counterpart: the rows of an extension's own table, in the

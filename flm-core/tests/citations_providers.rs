@@ -166,7 +166,7 @@ fn a_provider_written_for_all_the_keys_receives_them_in_one_call_in_order_of_fir
     let run = run(&with(vec![Arc::new(provider)]), text::WORKFLOW, "X \\cite{c,a}. Y \\cite{b}\\cite{a}. Z \\cite{c}.");
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
     assert_eq!(calls.all(), [["c", "a", "b"]]);
-    assert_eq!(text_of(&run), "X\u{a0}[1,2]. Y\u{a0}[2,3]. Z\u{a0}[1].\n\nReferences\n----------\n\n[1] Shor\n\n[2] Knuth\n\n[3] Lamport");
+    assert_eq!(text_of(&run), "X\u{a0}[1,2]. Y\u{a0}[2,3]. Z\u{a0}[1].\n\nReferences\n==========\n\n[1] Shor\n\n[2] Knuth\n\n[3] Lamport");
 }
 
 #[test]
@@ -223,10 +223,10 @@ fn the_provider_of_the_feature_placed_last_is_asked_first_and_the_hosts_last() {
     assert_eq!(second.all(), [["a", "b"]]);
     assert_eq!(first.all(), [["b"]]);
     assert_eq!(host.all(), [["b"]]);
-    assert_eq!(text_of(&default), "X\u{a0}[1,2].\n\nReferences\n----------\n\n[1] Lamport\n\n[2] Gottesman");
+    assert_eq!(text_of(&default), "X\u{a0}[1,2].\n\nReferences\n==========\n\n[1] Lamport\n\n[2] Gottesman");
     // A chain placing `t.second` first lets `t.first` answer.
     let chained = run(&providers(&["t.second < t.first"]), text::WORKFLOW, "X \\cite{a}.");
-    assert_eq!(text_of(&chained), "X\u{a0}[1].\n\nReferences\n----------\n\n[1] Knuth");
+    assert_eq!(text_of(&chained), "X\u{a0}[1].\n\nReferences\n==========\n\n[1] Knuth");
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn without_the_feature_owning_links_a_link_shows_its_text() {
     let registry = registry_over_with(package_features_but(StdlibConfig::new(), "href"), vec![Arc::new(Built(pieces))]);
     let run = run(&registry, text::WORKFLOW, "See \\cite{a}.");
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
-    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n----------\n\n[1] Knuth, the book");
+    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n==========\n\n[1] Knuth, the book");
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn without_the_feature_owning_emphasis_an_emphasized_group_shows_its_content() {
         registry_over_with(package_features_but(StdlibConfig::new(), "textstyles"), vec![Arc::new(Built(pieces))]);
     let run = run(&registry, text::WORKFLOW, "See \\cite{a}.");
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
-    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n----------\n\n[1] Knuth, TAOCP");
+    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n==========\n\n[1] Knuth, TAOCP");
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn an_answer_wraps_an_entry_made_by_hand() {
         }
     }
     let run = run(&with(vec![Arc::new(ByHand)]), text::WORKFLOW, "See \\cite{a}.");
-    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n----------\n\n[1] By hand");
+    assert_eq!(text_of(&run), "See\u{a0}[1].\n\nReferences\n==========\n\n[1] By hand");
 }
 
 // --- the works numbered after the providers were asked -----------------------------------------
@@ -376,7 +376,7 @@ fn two_keys_answered_with_one_identity_are_one_work() {
     // One number per work in a chunk, one entry in the list, the first key's.
     assert_eq!(
         text_of(&run),
-        "X\u{a0}[1]. Y\u{a0}[2]. Z\u{a0}[1,2].\n\nReferences\n----------\n\n[1] Preprint\n\n[2] Lamport"
+        "X\u{a0}[1]. Y\u{a0}[2]. Z\u{a0}[1,2].\n\nReferences\n==========\n\n[1] Preprint\n\n[2] Lamport"
     );
     // On the page, one identifier, one entry carrying it.
     let page = common::html::page(&run_workflow(&registry, html::WORKFLOW, &[document], &Overrides::none()));
@@ -427,7 +427,7 @@ fn two_providers_answering_one_identity_for_two_keys_make_one_work() {
     ];
     let run = run(&with(providers), text::WORKFLOW, "\\cite{doi:10.1/x} and \\cite{doi:10.1/X}.");
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
-    assert_eq!(text_of(&run), "\u{a0}[1] and\u{a0}[1].\n\nReferences\n----------\n\n[1] From the second");
+    assert_eq!(text_of(&run), "\u{a0}[1] and\u{a0}[1].\n\nReferences\n==========\n\n[1] From the second");
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn a_key_whose_entry_is_refused_stands_for_the_work_its_answer_names() {
         // entry of the work's first-appearing key.
         let text = text_of(&run);
         assert!(text.contains(". Y\u{a0}[1]."), "{text}");
-        assert!(text.ends_with(&format!("References\n----------\n\n{line}")), "{text}");
+        assert!(text.ends_with(&format!("References\n==========\n\n{line}")), "{text}");
     }
 }
 
@@ -541,7 +541,7 @@ fn a_key_no_provider_answered_is_a_key_of_the_work_whose_identity_is_spelled_as_
         );
         let text = text_of(&run);
         assert!(text.contains(". Y\u{a0}[1]."), "{text}");
-        assert!(text.ends_with(&format!("References\n----------\n\n{line}")), "{text}");
+        assert!(text.ends_with(&format!("References\n==========\n\n{line}")), "{text}");
     }
 }
 
@@ -571,7 +571,7 @@ fn a_warning_of_an_answer_is_reported_at_the_key_s_first_citation_and_changes_no
         .once();
     let text = text_of(&run);
     assert!(text.starts_with("X\u{a0}[1]. Y\u{a0}[2]. Z\u{a0}[1,2]."), "{text}");
-    assert!(text.ends_with("References\n----------\n\n[1] b\n\n[2] a"), "{text}");
+    assert!(text.ends_with("References\n==========\n\n[1] b\n\n[2] a"), "{text}");
     // The same document whose provider has nothing to say reports nothing.
     let run = run_workflow(&with(vec![Arc::new(Batch::of(&Calls::default(), &[("a", "a", None), ("b", "b", None)]))]), text::WORKFLOW, &[document], &Overrides::none());
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());

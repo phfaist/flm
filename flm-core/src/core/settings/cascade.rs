@@ -64,20 +64,42 @@
 //!
 //! - [`Mark::MergeObjectKeyValues`]: The values of a map with this mark are
 //!   combined key by key. The cascade applies the rule of the ranks to each key
-//!   of the map separately. Where the value of a key has this mark too, its
-//!   keys are combined in the same way, one level down. The default entries of
-//!   the map in the feature's declaration ([`SettingsDecl::default_entries`])
-//!   are the lowest source; therefore, a source can add or change one entry and
-//!   keep the others. [`Cascade::read`] reports a value that is not a map at
-//!   such a place as a problem at its origin.
+//!   of the map separately. The default entries of the map in the feature's
+//!   declaration ([`SettingsDecl::default_entries`]) are the lowest source;
+//!   therefore, a source can add or change one entry and keep the others. Where
+//!   the value of a key has this mark too, its keys are combined in the same
+//!   way, one level down, with the default entry of that key, if there is one,
+//!   as their lowest source.
+//!
+//!   The schema of such a place can admit a value of another type beside the
+//!   map, such as a text. The documentation of the mark states how the cascade
+//!   then selects between the two forms: a value of another type that is in
+//!   effect is decided whole. [`Cascade::read`] reports a value of a type that
+//!   the place does not admit as a problem at its origin.
 //!
 //!   The keys of the combined map come in this order: the default entries
 //!   first, then the keys that each source adds, sources of lower rank first
 //!   and the keys of each source in the order written. A key that a source
 //!   replaces keeps its position.
+//!
+//!   A collection of records
+//!   ([`Entries::Records`](crate::core::settings::Entries::Records)) has the
+//!   mark on the collection and on its entries: the sources are combined entry
+//!   by entry, and within an entry field by field, over the feature's default
+//!   entry of that name. A source that writes one field of an entry keeps the
+//!   other fields that the lower sources give it. The value of one field is
+//!   decided whole, unless its own path has the mark.
 //! - [`Mark::RemoveKeyWhenValueIsFalse`]: In a map with this mark, a key whose
 //!   combined value is `false` is removed. In this way, a source can remove one
 //!   of the default entries.
+//!
+//!   Where the value of such a key is itself combined key by key (an entry of a
+//!   collection of records), the rule of the ranks first decides between
+//!   `false` and the other values written for the key. When the value it
+//!   selects is `false`, the key is removed. Otherwise the key's value combines
+//!   the values that are not `false`, and a `false` of a lower source has no
+//!   effect. Peers of which one writes `false` and another does not are a
+//!   problem, as peers that write different values are.
 //! - [`Mark::SortObjectKeys`]: In a map with this mark, the keys are put in the
 //!   order of their names, compared by Unicode code point (`Z` before `a`, `10`
 //!   before `9`). In a map that is also combined key by key, the keys of each
@@ -87,6 +109,9 @@
 //! - [`Mark::SetToDefaultWithNull`]: A value with this mark whose combined
 //!   value is `null` is removed, so that the reader of the settings applies the
 //!   setting's default.
+//!
+//! Each of these four marks is read at its place, whatever `type` its node
+//! states.
 //!
 //! The cascade records the origin of each value in effect, at every depth
 //! ([`KeyInEffect`]).
@@ -167,7 +192,11 @@
 //! Before the settings are read, each path to a file in a value marked
 //! [`Mark::Path`] is resolved by the origin of the value
 //! ([`CascadeOrigin::resolve_path`]). For instance, a host can resolve a
-//! relative path written in a file against the folder of this file.
+//! relative path written in a file against the folder of this file. In a map
+//! combined entry by entry, each entry's paths are resolved by the entry's own
+//! origin, and a mark at the map applies by the type of the map
+//! ([`KeyMark::applies_to`](crate::core::settings::KeyMark::applies_to)): a
+//! mark on a node of type `object` covers every text in each entry.
 //!
 //! [`Cascade::parsing`] reads the parsing settings ([`FlmParsing`]). It applies
 //! the rule of the ranks to each parsing setting separately.
@@ -206,13 +235,14 @@
 //! values in effect.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::{Map, Value};
 
 use crate::core::registry::{PackageFactory, WorkflowDef};
-use crate::core::settings::{EntryDecl, Mark, PackageSettings, SettingsDecl, sort_keys, texts_at};
+use crate::core::settings::{EntryDecl, KeyMark, Mark, PackageSettings, SettingsDecl, ValueType, sort_keys, texts_at, texts_in};
 use crate::lang::FlmParsing;
 use crate::model::names::Name;
 use crate::model::options::{Bind, OptionValues};
@@ -566,12 +596,12 @@ pub struct KeyInEffect<O> {
     /// The value in effect, as JSON data, with each path to a file
     /// ([`Mark::Path`]) resolved by its origin ([`CascadeOrigin::resolve_path`]).
     /// For a key combined key by key, the value is the feature's default
-    /// combined with the values of all sources (see [Values combined key by
+    /// combined with the values of the sources (see [Values combined key by
     /// key](self#values-combined-key-by-key)).
     pub value: Value,
     /// The origin of the value. For a key combined key by key, this is the
-    /// origin of the highest rank among the values written for the key, and
-    /// the one recorded last among several origins of this rank.
+    /// origin of the highest rank among the values combined, and the one
+    /// recorded last among several origins of this rank.
     pub origin: O,
     /// For a key combined key by key, the origin of each key of the value that
     /// a source writes, by the name of the key: the origin of the value that
@@ -621,20 +651,51 @@ impl<O> KeyInEffect<O> {
     /// and for a place inside a value decided whole, returns the origin of the
     /// closest value above the place.
     pub fn origin_at(&self, path: &[&str]) -> &O {
+        let mut names = path.iter().copied();
+        self.origin_along(|_| names.next())
+    }
+
+    /// Returns the origin of the value at `path` below this key, as
+    /// [`origin_at`](KeyInEffect::origin_at) does. `path` contains the names of the keys,
+    /// outermost first, separated by dots, as in
+    /// [`SettingsError::path`](crate::core::settings::SettingsError::path); `None` is the key
+    /// itself, and an empty text is a key whose name is empty.
+    fn origin_at_dotted(&self, path: Option<&str>) -> &O {
+        let mut rest = path;
+        self.origin_along(|origins| {
+            let (name, _, after) = first_name(origins, rest?)?;
+            rest = after;
+            Some(name)
+        })
+    }
+
+    /// Returns the origin of the value reached from this key along the names that `next_name`
+    /// returns, or of the closest value above it that has an origin. `next_name` receives the
+    /// origins at the level reached, and returns `None` when the path ends there.
+    fn origin_along<'p>(&self, mut next_name: impl FnMut(&BTreeMap<String, O>) -> Option<&'p str>) -> &O {
         let mut origin = &self.origin;
         let (mut origins, mut below) = (&self.entry_origins, &self.below);
-        for name in path {
-            match origins.get(*name) {
-                Some(at) => origin = at,
-                None => break,
-            }
-            match below.get(*name) {
-                Some(level) => (origins, below) = (&level.entry_origins, &level.below),
-                None => break,
-            }
+        while let Some(name) = next_name(origins) {
+            let Some(at) = origins.get(name) else { break };
+            origin = at;
+            let Some(level) = below.get(name) else { break };
+            (origins, below) = (&level.entry_origins, &level.below);
         }
         origin
     }
+}
+
+/// Returns the entry of `entries` with which `path` begins, as the name of the entry, its
+/// value and the rest of the path, `None` where the path ends at this entry. The names in
+/// `path` are separated by dots, and a name can itself contain dots, as the name of a
+/// placeholder function often does (`myext.fullname`). Where several names of `entries` match,
+/// the longest one is returned.
+fn first_name<'p, 'e, T>(
+    entries: &'e BTreeMap<String, T>,
+    path: &'p str,
+) -> Option<(&'p str, &'e T, Option<&'p str>)> {
+    let shorter = path.rmatch_indices('.').map(|(dot, _)| (&path[..dot], Some(&path[dot + 1..])));
+    std::iter::once((path, None)).chain(shorter).find_map(|(name, rest)| Some((name, entries.get(name)?, rest)))
 }
 
 /// A value that a source writes at one place of a setting, as
@@ -659,8 +720,8 @@ pub struct DecidedAt<O> {
     /// whole: `0` for the key itself.
     pub depth: usize,
     /// The origin of the value that the cascade selects at the place by the
-    /// rule of the ranks, or `None` when no source writes the place and its
-    /// value comes from the feature's default.
+    /// rule of the ranks, or `None` when no source in effect writes the place:
+    /// its value then comes from the feature's default, if there is one.
     pub origin: Option<O>,
 }
 
@@ -680,14 +741,104 @@ pub(super) fn names(pattern: &str, path: &[String]) -> bool {
     segments.len() == path.len() && segments.iter().zip(path).all(|(segment, name)| *segment == "*" || segment == name)
 }
 
+/// Returns whether the value at the place `path` is an entry that `false`
+/// removes: the map that holds it has the mark
+/// [`Mark::RemoveKeyWhenValueIsFalse`].
+fn removable(decl: &SettingsDecl, path: &[String]) -> bool {
+    path.split_last().is_some_and(|(_, map)| !map.is_empty() && decl.is_marked(map, Mark::RemoveKeyWhenValueIsFalse))
+}
+
+/// A value written for an entry that `false` removes, compared by its form
+/// alone: `false`, or any other value. Where such an entry is combined key by
+/// key, the rule of the ranks decides between the two forms before the keys
+/// are combined.
+// The source of the highest rank decides: `false` there removes the entry,
+// and a map there combines the maps of every source, a lower `false` aside.
+#[derive(Debug, Clone, Copy)]
+struct EntryForm<'v>(&'v Value);
+
+impl EntryForm<'_> {
+    /// Whether the value removes the entry.
+    fn removes(self) -> bool {
+        *self.0 == Value::Bool(false)
+    }
+}
+
+impl PartialEq for EntryForm<'_> {
+    fn eq(&self, other: &EntryForm<'_>) -> bool {
+        self.removes() == other.removes()
+    }
+}
+
+/// Returns whether the value at the position `at` of `writes` wins over the
+/// value at `other`: its rank is higher, or, within one rank, its package wins
+/// over the other's ([`wins_over`]), or it is written later in a rank whose
+/// sources are not packages.
+fn outranks<O: CascadeOrigin>(writes: &[(&Value, &O)], at: usize, other: usize, reach: &Reach) -> bool {
+    let (origin, below) = (writes[at].1, writes[other].1);
+    match origin.rank().cmp(&below.rank()) {
+        Ordering::Equal if origin.peer().is_none() && below.peer().is_none() => at > other,
+        Ordering::Equal => wins_over(reach, origin, below),
+        order => order.is_gt(),
+    }
+}
+
+/// The values written at a place combined key by key that make its value, as
+/// [`select`] returns them.
+struct Selected {
+    /// The positions of the values, in increasing order: maps, whose
+    /// combination is the value at the place, or one value of another type,
+    /// which is the value at the place.
+    writes: Vec<usize>,
+    /// Whether the maps are combined over the default entries of the place:
+    /// `false` where a value of another type is written, which replaces these
+    /// entries.
+    over_defaults: bool,
+    /// Whether peers disagree on the form: one writes a value that is not a
+    /// map, and another a different value. The first value written among those
+    /// of the peers is then the one selected.
+    disagree: bool,
+}
+
+/// Selects among `writes`, the values written at a place combined key by key
+/// and admitted there, those that make the value at the place, by the rule that
+/// [`Mark::MergeObjectKeyValues`] states for a place that admits values of
+/// other types beside a map. Where every value is a map, all are selected.
+// A map and a value of another type written by its peer disagree. A source
+// above both settles the disagreement and replaces both; a source above the
+// other value alone leaves the map in effect beside its own.
+fn select<O: CascadeOrigin>(writes: &[(&Value, &O)], reach: &Reach) -> Selected {
+    let other_type = |at: &usize| !writes[*at].0.is_object();
+    let others: Vec<usize> = (0..writes.len()).filter(other_type).collect();
+    if let Some((first, disagreeing)) = decide_at(writes, reach) {
+        if other_type(&first) || disagreeing.iter().any(other_type) {
+            return Selected { writes: vec![first], over_defaults: false, disagree: !disagreeing.is_empty() };
+        }
+    }
+    // Whether the map at `map` stays in effect beside the replaced value at `other`:
+    // it is itself above that value, or a source that is above that value is not
+    // above the map.
+    let kept = |map: usize, other: usize| {
+        (0..writes.len()).any(|at| outranks(writes, at, other, reach) && !outranks(writes, at, map, reach))
+    };
+    let maps = (0..writes.len()).filter(|at| !other_type(at) && others.iter().all(|other| kept(*at, *other))).collect();
+    Selected { writes: maps, over_defaults: others.is_empty(), disagree: false }
+}
+
+/// Returns whether `value` may be written at the place `path`, combined key by
+/// key in `decl`: it is a map, or it has another type that the schema of the
+/// place admits ([`SettingsDecl::other_types_at`]).
+fn admitted(decl: &SettingsDecl, path: &[String], value: &Value) -> bool {
+    value.is_object() || decl.other_types_at(path).iter().any(|kind| kind.admits(value))
+}
+
 /// The values written at one place, each with its origin, in the order
 /// written.
 type Writes<'w, O> = Vec<(&'w Value, &'w O)>;
 
 /// The result of combining the values written at one place: the value, its
 /// origin, and the origins of the keys below it. For a value combined key by
-/// key, the origin is the one of the highest rank among the values written at
-/// the place.
+/// key, the origin is the one of the highest rank among the values combined.
 struct Combined<O> {
     value: Value,
     origin: O,
@@ -727,17 +878,24 @@ impl Combiner<'_> {
     /// value of the feature's default at the place, if there is one. Adds the
     /// problems and the warnings found to `found`.
     ///
-    /// Where the place has the mark [`Mark::MergeObjectKeyValues`], the values
-    /// are combined key by key: each key is combined by a recursive call, with
-    /// the default entries of the place as the lowest source. Elsewhere, the
-    /// method decides the value whole by the rule of the ranks, and applies to
-    /// it the marks that change a value
+    /// Where the place has the mark [`Mark::MergeObjectKeyValues`], the maps
+    /// that [`select`] returns are combined key by key: each key is combined by a
+    /// recursive call, with the default entries of the place as the lowest
+    /// source unless a value of another type replaces them. Where `select`
+    /// returns a value of another type, the place is decided whole by this
+    /// value. When the place is also an entry that `false` removes
+    /// ([`removable`]), the rule of the ranks first decides between `false` and
+    /// the other values ([`EntryForm`]): the result is `false` when the value it
+    /// selects is `false`, and otherwise the values written `false` are left
+    /// out before the selection. Elsewhere, the method decides the value whole
+    /// by the rule of the ranks, and applies to it the marks that change a value
     /// ([`apply_marks`](Combiner::apply_marks)). Under an entry in force, the
     /// method removes each key that is not declared in the entry, with a
     /// warning at the origin of the value that writes the key.
     ///
-    /// The problems are the values of peers that differ, and a value that is
-    /// not a map at a place combined key by key.
+    /// The problems are the values of peers that differ (for an entry that
+    /// `false` removes, one writing `false` and another not), and a value of a
+    /// type that a place combined key by key does not admit ([`admitted`]).
     // A value decided whole is never merged below, so that it comes from one
     // source, which a problem can name.
     fn combine<O: CascadeOrigin>(
@@ -766,11 +924,45 @@ impl Combiner<'_> {
             return Some(Combined { value, origin: written.origin, below: EntryOrigins::default() });
         }
         let mut ranked = writes;
+        if removable(self.decl, path) {
+            let forms: Vec<(EntryForm<'_>, &O)> =
+                ranked.iter().map(|(value, origin)| (EntryForm(value), *origin)).collect();
+            let decided = Written::decide(forms.iter().map(|(form, origin)| (form, *origin)), self.reach)?;
+            let what = format!("‘{}’", self.dotted(path));
+            found.problems.extend(decided.disagreement(&what, |form| shown(form.0), true));
+            if decided.value.removes() {
+                return Some(Combined { value: Value::Bool(false), origin: decided.origin, below: EntryOrigins::default() });
+            }
+            ranked.retain(|(value, _)| !EntryForm(value).removes());
+        }
         ranked.sort_by_key(|(_, origin)| origin.rank());
-        let origin = ranked.last()?.1.clone();
+        let highest = ranked.last()?.1;
+        ranked.retain(|(value, origin)| {
+            let admitted = admitted(self.decl, path, value);
+            if !admitted {
+                found.problems.push(Problem { origin: Some((*origin).clone()), detail: self.not_admitted(path) });
+            }
+            admitted
+        });
+        let selected = select(&ranked, self.reach);
+        if selected.disagree {
+            let what = format!("‘{}’", self.dotted(path));
+            let decided = Written::decide(ranked.iter().copied(), self.reach);
+            found.problems.extend(decided.and_then(|decided| decided.disagreement(&what, shown, true)));
+        }
+        let ranked: Writes<'_, O> = selected.writes.iter().map(|at| ranked[*at]).collect();
+        let origin = ranked.last().map_or(highest, |(_, origin)| *origin).clone();
+        if let Some((other, _)) = ranked.first().filter(|(value, _)| !value.is_object()) {
+            let mut value = (*other).clone();
+            self.apply_marks(path, &mut value);
+            return Some(Combined { value, origin, below: EntryOrigins::default() });
+        }
         let by_name = self.decl.is_marked(path, Mark::SortObjectKeys);
         let defaults = match default {
+            _ if !selected.over_defaults => None,
             Some(Value::Object(entries)) => Some(entries),
+            // A default of another type, which the maps written replace.
+            Some(other) if admitted(self.decl, path, other) => None,
             _ => self
                 .decl
                 .marks()
@@ -788,13 +980,7 @@ impl Combiner<'_> {
             entries.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
         }
         for (value, origin) in &ranked {
-            let Value::Object(map) = value else {
-                found.problems.push(Problem {
-                    origin: Some((*origin).clone()),
-                    detail: format!("The value of ‘{}’ must be a map", self.dotted(path)),
-                });
-                continue;
-            };
+            let Value::Object(map) = value else { continue };
             let mut written: Vec<(&String, &Value)> = map.iter().collect();
             if by_name {
                 written.sort_by_key(|(name, _)| *name);
@@ -842,6 +1028,15 @@ impl Combiner<'_> {
         Some(Combined { value: Value::Object(value), origin, below })
     }
 
+    /// Returns the message for a value of a type that the place `path`,
+    /// combined key by key, does not admit ([`admitted`]).
+    fn not_admitted(&self, path: &[String]) -> String {
+        let types = self.decl.other_types_at(path);
+        let others: Vec<&str> = types.into_iter().map(type_in_words).collect();
+        let others = if others.is_empty() { String::new() } else { format!("{} or ", others.join(", ")) };
+        format!("The value of ‘{}’ must be {others}a map", self.dotted(path))
+    }
+
     /// Returns the warning for the key `name`, written at `origin` under the
     /// entry in force at `path`, in which this key is not declared.
     fn undeclared<O: CascadeOrigin>(&self, path: &[String], name: &str, origin: &O) -> Warning<O> {
@@ -885,11 +1080,12 @@ impl Combiner<'_> {
 
 /// Resolves each path to a file ([`Mark::Path`]) in `combined`, the value in
 /// effect of the key `key` of the feature whose settings declaration is `decl`,
-/// with the origin of the value ([`CascadeOrigin::resolve_path`]). Adds to
-/// `problems` a problem at the origin for each path for which `resolve_path`
-/// returns an error. In a value combined key by key, the function resolves each
-/// key with its own origin, and leaves unchanged the values of the feature's
-/// default, which no source writes.
+/// with the origin of the value ([`CascadeOrigin::resolve_path`]): each text
+/// once, in each value that a mark applies to by its type
+/// ([`KeyMark::applies_to`]). Adds to `problems` a problem at the origin for
+/// each path for which `resolve_path` returns an error. In a value combined key
+/// by key, the function resolves each key with its own origin, and leaves
+/// unchanged the values of the feature's default, which no source writes.
 // Paths are resolved here, where the origin of each value is known, so that one
 // rule serves every feature and a path written in a file is relative to the
 // file's folder.
@@ -899,64 +1095,100 @@ fn resolve_paths<O: CascadeOrigin>(
     combined: &mut KeyInEffect<O>,
     problems: &mut Vec<Problem<O>>,
 ) {
-    for mark in decl.marks().iter().filter(|mark| mark.has(Mark::Path)) {
+    let marked: Vec<&KeyMark> = decl.marks().iter().filter(|mark| mark.has(Mark::Path)).collect();
+    let mut done: Vec<&str> = Vec::new();
+    for mark in &marked {
         let mut segments = mark.path.split('.');
-        if segments.next() != Some(key) {
+        if segments.next() != Some(key) || done.contains(&mark.path.as_str()) {
             continue;
         }
+        done.push(&mark.path);
+        let at_path: Vec<&KeyMark> = marked.iter().filter(|other| other.path == mark.path).copied().collect();
         let below: Vec<&str> = segments.collect();
         let mut path = vec![key.to_string()];
         let origins = (&combined.entry_origins, &combined.below);
-        resolve_in(decl, &mut path, &mut combined.value, &below, &combined.origin, origins, problems);
+        let at = Place { segments: &below, marks: Some(&at_path) };
+        resolve_in(decl, &mut path, &mut combined.value, at, &combined.origin, origins, problems);
     }
 }
 
+/// The places of the paths to files below a value: the segments of their
+/// path below the value, and the marks at that path.
+#[derive(Clone, Copy)]
+struct Place<'p> {
+    segments: &'p [&'p str],
+    /// The marks at the path, which apply to a value there by its type; `None`
+    /// once the value at the path, a map combined key by key, has been found to
+    /// be of a type a mark applies to, so that every text inside each of its
+    /// entries is a path.
+    marks: Option<&'p [&'p KeyMark]>,
+}
+
 /// Resolves the paths to files in `value`, the value at the place `path`
-/// written at `origin`, at the places given by `segments` below `path`
-/// ([`resolve_at`]). Where `path` is combined key by key, the function resolves
-/// each key with its own origin, taken from `origins`, and leaves unchanged a
-/// key that no source writes. Adds to `problems` a problem for each path for
-/// which [`CascadeOrigin::resolve_path`] returns an error.
+/// written at `origin`, at the places `at` below `path` ([`resolve_at`]).
+/// Where `path` is combined key by key and `value` is a map, the function
+/// resolves each key with its own origin, taken from `origins`, and leaves
+/// unchanged a key that no source writes; a value of another type there is
+/// decided whole, and is resolved with `origin`. At the marked path itself, a map combined key by key is
+/// checked against the marks as a whole ([`KeyMark::applies_to`]): where no
+/// mark applies to the map, nothing in it is resolved, and where one does,
+/// every text in each of its entries is a path. Adds to `problems` a problem
+/// for each path for which [`CascadeOrigin::resolve_path`] returns an error.
 fn resolve_in<O: CascadeOrigin>(
     decl: &SettingsDecl,
     path: &mut Vec<String>,
     value: &mut Value,
-    segments: &[&str],
+    at: Place<'_>,
     origin: &O,
     origins: (&BTreeMap<String, O>, &BTreeMap<String, EntryOrigins<O>>),
     problems: &mut Vec<Problem<O>>,
 ) {
-    if !decl.is_marked(path, Mark::MergeObjectKeyValues) {
-        resolve_at(value, segments, origin, problems);
+    if !decl.is_marked(path, Mark::MergeObjectKeyValues) || !value.is_object() {
+        resolve_at(value, at, origin, problems);
         return;
+    }
+    // At the marked path, the mark applies by the type of the whole map, not of
+    // its entries.
+    let mut at = at;
+    if let (true, Some(marks)) = (at.segments.is_empty(), at.marks) {
+        if !marks.iter().any(|mark| mark.applies_to(value)) {
+            return;
+        }
+        at.marks = None;
     }
     let Value::Object(map) = value else { return };
     let none = EntryOrigins::default();
     for (name, entry) in map.iter_mut() {
         let Some(entry_origin) = origins.0.get(name) else { continue };
-        let rest = match segments.split_first() {
-            None => segments,
+        let rest = match at.segments.split_first() {
+            None => at.segments,
             Some((first, rest)) if *first == "*" || first == name => rest,
             Some(_) => continue,
         };
         let below = origins.1.get(name).unwrap_or(&none);
         path.push(name.clone());
-        resolve_in(decl, path, entry, rest, entry_origin, (&below.entry_origins, &below.below), problems);
+        let at = Place { segments: rest, ..at };
+        resolve_in(decl, path, entry, at, entry_origin, (&below.entry_origins, &below.below), problems);
         path.pop();
     }
 }
 
-/// Resolves the paths to files in `value` at the places given by `segments`
-/// below it ([`texts_at`]), with `origin`. When
+/// Resolves the paths to files in `value` at the places `at` below it, in
+/// each value there that a mark of `at` applies to ([`texts_at`]), or in all of
+/// `value` where `at` holds no marks, with `origin`. When
 /// [`CascadeOrigin::resolve_path`] returns an error for a path, the function
 /// leaves the path as written and adds to `problems` a problem at `origin`
 /// with the error message.
-fn resolve_at<O: CascadeOrigin>(value: &mut Value, segments: &[&str], origin: &O, problems: &mut Vec<Problem<O>>) {
-    texts_at(value, segments, &mut |text| match origin.resolve_path(text) {
+fn resolve_at<O: CascadeOrigin>(value: &mut Value, at: Place<'_>, origin: &O, problems: &mut Vec<Problem<O>>) {
+    let mut visit = |text: &mut String| match origin.resolve_path(text) {
         Ok(Some(resolved)) => *text = resolved,
         Ok(None) => {}
         Err(detail) => problems.push(Problem { origin: Some(origin.clone()), detail }),
-    });
+    };
+    match at.marks {
+        Some(marks) => texts_at(value, at.segments, marks, &mut visit),
+        None => texts_in(value, &mut visit),
+    }
 }
 
 /// Returns the value at `path` inside `value`, if there is one. `path`
@@ -1048,6 +1280,19 @@ fn entries_in_force<'f>(
         return Some(Cow::Borrowed(owner));
     }
     Some(Cow::Owned(owner.with_entries(declared.into_iter().map(|(_, _, declaration)| declaration))))
+}
+
+/// Returns `kind` as a message refers to a value of this type.
+fn type_in_words(kind: ValueType) -> &'static str {
+    match kind {
+        ValueType::Null => "‘null’",
+        ValueType::Boolean => "a truth value",
+        ValueType::Object => "a map",
+        ValueType::Array => "a list",
+        ValueType::Number => "a number",
+        ValueType::Integer => "a whole number",
+        ValueType::String => "a text",
+    }
 }
 
 /// Returns `value` as a message shows it: its one-line JSON form, in quotation
@@ -1315,9 +1560,13 @@ impl<O: CascadeOrigin> Cascade<O> {
     /// No value is in effect in the following cases:
     ///
     /// - at a place combined key by key, since its value is made of several
-    ///   values written;
+    ///   values written. There are two exceptions, which
+    ///   [`decided_at`](Cascade::decided_at) states: a `false` that removes an
+    ///   entry combined key by key, and a value of another type than a map that
+    ///   is in effect at the place. This value is in effect at the place, and no
+    ///   value is in effect at the places below it;
     /// - at a place that no source writes, where the feature's default is in
-    ///   effect;
+    ///   effect, and below a map that a higher value of another type replaces;
     /// - in a feature that is switched off, or when `decl` is `None`.
     pub fn writes_at(
         &self,
@@ -1352,11 +1601,18 @@ impl<O: CascadeOrigin> Cascade<O> {
     /// Starting at the key, the method follows `path` through the places
     /// combined key by key. The first place that is not combined key by key is
     /// the place decided whole; the place `path` is this place or lies inside
-    /// it. The result contains the depth of this place, and the origin of the
-    /// value that the method selects there by the rule of the ranks
-    /// ([`DecidedAt`]). There is no origin when no source writes the place and
-    /// its value comes from the feature's default.
-    /// [`writes_at`](Cascade::writes_at) lists the values written at the place.
+    /// it. An entry combined key by key that `false` removes is decided whole
+    /// too where the rule of the ranks selects `false` there (see [Values
+    /// combined key by key](self#values-combined-key-by-key)), by this value.
+    /// So is a place combined key by key whose schema admits values of other
+    /// types beside a map, where such a value is in effect
+    /// ([`Mark::MergeObjectKeyValues`]); below such a place, a source whose value
+    /// this mark's rule replaces is left out.
+    /// The result contains the depth of this place, and the origin of the value
+    /// that the method selects there by the rule of the ranks ([`DecidedAt`]).
+    /// There is no origin when none of these sources writes the place; its value
+    /// then comes from the feature's default, if there is one. [`writes_at`](Cascade::writes_at) lists the
+    /// values written at the place.
     ///
     /// Returns `None` when the place `path` and every place above it are
     /// combined key by key, when the feature is switched off, and when `decl`
@@ -1412,6 +1668,22 @@ impl<O: CascadeOrigin> Cascade<O> {
         let mut place = vec![key.to_string()];
         let mut level: Vec<(usize, &Value)> = writes.iter().enumerate().map(|(at, write)| (at, &write.value)).collect();
         while decl.is_marked(&place, Mark::MergeObjectKeyValues) {
+            if removable(decl, &place) {
+                // An entry that the deciding source removes is decided whole, by that `false`.
+                let forms: Vec<(EntryForm<'_>, &O)> =
+                    level.iter().map(|(at, value)| (EntryForm(value), &writes[*at].origin)).collect();
+                let candidates: Vec<(&EntryForm<'_>, &O)> = forms.iter().map(|(form, origin)| (form, *origin)).collect();
+                if let Some((first, _)) = decide_at(&candidates, &self.reach).filter(|(first, _)| forms[*first].0.removes()) {
+                    return Some((place.len() - 1, Some(level[first])));
+                }
+                level.retain(|(_, value)| !EntryForm(value).removes());
+            }
+            level.retain(|(_, value)| admitted(decl, &place, value));
+            let candidates: Vec<(&Value, &O)> = level.iter().map(|(at, value)| (*value, &writes[*at].origin)).collect();
+            level = select(&candidates, &self.reach).writes.into_iter().map(|at| level[at]).collect();
+            if let Some(other) = level.first().filter(|(_, value)| !value.is_object()) {
+                return Some((place.len() - 1, Some(*other)));
+            }
             let name = path.get(place.len() - 1)?;
             level = level.into_iter().filter_map(|(at, value)| Some((at, value.as_object()?.get(*name)?))).collect();
             place.push(name.to_string());
@@ -1433,7 +1705,7 @@ impl<O: CascadeOrigin> Cascade<O> {
     ///
     /// - peers that write different values for the switch of the feature, for
     ///   a key, or for a value below a key;
-    /// - a value that is not a map at a place combined key by key;
+    /// - a value of a type that a place combined key by key does not admit;
     /// - a value from the settings of a workflow for a key that is not bound to
     ///   the render request.
     ///
@@ -1521,8 +1793,8 @@ impl<O: CascadeOrigin> Cascade<O> {
     /// - a key written for a feature that takes no settings;
     /// - peers that write different values for a key, for a value below a key,
     ///   for the switch of a feature, or for a field of a workflow;
-    /// - a value that is not a map at a place combined key by key
-    ///   ([`Mark::MergeObjectKeyValues`]);
+    /// - at a place combined key by key ([`Mark::MergeObjectKeyValues`]), a value
+    ///   that is neither a map nor of another type that the place admits;
     /// - a key that is not declared in the feature's settings declaration, and
     ///   a value that [`SettingsDecl::read`] cannot read;
     /// - a value from the settings of a workflow for a key that is not bound to
@@ -1624,11 +1896,12 @@ impl<O: CascadeOrigin> Cascade<O> {
                     Err(errors) => problems.extend(errors.into_iter().map(|error| {
                         // At the key or the entry at fault when it is written, else at the
                         // first value written for the feature; nowhere when nothing is.
-                        let mut path = error.path.split('.').skip(1);
-                        let at = path.next().and_then(|key| in_effect?.keys.get(key)).map(|combined| {
-                            let below: Vec<&str> = path.collect();
-                            combined.origin_at(&below).clone()
-                        });
+                        let at = error
+                            .path
+                            .strip_prefix(entry.name.as_str())
+                            .and_then(|path| path.strip_prefix('.'))
+                            .and_then(|path| first_name(&in_effect?.keys, path))
+                            .map(|(_, combined, below)| combined.origin_at_dotted(below).clone());
                         Problem { origin: at.or_else(|| first_origin.cloned()), detail: error.detail }
                     })),
                 }

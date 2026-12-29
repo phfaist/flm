@@ -15,8 +15,9 @@ use flm_ext::source::{ExtensionSource, FoundExtension};
 use flm_host::bundled::{Bundled, BundledSource};
 use flm_host::extensions::ParsedManifests;
 use flm_host::files::MemoryFiles;
-use flm_host::seed::{MathChoice, read_front_matter};
+use flm_host::seed::MathChoice;
 use flm_host::session::{Input, PrepareErrorKind, Request, prepare};
+use flm_host::yaml;
 
 /// The workspace's folder of extensions.
 const EXTENSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../extensions");
@@ -67,7 +68,7 @@ fn lecturenotes_answers_its_template_s_description_as_a_data_file() {
     assert_eq!(found.identity, "bundled:data/lecturenotes");
     let path = "templates/html/lecturenotes/flmtemplate.yaml";
     let text = std::fs::read_to_string(format!("{EXTENSIONS}/data/lecturenotes/{path}")).unwrap();
-    let expected = read_front_matter(&text, 1).expect("valid YAML").to_json();
+    let expected = yaml::read(&text, 1).expect("valid YAML").to_json();
     let value = found.files.read_value("", path).unwrap().expect("the description");
     assert_eq!(value, expected);
     assert_eq!(value["output"], "html");
@@ -85,7 +86,7 @@ fn assert_answered_for_the_engine_native(stem: &str, module: &str) {
     assert_eq!(found.identity, identity);
     // The manifest of the WebAssembly form, its engine replaced and its module removed.
     let written = std::fs::read_to_string(format!("{EXTENSIONS}/rust/{stem}/flmextension.yaml")).unwrap();
-    let mut expected = read_front_matter(&written, 1).expect("valid YAML").to_json();
+    let mut expected = yaml::read(&written, 1).expect("valid YAML").to_json();
     assert_eq!(expected["extension"]["engine"], "wasm");
     assert_eq!(expected["extension"]["wasm"]["module"], module);
     expected["extension"]["engine"] = "native".into();

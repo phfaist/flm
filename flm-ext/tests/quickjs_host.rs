@@ -709,13 +709,14 @@ fn the_call_native_answers_the_err_envelope() {
     let package = package(&host, r#"export const at_load = __flm.call("{}", "chars", "[]");"#, &[]);
     let at_load: serde_json::Value =
         serde_json::from_str(&eval(&host, &package, "return main.at_load;")).unwrap_or_default();
-    assert_eq!(at_load["err"]["kind"], "handler");
     let in_call: serde_json::Value =
         serde_json::from_str(&eval(&host, &package, r#"return __flm.call("{}", "chars", "[]");"#))
             .unwrap_or_default();
-    // Inside a handler call, the dispatcher answers: `{}` is not a handle.
-    assert_eq!(in_call["err"]["kind"], "argument");
-    assert_eq!(in_call["err"]["method"], "chars");
+    // At the load as inside a handler call, the dispatcher answers: `{}` is not a handle.
+    for answer in [at_load, in_call] {
+        assert_eq!(answer["err"]["kind"], "argument");
+        assert_eq!(answer["err"]["method"], "chars");
+    }
 }
 
 #[test]

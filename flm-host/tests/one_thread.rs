@@ -7,7 +7,7 @@
 //! alone,
 //!
 //! ```text
-//! cargo test -p flm-host --no-default-features --test one_thread
+//! cargo test -p flm-host --no-default-features --features session --test one_thread
 //! ```
 //!
 //! A command that also builds a crate turning on the default features of `flm-core` (the

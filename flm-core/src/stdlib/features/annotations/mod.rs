@@ -185,7 +185,7 @@ use std::sync::Arc;
 
 use techy::core::node::NodeRef;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::lowering::{DefaultMark, LoweringRule};
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::lang::Flm;
@@ -223,8 +223,7 @@ fn settings() -> SettingsDecl {
             passage alone and each comment not at all (`hidden`, false by default). Set per \
             render request.",
         )
-        .merge_entries("annotators", || crate::core::settings::named::to_data(&AnnotationsConfig::default().annotators, "command"))
-        .remove_false("annotators")
+        .collection("annotators", Entries::Records, || crate::core::settings::named::to_data(&AnnotationsConfig::default().annotators, "command"))
 }
 
 /// The element type of an annotation, `flm.annotations.annotation`: one

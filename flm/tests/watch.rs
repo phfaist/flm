@@ -660,8 +660,9 @@ const NOTES: &str = "flm:\n  features:\n    userdefs:\n      macros:\n        pr
 
 /// The help pages of the document's environment, as `flm info -d` gives them: the page of a
 /// command that the document's own package defines is in the index under its names, and
-/// renders as HTML with links of the kind `flmdoc.page`; a path without a page answers the
-/// nearest pages; a construct written in the document gives its page.
+/// renders as HTML with links of the kind `flmdoc.page`; a link to a page whose path ends
+/// with a space keeps the space, and the page is at that path; a path without a page answers
+/// the nearest pages; a construct written in the document gives its page.
 #[cfg(all(unix, feature = "bundled-extensions"))]
 #[test]
 fn the_help_pages_hold_the_document_s_own_command_and_a_path_without_a_page_answers_the_nearest() {
@@ -693,6 +694,12 @@ fn the_help_pages_hold_the_document_s_own_command_and_a_path_without_a_page_answ
     assert!(html.contains("data-flm-kind=\"flmdoc.page\""), "{html}");
     assert!(html.contains("href=\"features/userdefs.html\""), "{html}");
     assert!(!html.contains("<html"), "the content alone: {html}");
+
+    let macros: serde_json::Value = serde_json::from_str(&get(&address, "/.flm-preview/help/page?path=features%2Fliterals%2Fmacros")).unwrap();
+    assert!(macros["page"]["content"].as_str().unwrap().contains("href=\"features/literals/macros/ .html\""), "{macros}");
+    let space: serde_json::Value =
+        serde_json::from_str(&get(&address, "/.flm-preview/help/page?path=features%2Fliterals%2Fmacros%2F%20")).unwrap();
+    assert_eq!(space["page"]["title"], "Macro \\ ", "{space}");
 
     let missing: serde_json::Value =
         serde_json::from_str(&get(&address, "/.flm-preview/help/page?path=features/userdefs/macros/projet")).unwrap();

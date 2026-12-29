@@ -4,7 +4,7 @@ This page is a condensed reference for an agent that adds functionality to FLM: 
 feature (elements and their syntax, aspects, tables, stages, capabilities, lowering
 rules, options, services, build hooks), a backend and its output, a lowering rule for
 another feature's element, or an extension of one of the standard features (numbering,
-heading kinds, pieces (document-level values a backend places beside the content),
+heading kinds, pieces (the parts of the output a backend places beside the content),
 block-transparent elements, stylesheets, LaTeX packages and
 definition pieces). It gives the exact items, signatures and refusals; the public guide
 [Extending FLM](crate::guide::extending) covers the same ground with the reasoning, and
@@ -110,10 +110,12 @@ builder.use_package(flm_core::math_passthrough::package());
 builder.feature(Arc::new(Shout));
 let registry = builder.build(&RegistryInputs::new())?;
 
-# use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+# use flm_core::core::assembly::make_doc;
+# use flm_core::model::doc::{DocContent, FragmentLayout};
 # use flm_core::core::plan::{Overrides, Plan};
 # use flm_core::core::run::{Externals, Run, RunOptions};
 # use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+# use flm_core::model::options::OptionValues;
 # use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
 let source =
     Arc::new(FlmSource::new("Please \\shout{listen} now.").with_origin(FlmOrigin::none()));
@@ -123,7 +125,7 @@ let mut content = DocContent::new();
 content.place(Arc::new(fragment));
 
 let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);
-let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none())?;
+let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none())?;
 run.execute(&RunOptions::new())?;
 
 // Plain text cannot show boldness, so the emitter prints the content alone.
@@ -264,18 +266,20 @@ end](crate::guide::extending#a-rust-extension-end-to-end); the crate root
 | the HTML backend: escaping, already-formed markup, the typed sink, the naming functions and the conventions table of the HTML contract, the address policy, the tag construct element, the emitter, the stages and the page | [`crate::stdlib::backends::html`] |
 | option types, settings, services | [`crate::model::options`], [`crate::core::settings`], [`crate::core::services`] |
 | names | [`crate::model::names`] |
+| the template language: templates, values and shapes, loops, placeholder functions, expansion hooks | [`crate::lang::rewrites::userdefs`] |
 | the standard features | [`crate::stdlib`], [`crate::stdlib::features`], [`crate::stdlib::backends`] |
 | a feature written in JavaScript: the package and feature objects, settings from data, imports, the stem rule | [Extensions](crate::guide::extending#extensions); the module page of `flm_ext::quickjs` (sandbox, limits, how each item appears in JavaScript; "Editor support": the TypeScript declarations `flm-ext/flm.d.ts` and the `jsconfig.json` an editor checks a script with) |
-| reading nodes, trees and table rows from an extension, and passing content back: traversals (`walk`, `descendants`, `trees`) with `elements(names)` and `kinds(kinds)`, the sequences `Nodes`, `StagedNodes`, `Rows`, joined lists, `[...nodes]` and `to_vec()` | [Traversals and sequences in an extension](#traversals-and-sequences-in-an-extension); [Traversals and sequences](crate::guide::extending#traversals-and-sequences); the module pages of `flm_ext::quickjs` and `flm_ext::guest` (mapping rule 9) |
+| reading nodes, trees and table rows from an extension, and passing content back: traversals (`walk`, `descendants`, `trees`) with `elements(names)` and `kinds(kinds)`, the sequences `Nodes`, `StagedNodes`, `Rows`, `Sites`, `RefPointRecords`, `SiteResolutions`, joined lists, `[...nodes]` and `to_vec()` | [Traversals and sequences in an extension](#traversals-and-sequences-in-an-extension); [Traversals and sequences](crate::guide::extending#traversals-and-sequences); the module pages of `flm_ext::quickjs` and `flm_ext::guest` (mapping rule 9) |
 | a feature in JavaScript that lowers: `new LoweringRule(name, element, decl, body, mark)`, the lowerer `lw` (`lower_arg_named`, `lower_nodes`, `get_at`, `pres_tree`), presentation trees as data, `StyleDef`/`ScriptDef` with `DefContent.Table`, `definition_text_table`, `peer_backend`/`peer_table`/`peer_element`, `table_refining`, `flm:stdlib/features/math`, the manifest's `extension.js.limits` (`memory_mib`, `stack_mib`, `time_s`) | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); the module page of `flm_ext::quickjs`; `flm-ext/flm.d.ts` (every `flm:` module's declarations: the lowerer's methods, the presentation names, the `math` library, with each item's first sentence); the extension `extensions/js/math-mathjax/` as the worked example |
 | host services for a feature in JavaScript: the package object's `host` list, `cx.host(name)` on a stage's, a citation provider's and a template module's context, the service `files` (`read_text(path)`, a qualified path: `self:` the extension's folder, `ext+NAME:` an extension the document uses, `std:`, `doc:`, `cwd:`; a bare path and `https:` refused; `path(import.meta, "./x")` of `flm:host` gives `self:` and the module's folder joined with `x`), the service `download` (`call("get", { url })` → `{ content: {text}\|{base64}, media_type, warning? }`, `https` only, kept in `flm.host.download.files` and downloaded again once old, the kept copy answered when a download fails, with a warning once past its lifetime, offered when the host gives a downloader; `flm_ext::host::download`), the `flm` program's services `cache` (`get`, `put`, `remove`) and `programs` (`find`, `run`, with its argument `cache`), the package object's `caches` (the declared caches, `flm_ext::host::CacheDeclaration`, Rust guest `Package::caches`), the refusal at load of an undeclared or unoffered service, the trust rule (an extension may run any program through `programs`, and a build may contact any server that the document or its packages name); for a host, `ExtensionLoader::with_host_service` and the trait `flm_ext::host::HostService` | [Host services](crate::guide::extending#host-services); [Host services for extensions](crate::guide::embedding#host-services-for-extensions); [Caches of an extension](crate::guide::extending#caches-of-an-extension); the module pages of `flm_ext::host`, `flm_ext::paths`, `flm_host::host_files`, `flm_host::host_download`, `flm_host::host_cache` and `flm_host::host_programs`; the module page of `flm_ext::quickjs` ("Host services") |
 | a citation provider written in JavaScript: the object (`name`, `answer_all` or `answer`) contributed to `PROVIDERS_SLOT` (`flm.citations.providers`), the request and answer shapes, `cx.build_entry`, `cx.parse_entry`, what a failure gives; service slots of a script's own (`service_slot`, `contribute_to`, `peer_slot`, `cx.service`, `cx.services`) | [A citation provider from a script](crate::guide::extending#a-citation-provider-from-a-script); [Services and service slots](crate::guide::extending#services-and-service-slots) ("In JavaScript"); the module page of `flm_ext::quickjs` ("A citation provider"); the extension `flm-ext/tests/js/bibfile/` as the worked example |
-| a compose template written as a JavaScript module: the object (`name`, `describe(settings)` → `{ accepts, requires?, config }`, `config` the default of every declared setting and no other key, `files(data, cx)` → `{ name, extension, media_type, text }` or `{ name, file, media_type? }` with `file` a qualified path (an `https` file through the service `download`), `render(data, cx)`) contributed to `TEMPLATES_SLOT` (`flm.compose.templates`); its declaration under the key `templates` of the feature object, `{ NAME: { output, settings } }`, `settings` a JSON Schema of an object with marks and no `default` (declared as the entry `template_config.OUTPUT.NAME` of `compose`, `compose::declare_template_settings`; an undeclared key is left out with a warning); `path(import.meta, "./head.html")` for a file beside the module; the shapes of `data`; the composer's hook `TemplateEngine::artifacts` through which an engine chooses a template's files when it is applied | [A compose template written as a module](crate::guide::extending#a-compose-template-written-as-a-module); [`TemplateEngine::artifacts`](crate::stdlib::features::compose::TemplateEngine::artifacts); the module page of `flm_ext::quickjs` ("A compose template written as a module"); the extension `flm-ext/tests/js/tinytpl/` as the worked example |
-| a feature in JavaScript with numbered and referenceable constructs: handler aspects `Aspect.Referenceable({ points })` and `Aspect.Sectioning({ level, in_toc?, toc_title? })` (in `ElementSpec.with` or `b.attach`; a failing handler is silent: no point, level 0, not listed), `flm:model/aspects` (`RefPoint`, `NumberSource`, `AnchorPolicy`, `ContentRef`, `AcceptedRefTypes`), `flm:stdlib/features/refs` (label helpers, `lw.get(ANCHORS)` → `{ anchors }`), `flm:stdlib/features/numbering` (`lw.get(COUNTERS)` → `{ counters }`: `record`, `format`; in content copied to be shown again they give the number of the construct the node copies), the standard data-valued slots through `contribute_to`/`contribute_first_to`/`peer_slot` (counters, styles, parent sets, `latex.preamble.SLOT`, `latex.packages.SLOT`: the data read as the slot's type, its own name under the extension's stem), `flm:stdlib/backends/latex` (payload classes, `lw.pres_slots`, `lw.require(piece_id)`), `scoped_package`, `collection_member` (case: `wordcount.counted` in `flm.validated`), `late_init`/`finalizer` objects, templates: `compile_template_with(new TemplateSpec({…}), lang, new TemplateLanguage(lang))`, `instantiate(node, template, new ValueBindings().with(name, tree))`, durable objects (`{"@durable": …}`, valid for the registry's life, stale under another, deduplicated by specification) | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); the JavaScript twin in [Number a construct of your own](crate::guide::extending#number-a-construct-of-your-own); the module page of `flm_ext::quickjs` (mapping rules 4 and 7, the forms of `lw.get`, the rehearsal, Failures); the test extensions `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` |
+| a compose template written as a JavaScript module: the object (`name`, `describe(settings)` → `{ accepts, requires?, lowering?, reads?, config }`, `requires` the names of the pieces it requires, `lowering` the names of the lowering rules the template prefers (in both, a name that no feature declares stops the render with `compose::UndeclaredName`), `reads` the names of the tables it reads, given in their data form as `data.tables`, `config` the default of every declared setting and no other key, `files(data, cx)` → `{ name, extension, media_type, text }` or `{ name, file, media_type? }` with `file` a qualified path (an `https` file through the service `download`), `render(data, cx)`) contributed to `TEMPLATES_SLOT` (`flm.compose.templates`); its declaration under the key `templates` of the feature object, `{ NAME: { output, settings } }`, `settings` a JSON Schema of an object with marks and no `default` (declared as the entry `template_config.OUTPUT.NAME` of `compose`, `compose::declare_template_settings`; an undeclared key is left out with a warning); `path(import.meta, "./head.html")` for a file beside the module; the shapes of `data`; the composer's hook `TemplateEngine::artifacts` through which an engine chooses a template's files when it is applied | [A compose template written as a module](crate::guide::extending#a-compose-template-written-as-a-module); [`TemplateEngine::artifacts`](crate::stdlib::features::compose::TemplateEngine::artifacts); the module page of `flm_ext::quickjs` ("A compose template written as a module"); the extension `flm-ext/tests/js/tinytpl/` as the worked example |
+| a feature in JavaScript with numbered and referenceable constructs: handler aspects `Aspect.Referenceable({ points })` and `Aspect.Sectioning({ level, in_toc?, toc_title? })` (in `ElementSpec.with` or `b.attach`; a failing handler is silent: no point, level 0, not listed), `flm:model/aspects` (`RefPoint`, `NumberSource`, `AnchorPolicy`, `ContentRef`, `AcceptedRefTypes`), `flm:stdlib/features/refs` (label helpers, `lw.get(ANCHORS)` → `{ anchors }`, `lw.get(REF_RESOLUTIONS)` → `{ resolutions }`: `site`, and in a stage `sites`), `flm:stdlib/features/refpoints` (`lw.get(REFPOINTS)` → `{ refpoints }`: `point`, and in a stage `records`, `in_document_order`, `of_tree`), `flm:stdlib/features/numbering` (`lw.get(COUNTERS)` → `{ counters }`: `record`, `format`; in content copied to be shown again they give the number of the construct the node copies), the standard data-valued slots through `contribute_to`/`contribute_first_to`/`peer_slot` (counters, styles, parent sets, `latex.preamble.SLOT`, `latex.packages.SLOT`, `flm.metadata.fields` `{ key, schema }`, `flm.pieces` `{ name, place, default_on?, docs? }`: the data read as the slot's type, its own name under the extension's stem, a field's key excepted), `flm:stdlib/backends/latex` (payload classes, `lw.pres_slots`, `lw.require(piece_id)`), `scoped_package`, `collection_member` (case: `wordcount.counted` in `flm.validated`), `late_init`/`finalizer` objects, templates: `compile_template_with(new TemplateSpec({…}), lang, new TemplateLanguage(lang))`, `instantiate(node, template, new ValueBindings().with(name, tree))`, durable objects (`{"@durable": …}`, valid for the registry's life, stale under another, deduplicated by specification) | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); the JavaScript twin in [Number a construct of your own](crate::guide::extending#number-a-construct-of-your-own); the module page of `flm_ext::quickjs` (mapping rules 4 and 7, the forms of `lw.get`, the rehearsal, Failures); the test extensions `flm-ext/tests/js/exercises/` and `flm-ext/tests/js/myhead/` |
 | a feature that processes mathematics: what to declare (a fallback or `[Mode::Math]` elements), the check providing `flm.math.content` and added to `flm.validated`, the rules of `flm.math` and `flm.math.environment` built with the `math` library | [A feature that processes mathematics](crate::guide::extending#a-feature-that-processes-mathematics); [`crate::math_passthrough`] (Rust); `extensions/js/math-mathjax/` (JavaScript) |
-| a feature in JavaScript that adds an output format or rewrites trees: `BackendDef`, `OutputDef`, `LoweringStage`, `lowered_table_name`, `StandardTable` with `table_named`, `Artifact`/`ArtifactId`, the lowered trees read by a stage (`.lowered`), `node.payload()` and the slots by index, `flm:lang/structural`, `presentation_element` with a data payload, `rewrite_stage` with `RewriteDecl`, `Restage` and the restager `rs` | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); [Adding an output format](crate::guide::extending#adding-an-output-format); the module page of `flm_ext::quickjs` ("A backend of your own", "A rewrite stage"); the test extensions `flm-ext/tests/js/typst/` and `flm-ext/tests/js/smartdash/` |
+| a feature in JavaScript that adds an output format or rewrites trees: `BackendDef`, `OutputDef`, `LoweringStage`, `lowered_table_name`, `StandardTable` with `table_named`, `Artifact`/`ArtifactId`, the lowered trees read by a stage (`.lowered`), the trees of the content (`TREES` read as data, `content_trees(cx, trees)`), `node.payload()` and the slots by index, `flm:lang/structural`, `presentation_element` with a data payload, `rewrite_stage` with `RewriteDecl`, `Restage` and the restager `rs` | [What a feature in JavaScript adds to the output](crate::guide::extending#what-a-feature-in-javascript-adds-to-the-output); [Adding an output format](crate::guide::extending#adding-an-output-format); the module page of `flm_ext::quickjs` ("A backend of your own", "A rewrite stage"); the test extensions `flm-ext/tests/js/typst/` and `flm-ext/tests/js/smartdash/` |
+| an extension (JavaScript or Rust guest) that adds trees to a document or builds trees from parts: `assembly_stage` with `AssemblyDecl`, `cx.sites()` (`Sites`) and `site.record()`, `PlacingCommand` and `placing_command`, `parse_fragment`, `Fragment`, `copy_pieces_into_value(registry, …)`, `SyntaxDef.Unwritten` and the part `{ unwritten: … }`, `heading_node`, `heading_kinds`, `PieceDecl` with a node builder, `PieceCommand` with `shows`, `piece_command`, `TREES`, `own_trees`, `content_trees`, `pieces_of_tree`, `trees_placed_in_pieces` | [Assembly stages, pieces and unwritten elements in an extension](#assembly-stages-pieces-and-unwritten-elements-in-an-extension); [Trees that an extension adds to a document](crate::guide::extending#trees-that-an-extension-adds-to-a-document); the module pages of `flm_ext::quickjs` ("An assembly stage") and `flm_ext::guest`; the test extension `flm-ext/tests/js/placer/` and the package `assembly` of `flm-ext/tests/native/stub/` |
 | a Rust extension compiled to WebAssembly: the manifest (`engine: wasm`, `extension.wasm.module`, `extension.wasm.limits` with `memory_mib` and `fuel`), the guest client `flm_ext::guest` (cargo feature `guest`: the API's modules under `flm_ext::guest::…`, façades as structs forwarding to the host and answering `Result<_, ExtError>`, the handler traits taken as `Arc<dyn Trait>`, plain data re-exported), the macro `flm_ext::guest::extension!(f)` and the builders `Extension`, `Package`, `Feature`, the crate (`cdylib`, `flm-ext` with `default-features = false, features = ["guest"]`, `panic = "abort"`), the build (`cargo build --target wasm32-unknown-unknown --release`), the move from a crate written against `flm_ext::api`, what a module reaches (the host's imports and its declared host services), the limits (fuel per handler call, memory per instance) | [An extension in WebAssembly](crate::guide::extending#an-extension-in-webassembly); [A Rust extension compiled to WebAssembly](crate::guide::extending#a-rust-extension-compiled-to-webassembly); the module pages of `flm_ext::guest` (the mapping rules, the rehearsal, the places where the move is not mechanical) and `flm_ext::wasm` (the interface between the host and the module, the limits, the failures); the test crate `flm-ext/tests/wasm/wordcount/` as the worked example |
-| a Rust extension compiled into a program: the same crate as its WebAssembly form (`flm-ext` with the feature `guest` alone; the default library type for the program, `cargo rustc --crate-type cdylib` for the module), the static `FLM_EXTENSION` the macro writes on every target, the engine `native` (cargo feature `native`: `NativeEngine::new([NamedExtension { stem, compiled: &crate::FLM_EXTENSION }])`, a table of code, added with `ExtensionLoader::with_engine`; the program's source answers the stem with its manifest, `engine: native`, and its files; a stem the engine does not hold is refused, listing those it holds; a program on `flm-host` gives `flm_host::bundled::Bundled` in its request, and `flm-host` makes the source and the engine), what differs (no sandbox, no limits and no bound on a value's depth, every JSON value passed as it is, in a call's arguments and answer and in a template module's data (the engines `js` and `wasm` refuse a number that is not whole or a reserved map key in them; on every engine the API itself refuses one where it keeps the value as data: a table item, a data payload, a diagnostic's data, a service slot's data), every call a direct, typed call in the same process with no JSON value written or read (the requests, the lending of handler objects and FLM's calls of the handlers alike; only a feature's settings, given to `register` and to a template module's `describe`, and the package declarations stay JSON values), a panic fails the handler and replaces the thread's instance, a panic in an object's `Drop` reported by the panic hook alone, a call from a thread the extension started answers `ExtError::Unsupported`, the digest from the extension's name and version, those its `CompiledExtension` holds, not its code), and how the form is chosen (by `flm-ext`'s feature `native`, not by the target: a program built for any target, `wasm32` included, carries extensions compiled in; an extension's `.wasm` module is built in a cargo run where no crate turns on `native`, such as `cargo rustc -p NAME`, or it lacks its exports and the engine `wasm` refuses it, saying which export it lacks) | [A Rust extension compiled into a program](crate::guide::extending#a-rust-extension-compiled-into-a-program); the module pages of `flm_ext::native` (a compiled example, the instances, dropping an instance, the limits and failures) and `flm_ext::guest`; the tests `flm-ext/tests/native_case1.rs` and `flm-ext/tests/native_handlers.rs` as the worked examples; the shipped extension `phfpack`, in both forms ([A Rust extension, end to end](crate::guide::extending#a-rust-extension-end-to-end)) |
+| a Rust extension compiled into a program: the same crate as its WebAssembly form (`flm-ext` with the feature `guest` alone; the default library type for the program, `cargo rustc --crate-type cdylib` for the module), the static `FLM_EXTENSION` the macro writes on every target, the engine `native` (cargo feature `native`: `NativeEngine::new([NamedExtension { stem, compiled: &crate::FLM_EXTENSION }])`, a table of code, added with `ExtensionLoader::with_engine`; the program's source answers the stem with its manifest, `engine: native`, and its files; a stem the engine does not hold is refused, listing those it holds; a program on `flm-host` gives `flm_host::bundled::Bundled` in its request, and `flm-host` makes the source and the engine), what differs (no sandbox, no limits and no bound on a value's depth, every JSON value passed as it is, in a call's arguments and answer and in a template module's data (the engines `js` and `wasm` refuse a number that is not whole or a reserved map key in them, except in a value of a template and in the schema that `DefinitionData::entry_schema` returns; on every engine the API itself refuses one where it keeps the value as data: a table item, a data payload, a diagnostic's data, a service slot's data), every call a direct, typed call in the same process with no JSON value written or read (the requests, the lending of handler objects and FLM's calls of the handlers alike; only a feature's settings, given to `register` and to a template module's `describe`, and the package declarations stay JSON values), a panic fails the handler and replaces the thread's instance, a panic in an object's `Drop` reported by the panic hook alone, a call from a thread the extension started answers `ExtError::Unsupported`, the digest from the extension's name and version, those its `CompiledExtension` holds, not its code), and how the form is chosen (by `flm-ext`'s feature `native`, not by the target: a program built for any target, `wasm32` included, carries extensions compiled in; an extension's `.wasm` module is built in a cargo run where no crate turns on `native`, such as `cargo rustc -p NAME`, or it lacks its exports and the engine `wasm` refuses it, saying which export it lacks) | [A Rust extension compiled into a program](crate::guide::extending#a-rust-extension-compiled-into-a-program); the module pages of `flm_ext::native` (a compiled example, the instances, dropping an instance, the limits and failures) and `flm_ext::guest`; the tests `flm-ext/tests/native_case1.rs` and `flm-ext/tests/native_handlers.rs` as the worked examples; the shipped extension `phfpack`, in both forms ([A Rust extension, end to end](crate::guide::extending#a-rust-extension-end-to-end)) |
 | several Rust extensions in one crate, and collections: one module per extension, each declaring `pub static FLM_EXTENSION: CompiledExtension = CompiledExtension::new(define, NAME, env!("CARGO_PKG_VERSION"))`; the table of code `pub static COMPILED_EXTENSIONS: &[NamedExtension]` (`stem`, `compiled`) at the root, and `flm_ext::guest::extensions!(COMPILED_EXTENSIONS)` once (`extension!(f)` is the same over one row whose stem is the crate's name); the module's entry `define(stem, module)` picks the row by stem (one row: any stem; several and no match: an error listing the stems); every entry is `{"entry", "extension": STEM, "args"}`, so one instance runs several extensions, each with its own state; two WebAssembly outputs: the module of one extension in its folder (code alone; manifest and files beside it), and a *collection*, one module holding the code and, in its custom section `flmextensions` (`flm_ext::collection`, macro `record!`), every file of several extensions (`data`, `js` and Rust), named `*.flmextensions.wasm`, never found by name (a module found by name that holds the section is refused) but loaded by a program with `flm_ext::wasm::Collection::read(label, bytes)` and offered through `flm_host::session::Request::collections` (identity `LABEL:FOLDER/STEM`; one instance per thread and host for the whole collection; its memory limit the sum over the rows with code; fuel per extension); the manifest, the files and the code of an extension always come from the same source (its folder, a collection, or the tables built into the program), and files from two sources are never combined | [A crate that holds several Rust extensions](crate::guide::extending#a-crate-that-holds-several-rust-extensions); [The extensions a program offers](crate::guide::embedding#the-extensions-a-program-offers); the crate `flm-extensions` (`extensions/`: one cargo feature per extension, `all`, `collection`; its build script writes `EXTENSIONS`, `COMPILED_EXTENSIONS` and the records) and `extensions/rust/build-wasm.sh` (`[--out DIR] [NAME …]`, `--collection FILE NAME …`); the module pages of `flm_ext::wasm` (section Collections) and `flm_ext::collection`; the test guests `flm-ext/tests/wasm/pair/` and `flm-ext/tests/wasm/collection/` |
 | where the `flm` program looks for extensions | [Where extensions are looked for](crate::guide::command_line#where-extensions-are-looked-for) |
 | settings declared from data, the settings cascade | [`SettingsDecl::config_data`](crate::core::settings::SettingsDecl::config_data), [`SettingsDecl::options_data`](crate::core::settings::SettingsDecl::options_data), [`crate::core::settings::cascade`] |
@@ -320,6 +324,19 @@ Rules that hold everywhere:
   cache keyed on the registry digest is reused after it changes.
 - **Two registration rounds, exactly**: `register`, then every
   [`Finalizer`](crate::core::registry::Finalizer) (see [Build hooks](#build-hooks)).
+- **An extension may call the extension interface while it loads**: at the top level of a
+  script's modules, in the script's default export, and in the function of a Rust guest that
+  declares its packages (the argument of `extension!`, the `define` of a
+  `CompiledExtension`), as in `read`, `register` and the handlers. Data that a call answers
+  there (a name, an `ArgDef`, a `Definition`) may be kept for `register` and the handlers; an
+  object with methods (`new UserDefinition(…)`) is stale once the load returns. Five calls
+  take an object that FLM calls later and are refused during the load: `new LoweringRule`,
+  `new PieceDecl`, `new PieceCommand`, `ElementSpec`'s `with` with a handler aspect
+  (`Expand`, `Referenceable`, `Sectioning`), and `element_def_with` (Rust guest:
+  `LoweringRule::new`, `PieceDecl::tree`, `PieceCommand::new`, and the same two methods).
+  Make them in `register`, or in a finalizer that it registered. Full account: "The interface
+  while the extension loads" in [An extension in
+  JavaScript](crate::guide::extending#an-extension-in-javascript).
 
 ## The `FeatureBuilder` methods
 
@@ -340,18 +357,22 @@ definition's part).
 |---|---|---|
 | [`element`](crate::core::registry::FeatureBuilder::element)([`ElementDef`](crate::lang::mint::ElementDef)) | an element value, the names it is written under and their syntax | yes |
 | [`element_type_text`](crate::core::registry::FeatureBuilder::element_type_text)(element type name, docs) | the documentation text of an element type this feature declares: what its nodes mean, whatever their element value | yes |
-| [`attach::<dyn A>`](crate::core::registry::FeatureBuilder::attach)(element type name, `Arc<A>`) | an aspect on every element value of that element type name, other features' and the structural elements included | — |
+| [`attach::<dyn A>`](crate::core::registry::FeatureBuilder::attach)(element type name, `Arc<A>`) | an aspect on every element value of that element type name, other features' and the structural elements included | yes: the element's name and an `Aspect` value (a block role, an expansion hook, or a handler aspect `Referenceable` or `Sectioning`) |
 | [`fallback`](crate::core::registry::FeatureBuilder::fallback)([`FallbackDef`](crate::lang::mint::FallbackDef)) | what a command name means in a parsing mode where no declaration defines it | yes |
-| [`scoped_package`](crate::core::registry::FeatureBuilder::scoped_package)([`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef)) | a scoped package: element declarations available only inside the bodies and arguments that refer to the package (`BodyDef::scoped`, `ArgDef::scoped`) | — |
+| [`scoped_package`](crate::core::registry::FeatureBuilder::scoped_package)([`ScopedPackageDef`](crate::lang::mint::ScopedPackageDef)) | a scoped package: element declarations available only inside the bodies and arguments that refer to the package (`BodyDef::scoped`, `ArgDef::scoped`) | yes; the package's name and its elements' names under the extension's stem |
 | [`override_callable`](crate::core::registry::FeatureBuilder::override_callable)([`CallableKind`](crate::lang::mint::CallableKind), name) | that this feature's definition of a command replaces another feature's; it counts only in a parsing mode in which this feature registers after every other feature defining the name, and is not consulted elsewhere | yes |
+| [`placeholder_function`](crate::core::registry::FeatureBuilder::placeholder_function)(name, docs, `Fn(&[TemplateValue]) -> Result<TemplateValue, String>`) | a placeholder function, which a template applies as `#[name]{a, b}`; the name of letters, digits, `_`, `-`, `.`, with no prefix required; two registrations of one name fail the build (`Duplicate`); see "Placeholder functions" below | yes: `(a, b) => …`, the values as positional parameters |
 | [`capability`](crate::core::registry::FeatureBuilder::capability)([`CapabilityDef`](crate::core::registry::CapabilityDef)) | a capability, only for a state that no table represents (a marker, a check's result, the parent of refinements); `unprovided` gives what a plan error says when no stage provides it | yes (name, docs, unprovided) |
+| [`argument_role`](crate::core::registry::FeatureBuilder::argument_role)(name, docs) | an argument role, a registered name for what an argument holds, which an argument states with [`ArgDef::role`](crate::lang::mint::ArgDef::role) | yes |
+| [`peer_argument_role`](crate::core::registry::FeatureBuilder::peer_argument_role)(name) | a peer declaration of an argument role another feature declares; when none does, a Note, and the arguments keep the role | yes |
 | [`collection`](crate::core::registry::FeatureBuilder::collection)([`CollectionDef`](crate::core::registry::CollectionDef)) | a name for a set of capabilities that any feature may add to; demanded, never provided | — |
-| [`collection_member`](crate::core::registry::FeatureBuilder::collection_member)(collection, member) | adds a capability to a collection; dropped without a diagnostic when no feature declares the collection | — |
+| [`collection_member`](crate::core::registry::FeatureBuilder::collection_member)(collection, member) | adds a capability to a collection; dropped without a diagnostic when no feature declares the collection | yes; `member` under the extension's stem |
 | [`table`](crate::core::registry::FeatureBuilder::table)([`TableName<T>`](crate::core::data::table::TableName), docs) → [`TableHandle<T>`](crate::core::data::table::TableHandle) | a table, and a capability of the same name | yes, by name: a table of data items |
 | [`table_named`](crate::core::registry::FeatureBuilder::table_named)`::<T>`(name, docs) | the same, for a name computed at registration (`flm.lowered.<backend>`) | yes, for the types of `StandardTable` |
 | [`external_table`](crate::core::registry::FeatureBuilder::external_table) / [`external_table_named`](crate::core::registry::FeatureBuilder::external_table_named) | an external table: no stage writes it; the caller installs its value when the run is constructed | — |
 | [`stage`](crate::core::registry::FeatureBuilder::stage)(`Arc<dyn `[`Stage`](crate::core::stage::Stage)`>`) | a stage that runs after the trees are frozen; its `decl()` is read once, here | yes |
 | [`rewrite_stage`](crate::core::registry::FeatureBuilder::rewrite_stage)(`Arc<dyn `[`RewriteStage`](crate::core::stage::RewriteStage)`>`) | a rewrite stage, and the table of trees it publishes | yes |
+| [`assembly_stage`](crate::core::registry::FeatureBuilder::assembly_stage)(`Arc<dyn `[`AssemblyStage`](crate::core::assembly::AssemblyStage)`>`) | an assembly stage, which adds trees to a document when it is made ([`make_doc`](crate::core::assembly::make_doc)); see "Assembly stages and placing commands" below | yes (`{ decl(), assemble(cx, out) }`; **Assembly stages, pieces and unwritten elements in an extension** below) |
 | [`ordering`](crate::core::registry::FeatureBuilder::ordering)([`OrderingDef`](crate::core::registry::OrderingDef)) | ordering edges on any registered stage, this feature's or another's | — |
 | [`lowering_rule`](crate::core::registry::FeatureBuilder::lowering_rule)([`LoweringRule`](crate::core::lowering::LoweringRule)) | a lowering rule for one element | yes |
 | [`presentation_element`](crate::core::registry::FeatureBuilder::presentation_element)`::<P>`(name, docs) → `Arc<`[`ElementSpec`](crate::model::element::ElementSpec)`>` | a presentation element whose nodes carry a payload of type `P`; returns the element value | yes, the payload being data |
@@ -364,14 +385,14 @@ definition's part).
 | [`peer_element_value`](crate::core::registry::FeatureBuilder::peer_element_value)([`ElementDef`](crate::lang::mint::ElementDef)) | a peer declaration of one more value, with its commands, of an element type another feature declares (a float type of your own, for example) | — |
 | [`output`](crate::core::registry::FeatureBuilder::output)([`OutputDef`](crate::core::registry::OutputDef)) | an output: a name a caller asks for, with its capability, its artifact-set table, its entry artifact's media type and extension, and the outputs whose files it is made from (`made_from`) | yes |
 | [`workflow`](crate::core::registry::FeatureBuilder::workflow)([`WorkflowDef`](crate::core::registry::WorkflowDef)) | a workflow: a named set of demands together with the choices that go with them | in the package's `flm` block |
-| [`workflow_fields`](crate::core::registry::FeatureBuilder::workflow_fields)([`WorkflowDef`](crate::core::registry::WorkflowDef)) | fields that replace the same fields of the workflow of that name (or define it when no feature registers one), applied in registration order | in the package's `flm` block |
+| [`workflow_fields`](crate::core::registry::FeatureBuilder::workflow_fields)([`WorkflowDef`](crate::core::registry::WorkflowDef)) | fields that replace the same fields of the workflow of that name (or define it when no feature registers one), applied in registration order | in the package's `flm` block; the field `lowering` also with `workflow_lowering(workflow, lowering)` |
 | [`options`](crate::core::registry::FeatureBuilder::options)`::<T>`([`Bind`](crate::model::options::Bind)) / [`options_with_docs`](crate::core::registry::FeatureBuilder::options_with_docs) | an option type and where its values may be set; not needed for an option type the feature's settings declaration lists | declared as data in the feature object's `settings` |
-| [`service_slot`](crate::core::registry::FeatureBuilder::service_slot)`::<S>`(name, [`Arity`](crate::core::services::Arity), docs) | a service slot (round one) | — |
-| [`contribute`](crate::core::registry::FeatureBuilder::contribute) / [`contribute_to`](crate::core::registry::FeatureBuilder::contribute_to) / [`contribute_first`](crate::core::registry::FeatureBuilder::contribute_first) / [`contribute_first_to`](crate::core::registry::FeatureBuilder::contribute_first_to) | a value for a service slot, found by value type or by name, after or before the other contributions (round one) | — |
-| [`peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)`::<S>`(name, `Arc<S>`) | a peer contribution: a value for a service slot another feature declares, dropped with a Note when none does (round one) | — |
+| [`service_slot`](crate::core::registry::FeatureBuilder::service_slot)`::<S>`(name, [`Arity`](crate::core::services::Arity), docs) | a service slot (round one) | yes; a slot whose values are data |
+| [`contribute`](crate::core::registry::FeatureBuilder::contribute) / [`contribute_to`](crate::core::registry::FeatureBuilder::contribute_to) / [`contribute_first`](crate::core::registry::FeatureBuilder::contribute_first) / [`contribute_first_to`](crate::core::registry::FeatureBuilder::contribute_first_to) | a value for a service slot, found by value type or by name, after or before the other contributions (round one) | `contribute_to` and `contribute_first_to`, by name; the value data, or what the slot's name calls for (a citation provider, a template module, a piece declaration; `contribute_first_to`: data or a piece declaration) |
+| [`peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)`::<S>`(name, `Arc<S>`) | a peer contribution: a value for a service slot another feature declares, dropped with a Note when none does (round one) | yes, by name, the value as for `contribute_to` |
 | [`require_service`](crate::core::registry::FeatureBuilder::require_service)`::<S>` / [`require_service_named`](crate::core::registry::FeatureBuilder::require_service_named) | that an unfilled slot fails the registry build rather than a render (round one) | yes, by name |
-| [`finalizer`](crate::core::registry::FeatureBuilder::finalizer)(`Arc<dyn `[`Finalizer`](crate::core::registry::Finalizer)`>`) | the second-round build hook (round one) | — |
-| [`late_init`](crate::core::registry::FeatureBuilder::late_init)(`Arc<dyn `[`LateInit`](crate::core::registry::LateInit)`>`) | a build hook that runs once the language is built; either round | — |
+| [`finalizer`](crate::core::registry::FeatureBuilder::finalizer)(`Arc<dyn `[`Finalizer`](crate::core::registry::Finalizer)`>`) | the second-round build hook (round one) | yes, an object `{ finalize(b) }` |
+| [`late_init`](crate::core::registry::FeatureBuilder::late_init)(`Arc<dyn `[`LateInit`](crate::core::registry::LateInit)`>`) | a build hook that runs once the language is built; either round | yes, an object `{ late_init(lang, diags) }` |
 | [`style_def`](crate::core::registry::FeatureBuilder::style_def)([`StyleDef`](crate::core::registry::StyleDef)) / [`script_def`](crate::core::registry::FeatureBuilder::script_def)([`ScriptDef`](crate::core::registry::ScriptDef)) | a style or script definition that a rule or an emitter requires by identifier | yes |
 | [`digest_input`](crate::core::registry::FeatureBuilder::digest_input)(bytes) | extra bytes for the registry digest | yes |
 | [`feature`](crate::core::registry::FeatureBuilder::feature)() | (reads) the feature's registered name | yes |
@@ -526,15 +547,30 @@ written under, a [`SyntaxDef`](crate::lang::mint::SyntaxDef), and the
 [`crate::lang::mint`] builds the techy packages and specifications a parse resolves
 against (this step is called minting), so every parsed node carries its element directly.
 
-[`SyntaxDef`](crate::lang::mint::SyntaxDef) has five forms:
+[`SyntaxDef`](crate::lang::mint::SyntaxDef) has seven forms:
 
 | variant | source form |
 |---|---|
 | `Macro { args }` | `\name` followed by its arguments |
 | `Environment { args, body }` | `\begin{name}…\end{name}`, the arguments after `\begin{name}` |
 | `Inclusion { args }` | a macro that brings in another file's content (`\input{…}`), read by the language's own inclusion parser ([`crate::lang::input`]); one argument must be named [`REFERENCE_ARGUMENT`](crate::lang::input::REFERENCE_ARGUMENT), else minting reports [`MintError::NoReferenceArgument`](crate::lang::mint::MintError::NoReferenceArgument) |
+| `Placing { args }` | a placing command, a macro whose node places a tree that an assembly stage adds; declared with [`placing_command`](crate::stdlib::placing::placing_command) (**Assembly stages and placing commands** below) |
 | `Specials { trigger, args }` | a special character sequence (`~`, `--`) followed by its arguments |
-| `Synthesized` | no syntax: the element is never parsed; only a rewrite stage or a lowering stage creates nodes of it (a heading's number, a pointer to another node's argument); the declaration lists no name |
+| `Synthesized` | no syntax and no arguments: the element is never parsed; a program creates each node, with a specification made from the element value ([`FlmSynthesizedSpec`](crate::lang::mint::FlmSynthesizedSpec)): a rewrite stage, a lowering rule (a heading's number), or, as a [`SynthesizedPiece`](crate::lang::copy::SynthesizedPiece) through [`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value), a stage building a synthesized value (a tree held outside the document's trees), an assembly stage or a piece's node builder (the node at which a list is shown); at most one content slot, whose name the program gives, and an optional payload (a pointer to another node's argument); a stored tree records the element's name alone, read back only if one element value has that name in the reading registry; the declaration lists no name |
+| `Unwritten { key, args }` | no syntax, nodes with the arguments `args`: the element is never parsed; a program builds each node, with the content of its arguments, as a part of a composed tree ([`UnwrittenPiece`](crate::lang::copy::UnwrittenPiece), from [`BuiltLang::unwritten_spec`](crate::lang::BuiltLang::unwritten_spec)), and the aspects and rules read it as a parsed node with the same arguments (a heading built by [`heading_node`](crate::stdlib::features::headings::heading_node), with its `\label` fields); a program and a stored tree name the declaration by (feature, element name, `key`), so several element values may share one name (one per heading kind for `flm.heading`); a key declared twice by one feature for one element is reported ([`MintError::UnwrittenKeyTwice`](crate::lang::mint::MintError::UnwrittenKeyTwice)); the declaration lists no name, and its modes and weak mark are ignored |
+
+Choosing between the two forms that no document writes: `Synthesized` for a node that a
+rewrite stage or a lowering rule creates, or a node with one content slot or a payload;
+`Unwritten` for a node whose arguments (content, tack-on fields such as `\label`) the
+aspects and rules read as on a parsed node, or for several element values under one name,
+in composed trees only. Neither form decides whether a node counts in the document
+(numbered, reached by a reference to its label, listed in the table of contents): the
+aspects of the element value decide, and so does the node's place, in a tree of the
+document or in a synthesized value (a tree held outside the document's trees, which no
+stage that reads the whole document reads; [synthesized
+values](crate::guide::concepts_overview#synthesized-values)). The marker of a list (the
+node at which the list is shown) is a `Synthesized` node in a tree of the document; the
+heading of the document that it holds is an `Unwritten` node, numbered and listed as its kind says.
 
 A declaration is available in text mode only unless it lists its parsing modes with
 [`ElementDef::modes`](crate::lang::mint::ElementDef::modes): `[Mode::Math]` for a command
@@ -544,8 +580,18 @@ define one name in modes that do not overlap do not clash. A declaration is ordi
 unless marked weak ([`ElementDef::weak`](crate::lang::mint::ElementDef::weak); the guest
 clients' `weak()`, which a helper's declaration also takes after `docs` and `modes`; the
 data form's key `weak`, a boolean, off when absent or `null`): see **Weak declarations**
-below. The data form's keys are `owner`, `names`, `syntax`, `element`, `docs`, `modes`
-and `weak`; any other key is refused.
+below. The data form's keys are `owner`, `names`, `syntax`, `element`, `docs`, `modes`,
+`weak` and `holds_template_text`; any other key is refused.
+
+**The command for the text of a template.**
+[`ElementDef::holds_template_text`](crate::lang::mint::ElementDef::holds_template_text)
+(the guest clients' `holds_template_text()`; the data form's key, a boolean) states that the
+command holds, in a formula, a text or a truth value that a placeholder writes there: the
+instance of a template then holds a use of the command around the characters. `math` states
+it for `\text`; no other declaration of a registry may (`MintError::TemplateTextTwice`).
+Required form (`MintError::TemplateTextForm`): outside a scoped package, a macro of one name,
+available in math mode, with one plain mandatory argument read in text mode. In a registry
+without such a command, a text in a formula is the Error `flm.userdefs.text-in-formula`.
 
 **Arguments.** Each is an [`ArgDef`](crate::lang::mint::ArgDef): the parser that reads
 it ([`kind`](crate::lang::mint::ArgDef::kind): a standard kind or a parser of the
@@ -576,11 +622,18 @@ shorthands settings may write in its place; table in
 | [`OptionalAnyDelimitedGroup`](crate::lang::mint::ArgStdKind::OptionalAnyDelimitedGroup) | `optional-any-delimited-group` | the same, optional | `AnyDelimitedOptional` |
 | [`BracedOnly`](crate::lang::mint::ArgStdKind::BracedOnly) | `braced-only` | a `{…}` group and nothing else | `BracedOnly` |
 | [`Embellishments`](crate::lang::mint::ArgStdKind::Embellishments) | `embellishments`; `markers`: one character each, at least one | marker–expression pairs in any order, each marker at most once (`\name_{a}^{b}`); absent when no marker follows; techy's `split_embellishments` reads the pairs back by marker | `e{<chars>}` |
-| [`KeyVals`](crate::lang::mint::ArgStdKind::KeyVals) | `key-vals` | an optional `[key=value,…]` group, parsed as `Optional`; the element reads the pairs itself | none |
+| [`KeyVals`](crate::lang::mint::ArgStdKind::KeyVals) | `key-vals`; `plain_form` (`false` by default), `keys`: `[{name, value, docs}]`, distinct names, `value` an argument (`{syntax: key-value}` by default) (none by default), `additional_keys` (`false` by default: another key is the Error `flm.key-vals.unknown-key`) | an optional `[key=value,…]` group read as a list of entries, each key and value a node; `plain_form: true`: without a comma or `=` at its top level, it is ordinary content (`\item[My tag]`); read with `key_vals_argument` (below) | none |
+| [`KeyValue`](crate::lang::mint::ArgStdKind::KeyValue) | `key-value` | the default form of a key's value: one `{…}` group, or the content up to the next comma | none |
+| [`CommaList`](crate::lang::mint::ArgStdKind::CommaList) | `comma-list`; `optional`, `chars` (both `false` by default) | a list of items separated by commas in a `{…}` group (no single token), or, with `optional`, in an optional `[…]` group; with `chars`, the items are plain characters kept as typed (`\ref`'s targets); read with `key_vals_argument` | none |
 | [`CharsGroup`](crate::lang::mint::ArgStdKind::CharsGroup) | `chars-group` | a `{…}` group read as plain characters (`\label{sec:intro}`); comments and nested groups are recognized, and a template's placeholder stays one | none |
 | [`Verbatim`](crate::lang::mint::ArgStdKind::Verbatim) | `verbatim`; `delimiters`, absent for the closer matched to the opener | raw text between delimiters (`\verbcode\|…\|`); nothing is recognized but a template's placeholder | `v`, `v<c1><c2>` |
 | [`TackOn`](crate::lang::mint::ArgStdKind::TackOn) | `tack-on`; `fields`: `[{name, args, repeatable, docs}]`, distinct names, `args` an argument list (none by default), `repeatable` `false` and `docs` empty by default | the fields ([`TackOnField`](crate::lang::mint::TackOnField)) absorbed at the argument's position in a call, after the arguments declared before it, as `\section{…}` absorbs `\label{…}` | none |
 | [`Terminated`](crate::lang::mint::ArgStdKind::Terminated) `{ terminator, repeat_char, opener, head, raw }` | `terminated`; `terminator`; `repeat_char` (absent: none), `opener` and `head` (empty by default), `raw` (`false` by default) | everything up to a terminator, matched before any other markup: prefix = run of `repeat_char` (any length) + `opener`; terminator = `head` + the same run + `terminator`; content parsed (`raw: false`) or raw text in a verbatim-class group (`raw: true`); nothing trimmed; techy's `TerminatedArgumentParser`; `MissingArgumentTerminator`, `ExpectedArgumentOpener` | `u<term>` (content), `U<term>` (raw), `f<c><term>` (content after a run of `<c>`), `F<c><term>` (raw); the code span is a specials `` ` `` with one argument ``` F`` ```; no code sets `opener` or `head` |
+
+Give each switch of a command a key, and declare a star or another marker only as a
+shorthand of one: a template passes keys on (`\section[#{o}]{…}`), and no placeholder can
+provide a marker or an embellishment ([the
+rule](crate::guide::language_syntax#what-a-template-passes-on)).
 
 An argument's syntax in data is read by one reader only:
 [`arg_def_from_code`](crate::lang::mint::arg_def_from_code) (one code; an
@@ -610,9 +663,9 @@ standard kind, else an error). JavaScript guests: `new ArgDef(syntax)` and
 in `flm.d.ts`); `arg_def_from_code(code)` asks FLM. Rust guests: `ArgDef::new(kind)` and
 `ArgDef::named(name, kind)` take the guest's own `ArgStdKind`, whose `TackOn { fields }`
 holds `TackOnField`s of guest `ArgDef`s; `ArgDef::from_code(code)` and
-`ArgDef::named_from_code(name, code)` read a code locally with flm-core's reader (in
-`define` too; a text that is no code is `ExtError::Core` of kind `arg-code`, flm-core's
-message); the guest has no `arg_def_from_code`. Both guests set the movable mark with
+`ArgDef::named_from_code(name, code)` read a code locally with flm-core's reader (a text
+that is no code is `ExtError::Core` of kind `arg-code`, flm-core's message); the guest has
+no `arg_def_from_code`. Both guests set the movable mark with
 `.movable()` on their `ArgDef` (data: `movable`). An argument crosses as data both ways:
 `label_fields_arg()` (and, in JavaScript, `arg_def_from_code`) answers one written with its
 code or its structured syntax, its events under `events`.
@@ -671,14 +724,15 @@ node; [the rule](crate::lang::movable#the-rule)). The block-structure pass check
 content of every argument declared movable on its input tree, whatever the layout, the
 opaque wrapper or where the command stands, and reports each node
 [`tied_nodes`](crate::lang::movable::tied_nodes) returns as the Error
-`flm.movable.tied-to-place`
-([`TiedToPlace`](crate::lang::movable::TiedToPlace)) at the node, the argument named by its
-name or its position; the node is left as written. The mark is independent of the layout
-and the opaque wrapper; [`arg_is_movable`](crate::lang::mint::arg_is_movable) reads it
-back. On a user definition's argument, the mark is read on the use sites a plan keeps (a
-use site a plan expands is checked through its expansion). For a value that is only part
-of an argument (the value of one key), the element checks it itself:
-[`tied_nodes`](crate::lang::movable::tied_nodes) over the value's nodes
+`flm.movable.tied-to-place` ([`TiedToPlace`](crate::lang::movable::TiedToPlace)) at the
+node, the argument named by its name or its position; the node is left as written. The
+mark is independent of the layout and the opaque wrapper;
+[`arg_is_movable`](crate::lang::mint::arg_is_movable) reads it back. On a user
+definition's argument, the mark is read on the use sites a plan keeps (a use site a plan
+expands is checked through its expansion). The value of a key is declared movable on the
+key (`KeyValsKey::new("alt").value(ArgDef::new(ArgStdKind::KeyValue).movable())`), and the
+error names the key and the command holding the list. An element may instead check a value
+itself: [`tied_nodes`](crate::lang::movable::tied_nodes) over the value's nodes
 ([`WrittenPiece::node`](crate::lang::copy::WrittenPiece::node) of each piece), each result
 reported with [`TiedNode::condition`](crate::lang::movable::TiedNode::condition) and
 [`CommandPart::Key`](crate::lang::movable::CommandPart::Key), where the element reports
@@ -686,12 +740,48 @@ its other problems (as the headings feature does for `alt`). No standard declara
 the mark. Extensions: `tied_nodes(nodes)` of `flm:lang/movable` (Rust guests:
 `flm_ext::guest::lang::movable`) takes nodes as `chars_text` does and answers a list of
 `{ node, reason }` (`TiedReason`: `"replaced"`, `"numbered"`, `"labeled"`), holding nodes
-of the content given only; the nodes of a key's value are the `node` pieces of the entry's
-`value_pieces()`. The interface has no `TiedNode::condition`: the element reports each
-node with a diagnostic of its own, `at` the node, its message worded as `TiedToPlace`'s
-(the node and the holding command as written, a command with its backslash, an
-environment by its name, told apart by `body()`, `null` for all but an environment;
-`Numbered` or `Labeled` in front for those reasons).
+of the content given only; the nodes of a key's value are the `content()` of the value, in
+the list `key_vals_argument` (`flm:lang/mint`) reads. The interface has no
+`TiedNode::condition`: the element reports each node with a diagnostic of its own, `at`
+the node, its message worded as `TiedToPlace`'s (the node and the holding command as
+written, a command with its backslash, an environment by its name, told apart by `body()`,
+`null` for all but an environment; `Numbered` or `Labeled` in front for those reasons).
+
+**Key-value and comma-separated arguments**
+([`KeyVals`](crate::lang::mint::ArgStdKind::KeyVals),
+[`CommaList`](crate::lang::mint::ArgStdKind::CommaList)) are read as a list during the
+parse. Declare the accepted keys
+([`KeyValsKey::new(name)`](crate::lang::mint::KeyValsKey), `.value(ArgDef)`, `.docs(…)`):
+a value's `ArgDef` sets its layout, mode, movable mark or role. Set `additional_keys: true`
+where any other key is accepted too, as in `\ref`, whose keys name the wording variants of a
+counter style. The value of a key that is not declared is read in the default form. Read
+the list with [`key_vals_argument(node, name)`](crate::lang::mint::key_vals_argument):
+`Ok(None)` if not
+written, `KeyValsArgument::Plain(nodes)` for a plain form, else
+`KeyValsArgument::List(list)`; `list.iter()` in the order written, `list.get(key)` the
+last entry of a key; `entry.key()` the key's text (an error if it contains a command),
+`entry.key_nodes()` the nodes of a comma list's item, `entry.value()` `None` without `=`,
+`value.content()` the value's nodes without its braces. All are nodes of the document
+(lower them; report `at` them). The parser reports syntax only (content after a braced
+value: `core.arguments.unexpected-content-after-value`). FLM reports each entry with a key
+that the declaration does not accept, for every construct alike
+([`UnknownKey`](crate::lang::mint::UnknownKey), `flm.key-vals.unknown-key`; [the
+rule](crate::lang::mint::keyvals#the-check-of-the-keys)): skip such an entry, and report only
+a missing or an invalid value of a declared key. A repeated key is not an error: the last entry
+counts. The node of a value has the structural element
+`flm.key-vals.value` ([`KEY_VALS_VALUE`](crate::lang::structural::KEY_VALS_VALUE));
+lowering the whole argument as content is the Error `flm.lowering.key-value-not-read`
+([`KeyValueNotRead`](crate::stdlib::backends::lowering::KeyValueNotRead)) at each value.
+The block-structure pass keeps keys, items and separators as written and lays out each
+value's content. JavaScript:
+`new ArgDef({ syntax: "key-vals", keys: [{ name: "alt", value: new ArgDef({ syntax: "key-value" }).movable() }] })`,
+and `key_vals_argument(node, "options")` of `flm:lang/mint` answers `null`, `{ plain }` or
+`{ list }` (`?.list?.get("alt")?.value()?.content()`); Rust guests:
+`flm_ext::guest::lang::mint`.
+[`parse_keyval_drop_annotations`](crate::techy::extract::parse_keyval_drop_annotations)
+(`flm:techy/extract`) is only for content the construct splits itself: it returns copies
+([declaring and reading such an
+argument](crate::guide::extending#a-key-value-argument-and-a-comma-separated-argument)).
 
 **Environment bodies.** A [`BodyDef`](crate::lang::mint::BodyDef) gives the body's
 [`BodyLayout`](crate::lang::mint::BodyLayout) (`Inline`, `Blocks`, or `FromRole`, the
@@ -815,7 +905,9 @@ syntax, the argument carries a parser object: a type implementing techy's
 `ArgumentParser<Flm>` (the reading) and
 [`FlmArgumentParser`](crate::lang::mint::FlmArgumentParser) (what FLM needs beyond it:
 the bytes of its identity for the registry digest, its tack-on fields, its shape for a
-definition written back, a short description of its syntax for the settings' schema). The
+definition written back, a short description of its syntax for the settings' schema, and,
+where its value in the template of a user definition is not content, the reader of this value
+([`value_reader`](crate::lang::mint::FlmArgumentParser::value_reader))). The
 name, mode, layout, scoped packages, state events, opaque wrapper, movable mark and
 documentation stay on the `ArgDef`; minting applies the mode, the packages and the events around the parser,
 which finds their effect in `cx.state`, and places what the parser read under the opaque
@@ -931,26 +1023,25 @@ assert!(body.parser.is_some());
 ```
 
 **Reading an argument as characters.** A label, a reference target or an address (any
-argument an element reads as characters) is declared so that its text is kept as typed:
-a characters-only group (`CharsGroup`) is placed under an opaque wrapper by
-construction, a verbatim argument (`Verbatim`) yields a verbatim group, and any other
-kind is declared `.with_opaque_wrapper()`. It is read with
-[`read_chars`](crate::lang::text::read_chars), the only reader of content as
-characters. It returns the content as [segments](crate::lang::text::CharsSegment): runs
-of characters, and the placeholder nodes of a user definition's template that was not
-expanded (only a template lowered unexpanded holds one: a kept definition's recomposed
-LaTeX, or a list's own label template). It refuses a command or mathematics
-([`NotCharacters`](crate::lang::text::NotCharacters)). A caller with no use for a
-placeholder calls [`chars_text`](crate::lang::text::chars_text) (the characters, or
-`None`); never techy's `content_as_chars`, which fails on a placeholder. A **lowering
-rule** reads characters with
+argument an element reads as characters) is declared so that its text is kept as typed: a
+characters-only group (`CharsGroup`) and a comma list of characters (`CommaList` with
+`chars`) are placed under an opaque wrapper by construction, a verbatim argument
+(`Verbatim`) yields a verbatim group, and any other kind is declared
+`.with_opaque_wrapper()`. It is read with [`read_chars`](crate::lang::text::read_chars),
+the only reader of content as characters. It returns the content as
+[segments](crate::lang::text::CharsSegment): runs of characters, and the placeholder nodes
+of a user definition's template that was not expanded (only a template lowered unexpanded
+holds one: a kept definition's recomposed LaTeX, or a list's own label template). It
+refuses a command or mathematics ([`NotCharacters`](crate::lang::text::NotCharacters)). A
+caller with no use for a placeholder calls [`chars_text`](crate::lang::text::chars_text)
+(the characters, or `None`); never techy's `content_as_chars`, which fails on a
+placeholder. A **lowering rule** reads characters with
 [`chars_at_lowering`](crate::core::lowering::chars_at_lowering) and returns its
-[`LowerError::PlaceholderCharacters`](crate::core::lowering::LowerError::PlaceholderCharacters)
-unchanged (`?`): the rule that spliced the template then acts on it (the recomposed LaTeX
-expands the use sites of that kept definition). A rule that computes on content as
-written, markup included, calls
-[`spelling_at_lowering`](crate::core::lowering::spelling_at_lowering) before it computes
-and returns its error the same way.
+[`LowerError::NeedsUseSite`](crate::core::lowering::LowerError::NeedsUseSite) unchanged
+(`?`): the rule that spliced the template then acts on it (the recomposed LaTeX expands
+the use sites of that kept definition). A rule that computes on content as written, markup
+included, calls [`spelling_at_lowering`](crate::core::lowering::spelling_at_lowering)
+before it computes and returns its error the same way.
 
 **Fields.** A field is a macro that a construct absorbs as data rather than as content
 (`\label` after a heading; `\\`, `\label`, `\tag` and `\nonumber` in a display-math
@@ -1044,7 +1135,24 @@ one predicate that the rule's reader also follows
 **Templates with values a feature computes.** Declare the macros as
 [`Definition`](crate::lang::rewrites::userdefs::Definition)s with extra placeholders
 ([`Definition::extra_placeholder`](crate::lang::rewrites::userdefs::Definition::extra_placeholder),
-`#{name}` or `#[…]{name}`); compile them with
+`#{name}` or `#[…]{name}`, which stand for content;
+[`extra_placeholder_with_shape`](crate::lang::rewrites::userdefs::Definition::extra_placeholder_with_shape)`(name,
+substitution, shape)` for a name that holds data: a path `#{name.key}` or a loop over it
+needs [`Shape::Unknown`](crate::lang::rewrites::userdefs::Shape::Unknown), below which
+nothing is checked, or
+[`Shape::stated`](crate::lang::rewrites::userdefs::Shape::stated)`(impl StatedShape)`;
+script: `"content"`, `"scalar"`, `"unknown"`, `{ list }`, `{ map }`, `{ one_of }`). An entry
+written as in the settings of `userdefs` is read by
+[`DefinitionData`](crate::stdlib::features::userdefs::DefinitionData)
+(`DefinitionData::entry_schema()`, in a script `DefinitionData.entry_schema()`, callable at
+load: the JSON Schema of an entry with its marks and its `$defs`, to compose the schema of
+the feature's own entries from; `.definitions(kind, name)`; in a script it answers data, to which `expand` and
+`extra_placeholders` are added:
+`new UserDefinition({ ...form, expand: ExpandPolicy.Always, extra_placeholders })`;
+`flm.d.ts` declares the data as `Definition`, whose methods they lack, so a type-checked
+script writes
+`new UserDefinition(/** @type {any} */ ({ ...form, expand, extra_placeholders }))`).
+Compile them with
 [`UserDefinition::compile_with`](crate::lang::rewrites::userdefs::UserDefinition::compile_with)
 in a late-initialization hook; register each element with an `Expand` of your own through
 [`UserDefinition::element_def_with`](crate::lang::rewrites::userdefs::UserDefinition::element_def_with)`(owner,
@@ -1052,18 +1160,35 @@ name, hook)`, its type name given by
 [`element_name_under`](crate::stdlib::features::userdefs::element_name_under)`(prefix,
 &definition)` and lowered by the rule
 [`expand_in_tree_rule_for`](crate::stdlib::features::userdefs::expand_in_tree_rule_for)`(name,
-&definition)`. In the hook, take the templates of
+&definition)`. Give a definition that a hook computes the policy `always` in two places,
+`definition.expand(ExpandPolicy::Always)` and the hook's
+[`Expand::policy`](crate::lang::rewrites::userdefs::Expand::policy) (default of both:
+`per-plan`). A `per-plan` one makes its lowering rule require
+[`EXPANDED`](crate::stdlib::features::userdefs::EXPANDED), which excludes the
+[`KEPT`](crate::stdlib::features::userdefs::KEPT) that `latex-recomposed` requires for the
+document's own `per-plan` definitions, so no plan is found. In the hook, take the
+templates of
 [`variant_for_use`](crate::lang::rewrites::userdefs::UserDefinition::variant_for_use)`(&site)`
 (its `Err` is the condition to report at the use site) and instantiate them with bindings
-that give the extra names' content and pass every other reference to
+that give the extra names' values and pass every other reference to
 [`DefinitionBindings::new(site, &variant)`](crate::lang::rewrites::userdefs::DefinitionBindings):
 [`ExtraValues`](crate::lang::rewrites::userdefs::ExtraValues) keyed by name and
 substitution text (`placeholders()` and `substitution_text(node)` of `variant.template()`
 and of each template of
 [`variant.defaults()`](crate::lang::rewrites::userdefs::ModeVariant::defaults) list the
-keys; `.template`, `.tree`, `.no_value`; a pair not held is `Unresolvable`) and
-`values.over(&base)`, or an implementation of `PlaceholderBindings`.
-A computed value is a finished tree
+keys; `.template`, `.tree`, `.value` (a
+[`TemplateValue`](crate::lang::rewrites::userdefs::TemplateValue) of any type), `.no_value`;
+a pair not held is `Unresolvable`) and
+`values.over(&base)`, or an implementation of `PlaceholderBindings`. A script's
+`placeholders()` answers `{ written, target, path, substitution, function }` per reference;
+`target` is `{ argument }`, `"body"`, `{ extra }` or `{ loop_variable }` (Rust:
+[`PlaceholderTarget`](crate::lang::rewrites::userdefs::PlaceholderTarget)), and the loop
+gives a loop variable its value, never the hook.
+[`xp.argument_values(site, &variant)`](crate::lang::rewrites::userdefs::Expander::argument_values)
+reads the values from which a hook computes: per argument `{ name, number, value }`, and
+`body`; for an argument that the use writes, content, a list (`comma-list`) or a map
+(`key-vals`), and the default's value or `Absent` for one left out.
+Computed content is a finished tree
 ([`PlaceholderValue::Tree`](crate::lang::rewrites::userdefs::PlaceholderValue::Tree)),
 which a feature may compile once with
 [`compile_template_with`](crate::lang::rewrites::userdefs::compile_template_with)
@@ -1071,11 +1196,70 @@ through [`compile_in_modes`](crate::lang::rewrites::userdefs::compile_in_modes) 
 each parsing mode where it compiles). A template with extra placeholders only (no use
 site's arguments) is instantiated from a lowering rule with
 [`instantiate`](fn@crate::lang::rewrites::userdefs::instantiate)`(&span, &template,
-&ValueBindings::new().with(name, tree), GuardPolicy::StackBudget)`
-([`ValueBindings`](crate::lang::rewrites::userdefs::ValueBindings): an extra name
-without a tree is `NoValue`, an argument or the body `Unresolvable`), on a worker thread.
+&ValueBindings::new().with(name, tree), GuardPolicy::StackBudget, &mut diags)`
+([`ValueBindings`](crate::lang::rewrites::userdefs::ValueBindings): `with_value(name,
+value)` for a value of any type; an extra name
+without a value is `NoValue`, an argument or the body `Unresolvable`), on a worker thread.
+It reports to `diags` ([`FlmDiagnostics`](crate::lang::FlmDiagnostics)) and returns the tree
+all the same for a list or a map written directly (`flm.userdefs.unwritable-value`), for a
+text in a formula where no command is stated for it (`flm.userdefs.text-in-formula`), for
+a function that fails (`flm.userdefs.placeholder-function-failed`) and for content or a text
+that `\IfBoolean…` tests and that is neither `true` nor `false`
+(`flm.userdefs.bad-truth-value`); the `instantiate` of the
+extension interface, which takes no diagnostics, fails in these cases.
 The public guide describes it under [Templates with values the feature
 computes](crate::guide::extending#templates-with-values-the-feature-computes).
+
+**Placeholder functions.** `b.placeholder_function(name, docs, f)`; a template of any
+feature or setting writes `#[name]{a, b}`. Rules:
+
+- Input: one [`TemplateValue`](crate::lang::rewrites::userdefs::TemplateValue) per
+  reference, in order, no context; the number and the types are the function's to check.
+  An argument of a user definition that the use writes, or that has a default value, is
+  `Content` (script: a `Nodes`), and `Absent` (`null`) otherwise. Two kinds are not content
+  ([`value_reader`](crate::lang::mint::value_reader)): a `comma-list` argument is a `List` of
+  `Content` (script: an array; `names.map(chars_text)`), and a `key-vals` argument a `Map`
+  from each written key to `Content`, to a `List` or a `Map` for a key whose declared `value`
+  is a `comma-list` or a `key-vals`, or to `true` for a key without `=` (script: an object;
+  `o.unit`, `o.log === true`); the plain form is `Content`. The definition declares the
+  keys that the use may write (`keys`, or `additional_keys: true` for any key). Read
+  content with [`chars_text`](crate::lang::text::chars_text) (`None`/`null` where it holds
+  a command or
+  mathematics). Script values: `null` (absent), boolean, number, string, array, object,
+  `Nodes`.
+- `#{title}` of a theorem heading and `#{term}` of a term's lead-in reach the function as a
+  node that points to the content of the document: `chars_text` answers `None`; the function
+  can return the node.
+- Output: one value; a text is characters, never markup. Rust: a part of content is copied
+  into a tree of its own with
+  [`copy_run_into_value`](crate::lang::copy::copy_run_into_value). Script: content is a
+  `Nodes` or a `Node` (one node); an array is always a list, each item a value, also an array
+  of nodes (`[...nodes]`: one content per node); a list or a map that is the only content of an
+  entry of a list argument gives its entries (`\ref{#[f]{a}}`, `\section[#[f]{o}]{…}`, [the
+  rule](crate::guide::language_syntax#lists-given-to-a-command)); join nodes and `Nodes` into one content with
+  `Nodes.from([a, b])` (`Nodes.from([])` is empty content); `undefined` is `null`; a function,
+  a promise, another class instance or `NaN` is a failure. A list that a placeholder writes
+  directly is the Error `flm.userdefs.unwritable-value`.
+- Failure: `Err(text)`, or a thrown exception, whose message is the text. In a user
+  definition and a piece of the metadata: `flm.userdefs.placeholder-function-failed`, and
+  the placeholder is absent. Every other template: the whole element fails ([the
+  cases](crate::lang::rewrites::userdefs::function#failure)).
+- Type-checked script: the parameters have the type `TemplateValue`, so narrow
+  (`given instanceof Nodes`, from `flm:techy/node`) or annotate
+  (`(/** @type {Nodes} */ given) => …`) before `chars_text(given)`.
+- Configuration that changes the result goes to `digest_input`; the digest covers the
+  feature and the name of the function, not its code.
+
+Refusals when a template is compiled, by the token `reason.kind` of the diagnostic's data:
+`flm.userdefs.bad-placeholder`
+([`PlaceholderProblem`](crate::lang::rewrites::userdefs::PlaceholderProblem):
+`out-of-range`, `unknown-name`, `not-in-set`, `outside-loop`, `invalid-step`,
+`not-an-argument`, `no-body`, `unknown-function`, `missing-reference`, `missing-braces`,
+`default-cycle`; and `unresolvable`, at a use) and `flm.userdefs.bad-foreach`
+([`ForeachProblem`](crate::lang::rewrites::userdefs::ForeachProblem): `invalid-variable`,
+`variable-is-placeholder`, `variable-of-enclosing-loop`, `list-not-placeholder`,
+`not-a-list`, `unknown-key`, `missing-value`, `value-not-accepted`). The public guide:
+[Placeholder functions](crate::guide::extending#placeholder-functions).
 
 ### Reference points, labels and references
 
@@ -1129,7 +1313,16 @@ point. A rule of your own on the recomposed LaTeX writes the labels with
 [`stage_label`](crate::stdlib::features::refs::stage_label) and
 [`stage_label_group`](crate::stdlib::features::refs::stage_label_group) and declares
 what they read and produce (their documentation lists it; among others the safe labels
-table [`SAFE_LABELS`](crate::stdlib::features::refs::SAFE_LABELS)).
+table [`SAFE_LABELS`](crate::stdlib::features::refs::SAFE_LABELS)). The call is
+`stage_label(cx, lw, point, mention, &written.text)?`: `point` is
+`PointId { addr: lw.addr(), index: 0 }` for the node's first point, `mention` the index
+from `label_uses(&node).iter().enumerate()` plus the point's `computed`. A rule there that
+writes a reference's target calls
+[`target_spelling`](crate::stdlib::features::refs::target_spelling) with the
+[`SiteId`](crate::stdlib::features::refs::SiteId) and stages the result with
+[`stage_spelling`](crate::stdlib::features::refs::stage_spelling); it returns the error of
+`target_spelling` unchanged (`?`). Never look a label up in the safe labels table by its
+text.
 
 **An element that refers to a point** through the `refs` feature (the
 [`defterm`](crate::stdlib::features::defterm) feature's `\term` is the model):
@@ -1144,6 +1337,114 @@ carries; make a peer declaration of the resolutions table
 and an absent table means no `refs` feature (write the content alone). The `refs` stages
 resolve and report (`flm.refs.unresolved`); never look a label up yourself.
 
+**A rule for the identities of labels** decides which labels are the same label (labels
+local to a source, to an environment). Labels are compared by
+[`LabelIdentity`](crate::stdlib::features::refs::LabelIdentity) (`scope: Option`, `label`),
+never by text. The standard rule: no scope, the label as written
+(`LabelIdentity::from(label)`). Another rule is a feature with two
+[`Scope::PerTree`](crate::core::stage::Scope::PerTree) stages, both preferred in the plan
+request ([`Overrides::prefer`](crate::core::plan::Overrides::prefer); otherwise
+[`PlanError::Contested`](crate::core::plan::PlanError::Contested)):
+
+| Stage | Reads | Writes |
+|---|---|---|
+| labels | [`REFPOINTS`](crate::stdlib::features::refpoints::REFPOINTS) | [`LABEL_IDENTITIES`](crate::stdlib::features::refs::LABEL_IDENTITIES): `by_point`, from each `PointId` that has labels to one identity per entry of `RefPoint::labels`, same order |
+| targets | [`ELEMENT_INDEX`](crate::stdlib::features::index::ELEMENT_INDEX) (`nodes_with::<dyn Referencing>`), optionally [`LABELS`](crate::stdlib::features::refs::LABELS) to look in the nearest scope first | [`TARGET_IDENTITIES`](crate::stdlib::features::refs::TARGET_IDENTITIES): `sites`, from every `SiteId` to a [`TargetIdentity`](crate::stdlib::features::refs::TargetIdentity) |
+
+1. A label and every reference meant for it receive equal identities; nothing else joins
+   them.
+2. An identity depends on the document and the place of writing, never on the output or the
+   render options.
+3. Scopes are stable from run to run: anchors contain them (`eq-x~~ch1.flm`).
+4. A stage may read the node (source, ancestors) and any declared table that does not depend
+   on the table it writes.
+5. The targets stage also runs over synthesized values. There it decides from the node's
+   span and source ([`written_origin`](crate::lang::written_origin), the origin of the
+   source where the node is written, or of the use site for an expansion). For a target in a
+   user definition's own text (`written_origin(span).is_definition()`) whose identity
+   depends on the use, it answers `TargetIdentity::AtUse`. Its answer for a copied node is
+   not read: the copy keeps the identity of the place where it is written.
+6. Prefer both stages, or neither.
+
+A missing entry is the Error `flm.refs.stage-failed`
+([`StageFailed`](crate::stdlib::features::refs::StageFailed)). A stage or rule that needs the
+identity of a target calls
+[`target_identity`](crate::stdlib::features::refs::target_identity). Messages contain the
+label as written. Complete example: [a rule for the identities of
+labels](crate::guide::extending#a-rule-for-the-identities-of-labels).
+
+In an extension (names from `flm:stdlib/features/refs`, `written_origin` from `flm:lang`),
+both stages have `Scope.PerTree`, and `out.table(NAME).push(item)` takes one item per point
+or site:
+
+```js
+out.table(LABEL_IDENTITIES).push({ point: { addr, index }, identities: [{ scope, label }] });
+out.table(TARGET_IDENTITIES).push({ site: { addr, index }, target: { identity: { scope, label } } }); // or target: "at_use"
+```
+
+`scope` is a text or `null`, `label` is `{ ref_type, ref_label }`. `site_targets(node)`
+returns the labels that a node refers to, in the order of the site indexes;
+`written_origin(node)` returns `{ canonical_path, is_definition }`. Read with `cx.get`, the
+tables hold each identity as text: `eq:x`, or `:SCOPE:eq:x` with a scope (each `:` in the
+scope doubled), and `at-use`. The package's `flm` block prefers both stages, in every workflow
+that its documents use: `flm: { workflows: { html: { prefer: ["wc.identify-labels",
+"wc.identify-targets"] } } }`; a workflow without this preference cannot be planned.
+
+**What a reference resolved to, read by an extension** (names from
+`flm:stdlib/features/refs`; declare `peer_table(REF_RESOLUTIONS, docs)` and
+`reads_opt(REF_RESOLUTIONS)`). A stage that holds a reference node at `addr`:
+
+```js
+const resolution = cx.get(REF_RESOLUTIONS)?.resolutions.site({ addr, index: 0 });
+// { resolved: { point, href, display: { number, content } } }
+// | { unresolved: { target: { ref_type, ref_label } } } | null (no such site)
+```
+
+`index` counts the targets of one `\ref` that have the form `type:label` (in
+`\ref{foo,sec:a}`, `sec:a` has the index 0). `site` answers `null` for a node that is not
+a reference, and for a `\ref` without such a target: test for it before reading the
+fields. `point` is `null` for a target of an external index. In a rule,
+`lw.get(REF_RESOLUTIONS)` answers the same object (`{ addr: lw.addr(), index: 0 }` for
+the rule's own node). `resolutions.sites()`, every site with its resolution, is for a
+stage; in a rule it throws, because the lowerer lends a table for one question.
+
+**An address names a node of a frozen tree, in every round of the lowering**: a tree of
+the document or a synthesized value. In a round after the first, `lw.addr()` and
+`lw.addr_of(node)` answer the address of the node that the staged node comes from, so a
+rule gets from `anchors.id`, `counters.record`, `counters.format`, `refpoints.point`,
+`resolutions.site` and `lw.get_at` the same answers in every round. For the content of a
+value spliced with `lw.splice`, that is a node of the value: the lowering of a tree holds
+the values that its rules splice, and their tables, until its last round has ended.
+`lw.tree(id)` answers the tree that an address names (`lw.tree(lw.addr().tree)`): a tree of
+the document, or a value that the lowering holds; `null` for any other. Never use the `node`
+of an address as an index in the tree that the rule visits, and do not assume that
+`lw.addr().tree` equals `lw.tree_id()` (the content of a note shown in a list of notes keeps
+the address where it is written, and in a later round the content of a spliced value keeps
+its address in the value). A rule may ask about every tree of the document; an address in a
+tree that `lw.tree` does not answer, or past the end of its tree, throws. At an address in a
+value, in every round, `lw.placement()` is `null`, and the tables computed tree by tree
+(`flm.refpoints`, `flm.refs.resolutions`) are the value's own. The nodes of an answer
+(`display.number.instances`, the `content` of a record) are nodes of the tree of the
+point, and `lw.addr_of(node)` answers their address.
+
+**The reference points of a document, read by an extension** (`REFPOINTS` from
+`flm:stdlib/features/refpoints`; declare `reads(REFPOINTS)`). A stage that holds a node
+at `addr`:
+
+```js
+const record = cx.get(REFPOINTS).refpoints.point({ addr, index: 0 });
+// { id, point, span: { start, end }, construct } | null (no reference point there)
+```
+
+`point` has the fields of `RefPoint`, every one present (`labels`, `anchor`, `number`,
+`content`, …). `resolved.point` of a resolution is the identifier to ask with, in a rule
+too, whichever tree of the document the point stands in. At a node of a synthesized value
+(a title copied into the table of contents), the tables `flm.refpoints` and
+`flm.refs.resolutions` that a rule reads are the value's own: `refpoints.point` answers
+`null` there for a point of the document. `refpoints.records()` (tree after tree),
+`refpoints.in_document_order()` and `refpoints.of_tree(tree)` are for a stage; in a rule
+they throw.
+
 ## Tables and stages
 
 A table is typed data that one stage writes beside the frozen trees and other stages
@@ -1154,7 +1455,8 @@ also a capability ([`Table`](crate::core::data::table::Table)). Implement `Table
 piece](crate::core::data::table::PieceClass), the part of a table that one stage
 invocation produced; a per-tree stage's table pieces arrive in the run's order of the
 trees);
-[`project`](crate::core::data::table::Table::project) (the value for dumps and tests)
+[`project`](crate::core::data::table::Table::project) (the value as plain data, for
+dumps, tests, the stages of extensions and the compose templates that list the table)
 and [`piece_class`](crate::core::data::table::Table::piece_class) (whether a table
 piece states a fact about the document as a whole, which [value
 catch-up](crate::guide::concepts_overview#value-catch-up) needs) have defaults. A value
@@ -1164,7 +1466,8 @@ writers refer to the table by the Rust type
 ([`StageCx::get_singleton`](crate::core::run::StageCx::get_singleton),
 [`StageOut::table_singleton`](crate::core::data::store::StageOut::table_singleton)).
 
-The two kinds of stage:
+The two kinds of stage that a plan schedules (for an assembly stage, which runs when the
+document is made, see "Assembly stages and placing commands" below):
 
 | | [`RewriteStage`](crate::core::stage::RewriteStage) | [`Stage`](crate::core::stage::Stage) |
 |---|---|---|
@@ -1205,6 +1508,14 @@ insertion of included files (`input`), and the layout in paragraphs and blocks
   option values) and nothing about any document.
 - **Declaring a table written provides its capability, and declaring a table read
   requires it**, so a stage lists its reads and writes and nothing else.
+- **A stage may not read a table that it writes**, neither with `reads` nor with
+  `reads_opt`: when a registered stage declares such a read, `Plan::build` returns
+  [`PlanError::ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable) with the stage
+  and the table. A selected lowering rule that reads the table of lowered trees of its own
+  backend (`flm.lowered.<backend>`) gives the same error, with the backend's lowering stage;
+  one that reads the table of lowered pieces of its own backend
+  (`flm.lowered.<backend>.pieces`) gives it with the backend's pieces stage. Both stages
+  declare the reads of the selected rules.
 - At run time a stage reads through [`StageCx`](crate::core::run::StageCx):
   [`get`](crate::core::run::StageCx::get) (declared tables only),
   [`option`](crate::core::run::StageCx::option),
@@ -1310,6 +1621,77 @@ b.rewrite_stage({
   `StagedNodes`, so the recipe pushes each child's sequence into `content` as it is.
 - Worked example: `flm-ext/tests/js/smartdash/main.js`.
 
+### Assembly stages and placing commands
+
+An assembly stage adds trees to a document when a program makes it with
+[`make_doc`](crate::core::assembly::make_doc), before any run; no plan schedules it
+([making a document](crate::guide::document_model#making-a-document)).
+
+- Implement [`AssemblyStage`](crate::core::assembly::AssemblyStage): `decl()` →
+  [`AssemblyDecl::new(name)`](crate::core::assembly::AssemblyDecl::new)`.docs(..)` with
+  one [`.placing_command(command)`](crate::core::assembly::AssemblyDecl::placing_command)
+  per placing command whose sites it receives; the name is unique among every stage of
+  the registry. `assemble(&AssemblyCx, &mut AssemblyOut)` has no error return.
+- [`AssemblyCx`](crate::core::assembly::AssemblyCx): `registry()` and `sites()`, no tree,
+  option value or table. [`AssemblyOut`](crate::core::assembly::AssemblyOut):
+  `add(Position::Before | Position::After, Arc<Fragment>)`, `place(&Site,
+  Arc<Fragment>)` (one tree per site; a second is not added and is reported,
+  [`TwoTreesAtSite`](crate::core::assembly::TwoTreesAtSite)), `error_at(&Site, impl
+  DiagnosticInfo)` (an Error at the use of the command), `report(FlmDiagnostic)` (a
+  diagnostic in a source that the stage made for a tree that it adds).
+  A fragment is finished: parse a text of the feature with
+  [`parse_fragment`](crate::lang::parse_fragment) under `cx.registry().lang()`.
+- Stages run in the registry's order (features, then registration); the walk visits the
+  trees added before, the author's trees, then the trees added after. Added trees take
+  `TreeId`s after the author's trees and are trees of the document in every respect.
+- A placing command: [`placing_command`](crate::stdlib::placing::placing_command)`(b,`
+  [`PlacingCommand::new`](crate::stdlib::placing::PlacingCommand::new)`(element, command,
+  args, |node| record))` declares the element (a block, with the
+  [`RecordUse`](crate::core::assembly::RecordUse) aspect that calls `record`), the
+  command ([`SyntaxDef::Placing`](crate::lang::mint::SyntaxDef::Placing)) and the rule
+  `<element>.lower.default` on every backend, which writes the placed tree at the
+  command (`flm.pres.subtree`) and nothing where none is placed.
+- A [`Site`](crate::core::assembly::Site) gives `node()`, `command()` and
+  `record::<T>()`, the value that `record` returned for that use, and nothing else of the
+  author's trees (no span: report at a site with `error_at`). `record` reads the
+  arguments of the use only, in the trees as parsed, before any rewrite. Sites come in
+  walk order of the author's trees as parsed.
+- The registry build fails for a placing command that no stage lists
+  ([`BuildError::PlacingCommandWithoutStage`](crate::core::registry::BuildError::PlacingCommandWithoutStage))
+  or that two list
+  ([`BuildError::PlacingCommandTwoStages`](crate::core::registry::BuildError::PlacingCommandTwoStages)).
+- Worked example: the feature `signed` of [Trees that a feature adds to a
+  document](crate::guide::extending#trees-that-a-feature-adds-to-a-document) (compiled).
+
+### Assembly stages, pieces and unwritten elements in an extension
+
+The extension API mirrors these items; the guide's section [Trees that an extension adds
+to a document](crate::guide::extending#trees-that-an-extension-adds-to-a-document) states
+each. JavaScript forms (module in parentheses), then what differs:
+
+| item | JavaScript form | what differs from `flm-core` |
+|---|---|---|
+| assembly stage | `b.assembly_stage({ decl(), assemble(cx, out) })`; `new AssemblyDecl(name).docs(t).placing_command(c)` (`flm:core/assembly`) | `assemble` may throw: Error `flm.ext.handler-failed` naming the stage, none of its trees added, the diagnostics reported kept |
+| context | `cx.registry()` (its `lang()`), `cx.sites()` → `Sites` sequence | `site.record()` → array of the plain text of each argument, `null` for an absent optional one |
+| output | `out.add(Position.Before \| Position.After, fragment)`, `out.place(site, fragment)`, `out.error_at(site, id, message, data)`, `out.report({ id, severity, message, data?, at? })` | `report` takes the extension's diagnostic, at the span of `at` (a node of a tree that the stage made), else at an empty span over an empty source of no origin |
+| placing command | `placing_command(b, new PlacingCommand(element, command, args).docs(t))` (`flm:stdlib/placing`) | no `record` function: the record is the arguments' plain text |
+| parsed tree | `parse_fragment(lang, text, origin, layout)` (`flm:lang`); `FragmentLayout.Blocks \| Inline \| InlineOrBlocks` (`flm:model/doc`) | synthetic origin labeled `origin`, default `ParseOptions`; throws only when the parse gives no tree (a stage that catches it reports it with `out.report`) |
+| composed tree | `new Fragment(tree, layout)`, `fragment.tree()` (`flm:model/doc`); `copy_pieces_into_value(registry, pieces, anchor, ValueContent.Own)` (`flm:lang/copy`) | takes the registry (`cx.registry()`, or the `registry` a builder receives) |
+| unwritten element | `SyntaxDef.Unwritten(key, args)`; part `{ unwritten: { owner, element, key, at?, arguments? } }`, each argument `{ content: parts }`, `{ fields: [{ name, arguments }] }` or `null` | a declaration the language does not hold throws |
+| heading | `heading_node(registry, kind, title, labels)` → part, placed as `{ unwritten: part }`; labels `[{ ref_type, ref_label }]`; `heading_kinds(registry)` → `{ kinds: [{ name, level, label_types }] }` or `null` (`flm:stdlib/features/headings`) | — |
+| piece that is a tree | `new PieceDecl(name, element, place, { build(registry) }, docs)`, `.default_on(on)` (`flm:core/piece`); `b.peer_slot(SLOT, decl)` | `build` returns a `Fragment`; a throw: Error, no node of the piece |
+| command that shows pieces | `piece_command(b, new PieceCommand(element, command, args, { shows(record, registry, piece_use) }).docs(t))`; `piece_use.show(piece, written)`, `piece_use.error(id, message, data)` (`flm:stdlib/backends/pieces`) | an object, not a closure; `record` is the arguments' plain text; a throw: Error at the use, no piece shown |
+| table of trees | `cx.get(TREES)?.projection ?? {}` (tree id → piece names); `own_trees(cx, trees)`, `content_trees(cx, trees)` → traversals of `[id, tree]`; `trees_placed_in_pieces(cx, trees, lowered)` → the traversal of the trees that the lowered own trees of the pieces place (written inside their piece, not among the content); `content_trees_outside_pieces(cx, trees, lowered)` → the trees of `content_trees` without those, which a backend writes as the content; `pieces_of_tree(registry, tree)` → the piece names of one tree, with no read of the table | the table is read as data |
+
+Rust guest (`flm_ext::guest`): implement `AssemblyStage`, `BuildPieceNode` and
+`ShowsPieces` (each `-> Result<_, ExtError>`) and pass them as `Arc`;
+`SyntaxDef::Unwritten { key, args }`; `ValuePiece::Unwritten(UnwrittenPiece { owner,
+element, key, at, arguments })` with `ArgumentPieces::{Content, Fields}` and
+`FieldPiece`; `b.peer_slot(pieces::SLOT, Contributed::Piece(piece))`;
+`PieceDecl::tree(..)?`, `PieceCommand::new(..)?`, `Fragment::new(&tree, layout)?`.
+Worked examples: `flm-ext/tests/js/placer/main.js` and the package `assembly` of
+`flm-ext/tests/native/stub/src/lib.rs`.
+
 ## Traversals and sequences in an extension
 
 An extension (JavaScript, WebAssembly, or Rust through the guest client) never receives a
@@ -1325,6 +1707,10 @@ holds costs engine memory (64 MiB by default, `extension.js.limits` /
 | a list of nodes: `children()`, `body()`, `argument_nodes(i)`, `argument_content_nodes(i)` and the `_named` forms, `slot_content_nodes(i)`, a math line's `content`, `Tag.content`, `NumberSource.instances` | `Nodes`, a *sequence* | `len()`, `is_empty()` (no call), `get(i)` (`null` past the end), repeatable `for … of`, spread, destructuring; `null` where the Rust method returns `None` (`body()` of a node without a body) |
 | staged nodes: `lw.lower_children`/`lower_body`/`lower_arg`/`lower_arg_named`/`lower_nodes`/`default`/`splice`, `rs.restage_subtree`/`restage_children`, `xp.instantiate`/`recover`, the `math` library's parts (`group_opening`, `stage_lines`, `write_math_run`, …), `stage_trimmed`, `stage_label_group`, `pres_tree` | `StagedNodes`, a sequence | as `Nodes` |
 | the rows of an extension's own table: `cx.get(name).ext.items()` | `Rows`, a sequence of data rows | as `Nodes`; a row is copied when read |
+| the sites of an assembly stage: `cx.sites()` | `Sites`, a sequence of sites | as `Nodes`; each site a handle (`record()`, `command()`) |
+| the reference points of a document, in a stage: `records()`, `in_document_order()`, `of_tree(tree)` of `cx.get(REFPOINTS).refpoints` | `RefPointRecords`, a sequence of records | as `Nodes`; each record data, whose nodes and trees are handles |
+| the reference sites of a document, in a stage: `cx.get(REF_RESOLUTIONS).resolutions.sites()` | `SiteResolutions`, a sequence of `[site, resolution]` pairs, in the order of the sites' addresses | as `Nodes`; each pair data, whose content and instances are handles |
+| the trees of the content and the own trees of the pieces: `content_trees(cx, trees)`, `own_trees(cx, trees)`, `trees_placed_in_pieces(cx, trees, lowered)`, `content_trees_outside_pieces(cx, trees, lowered)` | a traversal of `[id, tree]` | as `cx.trees()` |
 
 Passing content on: wherever the interface takes several nodes (`chars_text`,
 `read_chars`, `lw.lower_nodes`, `write_math_run`, `line_tex`, …) pass a `Nodes`, or a
@@ -1338,6 +1724,14 @@ length, and its items never become engine objects:
 ```js
 return Lowering.Emit([lw.text(cx, "["), lw.lower_nodes(cx, node.body()), lw.text(cx, "]")]);
 ```
+
+A script builds a `Nodes` with `Nodes.from(items)` (from `flm:techy/node`; each item a `Node`
+or a `Nodes`) and extends any `Nodes` with `push(node)` and `push_all(nodes)`, without a
+crossing where `items` is an array: write `Nodes.from([nodes])` for a sequence of the host,
+since `Nodes.from(nodes)` fetches each of its nodes. The result has every method of a
+sequence and is accepted wherever a `Nodes` is. It is required for one joined content in a
+value of a template (the answer of a placeholder function, `with_value`, `ExtraValues`'
+`value`), where an array is a list.
 
 `[...nodes]` (JavaScript) and `to_vec()?` (Rust) create one engine object per item: use them
 only on a short list the handler needs whole (one argument's content), never on a body or a
@@ -1485,10 +1879,14 @@ with `.docs(…)`.
     [`lang`](crate::core::lowering::Lowerer::lang) (to compile a text of the document
     written in a language of its own, as a list's label template),
     [`addr`](crate::core::lowering::Lowerer::addr) /
-    [`addr_of`](crate::core::lowering::Lowerer::addr_of),
+    [`addr_of`](crate::core::lowering::Lowerer::addr_of) (the keys of the tables: in every
+    round the address of a node of a tree of the document or of a synthesized value, never
+    of a node of the tree that a later round visits),
+    [`tree`](crate::core::lowering::Lowerer::tree) (the tree that an address names),
     [`tree_id`](crate::core::lowering::Lowerer::tree_id),
     [`layout`](crate::core::lowering::Lowerer::layout),
-    [`placement`](crate::core::lowering::Lowerer::placement),
+    [`placement`](crate::core::lowering::Lowerer::placement) (`None` at an address in a
+    synthesized value),
     [`comment_start`](crate::core::lowering::Lowerer::comment_start);
   - reporting: [`require`](crate::core::lowering::Lowerer::require) (records a
     requirement of this node's output: a requirement is an identifier a lowering rule or
@@ -1983,14 +2381,23 @@ writes natively, a lowering stage, an emit stage and a final stage
 1. Names: the backend's and the output's name is the extension's stem or begins with
    `STEM.` (for an extension `profile-NAME`, also `NAME` or `NAME.…`, as for every name it
    declares); `lowered_table_name(backend)` (`flm.lowered.<backend>`) is accepted by
-   `table_named`. Call the API's functions inside `register`, not at a module's top level.
+   `table_named`, and may be called at a module's top level; `new LoweringRule` is called in
+   `register` (what may be called while the extension loads: [The feature
+   interface](#the-feature-interface), the last rule).
 2. Tables: `b.table_named(lowered_table_name(B), StandardTable.LoweredTrees, docs)`; a table
    of your own for the emitted text (`b.table`); `b.table_named(DOC, StandardTable.ArtifactSet, docs)`.
-3. Emit stage, a stage object: `Effect.Compute`, `Scope.Document`, `needs().reads(lowered)`;
+3. Emit stage, a stage object: `Effect.Compute`, `Scope.Document`,
+   `needs().reads(lowered).reads(TREES)` (`TREES` from `flm:stdlib/backends/pieces`);
    `cx.get(lowered).lowered` answers `trees()`, `tree(id)` (a tree or `null`; its
    `root()` is its root node), `requires(id)`, `rounds(id)`, `node_at(addr)` (the node at a
-   position mark's address of the text output, `tree#0/5`, or `null`); walk `cx.trees()` in document
-   order and read each node's `element_name()`, `payload()` (data or `null`), `body()`,
+   position mark's address of the text output, `lowered:tree#0/13`, or `null`; the index
+   counts the nodes of the lowered tree, numbered separately from those of the document's
+   tree, so `tree#0/13`, the address of a node of the document, gives `null`); walk the trees of
+   the content, `content_trees_outside_pieces(cx, cx.get(TREES)?.projection ?? {}, lowered)`
+   (`[id, tree]` in document order, without the own trees of the pieces and without the
+   trees that those place, `trees_placed_in_pieces(cx, trees, lowered)`, which a backend
+   that writes the pieces writes inside their piece), take each lowered tree with
+   `tree(id)`, and read each node's `element_name()`, `payload()` (data or `null`), `body()`,
    `children()`, `is_chars()`, `chars()`, `span_content()`, `slot_count()`, `slot_name(i)`,
    `slot_content_nodes(i)`; push one text. Escape everything the format reserves.
 4. Final stage, a stage object reading that text and pushing
@@ -2022,7 +2429,7 @@ writes natively, a lowering stage, an emit stage and a final stage
    `produces`; mark that rule `OnBackends([B])` and give the element of the document a
    second rule marked `Everywhere` producing shared-vocabulary nodes for other backends.
 10. Not available to a script: regions and `RegionsOutput` (no compose template for the
-    output), the pieces stage, `native_implication`, `ordering`, `collection_member`.
+    output), the pieces stage, `native_implication`, `ordering`.
 
 ### Style and script definitions
 
@@ -2047,8 +2454,8 @@ definitions](crate::guide::concepts_overview#style-and-script-definitions)).
   `File` the host reads, or a `Url` the output loads, written in that order.
 - On the HTML backend, the stage `flm.html.resolve-definitions`
   ([`ResolveDefinitionsStage`](crate::stdlib::backends::html::ResolveDefinitionsStage))
-  collects the requirements of every tree and of every document-level piece
-  ([`Piece`](crate::core::piece::Piece)), adds the host's
+  collects the requirements of every tree of the content and of every piece placed during
+  the render ([pieces](crate::guide::rendering#pieces)), adds the host's
   ([`required_definitions`](crate::stdlib::backends::html::HtmlRenderOptions::required_definitions))
   and the page's own stylesheet, resolves each identifier, applies the render option
   [`definitions`](crate::stdlib::backends::html::HtmlRenderOptions::definitions) (what
@@ -2197,7 +2604,7 @@ the record of how a tree was produced).
 
 [`Bind`](crate::model::options::Bind):
 [`Document`](crate::model::options::Bind::Document) (set with
-[`Doc::with_options`](crate::model::doc::Doc::with_options)),
+[`make_doc`](crate::core::assembly::make_doc)),
 [`Render`](crate::model::options::Bind::Render) (set in
 [`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options)),
 [`Either`](crate::model::options::Bind::Either) (both; the render value replaces the
@@ -2246,26 +2653,59 @@ feature that takes settings implements
   (`config_data`, `options_data`, a feature in JavaScript's `settings`) writes them there
   itself, the default entries of a map combined key by key being its node's `default`
   (`additionalProperties` and `items` add the segment `*`, a `$ref` into `$defs` is
-  followed). In Rust, the six mark calls take a path at any depth (form in
-  [`KeyMark`](crate::core::settings::KeyMark)) and panic when it reaches no node of the
-  declaration's schema;
+  followed; a `$ref` that begins with `#` and is not `#/$defs/NAME` for a definition of the
+  same schema is an error of the declaration). In Rust, the mark calls take a path at any
+  depth (form in [`KeyMark`](crate::core::settings::KeyMark)) and panic when it reaches no
+  node of the declaration's schema;
 - [`merge_entries(path, default_entries)`](crate::core::settings::SettingsDecl::merge_entries)
-  marks an object combined key by key, such as a collection of named things read from a
-  map with [`named::deserialize`](crate::core::settings::named::deserialize);
-  `default_entries` is a `fn() -> Result<Value, String>` writing the default entries as
-  data (usually `|| named::to_data(&Config::default().kinds, "name")`, with
-  [`named::to_data`](crate::core::settings::named::to_data)); it also panics when
-  `default_entries` fails or returns something other than a map. A host that combines
-  several settings sources then combines the entries one at a time;
-- [`remove_false(path)`](crate::core::settings::SettingsDecl::remove_false) marks an
-  object in which a key whose value is `false` is removed (a collection of named things
-  carries it beside `merge_entries`),
-  [`sort_keys(path)`](crate::core::settings::SettingsDecl::sort_keys) an object whose keys
+  marks an object combined key by key; `default_entries` is a `fn() -> Result<Value,
+  String>` writing the default entries as data; it also panics when `default_entries`
+  fails or returns something other than a map. A host that combines several settings
+  sources then combines the entries one at a time. The schema at `path` may admit another
+  form beside the object (`anyOf` a text and an object, as `compose.template`): a value of
+  that form replaces the lower sources and the default entries whole, and an object over it
+  starts from no entry ([`Mark::MergeObjectKeyValues`](crate::core::settings::Mark::MergeObjectKeyValues));
+- [`collection(path, entries, default_entries)`](crate::core::settings::SettingsDecl::collection)
+  declares a collection of named entries, such as one read from a map with
+  [`named::deserialize`](crate::core::settings::named::deserialize) (`default_entries`
+  usually `|| named::to_data(&Config::default().kinds, "name")`, with
+  [`named::to_data`](crate::core::settings::named::to_data)): it marks the object
+  combined key by key and one in which a key whose value is `false` is removed, and, for
+  [`Entries::Records`](crate::core::settings::Entries::Records), its entries combined key
+  by key too (the mark at `path.*`, with no default entries of its own: the lowest source
+  of an entry is the default entry of its name), so that a source that writes one field of
+  an entry keeps the fields that the lower sources give it, the value of one field being
+  replaced whole; the highest-ranked source that writes an entry decides between `false`
+  (the entry removed) and fields (a lower `false` of no effect); the fields the entry type
+  requires are required of the combined entry (`json_schema`), and the schema of what
+  one source may write (`source_json_schema`, which `flm schema` prints for each file)
+  requires none of them; an entry of
+  [`Entries::Whole`](crate::core::settings::Entries::Whole) is replaced whole (a
+  definition whose template refers to its arguments, an entry that is not a map of
+  fields); a part declared from data marks the `additionalProperties` node of a collection
+  of records `merge-object-key-values` too;
+- [`sort_keys(path)`](crate::core::settings::SettingsDecl::sort_keys) an object whose keys
   are taken, in each source, in the order of their names, and
   [`default_on_null(path)`](crate::core::settings::SettingsDecl::default_on_null) a
   setting that `null` gives its default;
 - [`markup(path)`](crate::core::settings::SettingsDecl::markup) marks FLM text, and
-  [`path(path)`](crate::core::settings::SettingsDecl::path) a path to a file.
+  [`path(path)`](crate::core::settings::SettingsDecl::path) a path to a file;
+- rule by type: `markup` and `path` state what a value means, and on a node of a schema
+  given as data that states a `type` they apply only to the values of the types it lists
+  ([`KeyMark::types`](crate::core::settings::KeyMark::types),
+  [`KeyMark::applies_to`](crate::core::settings::KeyMark::applies_to); "By type" in
+  [`KeyMark`](crate::core::settings::KeyMark)), so the alternatives at one path keep
+  their own marks (`anyOf: [{type: string, x-flm-marks: [markup]}, {type: object}]`: a
+  text is FLM, the texts inside a map are not); a Rust mark call and a node without
+  `type` apply to every value; the four combining marks apply at their path whatever the
+  types; two marked nodes at one path that share a type and differ in their marks or in
+  `x-flm-markup` are refused (a data part: `SettingsError`; a Rust `markup` call that
+  disagrees with an earlier reading: panic);
+- `x-flm-markup` ([`MARKUP_KEYWORD`](crate::core::settings::MARKUP_KEYWORD),
+  [`MarkupReading`](crate::core::settings::MarkupReading)), on a node marked `markup`,
+  states how its texts are read; its one key `layout` is `inline` (default) or `blocks`
+  ([`MarkupLayout`](crate::core::settings::MarkupLayout)); the keyword without the mark
+  `markup`, and an unknown key, are refused. A Rust mark call reads the default.
 
 Each type derives `serde::Deserialize` with `#[serde(default, deny_unknown_fields)]`
 (an empty map reads as the default, a misspelled key is refused) and
@@ -2274,7 +2714,9 @@ write its first paragraphs for a person editing a settings file). A crate outsid
 library lists `serde` and `schemars` among its dependencies; no cargo feature of the
 library is involved. [`SettingsDecl::read`](crate::core::settings::SettingsDecl::read)
 reads a map; [`json_schema`](crate::core::settings::SettingsDecl::json_schema) returns
-the schema. Example: [settings given as
+the schema of the value combined from every source, and
+[`source_json_schema`](crate::core::settings::SettingsDecl::source_json_schema) that of
+what one source may write. Example: [settings given as
 data](crate::guide::extending#settings-given-as-data).
 
 **Services.** A service is a value that can be shared across threads (behavior behind a
@@ -2544,7 +2986,7 @@ Guide: [Caches of an extension](crate::guide::extending#caches-of-an-extension).
 - **Examples.** `math-mathjax` (`typeset.mathml`, values, `sqlite`, 90 days, shared;
   key `[MathJax.VERSION, packages, preamble, export_commands, display, TeX]`);
   `profile-pdf-latex` (`latexmk.aux`, folder, 30 days, per document, at `_aux` with
-  `latexmk -auxdir=_aux`).
+  `latexmk -outdir=_aux`: the PDF and the auxiliary files).
 
 ## Build hooks
 
@@ -2559,12 +3001,14 @@ Guide: [Caches of an extension](crate::guide::extending#caches-of-an-extension).
   are exactly two rounds; a feature may register several finalizers, run in order.
 - [`LateInit`](crate::core::registry::LateInit): runs once the **language is built**;
   registered in either round. Its usual use is compiling author-written templates, which
-  may use commands of other features and so cannot be parsed earlier. A problem it finds
-  in the configuration it prepares goes to
-  [`build_diagnostics`](crate::core::registry::FlmRegistry::build_diagnostics) and does
-  not fail the build; returning
-  [`LateInitError`](crate::core::registry::LateInitError) means the hook could not do its
-  own work, and fails the build. It is also the place for a fact about the whole
+  may use commands of other features and so cannot be parsed earlier. Returning
+  [`LateInitError`](crate::core::registry::LateInitError) fails the build: for a failure
+  of the hook itself, and for a configured text that does not compile and that the feature
+  cannot work without (a numbering template; reported once, not in every document). A
+  warning, and a fault in an item that documents use by name and whose uses are reported
+  again (a user definition), go to
+  [`build_diagnostics`](crate::core::registry::FlmRegistry::build_diagnostics), and the
+  registry is built. It is also the place for a fact about the whole
   configuration (whether another definition has the same name), worked out once and
   recorded on the element values it initializes. A value built against the language (a
   compiled template, a parsed tree) that an element's data or aspect reads goes in a
@@ -2661,11 +3105,14 @@ A package that holds the standard features builds them in its build function wit
 
 ## Contribute a piece
 
-A piece is a document-level synthesized value that a backend places before or after the
-document's content (the title, the list of footnotes, the bibliography), built once by
-its builder stage into a table named for the piece and rendered by each backend with its
-own rules ([`Piece`](crate::core::piece::Piece); [pieces](crate::guide::concepts_overview#pieces)).
-A feature offers one with three declarations:
+A piece is a part of the output that a backend places before or after the document's
+content (the title, the list of footnotes, the bibliography), of one of two forms
+([`PieceForm`](crate::core::piece::PieceForm);
+[pieces](crate::guide::concepts_overview#pieces); [the rendering
+guide](crate::guide::rendering#pieces)): a *value*, which its builder stage builds once
+into a table named for the piece, or a *tree of the document*, a node that the `pieces`
+feature adds to every document as a tree of its own. A feature offers a value with three
+declarations:
 
 1. a table of type [`Piece`](crate::core::piece::Piece) named for the piece
    (`table_named::<Piece>(decl.name, docs)`);
@@ -2678,13 +3125,49 @@ A feature offers one with three declarations:
    `peer_slot` to [`flm.pieces`](crate::stdlib::backends::pieces::SLOT), so that the
    feature registers without the `pieces` feature.
 
+A tree of the document is declared with
+[`PieceDecl::tree`](crate::core::piece::PieceDecl::tree)`(name, element, place, node,
+docs)`: a *piece element*, which no author writes (an element declared with
+`SyntaxDef::Synthesized`, for instance) and no other piece names, and the function that
+builds the piece's node ([`BuildPieceNode`](crate::core::piece::BuildPieceNode)), which
+reads the registry and nothing of the document. The `pieces` feature adds the node's tree
+when the document is made (`flm.pieces.add-trees`,
+[`trees`](crate::stdlib::backends::pieces::trees)), and the tree is then a tree of the
+document in every respect.
+
+The table of contents, the lists of notes and the list of cited works are of this form (the
+table of contents is the list of the headings). The node of each list is
+a *marker*, built by [`marker_node`](crate::stdlib::backends::pieces::marker_node), which
+holds the marker's own content
+([`MarkerDecl::content`](crate::stdlib::backends::pieces::MarkerDecl::content)): nothing,
+or, where the list's heading is a heading of the document, the heading node
+([`heading_node`](crate::stdlib::features::headings::heading_node)) that the list's
+[`ListHeading`](crate::stdlib::features::headings::ListHeading) builds. A builder stage
+writes the list into a table of type `Piece`. The lowering rule of the piece element,
+built on [`MarkerRule`](crate::stdlib::backends::pieces::MarkerRule), writes, where the
+marker stands, a block of the marker's own content and of that table's value.
+[`declare_marker`](crate::stdlib::backends::pieces::declare_marker) makes the
+declarations of such a piece (its marker element, the piece and the rule) from a
+[`MarkerDecl`](crate::stdlib::backends::pieces::MarkerDecl).
+[`piece_command`](crate::stdlib::backends::pieces::piece_command)
+declares a command with which the author places such pieces in the content; a piece
+placed this way is written at the command, has no region and is not selected. An
+extension declares a tree of the document with `new PieceDecl(name, element, place, {
+build(registry) }, docs)` and such a command with `new PieceCommand(element, command,
+args, { shows(record, registry, piece_use) })` (**Assembly stages, pieces and unwritten
+elements in an extension** above); `marker_node`, `MarkerRule`, `MarkerDecl` and
+`declare_marker` are not offered to an extension.
+
 Nothing else: each backend that places pieces has a
 [`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage) (`flm.<backend>.pieces`)
-that lowers the selected pieces with the rules the plan selected, so a piece is written
-on every backend by the rules of the elements it holds. The render option
+that lowers the selected values with the rules the plan selected and takes the lowered own
+tree of each selected tree of the document, so a piece is written on every backend by the
+rules of the elements it holds. The render option
 [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions) selects the
 pieces: every piece declared on by default that `exclude` does not list, plus every piece
-`include` lists; the builder stage of a piece left out is not scheduled. Its field
+`include` lists. The builder stage of a value left out is not scheduled; a tree of the
+document is lowered in every render, so a builder that its rule reads runs in every
+render, and the piece left out is written nowhere. Its field
 `backends` limits, per backend, the selected pieces that backend places: a backend with an
 entry places only the selected pieces the entry lists. A backend without an entry places
 every selected piece, except a backend whose pieces stage places only the pieces listed
@@ -2695,7 +3178,14 @@ the recomposed LaTeX is such a backend, and without an entry it places no piece.
 **Point at the document's content; never copy it.** A synthesized value states no fact
 about the document: a labeled reference point inside it is refused when the value is
 brought up to date (`flm.pieces.lowering-failed`, the piece left out), and a point it
-states itself has no number and no anchor (`flm.run.missing-entry`). Build the value's
+states itself has no anchor and no number (a numbered one is reported as
+[`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument), an xnote as
+[`xnotes::OutsideDocument`](crate::stdlib::features::xnotes::OutsideDocument), by the
+HTML, plain-text and rendered-LaTeX rules; the recomposed LaTeX reports neither: its
+rules write the LaTeX commands and read no number of FLM, and kept user definitions are
+lowered there as synthesized values, so a report would flag valid documents; in
+particular the math rules of the recomposed LaTeX do not report a numbered line inside a
+value). Build the value's
 own structure (a list, its entries) with
 [`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value)
 ([`SynthesizedPiece`](crate::lang::copy::SynthesizedPiece)), and in place of each
@@ -2720,7 +3210,9 @@ cannot be found is `flm.lowering.region-not-found`, at the pointer. Copying node
 make a value of content not shown as the document's own (a tag's text).
 
 **To replace another feature's builder**, register a `Document`-scope stage of your own
-that writes the same table (`writes(decl.table)`) and prefer it
+that writes the same table (`writes(table)`: for a value, the table
+[`PieceDecl::table`](crate::core::piece::PieceDecl::table) returns; for a list built as a
+value and written by a marker, the table the marker's rule reads) and prefer it
 ([`WorkflowDef::prefer`](crate::core::registry::WorkflowDef::prefer) in a workflow of
 your own, the field `prefer` of [`Overrides`](crate::core::plan::Overrides) for a
 workflow, or [`PlanRequest::prefer`](crate::core::plan::PlanRequest::prefer)); without a preference, two writers of one table are
@@ -2732,6 +3224,7 @@ way](crate::guide::extending#building-a-kinds-list-your-own-way).
 use std::sync::Arc;
 
 use flm_core::core::data::store::StageOut;
+use flm_core::core::data::table::TableHandle;
 use flm_core::core::piece::{Piece, PieceDecl, PiecePlace};
 use flm_core::core::plan::PlanCx;
 use flm_core::core::registry::{
@@ -2748,13 +3241,18 @@ fn closing() -> PieceDecl {
     PieceDecl::new("closing.line", PiecePlace::AfterContent, "a closing line")
 }
 
+/// The piece's table, named as the piece.
+fn closing_table() -> TableHandle<Piece> {
+    TableHandle::new("closing.line")
+}
+
 /// The builder: a `Document`-scope stage writing the piece's table.
 struct BuildClosing;
 
 impl Stage for BuildClosing {
     fn decl(&self) -> StageDecl {
         StageDecl::new("closing.build", Effect::Compute, Scope::Document)
-            .writes(closing().table)
+            .writes(closing_table())
             .docs("writes the closing line")
     }
 
@@ -2772,7 +3270,7 @@ impl Stage for BuildClosing {
             &ParseOptions::default(),
         );
         let content = parsed.ok().map(|fragment| Arc::clone(fragment.tree()));
-        if let Ok(table) = out.table(&closing().table) {
+        if let Ok(table) = out.table(&closing_table()) {
             *table = Piece { content };
         }
     }
@@ -2799,9 +3297,11 @@ builder.use_package(flm_core::math_passthrough::package());
 builder.feature(Arc::new(Closing));
 let registry = builder.build(&RegistryInputs::new())?;
 
-# use flm_core::model::doc::{Doc, DocContent};
+# use flm_core::core::assembly::make_doc;
+# use flm_core::model::doc::DocContent;
 # use flm_core::core::plan::{Overrides, Plan};
 # use flm_core::core::run::{Externals, Run, RunOptions};
+# use flm_core::model::options::OptionValues;
 # use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
 let mut content = DocContent::new();
 for text in ["One.", "Two."] {
@@ -2812,13 +3312,110 @@ for text in ["One.", "Two."] {
     content.place(Arc::new(fragment));
 }
 let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);
-let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none())?;
+let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none())?;
 run.execute(&RunOptions::new())?;
 
-// The piece is lowered by the `\emph` rule like content, and printed last.
-assert_eq!(run.table(TEXT_OUTPUT)?.expect("written").text, "One.\n\nTwo.\n\n2 parts.\n");
+// The piece is lowered by the `\emph` rule like content, and printed last. The
+// count includes the trees of the table of contents, of the list of the
+// footnotes and of the list of cited works, which the `pieces` feature adds to
+// every document beside the two texts.
+assert_eq!(run.table(TEXT_OUTPUT)?.expect("written").text, "One.\n\nTwo.\n\n5 parts.\n");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Build a piece from the metadata
+
+The document's metadata is the option value
+[`DocMeta`](crate::stdlib::features::metadata::DocMeta) (bound per document; the `flm`
+program reads it from the front matter's root keys other than `flm`). A *field* is a root
+key with the JSON Schema of its value
+([`FieldDecl`](crate::stdlib::features::metadata::FieldDecl)); a text at a node marked
+`markup` (by type, with its `x-flm-markup` layout) is FLM, every other value data; an
+undeclared key is kept unchecked. The stage `flm.metadata.parse`
+([`ParseMetadata`](crate::stdlib::features::metadata::ParseMetadata)) writes the table
+`flm.metadata.parsed` ([`PARSED`](crate::stdlib::features::metadata::PARSED),
+[`ParsedMetadata`](crate::stdlib::features::metadata::ParsedMetadata)): the metadata as
+data and the parsed tree of each FLM text by its path. A path is written as in
+`\metadata{…}`: key, then map keys or list positions from 0, joined by `.`
+(`catalog.processing_log.0`); a declared key may not hold `.`.
+
+Steps, the same for a Rust feature and an extension:
+
+1. **Field.** Rust: [`declare_field(b, key, schema)`](crate::stdlib::features::metadata::declare_field)
+   in `register`, a peer contribution to `flm.metadata.fields`
+   ([`FIELDS_SLOT`](crate::stdlib::features::metadata::FIELDS_SLOT)), dropped without
+   the `metadata` feature. Extension: `b.peer_slot(FIELDS_SLOT, { key, schema })` (from
+   `flm:stdlib/features/metadata`; any of the three contribute methods gives a peer
+   contribution; the key is not checked under the stem), or the setting `fields` of
+   `metadata` in its package. The registry build fails on a key with `.`, a schema whose
+   marks cannot be read, a key declared twice (`title`, `author`, `date` and
+   `abstract` are declared by default in the `metadata` feature's setting `fields`).
+2. **Piece.** A [`Piece`](crate::core::piece::Piece) table named as the piece
+   (`table_named::<Piece>`; script: `b.table_named(name, StandardTable.Piece, docs)`)
+   and a [`PieceDecl`](crate::core::piece::PieceDecl) with `peer_slot` to `flm.pieces`
+   (script: data `{ name, place: "before-content" | "after-content", default_on? (true),
+   docs? }`, name under the stem). See [Contribute a piece](#contribute-a-piece).
+3. **Stage.** `Document` scope, `Needs::new().reads(PARSED)`, writes the piece's table.
+   Rust: `parsed.meta().lookup(written)` →
+   `(MetaPath, &Value)` ([`DocMeta::lookup`](crate::stdlib::features::metadata::DocMeta::lookup)),
+   `parsed.text(&path)` → [`ParsedText`](crate::stdlib::features::metadata::ParsedText)
+   (`content()`: the content nodes; `None` for an unmarked, unparsable or self-showing
+   text); compose with
+   [`copy_pieces_into_value(pieces, anchor, ValueContent::Own, lang.guard())`](crate::lang::copy::copy_pieces_into_value)
+   ([`ValuePiece`](crate::lang::copy::ValuePiece): `Node`, `Text`, `Synthesized`,
+   `Command`, `Unwritten`); write `*out.table(&TableHandle::<Piece>::new(name))? = Piece { content }`.
+   Script: `cx.get(PARSED).metadata` with `value_at(path)` (data, `null` when absent or
+   `null`) and `text(path)` (a tree or `null`); `copy_pieces_into_value(cx.registry(),
+   pieces, anchor, ValueContent.Own)` (from `flm:lang/copy`; pieces `{ node }`, `{ text }`,
+   `{ synthesized: { element, slot, at?, body?, payload? } }`, `{ command: { name, at?,
+   arguments? } }`, each argument a list of pieces or `null`, and `{ unwritten: { owner,
+   element, key, at?, arguments? } }`, each argument `{ content: pieces }`, `{ fields }`
+   or `null`); `out.piece(name, tree)`
+   (`StageOut::piece` of `flm-ext`; `out.table(name)` refuses a piece table). No write:
+   the piece holds nothing and is not placed. A rule reads the same table with
+   `lw.get(PARSED)` after `LoweringDecl::reads(PARSED)`.
+4. **Elements.** Each synthesized element of the value (`SyntaxDef::Synthesized`) with
+   its rules. Give each the block role `Block` when it holds or stands between blocks:
+   the block-structure pass gathers a block's inline content into paragraphs and counts
+   an element without a block role as inline.
+
+Points:
+
+- The recomposed LaTeX places a piece only when `PiecesRenderOptions::backends` lists it
+  for `latex-recomposed`, as an output region of its own.
+- A command piece `\section*{…}` lowers as the language's heading: no number, no anchor,
+  no report; `in_toc: true` kept (`data-flm-toc="true"`), listed in no table of
+  contents. A numbered construct or an xnote in the value: see [Contribute a
+  piece](#contribute-a-piece).
+- Templates: a template compiles against the built language. A stage of the extension
+  interface reaches it as `cx.registry().lang()` and may compile there, or compile once in
+  its late-initialization hook and keep the template (for example in an
+  `Arc<Mutex<Option<_>>>` shared with the stage) for `instantiate`; a script may also
+  compose its tree with `copy_pieces_into_value`. The setting
+  `pieces` of `metadata` declares a piece from an FLM template with placeholders without
+  code ([`template_pieces`](crate::stdlib::features::metadata::template_pieces),
+  compiled once in a late-initialization hook).
+- The items of a list need no command: `\Foreach{k}{#{keywords}}[join={, }]{#{k}}`. In a
+  loop, `\mycommand{#{c}}` receives the item (path `catalog.0`).
+- A placeholder that is the only content of an entry of a list argument gives the entries of
+  its list or map, or one entry for a single text, no value node (`\ref{#{keywords}}`).
+- A command given a list or a map in such a piece, `\mycommand{#{catalog}}`: where the
+  declared field admits a list or a map at the path (type `array` or `object`), the
+  placeholder is always one *value node*, element
+  [`VALUE`](crate::stdlib::features::metadata::VALUE) (`flm.metadata.value`), no content,
+  payload [`ValueRef`](crate::stdlib::features::metadata::ValueRef) (`{ path, piece }` as
+  data), also for a single text (no type stated: a node for a list or a map only). The rule declares `reads(PARSED)`, finds the node in its
+  argument (`ValueRef::of(&node)`; script: `node.element_name() === VALUE`,
+  `node.payload().path`), also inside a paragraph of the argument, does not lower the
+  argument, and reads the value at the path from the table. An argument read as characters
+  (`\url`) takes no value node ([`value_node`](crate::stdlib::features::metadata::value_node)).
+- Worked examples: Rust, [A metadata field, and a piece built from
+  it](crate::guide::extending#a-metadata-field-and-a-piece-built-from-it) (a tested
+  example); JavaScript, the catalog extension of `flm-ext/tests/quickjs_catalog.rs`
+  (field `catalog`, piece `wc.catalog-tag`, four block elements, a heading as a command
+  piece, a list of the processing log, a rule reading `PARSED`, the command `\whereis` reading
+  a value node), quoted in the same section; Rust through the extension interface, `flm-ext/tests/metadata_pieces.rs`
+  (template compiled in `late_init`, instantiated in the stage).
 
 ## Number a construct of your own
 
@@ -2851,12 +3448,15 @@ own](crate::guide::extending#number-a-construct-of-your-own); the four steps:
    numbering off.
 3. **Show the number in the rule**: declare the counter table a peer table
    (`b.peer_table::<Counters>(COUNTERS.name(), …)`) read optionally
-   (`LoweringDecl::reads_opt(COUNTERS)`); in the rule,
-   [`Counters::format`](crate::stdlib::features::numbering::Counters::format)`(counters.`[`own_point`](crate::stdlib::features::numbering::Counters::own_point)`(PointId
-   { addr: lw.addr(), index }, node.span()), &FormatOptions::new())` (the point asked
-   for by the node's place too, so that a copy shown again shows the number of what it
-   copies: [the number of a copied
-   node](crate::guide::numbering#the-number-of-a-copied-node)) returns the point's number as
+   (`LoweringDecl::reads_opt(COUNTERS)`); in the rule, ask for the point with
+   [`own_number`](crate::stdlib::features::numbering::own_number)`(lw, &node, PointId {
+   addr: lw.addr(), index })` (`Some(point)`, asked for by the node's place too, so that
+   a copy shown again shows the number of what it copies; `None` where nothing is to be
+   written, a numbered node of a value that copies nothing of the document being
+   reported: [the number of a copied
+   node](crate::guide::numbering#the-number-of-a-copied-node)); then
+   [`Counters::format`](crate::stdlib::features::numbering::Counters::format)`(point,
+   &FormatOptions::new())` returns the point's number as
    [`NumberSegment`](crate::stdlib::features::numbering::NumberSegment)s
    (`Some(Ok(segments))`), `None` for a point the document did not number, and
    `Some(Err(`[`FormatError`](crate::stdlib::features::numbering::FormatError)`))` only
@@ -2932,8 +3532,11 @@ standard kinds, then one builder per field: `counter` (`flm.headings.<name>` by 
 `number_format` (`#{arabic}`), `title_number_format` (the heading title template, written
 before a numbered heading's title: `#{number}` the number, `#[bare]{number}` the kind's
 own number alone, `#[Roman]{number}` it in another number format; `#{number}. ` by
-default), `skip_toc`, `run_in`, and the reference point's `ref_kind`, `label_types`,
-`anchor_prefix`. The level is any number counted from zero; the shipped kinds have levels
+default; the lowering rule
+[`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE), marked
+`DefaultMark::Never`, does not use it and writes the number span and the title span with
+nothing between them), `skip_toc`, `run_in`, and the reference point's `ref_kind`,
+`label_types`, `anchor_prefix`. The level is any number counted from zero; the shipped kinds have levels
 1 to 5, and level 0 is free for a kind above the sections. A heading command
 ([`HeadingCommand`](crate::stdlib::features::headings::HeadingCommand)) is a macro that
 writes a heading of one kind, with default key-values (`numbered`, `toc`) read before the
@@ -2945,9 +3548,11 @@ content](crate::guide::concepts_overview#movable-content).
 replaces the kinds and gives each a command of its own name; `.command(…)` adds one;
 `.commands(…)` replaces them. Which kinds are numbered is the numbering depth
 ([`HeadingNumbering`](crate::stdlib::features::headings::HeadingNumbering): nothing, by
-default). [`HeadingsConfig::validate`](crate::stdlib::features::headings::HeadingsConfig::validate)
-refuses, and the registry build with it: two kinds or two commands of one name, a kind no
-command writes, a command for an undeclared kind, two kinds sharing a counter or a
+default). A kind that no command writes, such as `backmatter`, is accepted: a program
+builds its headings ([`heading_node`](crate::stdlib::features::headings::heading_node)).
+[`HeadingsConfig::validate`](crate::stdlib::features::headings::HeadingsConfig::validate)
+refuses, and the registry build with it: two kinds or two commands of one name, a command
+for an undeclared kind, two kinds sharing a counter or a
 counter style, a kind with a counter and no counter style, a command default whose key is not
 `numbered` or `toc` or whose value is not `true` or `false`; a title template that does not parse, uses
 another placeholder or gives `number` a key it does not take also fails the build.
@@ -2958,21 +3563,20 @@ use flm_core::stdlib::features::headings::{HEADING, HeadingCommand, HeadingDecl,
 use flm_core::stdlib::features::numbering::Within;
 use flm_core::stdlib::{self, StdlibConfig};
 
-let mut kinds = HeadingsConfig::new().headings;
+let mut headings = HeadingsConfig::new()
+    .command(HeadingCommand::new("chapter", "chapter"))
+    .command(HeadingCommand::new("quietsection", "section").default_value("toc", "false"));
 // A chapter above the sections, at level 0, and the sections' counter
 // numbered within the chapter's (`2.1` where the configuration numbers
 // headings, which it does not by default). The shipped kinds keep their
-// levels, 1 to 5.
-kinds.insert(0, HeadingDecl::new("chapter", 0));
-kinds[1] = kinds[1].clone().within(Within::parent("flm.headings.chapter"));
-let headings = HeadingsConfig::new()
-    .headings(kinds)
-    .command(HeadingCommand::new("quietsection", "section").default_value("toc", "false"));
+// levels.
+headings.headings.insert(0, HeadingDecl::new("chapter", 0));
+headings.headings[1] = headings.headings[1].clone().within(Within::parent("flm.headings.chapter"));
 
 let mut builder = RegistryBuilder::new();
 builder.use_package(stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new().headings(headings)));
 let registry = builder.build(&RegistryInputs::new())?;
-assert_eq!(registry.elements_named(HEADING).len(), 6);
+assert_eq!(registry.elements_named(HEADING).len(), 7);
 # Ok::<(), flm_core::core::registry::RegistryBuildError>(())
 ```
 
@@ -3215,7 +3819,7 @@ need.
 | [`numbering`](crate::stdlib::features::numbering) | five service slots other features contribute to as peer contributions (counters, counter styles, within-joiners, number writers, parent sets), a finalizer that checks the declarations against one another, a late-initialization hook that compiles every declared text, an option type bound on the document and on a render request ([`Bind::Either`](crate::model::options::Bind::Either)), one `Compute`/`Document` stage, and a table that carries the compiled data so that a consumer writes a number from the table alone |
 | [`math`](crate::stdlib::features::math) | declarations restricted to mathematics mode, a scoped package (the commands of an equation line), a body parser of its own that checks a body as it is parsed ([`lines::LinesBehavior`](crate::stdlib::features::math::lines::LinesBehavior)), an argument parser of its own (the spacing of `\\`), a reader of a body's structure for other features and backends ([`lines`](crate::stdlib::features::math::lines)), a capability declared for another feature to provide (`flm.math.content`), and a library of plain functions that processing features' rules call ([`frame`](crate::stdlib::features::math::frame), [`math::latex`](crate::stdlib::features::math::latex)); one rule on a formula, the rule of last resort of the display-math environments ([`unprocessed`](crate::stdlib::features::math::unprocessed)) |
 | [`math_passthrough`](crate::math_passthrough) | the library's math processor, a package of its own beside the standard features: two fallbacks in mathematics mode and their opaque element, a check stage providing `math`'s capability, rules marked `DefaultMark::Everywhere` for `flm.math`, `flm.math.environment` and the opaque element, two rules for `latex-recomposed` built from `math`'s library, and peer declarations of the tables its rules read |
-| [`refs`](crate::stdlib::features::refs) | six stages, six tables and an external table, a check added to `flm.validated`, two render option types, a late-initialization hook that compiles the join texts, two referencing elements (`\ref`, `\hyperref`) with a general rule and a recomposition rule each, content built into a synthesized value that a rule splices |
+| [`refs`](crate::stdlib::features::refs) | nine stages, nine tables and an external table, two of the stages replaceable by another rule for the identities of labels, a check added to `flm.validated`, two render option types, a late-initialization hook that compiles the join texts, two referencing elements (`\ref`, `\hyperref`) with a general rule and a recomposition rule each, content built into a synthesized value that a rule splices |
 | [`headings`](crate::stdlib::features::headings) | element data built from the configuration (one element value per heading kind, written under the names of its commands; [`HeadingDecl`](crate::stdlib::features::headings::HeadingDecl), [`HeadingCommand`](crate::stdlib::features::headings::HeadingCommand)), three aspects on one element, a rule reading the counter and anchor tables as optional peer tables, counters and counter styles contributed as peer contributions ([`headings::numbers`](crate::stdlib::features::headings::numbers)), a number written from a table and spliced, the peer declarations of a rule on the recomposed LaTeX ([`headings::latex::register`](crate::stdlib::features::headings::latex::register)) |
 | [`verbatim`](crate::stdlib::features::verbatim) | verbatim arguments and verbatim environment bodies |
 | [`lists`](crate::stdlib::features::lists) | environments built from the configuration (one element value per list kind), a scoped package whose command declares a reference point of its own counting through scoped instances found by walking up the tree, a body read into parts at lowering by one public reader ([`list_items`](crate::stdlib::features::lists::list_items)), a counter and per-depth counter styles contributed as peer contributions, a late-initialization hook compiling configured templates, a rule compiling a document's own template against the language the `Lowerer` gives ([`Lowerer::lang`](crate::core::lowering::Lowerer::lang)) |
@@ -3232,7 +3836,7 @@ need.
 | [`input`](crate::stdlib::features::input) | a command declared as an inclusion ([`SyntaxDef::Inclusion`](crate::lang::mint::SyntaxDef::Inclusion)), read by the language's own parser, which asks the host's [`InputResolver`](crate::lang::InputResolver) and parses a content input where the command is written, or records a heading input that the assembly places as a tree of its own; a rewrite stage ordered before the other rewrites by `before` edges alone, scheduled in every standard plan because its capability is a member of `flm.validated`; a rule lowering a placing node to `flm.pres.subtree`, which identifies the tree the run places there ([`Lowerer::placement`](crate::core::lowering::Lowerer::placement)), and a command whose file was not brought in to the dropped mark |
 | [`userdefs`](crate::stdlib::features::userdefs) | author-written user definitions, a late-initialization hook compiling them and recording what the build decided about each ([`RegistryBuildFacts`](crate::lang::rewrites::userdefs::RegistryBuildFacts): recomposable or why not, the effective signature, whether the name is shared by a definition for the other parsing mode, the per-mode definitions), three rules created per definition (`expand-in-tree`, `emit-call`, `instantiate-at-lowering`; [`kept`](crate::stdlib::features::userdefs::kept)) |
 | [`LoweringFeature`](crate::stdlib::backends::lowering::LoweringFeature) | registering the presentation vocabulary and the structural elements' default rules; two service slots and the native-set implications |
-| [`metadata`](crate::stdlib::features::metadata) | an option type bound on the document ([`DocMeta`](crate::stdlib::features::metadata::DocMeta)) whose texts are parsed by one `Document` stage writing three piece tables, a capability added to `flm.validated`, three piece declarations contributed as peer contributions, and rules on the recomposed LaTeX under peer declarations |
+| [`metadata`](crate::stdlib::features::metadata) | an option type bound on the document ([`DocMeta`](crate::stdlib::features::metadata::DocMeta), read by [`DocMeta::read`](crate::stdlib::features::metadata::DocMeta::read) against the declared fields with a [`SchemaChecker`](crate::core::schema::SchemaChecker)); a service slot of fields filled by one public function ([`declare_field`](crate::stdlib::features::metadata::declare_field)); a `Document` stage parsing the marked texts into a table that other features read ([`ParseMetadata`](crate::stdlib::features::metadata::ParseMetadata), [`ParsedMetadata`](crate::stdlib::features::metadata::ParsedMetadata)); the pieces of the title, the authors, the date and the abstract, and any other, declared from templates of the configuration, compiled in a late-initialization hook, each with a stage that builds its table ([`template_pieces`](crate::stdlib::features::metadata::template_pieces)); the command `\metadata{path}` and its check stage ([`show`](crate::stdlib::features::metadata::show)); two capabilities added to `flm.validated`; the piece declarations contributed as peer contributions; rules on the recomposed LaTeX under peer declarations. Recipe: [Build a piece from the metadata](#build-a-piece-from-the-metadata) |
 | [`PiecesFeature`](crate::stdlib::backends::pieces::PiecesFeature) | a service slot other features contribute to as peer contributions ([`PieceDecl`](crate::core::piece::PieceDecl)) and a render option read by a stage the feature does not register: each backend that places pieces creates a [`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage) itself |
 | [`TextBackend`](crate::stdlib::backends::text::TextBackend) | a whole backend in one `register`: native set, stages, tables, render options, an output and a workflow, the shared pieces stage created for it, and its output regions |
 | [`LatexFamily`](crate::stdlib::backends::latex::LatexFamily) | presentation elements of a family's own (the construct elements), two service slots and the standard contributions to them, and one rule, the one that writes a template placeholder as raw LaTeX ([`placeholder_rule`](crate::stdlib::backends::latex::placeholder_rule)), registered under a peer declaration of the backend it is the default on |
@@ -3246,7 +3850,7 @@ need.
 `annotations`, `graphics`, `floats`, `cells`, `citations`, `input`, `userdefs`, `lowering`,
 `metadata`, `toc`, `pieces`, `text`, `latex`, `latex-recomposed`, `latex-rendered`, `html`,
 `check`.
-[`StdlibConfig`](crate::stdlib::StdlibConfig) holds the configuration of the sixteen
+[`StdlibConfig`](crate::stdlib::StdlibConfig) holds the configuration of the eighteen
 that take one: `blocks` ([`BlocksConfig`](crate::stdlib::features::blocks::BlocksConfig)),
 `userdefs` ([`UserdefsConfig`](crate::stdlib::features::userdefs::UserdefsConfig)),
 `headings` ([`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig)),
@@ -3261,8 +3865,10 @@ that take one: `blocks` ([`BlocksConfig`](crate::stdlib::features::blocks::Block
 ([`AnnotationsConfig`](crate::stdlib::features::annotations::AnnotationsConfig)),
 `graphics` ([`GraphicsConfig`](crate::stdlib::features::graphics::GraphicsConfig)),
 `floats` ([`FloatsConfig`](crate::stdlib::features::floats::FloatsConfig)), `cells`
-([`CellsConfig`](crate::stdlib::features::cells::CellsConfig)) and `citations`
-([`CitationsConfig`](crate::stdlib::features::citations::CitationsConfig)).
+([`CellsConfig`](crate::stdlib::features::cells::CellsConfig)), `citations`
+([`CitationsConfig`](crate::stdlib::features::citations::CitationsConfig)), `metadata`
+([`MetadataConfig`](crate::stdlib::features::metadata::MetadataConfig)) and `toc`
+([`TocConfig`](crate::stdlib::features::toc::TocConfig)).
 
 ## Pitfalls
 

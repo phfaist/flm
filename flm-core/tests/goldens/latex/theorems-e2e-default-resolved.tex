@@ -1,5 +1,5 @@
 % ===== latex-recomposed:document =====
-% flm: style file flmrecomposed.9fb7e6e6.sty
+% flm: style file flmrecomposed.4a16e4c7.sty
 \flmHeading[toc=true]
 \section{Statements}{\flmLabels{}}
 
@@ -97,9 +97,9 @@ A remark in a footnote.
 \begin{flmUEkeptthm}{Kept}
 A theorem inside a user definition's template.
 \end{flmUEkeptthm}%%
-% ===== latex-recomposed:style flmrecomposed.9fb7e6e6.sty =====
+% ===== latex-recomposed:style flmrecomposed.4a16e4c7.sty =====
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{flmrecomposed.9fb7e6e6}
+\ProvidesPackage{flmrecomposed.4a16e4c7}
 % --- packages ---
 % flm.latex.pkg.amsthm
 \RequirePackage{amsthm}
@@ -429,6 +429,6 @@ A theorem inside a user definition's template.
 \ifcsname exercise\endcsname\else\edef\flm@thm@style{\the\thm@style}\theoremstyle{definitionlike}\newtheorem{exercise}[flmtheorem]{Exercise}\thm@style\expandafter{\flm@thm@style}\zcRefTypeSetup{exercise}{Name-sg={Exercise},name-sg={Exercise},Name-pl={Exercises},name-pl={Exercises}}\AddToHook{env/exercise/begin}{\zcsetup{countertype={flmtheorem=exercise}}}\fi
 % --- user definitions ---
 % flmUEkeptthm (the document's keptthm): defined unless the name is already taken, so a definition of it made before this file is loaded wins; \RenewDocumentEnvironment after loading this file changes it
-\ProvideDocumentEnvironment{flmUEkeptthm}{+m +b}{\begin{theorem}[#1]\noproofref#2
+\ProvideDocumentEnvironment{flmUEkeptthm}{+m +b}{\begin{theorem}[{#1}]\noproofref#2
 \end{theorem}}{}
 \endinput

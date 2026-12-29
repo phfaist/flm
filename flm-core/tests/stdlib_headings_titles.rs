@@ -77,7 +77,7 @@ fn a_reference_displays_the_titles_plain_text_and_not_its_source() {
     let run = run_workflow(&registry(), text::WORKFLOW, &[document], &Overrides::none());
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    let target = &targets.by_label[&Label::new("sec", "x")];
+    let target = &targets.by_label[&Label::new("sec", "x").into()];
     assert_eq!(target.href, "#sec-x");
     let content = target.display.content.as_ref().expect("the point's content");
     assert_eq!(plain_text(content), "Introduction to FLM");

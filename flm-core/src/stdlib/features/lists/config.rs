@@ -83,7 +83,9 @@ use crate::stdlib::features::numbering::WithinJoinerSpec;
 /// # use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 /// # use flm_core::core::run::{Externals, Run, RunOptions};
 /// # use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-/// # use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+/// # use flm_core::core::assembly::make_doc;
+/// # use flm_core::model::doc::{DocContent, FragmentLayout};
+/// # use flm_core::model::options::OptionValues;
 /// # use flm_core::stdlib::backends::text::TEXT_DOCUMENT;
 /// # use flm_core::stdlib::{self, StdlibConfig};
 /// # /// The text `document` renders to under the standard features with `lists`.
@@ -99,8 +101,8 @@ use crate::stdlib::features::numbering::WithinJoinerSpec;
 /// #     let mut content = DocContent::new();
 /// #     content.place(Arc::new(fragment));
 /// #     let plan = Plan::for_workflow(&registry, "text", &Overrides::none()).expect("a plan");
-/// #     let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none())
-/// #         .expect("a run");
+/// #     let doc = make_doc(content, OptionValues::new(), &registry);
+/// #     let mut run = Run::new(Arc::new(doc), Arc::new(plan), Externals::none()).expect("a run");
 /// #     run.execute(&RunOptions::new()).expect("executed");
 /// #     let artifacts = run.table(TEXT_DOCUMENT).expect("declared").expect("written");
 /// #     let bytes = artifacts.entry().and_then(|a| a.as_bytes()).expect("an entry");

@@ -106,6 +106,8 @@ fn chosen_template() -> Template {
         source: None,
         accepts: Accepts::All,
         requires: Vec::new(),
+        lowering: Vec::new(),
+        reads: Vec::new(),
         config: Map::new(),
         settings: None,
         delimiters: None,
@@ -149,7 +151,7 @@ fn registry(seen: &Arc<Mutex<Seen>>, fail: Option<&'static str>) -> Arc<FlmRegis
 /// tests' naming of files.
 fn registry_with(feature: Arc<dyn FlmFeature>) -> Arc<FlmRegistry> {
     let mut entry = add_features(PackageEntry::new("std"), StdlibConfig::new());
-    entry.features.extend([Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>, feature]);
+    entry.features.extend([Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>, feature]);
     let mut builder = RegistryBuilder::new();
     builder.use_package(entry);
     builder.use_package(flm_core::math_passthrough::package());
@@ -264,6 +266,7 @@ fn by_default_an_engine_answers_the_templates_own_files() {
         html: true,
         regions: Vec::new(),
         pieces: Vec::new(),
+        tables: Map::new(),
         metadata: Value::Object(Map::new()),
         config: Map::new(),
         artifacts: Vec::new(),

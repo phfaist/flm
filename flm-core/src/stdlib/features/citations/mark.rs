@@ -132,9 +132,10 @@ impl Standing {
 }
 
 /// The feature's settings as the lowering rules read them: the
-/// configuration, and its texts (the citation counter style, the note
-/// separator and the title of the list of cited works) compiled when the
-/// registry is built.
+/// configuration, and its texts (the citation counter style and the note
+/// separator) compiled when the registry is built. The title of the list of
+/// cited works is the list heading's
+/// ([`ListHeading`](crate::stdlib::features::headings::ListHeading)).
 ///
 /// The feature creates one value per registration and shares it between its
 /// rules; a build hook ([`LateInit`]) compiles the texts once the language is
@@ -150,7 +151,6 @@ pub struct MarkSettings {
 struct Compiled {
     style: CounterStyle,
     separator: Arc<NodeTree<Flm>>,
-    title: Option<Arc<NodeTree<Flm>>>,
 }
 
 impl std::fmt::Debug for Compiled {
@@ -188,24 +188,12 @@ impl MarkSettings {
     pub fn style(&self) -> Result<&CounterStyle, LowerError> {
         Ok(&self.compiled()?.style)
     }
-
-    /// Returns the compiled title of the heading above the list of cited works
-    /// ([`heading_title`](CitationsConfig::heading_title)), or `None` for a
-    /// list with no heading.
-    ///
-    /// # Errors
-    ///
-    /// A structure error ([`LowerError::structure`]) before the registry build
-    /// compiled the title.
-    pub fn heading_title(&self) -> Result<Option<&Arc<NodeTree<Flm>>>, LowerError> {
-        Ok(self.compiled()?.title.as_ref())
-    }
 }
 
-/// The build hook ([`LateInit`]) that compiles the citation counter style,
-/// the note separator and the title of the list of cited works. A text
-/// that is not valid FLM fails the registry build, with a message that
-/// identifies the citation counter style or the text.
+/// The build hook ([`LateInit`]) that compiles the citation counter style
+/// and the note separator. A text that is not valid FLM fails the registry
+/// build, with a message that identifies the citation counter style or the
+/// text.
 pub(super) struct CompileSettings {
     pub(super) settings: Arc<MarkSettings>,
 }
@@ -230,13 +218,8 @@ impl LateInit for CompileSettings {
             LateInitError::new(format!("the option `style` of the feature `citations` is not a valid counter style: {error}"))
         })?;
         let separator = compile_fixed(lang, &config.note_separator, "the option `note_separator` of the feature `citations`")?;
-        let title = config
-            .heading_title
-            .as_deref()
-            .map(|title| compile_fixed(lang, title, "the option `heading_title` of the feature `citations`"))
-            .transpose()?;
         // One hook per registration of the feature, run once.
-        let _ = self.settings.compiled.set(Compiled { style, separator, title });
+        let _ = self.settings.compiled.set(Compiled { style, separator });
         Ok(())
     }
 }
@@ -568,7 +551,7 @@ pub(super) struct Flags {
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] for a flags argument that holds a
+/// [`LowerError::NeedsUseSite`] for a flags argument that holds a
 /// placeholder of a user definition's template being lowered without
 /// expansion ([`chars_at_lowering`]).
 pub(super) fn read_flags(node: &NodeRef<'_, Flm>, lw: &mut dyn Lowerer) -> Result<Flags, LowerError> {

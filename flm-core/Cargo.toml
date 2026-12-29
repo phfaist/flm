@@ -27,13 +27,14 @@ rustdoc-args = ["--html-in-header", "docs/rustdoc-header.html"]
 workspace = true
 
 # Dependency policy:
-# - techy: a version requirement on crates.io, 0.2.0 (Cargo takes 0.2 as
-#   incompatible with 0.1). flm relies on the embellishment and marker parsers
+# - techy: a version requirement on crates.io, 0.2.1 (Cargo takes 0.2 as
+#   incompatible with 0.1), the first release with the key-value list parser
+#   (`KeyValsArgumentParser`). Cargo.lock records the version a build uses.
+#   flm relies on the embellishment and marker parsers
 #   matching their markers against the raw characters of the source (a marker
 #   spelled with a specials trigger, a group delimiter or a command escape still
 #   matches, behind the standard argument kinds `ArgStdKind::Embellishments` and
-#   `ArgStdKind::Marker`), which techy does since 0.1.4. Cargo.lock records the
-#   version a build uses. Its
+#   `ArgStdKind::Marker`), which techy does since 0.1.4. Its
 #   `serde` feature is on: `flm dump` renders techy's `SerialValue` through
 #   serde_json. flm-core re-exports the crate as `flm_core::techy`, so an
 #   embedder reaches the very version flm-core builds against instead of
@@ -97,7 +98,7 @@ workspace = true
 #   there: html5ever 0.40 and markup5ever_rcdom 0.40 declare a minimum
 #   supported Rust version of 1.85.
 [dependencies]
-techy = { version = "0.2.0", features = ["serde"] }
+techy = { version = "0.2.1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 # JSON rendering of projections, goldens and wire segments: the `dump` module's
 # JSON helpers and the golden-file helper are public API (there is no
@@ -125,7 +126,7 @@ base64 = "0.23"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 # The keyword `pattern` of the schemas of settings, checked by the validator the tests of
-# the settings share with `flm-host` and `flm` (`tests/support/json_schema.rs`).
+# the settings share with `flm` (`tests/support/json_schema.rs`).
 regex = "1"
 
 [features]

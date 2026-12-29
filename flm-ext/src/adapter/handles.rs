@@ -27,16 +27,22 @@
 //!   [`Entry::Trees`]) is a [`TraversalEntry`]: the iterator the typed API
 //!   returned, at the position of its last pull. A binding pulls the items in
 //!   groups, and each item of a group is lent as an entry of its own.
-//! - A *sequence* (the entries [`Entry::Rows`], [`Entry::Nodes`] and
-//!   [`Entry::StagedNodes`]) is the list the typed API returned, kept whole
-//!   ([`SequenceEntry`] for nodes and staged nodes). A binding reads an item
-//!   by its index or pulls the items in groups from an index; each node or
-//!   staged node read is lent as an entry of its own, and a row is copied as
-//!   data. A sequence passed back as an argument is read from its entry.
+//! - A *sequence* (the entries [`Entry::Rows`], [`Entry::Sites`],
+//!   [`Entry::RefPointRecords`], [`Entry::SiteResolutions`], [`Entry::Nodes`]
+//!   and [`Entry::StagedNodes`]) is the list the typed API returned, kept
+//!   whole ([`SequenceEntry`] for nodes and staged nodes). A binding reads an
+//!   item by its index or pulls the items in groups from an index; each site,
+//!   node or staged node read is lent as an entry of its own, a row is copied
+//!   as data, and the record of a reference point or a resolution is answered
+//!   as data whose nodes and trees are lent. A sequence passed back as an
+//!   argument is read from its entry.
 //!
 //! An item stays in the table, as every entry does, until the call ends.
 
 use std::sync::Arc;
+
+use flm_core::model::addr::NodeAddr;
+use flm_core::techy::core::node::NodeId;
 
 use crate::adapter::durable::DurableTable;
 use crate::api;
@@ -85,12 +91,20 @@ pub enum HandleKind {
     KeyVals,
     /// A [`KeyValEntry`](api::techy::extract::KeyValEntry).
     KeyValEntry,
+    /// A [`ParsedKeyVals`](api::techy::extract::ParsedKeyVals).
+    ParsedKeyVals,
+    /// A [`ParsedKeyValEntry`](api::techy::extract::ParsedKeyValEntry).
+    ParsedKeyValEntry,
+    /// A [`ParsedKeyValValue`](api::techy::extract::ParsedKeyValValue).
+    ParsedKeyValValue,
     /// An [`ExpandCx`](api::lang::rewrites::userdefs::ExpandCx).
     ExpandCx,
     /// An [`Expander`](api::lang::rewrites::userdefs::Expander).
     Expander,
     /// A [`UserDefinition`](api::lang::rewrites::userdefs::UserDefinition).
     UserDefinition,
+    /// A [`DefinitionData`](api::stdlib::features::userdefs::DefinitionData).
+    DefinitionData,
     /// A [`ModeVariant`](api::lang::rewrites::userdefs::ModeVariant).
     ModeVariant,
     /// A [`CompiledTemplate`](api::lang::rewrites::userdefs::CompiledTemplate).
@@ -160,14 +174,50 @@ pub enum HandleKind {
     BuiltLang,
     /// An [`FlmDiagnostics`](api::lang::FlmDiagnostics).
     FlmDiagnostics,
+    /// A [`PlaceholderFunction`](api::lang::rewrites::userdefs::PlaceholderFunction)
+    /// the binding lent in.
+    PlaceholderFunction,
     /// A [`LateInit`](api::core::registry::LateInit) the binding lent in.
     LateInit,
     /// A [`Finalizer`](api::core::registry::Finalizer) the binding lent in.
     Finalizer,
+    /// An [`AssemblyStage`](api::core::assembly::AssemblyStage) the binding
+    /// lent in.
+    AssemblyStage,
+    /// An [`AssemblyCx`](api::core::assembly::AssemblyCx).
+    AssemblyCx,
+    /// An [`AssemblyOut`](api::core::assembly::AssemblyOut).
+    AssemblyOut,
+    /// A [`Site`](api::core::assembly::Site).
+    Site,
+    /// A [`Fragment`](api::model::doc::Fragment).
+    Fragment,
+    /// An [`FlmRegistry`](api::core::registry::FlmRegistry).
+    FlmRegistry,
+    /// A [`PieceDecl`](api::core::piece::PieceDecl).
+    PieceDecl,
+    /// A [`BuildPieceNode`](api::core::piece::BuildPieceNode) the binding
+    /// lent in.
+    BuildPieceNode,
+    /// A [`PieceCommand`](api::stdlib::backends::pieces::PieceCommand).
+    PieceCommand,
+    /// A [`ShowsPieces`](api::stdlib::backends::pieces::ShowsPieces) the
+    /// binding lent in.
+    ShowsPieces,
+    /// A [`PieceUse`](api::stdlib::backends::pieces::PieceUse).
+    PieceUse,
     /// A [`Counters`](api::stdlib::features::numbering::Counters) table.
     Counters,
+    /// A [`RefPoints`](api::stdlib::features::refpoints::RefPoints) table.
+    RefPoints,
     /// An [`Anchors`](api::stdlib::features::refs::Anchors) table.
     Anchors,
+    /// A [`RefResolutions`](api::stdlib::features::refs::RefResolutions)
+    /// table.
+    RefResolutions,
+    /// A [`ParsedMetadata`](api::stdlib::features::metadata::ParsedMetadata)
+    /// table.
+    ParsedMetadata,
     /// A [`TemplateLanguage`](api::lang::rewrites::userdefs::TemplateLanguage),
     /// resolved for the call from its durable token.
     TemplateLanguage,
@@ -192,6 +242,15 @@ pub enum HandleKind {
     /// The [`Rows`](api::core::data::table::Rows) of an extension's table, a
     /// sequence.
     Rows,
+    /// The [`Sites`](api::core::assembly::Sites) of an assembly stage, a
+    /// sequence.
+    Sites,
+    /// The [`RefPointRecords`](api::stdlib::features::refpoints::RefPointRecords)
+    /// of a table of reference points, a sequence.
+    RefPointRecords,
+    /// The [`SiteResolutions`](api::stdlib::features::refs::SiteResolutions)
+    /// of a document, a sequence.
+    SiteResolutions,
     /// A list of nodes that a method answered (a node's children, an
     /// argument's nodes, a body, …), a sequence.
     Nodes,
@@ -214,9 +273,13 @@ impl HandleKind {
             HandleKind::Node => "node",
             HandleKind::KeyVals => "key_vals",
             HandleKind::KeyValEntry => "key_val_entry",
+            HandleKind::ParsedKeyVals => "parsed_key_vals",
+            HandleKind::ParsedKeyValEntry => "parsed_key_val_entry",
+            HandleKind::ParsedKeyValValue => "parsed_key_val_value",
             HandleKind::ExpandCx => "expand_cx",
             HandleKind::Expander => "expander",
             HandleKind::UserDefinition => "user_definition",
+            HandleKind::DefinitionData => "definition_data",
             HandleKind::ModeVariant => "mode_variant",
             HandleKind::CompiledTemplate => "compiled_template",
             HandleKind::PlaceholderBindings => "placeholder_bindings",
@@ -247,10 +310,25 @@ impl HandleKind {
             HandleKind::Sectioning => "sectioning",
             HandleKind::BuiltLang => "built_lang",
             HandleKind::FlmDiagnostics => "flm_diagnostics",
+            HandleKind::PlaceholderFunction => "placeholder_function",
             HandleKind::LateInit => "late_init",
             HandleKind::Finalizer => "finalizer",
+            HandleKind::AssemblyStage => "assembly_stage",
+            HandleKind::AssemblyCx => "assembly_cx",
+            HandleKind::AssemblyOut => "assembly_out",
+            HandleKind::Site => "site",
+            HandleKind::Fragment => "fragment",
+            HandleKind::FlmRegistry => "flm_registry",
+            HandleKind::PieceDecl => "piece_decl",
+            HandleKind::BuildPieceNode => "build_piece_node",
+            HandleKind::PieceCommand => "piece_command",
+            HandleKind::ShowsPieces => "shows_pieces",
+            HandleKind::PieceUse => "piece_use",
             HandleKind::Counters => "counters",
+            HandleKind::RefPoints => "ref_points",
             HandleKind::Anchors => "anchors",
+            HandleKind::RefResolutions => "ref_resolutions",
+            HandleKind::ParsedMetadata => "parsed_metadata",
             HandleKind::TemplateLanguage => "template_language",
             HandleKind::ValueBindings => "value_bindings",
             HandleKind::Tree => "tree",
@@ -262,6 +340,9 @@ impl HandleKind {
             HandleKind::Descendants => "descendants",
             HandleKind::Trees => "trees",
             HandleKind::Rows => "rows",
+            HandleKind::Sites => "sites",
+            HandleKind::RefPointRecords => "ref_point_records",
+            HandleKind::SiteResolutions => "site_resolutions",
             HandleKind::Nodes => "nodes",
             HandleKind::StagedNodes => "staged_nodes",
         }
@@ -283,17 +364,19 @@ pub fn module_handle(path: &str) -> Option<Handle> {
 /// [`Stage::run`](api::core::stage::Stage::run),
 /// [`Expand::expand`](api::lang::rewrites::userdefs::Expand::expand) or
 /// [`Lower::lower`](api::core::lowering::Lower::lower) or
-/// [`RewriteStage::restage`](api::core::stage::RewriteStage::restage) implementation (and of
-/// a citation provider's or a template module's calls), filled with the objects that call lends, extended by the
-/// dispatcher when a method answers a new object, and dropped when the handler
-/// returns, which ends every handle of the call. `'c` is the call's lifetime:
-/// nothing in the table outlives the Rust frame that owns the table.
+/// [`RewriteStage::restage`](api::core::stage::RewriteStage::restage) or
+/// [`AssemblyStage::assemble`](api::core::assembly::AssemblyStage::assemble)
+/// implementation (and of a citation provider's or a template module's calls),
+/// filled with the objects that call lends, extended by the dispatcher when a
+/// method answers a new object, and dropped when the handler returns, which
+/// ends every handle of the call. `'c` is the call's lifetime: nothing in the
+/// table outlives the Rust frame that owns the table.
 ///
 /// The table also holds the durable table of the running handler's feature
 /// ([`durable`](CallTable::durable)), taken from the first façade lent that
-/// carries one (the builder, a stage's context, the expander, the lowerer, a
-/// late-initialization hook's language): a durable token passed to the
-/// dispatcher is resolved against it.
+/// carries one (the builder, a stage's or an assembly stage's context, the
+/// expander, the lowerer, a late-initialization hook's language): a durable
+/// token passed to the dispatcher is resolved against it.
 pub struct CallTable<'c> {
     call: u64,
     entries: Vec<Entry<'c>>,
@@ -335,16 +418,24 @@ pub enum Entry<'c> {
     TreesTable(Box<dyn api::core::stage::TreesTable + 'c>),
     /// A node.
     Node(Box<dyn api::techy::node::Node<'c> + 'c>),
-    /// A key-value list.
+    /// A key-value list read from content that the extension split itself.
     KeyVals(Box<dyn api::techy::extract::KeyVals<'c> + 'c>),
-    /// An entry of a key-value list.
+    /// An entry of such a list.
     KeyValEntry(Box<dyn api::techy::extract::KeyValEntry<'c> + 'c>),
+    /// A key-value list of a parsed tree.
+    ParsedKeyVals(Box<dyn api::techy::extract::ParsedKeyVals<'c> + 'c>),
+    /// An entry of a key-value list of a parsed tree.
+    ParsedKeyValEntry(Box<dyn api::techy::extract::ParsedKeyValEntry<'c> + 'c>),
+    /// The value of an entry of a key-value list of a parsed tree.
+    ParsedKeyValValue(Box<dyn api::techy::extract::ParsedKeyValValue<'c> + 'c>),
     /// The context lent to an expansion hook.
     ExpandCx(&'c mut dyn api::lang::rewrites::userdefs::ExpandCx),
     /// The expander lent to an expansion hook.
     Expander(&'c mut dyn api::lang::rewrites::userdefs::Expander),
     /// A user definition.
     UserDefinition(api::lang::rewrites::userdefs::UserDefinition),
+    /// An entry of a map of definitions, read from data.
+    DefinitionData(api::stdlib::features::userdefs::DefinitionData),
     /// A definition's variant for one mode.
     ModeVariant(Box<dyn api::lang::rewrites::userdefs::ModeVariant + 'c>),
     /// A compiled template.
@@ -406,14 +497,48 @@ pub enum Entry<'c> {
     BuiltLang(LangEntry<'c>),
     /// The diagnostics lent to a late-initialization hook.
     FlmDiagnostics(&'c mut dyn api::lang::FlmDiagnostics),
+    /// A placeholder function the binding lent in.
+    PlaceholderFunction(Arc<dyn api::lang::rewrites::userdefs::PlaceholderFunction>),
     /// A late-initialization hook the binding lent in.
     LateInit(Arc<dyn api::core::registry::LateInit>),
     /// A finalizer the binding lent in.
     Finalizer(Arc<dyn api::core::registry::Finalizer>),
+    /// An assembly stage the binding lent in.
+    AssemblyStage(Arc<dyn api::core::assembly::AssemblyStage>),
+    /// The context lent to an assembly stage's `assemble`.
+    AssemblyCx(&'c dyn api::core::assembly::AssemblyCx),
+    /// The output lent to an assembly stage's `assemble`.
+    AssemblyOut(&'c mut dyn api::core::assembly::AssemblyOut),
+    /// A site that an assembly stage's sites answered.
+    Site(Box<dyn api::core::assembly::Site>),
+    /// A fragment that a parse or a constructor answered.
+    Fragment(api::model::doc::Fragment),
+    /// A registry that a context answered, or that the binding lent to a
+    /// handler.
+    FlmRegistry(Box<dyn api::core::registry::FlmRegistry + 'c>),
+    /// The declaration of a piece that a constructor answered.
+    PieceDecl(api::core::piece::PieceDecl),
+    /// The object that builds a piece's node, which the binding lent in.
+    BuildPieceNode(Arc<dyn api::core::piece::BuildPieceNode>),
+    /// The declaration of a command that places pieces, which a constructor
+    /// answered.
+    PieceCommand(api::stdlib::backends::pieces::PieceCommand),
+    /// The object of a command that places pieces, which the binding lent
+    /// in.
+    ShowsPieces(Arc<dyn api::stdlib::backends::pieces::ShowsPieces>),
+    /// The use lent to the object of a command that places pieces.
+    PieceUse(&'c mut dyn api::stdlib::backends::pieces::PieceUse),
     /// The counters table a stage's context or a rule's lowerer answered.
     Counters(TableEntry<Box<dyn api::stdlib::features::numbering::Counters + 'c>>),
+    /// The table of the reference points a stage's context or a rule's
+    /// lowerer answered.
+    RefPoints(TableEntry<Box<dyn api::stdlib::features::refpoints::RefPoints + 'c>>),
     /// The anchors table a stage's context or a rule's lowerer answered.
     Anchors(TableEntry<Box<dyn api::stdlib::features::refs::Anchors + 'c>>),
+    /// The resolutions table a stage's context or a rule's lowerer answered.
+    RefResolutions(TableEntry<Box<dyn api::stdlib::features::refs::RefResolutions + 'c>>),
+    /// The table of the parsed texts of the metadata, read.
+    ParsedMetadata(Box<dyn api::stdlib::features::metadata::ParsedMetadata + 'c>),
     /// A template language, resolved from its durable token.
     TemplateLanguage(api::lang::rewrites::userdefs::TemplateLanguage),
     /// Value bindings.
@@ -439,6 +564,13 @@ pub enum Entry<'c> {
     Trees(TraversalEntry<api::core::run::Trees>),
     /// The rows of an extension's table that a reader answered.
     Rows(api::core::data::table::Rows),
+    /// The sites that an assembly stage's context answered.
+    Sites(api::core::assembly::Sites),
+    /// The records that a table of the reference points answered.
+    RefPointRecords(api::stdlib::features::refpoints::RefPointRecords),
+    /// The reference sites with their resolutions that a resolutions table
+    /// answered.
+    SiteResolutions(api::stdlib::features::refs::SiteResolutions),
     /// A list of nodes that a method answered.
     Nodes(SequenceEntry<Box<dyn api::techy::node::Node<'c> + 'c>>),
     /// A list of staged nodes that a method answered.
@@ -453,9 +585,10 @@ pub enum Entry<'c> {
 pub enum LangEntry<'c> {
     /// The façade itself.
     Lent(&'c dyn api::lang::BuiltLang),
-    /// The handle of the [`Lowerer`](api::core::lowering::Lowerer) or the
-    /// [`Expander`](api::lang::rewrites::userdefs::Expander) entry whose
-    /// `lang()` answers it.
+    /// The handle of the [`Lowerer`](api::core::lowering::Lowerer), the
+    /// [`Expander`](api::lang::rewrites::userdefs::Expander) or the
+    /// [`FlmRegistry`](api::core::registry::FlmRegistry) entry whose `lang()`
+    /// answers it.
     Of(Handle),
 }
 
@@ -650,9 +783,13 @@ impl Entry<'_> {
             Entry::Node(_) => HandleKind::Node,
             Entry::KeyVals(_) => HandleKind::KeyVals,
             Entry::KeyValEntry(_) => HandleKind::KeyValEntry,
+            Entry::ParsedKeyVals(_) => HandleKind::ParsedKeyVals,
+            Entry::ParsedKeyValEntry(_) => HandleKind::ParsedKeyValEntry,
+            Entry::ParsedKeyValValue(_) => HandleKind::ParsedKeyValValue,
             Entry::ExpandCx(_) => HandleKind::ExpandCx,
             Entry::Expander(_) => HandleKind::Expander,
             Entry::UserDefinition(_) => HandleKind::UserDefinition,
+            Entry::DefinitionData(_) => HandleKind::DefinitionData,
             Entry::ModeVariant(_) => HandleKind::ModeVariant,
             Entry::CompiledTemplate(_) => HandleKind::CompiledTemplate,
             Entry::PlaceholderBindings(_) => HandleKind::PlaceholderBindings,
@@ -682,10 +819,25 @@ impl Entry<'_> {
             Entry::Sectioning(_) => HandleKind::Sectioning,
             Entry::BuiltLang(_) => HandleKind::BuiltLang,
             Entry::FlmDiagnostics(_) => HandleKind::FlmDiagnostics,
+            Entry::PlaceholderFunction(_) => HandleKind::PlaceholderFunction,
             Entry::LateInit(_) => HandleKind::LateInit,
             Entry::Finalizer(_) => HandleKind::Finalizer,
+            Entry::AssemblyStage(_) => HandleKind::AssemblyStage,
+            Entry::AssemblyCx(_) => HandleKind::AssemblyCx,
+            Entry::AssemblyOut(_) => HandleKind::AssemblyOut,
+            Entry::Site(_) => HandleKind::Site,
+            Entry::Fragment(_) => HandleKind::Fragment,
+            Entry::FlmRegistry(_) => HandleKind::FlmRegistry,
+            Entry::PieceDecl(_) => HandleKind::PieceDecl,
+            Entry::BuildPieceNode(_) => HandleKind::BuildPieceNode,
+            Entry::PieceCommand(_) => HandleKind::PieceCommand,
+            Entry::ShowsPieces(_) => HandleKind::ShowsPieces,
+            Entry::PieceUse(_) => HandleKind::PieceUse,
             Entry::Counters(_) => HandleKind::Counters,
+            Entry::RefPoints(_) => HandleKind::RefPoints,
             Entry::Anchors(_) => HandleKind::Anchors,
+            Entry::RefResolutions(_) => HandleKind::RefResolutions,
+            Entry::ParsedMetadata(_) => HandleKind::ParsedMetadata,
             Entry::TemplateLanguage(_) => HandleKind::TemplateLanguage,
             Entry::ValueBindings(_) => HandleKind::ValueBindings,
             Entry::Tree(_) => HandleKind::Tree,
@@ -697,6 +849,9 @@ impl Entry<'_> {
             Entry::Descendants(_) => HandleKind::Descendants,
             Entry::Trees(_) => HandleKind::Trees,
             Entry::Rows(_) => HandleKind::Rows,
+            Entry::Sites(_) => HandleKind::Sites,
+            Entry::RefPointRecords(_) => HandleKind::RefPointRecords,
+            Entry::SiteResolutions(_) => HandleKind::SiteResolutions,
             Entry::Nodes(_) => HandleKind::Nodes,
             Entry::StagedNodes(_) => HandleKind::StagedNodes,
         }
@@ -708,6 +863,8 @@ impl Entry<'_> {
         match self {
             Entry::Builder(b) => Some(b.durable_table(token)),
             Entry::StageCx(cx) => Some(cx.durable_table(token)),
+            Entry::AssemblyCx(cx) => Some(cx.durable_table(token)),
+            Entry::FlmRegistry(registry) => Some(registry.durable_table(token)),
             Entry::Expander(xp) => Some(xp.durable_table(token)),
             Entry::Lowerer(lw) => Some(lw.durable_table(token)),
             Entry::BuiltLang(LangEntry::Lent(lang)) => Some(lang.durable_table(token)),
@@ -773,6 +930,29 @@ impl<'c> CallTable<'c> {
     /// lent.
     pub fn durable(&self) -> Option<&Arc<DurableTable>> {
         self.durable.as_ref()
+    }
+
+    /// The address of the node `id` of the tree of a node that the call
+    /// holds, as the stage's context or the lowerer lent to the call answers
+    /// it: how an error that names a node by its identifier alone gives the
+    /// address of that node. `None` in a call that is lent neither (that of an
+    /// expansion hook, for example), whose nodes have no address, and for a
+    /// node whose tree the context does not know.
+    pub(crate) fn addr_of(&self, id: NodeId) -> Option<NodeAddr> {
+        let beside = |near: &(dyn api::techy::node::Node<'c> + 'c)| {
+            near.core_node_ref(Token::new()).tree().get(id)?;
+            Some(near.relative(Token::new(), id))
+        };
+        let node = self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Node(node) => beside(&**node),
+            Entry::Nodes(nodes) => nodes.items.iter().find_map(|node| beside(&**node)),
+            _ => None,
+        })?;
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::StageCx(cx) => cx.addr_of(&*node),
+            Entry::Lowerer(lw) => lw.addr_of(&*node).ok(),
+            _ => None,
+        })
     }
 
     /// The entries of `handles`, all at once: what a method
@@ -842,9 +1022,10 @@ mod tests {
     fn module_handles_are_numbered_by_their_position() {
         assert_eq!(module_handle("core/artifact"), Some(Handle { kind: HandleKind::Module, call: 0, index: 0 }));
         assert_eq!(module_handle("core/lowering").map(|h| h.index), Some(1));
-        assert_eq!(module_handle("host").map(|h| h.index), Some(2));
-        assert_eq!(module_handle("lang/mint").map(|h| h.index), Some(3));
-        assert_eq!(module_handle("stdlib/features/math").map(|h| h.index), Some(20));
+        assert_eq!(module_handle("host").map(|h| h.index), Some(3));
+        assert_eq!(module_handle("lang").map(|h| h.index), Some(4));
+        assert_eq!(module_handle("lang/mint").map(|h| h.index), Some(6));
+        assert_eq!(module_handle("stdlib/features/math").map(|h| h.index), Some(26));
         assert_eq!(module_handle("lang/unknown"), None);
     }
 
@@ -862,9 +1043,13 @@ mod tests {
             HandleKind::Node,
             HandleKind::KeyVals,
             HandleKind::KeyValEntry,
+            HandleKind::ParsedKeyVals,
+            HandleKind::ParsedKeyValEntry,
+            HandleKind::ParsedKeyValValue,
             HandleKind::ExpandCx,
             HandleKind::Expander,
             HandleKind::UserDefinition,
+            HandleKind::DefinitionData,
             HandleKind::ModeVariant,
             HandleKind::CompiledTemplate,
             HandleKind::PlaceholderBindings,
@@ -895,10 +1080,25 @@ mod tests {
             HandleKind::Sectioning,
             HandleKind::BuiltLang,
             HandleKind::FlmDiagnostics,
+            HandleKind::PlaceholderFunction,
             HandleKind::LateInit,
             HandleKind::Finalizer,
+            HandleKind::AssemblyStage,
+            HandleKind::AssemblyCx,
+            HandleKind::AssemblyOut,
+            HandleKind::Site,
+            HandleKind::Fragment,
+            HandleKind::FlmRegistry,
+            HandleKind::PieceDecl,
+            HandleKind::BuildPieceNode,
+            HandleKind::PieceCommand,
+            HandleKind::ShowsPieces,
+            HandleKind::PieceUse,
             HandleKind::Counters,
+            HandleKind::RefPoints,
             HandleKind::Anchors,
+            HandleKind::RefResolutions,
+            HandleKind::ParsedMetadata,
             HandleKind::TemplateLanguage,
             HandleKind::ValueBindings,
             HandleKind::Tree,
@@ -910,6 +1110,9 @@ mod tests {
             HandleKind::Descendants,
             HandleKind::Trees,
             HandleKind::Rows,
+            HandleKind::Sites,
+            HandleKind::RefPointRecords,
+            HandleKind::SiteResolutions,
             HandleKind::Nodes,
             HandleKind::StagedNodes,
         ];
@@ -924,9 +1127,13 @@ mod tests {
                 | HandleKind::Node
                 | HandleKind::KeyVals
                 | HandleKind::KeyValEntry
+                | HandleKind::ParsedKeyVals
+                | HandleKind::ParsedKeyValEntry
+                | HandleKind::ParsedKeyValValue
                 | HandleKind::ExpandCx
                 | HandleKind::Expander
                 | HandleKind::UserDefinition
+                | HandleKind::DefinitionData
                 | HandleKind::ModeVariant
                 | HandleKind::CompiledTemplate
                 | HandleKind::PlaceholderBindings
@@ -957,10 +1164,25 @@ mod tests {
                 | HandleKind::Sectioning
                 | HandleKind::BuiltLang
                 | HandleKind::FlmDiagnostics
+                | HandleKind::PlaceholderFunction
                 | HandleKind::LateInit
                 | HandleKind::Finalizer
+                | HandleKind::AssemblyStage
+                | HandleKind::AssemblyCx
+                | HandleKind::AssemblyOut
+                | HandleKind::Site
+                | HandleKind::Fragment
+                | HandleKind::FlmRegistry
+                | HandleKind::PieceDecl
+                | HandleKind::BuildPieceNode
+                | HandleKind::PieceCommand
+                | HandleKind::ShowsPieces
+                | HandleKind::PieceUse
                 | HandleKind::Counters
+                | HandleKind::RefPoints
                 | HandleKind::Anchors
+                | HandleKind::RefResolutions
+                | HandleKind::ParsedMetadata
                 | HandleKind::TemplateLanguage
                 | HandleKind::ValueBindings
                 | HandleKind::Tree
@@ -972,6 +1194,9 @@ mod tests {
                 | HandleKind::Descendants
                 | HandleKind::Trees
                 | HandleKind::Rows
+                | HandleKind::Sites
+                | HandleKind::RefPointRecords
+                | HandleKind::SiteResolutions
                 | HandleKind::Nodes
                 | HandleKind::StagedNodes => {}
             }

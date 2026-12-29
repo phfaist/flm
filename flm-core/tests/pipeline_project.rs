@@ -121,7 +121,7 @@ fn a_node_keyed_table_resolves_its_references_through_the_frozen_trees() {
     let projector = Projector::new(ProjectOptions::new());
     assert_eq!(
         marks.project(&projector.table_projection(&run)),
-        SerialValue::List(vec![strings(&["flm.text@1:1", "ab"]), strings(&["flm.text@1:1", "c"])])
+        SerialValue::List(vec![strings(&["flm.text@1:1 tree#0/1", "ab"]), strings(&["flm.text@1:1 tree#1/1", "c"])])
     );
 }
 
@@ -139,7 +139,7 @@ fn an_address_no_tree_resolves_renders_as_unresolvable() {
         SerialValue::List(entry) => entry[0].clone(),
         other => panic!("not an entry: {other:?}"),
     };
-    assert_eq!(reference, SerialValue::Str(format!("?@value#0/{}", value.root().id().index())));
+    assert_eq!(reference, SerialValue::Str(format!("? value#0/{}", value.root().id().index())));
     // A consumer holding the value projects it inline, and may resolve through it.
     let held: BTreeMap<TreeId, Arc<NodeTree<Flm>>> =
         [(TreeId::value(0), Arc::clone(&value))].into();
@@ -148,6 +148,6 @@ fn an_address_no_tree_resolves_renders_as_unresolvable() {
         SerialValue::List(entry) => entry[0].clone(),
         other => panic!("not an entry: {other:?}"),
     };
-    assert_eq!(reference, SerialValue::Str("flm.container@1:1".to_string()));
+    assert_eq!(reference, SerialValue::Str("flm.container@1:1 value#0/0".to_string()));
     assert_eq!(list(&projector.tree(&value)).len(), 1, "the value projects inline");
 }

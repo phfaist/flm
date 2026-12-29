@@ -42,7 +42,7 @@ pub const GENERATED_RS: &str = "src/adapter/generated.rs";
 
 /// The paths of the modules reached through a module handle, in sorted
 /// order: the modules with a free function, a constant or a dispatched
-/// constructor.
+/// associated function.
 pub fn module_paths(inventory: &Inventory) -> Vec<String> {
     let mut paths: Vec<String> =
         inventory.modules.iter().filter(|module| crate::has_module_arms(module)).map(|module| module.path.clone()).collect();
@@ -185,7 +185,7 @@ fn identifiers(ty: &str) -> impl Iterator<Item = &str> {
 pub enum Target<'a> {
     /// A method on the receiver of the kind `kind`, through its entry.
     Method { kind: &'static KindRow, receiver: &'a str },
-    /// A free function or a constructor, by its path.
+    /// A free function or an associated function, by its path.
     Path(String),
 }
 
@@ -581,7 +581,7 @@ pub fn emit(inventory: &Inventory) -> String {
                 }
                 (ItemClass::OpaqueType, ItemKind::Type { methods, .. }) => {
                     for method in methods.iter().filter(|method| {
-                        method.is_constructor()
+                        method.is_associated()
                             && !mapping::is_excluded(&item.name, &method.name)
                             && !mapping::is_hand_arm(path, &format!("{}::{}", item.name, method.name))
                     }) {

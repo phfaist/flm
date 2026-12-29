@@ -136,8 +136,8 @@ fn a_heading_accepts_a_sec_and_a_topic_label() {
     let run = run_workflow(&registry(), CHECK_WORKFLOW, &[document], &Overrides::none());
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    assert_eq!(targets.by_label[&Label::new("sec", "intro")].href, "#sec-intro");
-    assert_eq!(targets.by_label[&Label::new("topic", "codes")].href, "#topic-codes");
+    assert_eq!(targets.by_label[&Label::new("sec", "intro").into()].href, "#sec-intro");
+    assert_eq!(targets.by_label[&Label::new("topic", "codes").into()].href, "#topic-codes");
     let labels = run.table(&LABELS).expect("declared").expect("written");
     assert!(labels.refused.is_empty());
 }
@@ -184,8 +184,8 @@ fn a_refused_label_is_recorded_in_the_labels_table_and_joins_no_index() {
     assert_eq!(refusal.label, Label::new("eq", "sum"));
     assert_eq!(refusal.kind.as_ref(), "section");
     assert_eq!(refusal.accepted, ["sec".to_string(), "topic".to_string()]);
-    assert!(!labels.by_label.contains_key(&Label::new("eq", "sum")));
-    assert!(labels.by_label.contains_key(&Label::new("sec", "sum")));
+    assert!(!labels.by_label.contains_key(&Label::new("eq", "sum").into()));
+    assert!(labels.by_label.contains_key(&Label::new("sec", "sum").into()));
     // The point wrote an accepted label too, so it keeps that one's anchor.
     let points = run.table(&REFPOINTS).expect("declared").expect("written");
     assert_eq!(points.records()[0].id, refusal.point);
@@ -235,8 +235,8 @@ fn a_point_that_accepts_any_type_takes_every_label() {
     let labels = run.table(&LABELS).expect("declared").expect("written");
     assert!(labels.refused.is_empty());
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    assert_eq!(targets.by_label[&Label::new("eq", "a")].href, "#eq-a");
-    assert_eq!(targets.by_label[&Label::new("whatever", "b")].href, "#whatever-b");
+    assert_eq!(targets.by_label[&Label::new("eq", "a").into()].href, "#eq-a");
+    assert_eq!(targets.by_label[&Label::new("whatever", "b").into()].href, "#whatever-b");
 }
 
 /// Two labels that encode to one anchor (`a-b:c` and `a:b-c` both give
@@ -254,6 +254,6 @@ fn two_labels_encoding_the_same_anchor_collide_on_a_point_accepting_any_type() {
     assert_eq!(condition.anchor, "a-b-c");
     assert_eq!((condition.first.as_str(), condition.second.as_str()), ("a-b:c", "a:b-c"));
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    assert!(targets.by_label.contains_key(&Label::new("a-b", "c")));
-    assert!(!targets.by_label.contains_key(&Label::new("a", "b-c")));
+    assert!(targets.by_label.contains_key(&Label::new("a-b", "c").into()));
+    assert!(!targets.by_label.contains_key(&Label::new("a", "b-c").into()));
 }

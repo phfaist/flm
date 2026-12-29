@@ -50,9 +50,12 @@
 //!   A lowering rule that reads paragraphs requires `flm.blocks.structured`
 //!   (the rule for paragraphs, for example), which puts the stage into a
 //!   rendering plan.
-//! - [`RAW`] (`flm.blocks.raw`), a marker stage that does nothing and provides
-//!   the capability of the same name, the other refinement of `flm.blocks`:
-//!   the trees stay as parsed, without paragraphs and with the text unresolved.
+//! - [`RAW`] (`flm.blocks.raw`), a rewrite stage that returns each tree as it
+//!   is and provides the capability of the same name, the other refinement of
+//!   `flm.blocks`: the trees stay as parsed, without paragraphs and with the
+//!   text unresolved. The stage reports the unknown keys of the key-value
+//!   arguments, which the block-structure pass reports in the other case
+//!   ([the check of the keys](crate::lang::mint::keyvals#the-check-of-the-keys)).
 //!   The lowering rules of the `latex-recomposed` backend require it, because
 //!   that backend writes the document back as LaTeX source.
 //! - [`CONTRACT_CHECK`] (`flm.blocks.check-contract`, in the module [`check`]),
@@ -96,11 +99,12 @@
 //! (`flm.userdefs.kept`). Under the same condition, the stage is also ordered
 //! after [`ALWAYS_EXPANDED`] (`flm.userdefs.always-expanded`), so that the
 //! rewrite stage `flm.userdefs.expand-always` runs before the structure stage
-//! whenever both are in the plan. An ordering never adds a stage to a
-//! plan: a stage runs because something requires a capability it provides,
-//! never because another stage is ordered after it. With no `userdefs` feature
-//! registered there are no user definitions, and the structure stage has no
-//! requirement.
+//! whenever both are in the plan. The raw stage is ordered in the same way, so
+//! that it checks the keys of an expanded tree, and requires nothing. An
+//! ordering never adds a stage to a plan: a stage runs because something
+//! requires a capability it provides, never because another stage is ordered
+//! after it. With no `userdefs` feature registered there are no user
+//! definitions, and the structure stage has no requirement.
 //!
 //! # When the pass fails
 //!
@@ -112,7 +116,7 @@
 //! when the failure happens inside a [synthesized
 //! value](crate::guide::concepts_overview#synthesized-values), value catch-up
 //! reports it again under a condition of its own
-//! ([`StageCx::resolve_value`]).
+//! ([`StageCx::resolve_value`](crate::core::run::StageCx::resolve_value)).
 //! Every other failure gives [`RewriteError::Failed`].
 //!
 //! # Items
@@ -135,13 +139,10 @@ use crate::model::addr::TreeId;
 use crate::core::settings::SettingsDecl;
 use crate::core::plan::PlanCx;
 use crate::core::registry::{BuildError, CapabilityDef, FeatureBuilder, FeatureInfo, FlmFeature};
-use crate::core::run::{RewriteCx, StageCx};
-use crate::core::stage::{
-    Effect, Needs, RewriteDecl, RewriteError, RewriteStage, Scope, Stage, StageDecl, TreesTable,
-};
-use crate::core::data::store::StageOut;
+use crate::core::run::RewriteCx;
+use crate::core::stage::{Needs, RewriteDecl, RewriteError, RewriteStage, TreesTable};
 use crate::core::data::table::TableName;
-use crate::lang::rewrites::blocks::{StructureError, structure_with_guard};
+use crate::lang::rewrites::blocks::{StructureError, report_unknown_keys, structure_with_guard};
 use crate::lang::{Flm, FlmDiagnostics};
 use crate::stdlib::VALIDATED;
 use crate::stdlib::features::userdefs::{ALWAYS_EXPANDED, USERDEFS};
@@ -176,10 +177,11 @@ pub const STRUCTURE: &str = "flm.blocks.structure";
 /// structure stage ran.
 pub const STRUCTURED: TableName<TreesTable> = TableName::new("flm.blocks.structured");
 
-/// The name of the marker stage `flm.blocks.raw` and of the capability it
-/// provides: the refinement of [`BLOCKS`] under which the trees stay as
-/// parsed, without paragraphs and with the text unresolved. The marker stage
-/// does nothing; it exists so that a plan can choose this alternative, which
+/// The name of the rewrite stage `flm.blocks.raw`, of the capability it
+/// provides, and of the trees table it publishes: the refinement of [`BLOCKS`]
+/// under which the trees stay as parsed, without paragraphs and with the text
+/// unresolved. The stage returns each tree as it is, and reports the unknown
+/// keys of its key-value arguments. A plan that chooses this alternative
 /// excludes the [`STRUCTURE`] stage. The lowering rules of the
 /// `latex-recomposed` backend require it.
 pub const RAW: &str = "flm.blocks.raw";
@@ -196,7 +198,7 @@ fn settings() -> SettingsDecl {
 }
 
 /// The `blocks` feature ([`FlmFeature`]): it registers the block-structure
-/// rewrite stage, the raw marker stage, the contract check stage, their
+/// rewrite stage, the raw rewrite stage, the contract check stage, their
 /// capabilities and the feature's settings. See the module documentation.
 ///
 /// Construct it with [`Blocks::new`] from a [`BlocksConfig`], or with
@@ -236,7 +238,7 @@ impl FlmFeature for Blocks {
             "Lays out every document tree in paragraphs and blocks, from the block role of \
              each element and the layout it declares for its arguments and body, and resolves \
              the text once: the `flm.blocks.structure` rewrite stage provides \
-             `flm.blocks.structured`; the `flm.blocks.raw` marker stage keeps the trees as \
+             `flm.blocks.structured`; the `flm.blocks.raw` rewrite stage keeps the trees as \
              parsed; the `flm.blocks.check-contract` stage checks the tree contract.",
         )
     }
@@ -251,12 +253,8 @@ impl FlmFeature for Blocks {
              paragraphs and blocks (`flm.blocks.structured`, the default) or kept as parsed \
              (`flm.blocks.raw`).",
         ))?;
-        b.capability(CapabilityDef::new(RAW).refines(BLOCKS).docs(
-            "The trees are kept as parsed: no paragraphs, and the text unresolved. The \
-             alternative to `flm.blocks.structured`; a plan that demands both is refused.",
-        ))?;
         b.rewrite_stage(Arc::new(StructureStage { config: self.config }))?;
-        b.stage(Arc::new(RawMarker))?;
+        b.rewrite_stage(Arc::new(RawStage))?;
         b.capability(CapabilityDef::new(CONTRACT_CHECKED).docs(
             "Every frozen tree satisfies the parts of the tree contract that the plan's \
              trees are subject to, or its violations have been reported as \
@@ -313,14 +311,11 @@ impl RewriteStage for StructureStage {
         // can hide a paragraph break, so the block structure waits until the
         // user definitions are expanded or kept, and an ordering edge alone
         // never schedules the stage that does either.
-        let mut needs = Needs::new();
-        if cx.registry().cap_id(USERDEFS).is_some() {
-            needs = needs.requires(USERDEFS).after(USERDEFS);
+        let needs = after_user_definitions(cx);
+        match cx.registry().cap_id(USERDEFS) {
+            Some(_) => needs.requires(USERDEFS),
+            None => needs,
         }
-        if cx.registry().cap_id(ALWAYS_EXPANDED.name()).is_some() {
-            needs = needs.after(ALWAYS_EXPANDED.name());
-        }
-        needs
     }
 
     fn rewrite(
@@ -341,24 +336,44 @@ impl RewriteStage for StructureStage {
     }
 }
 
-/// The marker stage `flm.blocks.raw` ([`RAW`]): it does nothing and provides
-/// the capability of the same name, the refinement of `flm.blocks` under which
-/// the trees stay as parsed.
-struct RawMarker;
+/// The ordering of both rewrite stages of the feature: after the stages that
+/// decide what happens to the uses of user definitions, whenever the registry
+/// declares their capabilities. It adds no stage to the plan.
+fn after_user_definitions(cx: &PlanCx<'_>) -> Needs {
+    [USERDEFS, ALWAYS_EXPANDED.name()]
+        .into_iter()
+        .filter(|name| cx.registry().cap_id(name).is_some())
+        .fold(Needs::new(), |needs, name| needs.after(name))
+}
 
-impl Stage for RawMarker {
-    fn decl(&self) -> StageDecl {
-        StageDecl::new(RAW, Effect::Compute, Scope::PerTree).provides(RAW).docs(
-            "Does nothing and provides `flm.blocks.raw`, so that a plan that requires the \
-             trees as parsed excludes the `flm.blocks.structure` rewrite stage.",
+/// The rewrite stage `flm.blocks.raw` ([`RAW`]): it returns each tree as it is,
+/// after the check of the keys that the block-structure pass makes over the trees
+/// that it lays out ([`report_unknown_keys`]).
+struct RawStage;
+
+impl RewriteStage for RawStage {
+    fn decl(&self) -> RewriteDecl {
+        RewriteDecl::new(RAW, RAW).refines(BLOCKS).docs(
+            "Keeps the trees as parsed: no paragraphs, and the text unresolved. Reports the \
+             unknown keys of the key-value arguments. Publishes the trees as `flm.blocks.raw`, \
+             the alternative to `flm.blocks.structured`; a plan that demands both is refused.",
         )
     }
 
-    fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
-        Needs::new()
+    fn needs(&self, cx: &PlanCx<'_>) -> Needs {
+        after_user_definitions(cx)
     }
 
-    fn run(&self, _cx: &StageCx<'_>, _out: &mut StageOut<'_>) {}
+    fn rewrite(
+        &self,
+        _tree_id: TreeId,
+        tree: &Arc<NodeTree<Flm>>,
+        _cx: &RewriteCx<'_>,
+        diags: &mut FlmDiagnostics,
+    ) -> Result<Arc<NodeTree<Flm>>, RewriteError> {
+        report_unknown_keys(tree, diags);
+        Ok(Arc::clone(tree))
+    }
 }
 
 #[cfg(test)]
@@ -383,10 +398,11 @@ mod tests {
     }
 
     #[test]
-    fn the_raw_marker_provides_its_own_name_and_writes_nothing() {
-        let decl = RawMarker.decl();
+    fn the_raw_stage_declares_the_other_refinement_of_blocks() {
+        let decl = RawStage.decl();
         assert_eq!(decl.name, RAW);
-        assert_eq!(decl.provides, [crate::model::names::CapName::from(RAW)]);
-        assert!(decl.writes.is_empty());
+        assert_eq!(decl.publishes, RAW);
+        assert_eq!(decl.refines.as_deref().map(|n| n.as_str()), Some(BLOCKS));
+        assert!(!decl.default);
     }
 }

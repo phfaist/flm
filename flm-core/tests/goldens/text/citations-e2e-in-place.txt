@@ -44,7 +44,7 @@ Shor    [P. Shor, a code of length \(9\), 1995; Sec. 3]
 Table 1: A table citing [D. Aharonov and M. Ben-Or, 1997]
 
 Footnotes
----------
+=========
 
 ¹ A note citing [D. Aharonov and M. Ben-Or, 1997] and [D. Knuth, The Art of
   Computer Programming, 1984; p. 2].

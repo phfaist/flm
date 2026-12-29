@@ -20,7 +20,7 @@ A definition writes one: a definition’s text⁸ Nested.⁹
 An empty note.¹¹ A refused label argument.¹² See Footnote 12.
 
 Footnotes
----------
+=========
 
 ¹  The heading’s note.
 

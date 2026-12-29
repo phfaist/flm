@@ -49,13 +49,15 @@
 //! as the author wrote it and the part of the command that holds the content:
 //!
 //! - the [block-structure pass](crate::lang::rewrites::blocks), for the content
-//!   of every argument declared movable
+//!   of every argument, and of every value of a key of a key-value argument,
+//!   that is declared movable
 //!   ([`ArgDef::movable`](crate::lang::mint::ArgDef::movable())), naming the
-//!   argument by its name, or by its position where it has none;
-//! - an element that shows the value of a key only away from where it is
-//!   written, for the nodes of the value, naming the key. The headings feature
-//!   does so for the key `alt` of a heading, and the floats feature for the
-//!   key `alt` of a float's `\caption`.
+//!   argument by its name, or by its position where it has none, and the value
+//!   by its key;
+//! - an element that itself checks a value that it shows only away from where
+//!   it is written, for the nodes of the value, naming the key. The headings
+//!   feature does so for the key `alt` of a heading, and the floats feature for
+//!   the key `alt` of a float's `\caption`.
 //!
 //! Both callers check the tree the plan holds. A use site of a [user
 //! definition](crate::stdlib::features::userdefs) that the plan expands is
@@ -209,7 +211,7 @@ fn tied_reason(node: &NodeRef<'_, Flm>) -> Option<TiedReason> {
 /// Returns `node` as the author wrote it: a command with its escape character
 /// (`\footnote`), an environment by its name (`equation`), a special character
 /// sequence as written (`~`), and any other node by the name of its element.
-fn as_written(node: &NodeRef<'_, Flm>) -> String {
+pub(crate) fn as_written(node: &NodeRef<'_, Flm>) -> String {
     written_name(node).unwrap_or_else(|| node.ext().element.name.to_string())
 }
 

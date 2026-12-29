@@ -14,6 +14,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry};
@@ -24,7 +25,7 @@ use flm_core::dump::golden::{assert_json_golden, assert_text_golden};
 use flm_core::dump::json::from_json;
 use flm_core::lang::rewrites::userdefs::DEFAULT_RECURSION_LIMIT;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::adapter::values::diagnostic_value_to_json;
 use flm_core::model::options::OptionValues;
@@ -108,7 +109,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], texts: &[&str]) 
     }
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -150,12 +151,12 @@ fn wc_main(body: &str) -> String {
         r##"
 import {{ StageDecl, Needs, Effect, Scope }} from "flm:core/stage";
 import {{ CallableKind }} from "flm:core/registry";
-import {{ ArgDef, ElementDef, FallbackDef, FallbackKind, Mode, SyntaxDef }} from "flm:lang/mint";
+import {{ ArgDef, ElementDef, FallbackDef, FallbackKind, Mode, SyntaxDef, key_vals_argument }} from "flm:lang/mint";
 import {{ chars_text }} from "flm:lang/text";
 import {{ Definition, UserDefinition, DefinitionBindings, Expansion, ExpandPolicy }} from "flm:lang/rewrites/userdefs";
 import {{ ElementSpec }} from "flm:model/element";
 import {{ BlockRole }} from "flm:model/aspects";
-import {{ parse_keyval_drop_annotations }} from "flm:techy/extract";
+import {{ keyvals_argument, parse_keyval_drop_annotations }} from "flm:techy/extract";
 import {{ tied_nodes }} from "flm:lang/movable";
 import {{ element_name_under, expand_in_tree_rule_for }} from "flm:stdlib/features/userdefs";
 
@@ -438,7 +439,17 @@ fn a_fallback_and_an_override_declared_from_javascript_take_effect() {
     let registry = registry_with([package(&main)]);
     let run = run_demanding(&registry, &["wc.names"], &["A \\nosuchmacro here."]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
-    assert_eq!(items(&run, "wc.names"), [json!("wc.unknown")]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // each hold a marker.
+    assert_eq!(
+        items(&run, "wc.names"),
+        [
+            json!("flm.toc.marker"),
+            json!("wc.unknown"),
+            json!("flm.xnotes.footnote.list-marker"),
+            json!("flm.citations.list-marker")
+        ]
+    );
     // The override: `\emph` replaced by a definition of the script.
     let main = wc_main(
         r##"
@@ -453,16 +464,16 @@ fn a_fallback_and_an_override_declared_from_javascript_take_effect() {
 }
 
 #[test]
-fn key_values_are_read_from_javascript() {
+fn content_that_an_extension_splits_itself_is_read_as_key_values_from_javascript() {
     let main = wc_main(
         r##"
-  b.table("wc.options", "the options of each section");
+  b.table("wc.options", "the key-values of each emphasis");
   b.stage({
     decl: () => new StageDecl("wc.options", Effect.Compute, Scope.PerTree).writes("wc.options"),
     run(cx, out) {
       for (const node of cx.my_tree().root().descendants()) {
-        if (!node.is_callable() || node.name() !== "section") continue;
-        const list = parse_keyval_drop_annotations(node.argument_content_nodes_named("options"));
+        if (!node.is_callable() || node.name() !== "emph") continue;
+        const list = parse_keyval_drop_annotations(node.argument_content_nodes_named("content"));
         const toc = list.get("toc");
         out.table("wc.options").push({
           len: list.len(),
@@ -479,7 +490,7 @@ fn key_values_are_read_from_javascript() {
 "##,
     );
     let registry = registry_with([package(&main)]);
-    let run = run_demanding(&registry, &["wc.options"], &["\\section[numbered=false, toc={a,b}, toc=c, bare]{Title}"]);
+    let run = run_demanding(&registry, &["wc.options"], &["\\emph{numbered=false, toc={a,b}, toc=c, bare}"]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     assert_eq!(
         items(&run, "wc.options"),
@@ -487,6 +498,70 @@ fn key_values_are_read_from_javascript() {
             "len": 4, "empty": false, "keys": ["numbered", "toc", "toc", "bare"],
             "numbered": "false", "toc": "c", "bare": null, "missing": null,
         })]
+    );
+}
+
+/// A key-value argument is read from JavaScript as nodes of the document: the
+/// parents of a command of a value lead to the heading that holds the argument.
+#[test]
+fn a_key_value_argument_is_read_as_nodes_of_the_document_from_javascript() {
+    let main = wc_main(
+        r##"
+  b.table("wc.options", "the options of each section");
+  b.stage({
+    decl: () => new StageDecl("wc.options", Effect.Compute, Scope.PerTree).writes("wc.options"),
+    run(cx, out) {
+      const parents = node => { const names = []; for (let at = node.parent(); at; at = at.parent()) if (at.name()) names.push(at.name()); return names; };
+      for (const node of cx.my_tree().root().descendants()) {
+        if (!node.is_callable() || !["section", "item", "ref"].includes(node.name())) continue;
+        if (node.name() === "item") {
+          const read = key_vals_argument(node, "options");
+          out.table("wc.options").push(read === null ? null : { plain: chars_text(read.plain), list: read.list ?? null });
+          continue;
+        }
+        if (node.name() === "ref") {
+          const position = [0, 1, 2, 3].find(i => { try { return keyvals_argument(node, i)?.list.len() === 2; } catch { return false; } });
+          const targets = keyvals_argument(node, position).list;
+          out.table("wc.options").push(targets.iter().map(entry => chars_text(entry.key_nodes())));
+          continue;
+        }
+        const { list } = key_vals_argument(node, "options");
+        const content = list.get("alt").value().content();
+        const refused = [];
+        try { key_vals_argument(node, "title"); } catch (error) { refused.push(error.data.core_kind); }
+        out.table("wc.options").push({
+          len: list.len(),
+          empty: list.is_empty(),
+          keys: list.iter().map(entry => entry.key()),
+          numbered: chars_text(list.entry(0).value().content()),
+          alt: [...content].map(node => node.name()),
+          parents: parents(content.get(1)),
+          bare: list.get("bare").value(),
+          missing: list.get("nothing"),
+          refused,
+        });
+      }
+    },
+  });
+"##,
+    );
+    let registry = registry_with([package(&main)]);
+    let source = "\\section[numbered=false, alt={Short \\emph{x}}, bare]{Title}\n\n\\begin{itemize}\\item[Tag] a\\item b\\end{itemize}\n\n\\ref{u, v}";
+    let run = run_demanding(&registry, &["wc.options"], &[source]);
+    assert_eq!(
+        items(&run, "wc.options"),
+        [
+            json!({
+                "len": 3, "empty": false, "keys": ["numbered", "alt", "bare"],
+                "numbered": "false", "alt": [null, "emph"], "parents": ["section"],
+                "bare": null, "missing": null, "refused": ["not-a-list"],
+            }),
+            json!({ "plain": "Tag", "list": null }),
+            Value::Null,
+            json!(["u", "v"]),
+        ],
+        "{:?}",
+        common::diagnostics(&run)
     );
 }
 
@@ -503,9 +578,8 @@ fn the_value_of_a_key_is_checked_for_movable_content_from_javascript() {
     run(cx, out) {
       for (const node of cx.my_tree().root().descendants()) {
         if (!node.is_callable() || node.name() !== "section") continue;
-        const alt = parse_keyval_drop_annotations(node.argument_content_nodes_named("options")).get("alt");
-        const nodes = alt.value_pieces().filter(piece => piece.node).map(piece => piece.node);
-        for (const tied of tied_nodes(nodes)) out.table("wc.tied").push({ name: tied.node.name(), reason: tied.reason });
+        const alt = key_vals_argument(node, "options").list.get("alt");
+        for (const tied of tied_nodes(alt.value().content())) out.table("wc.tied").push({ name: tied.node.name(), reason: tied.reason });
       }
     },
   });
@@ -570,6 +644,8 @@ fn the_rehearsal_declares_the_same_objects() {
         .join()
         .expect("the thread runs");
     assert_eq!(other, same);
+    // The two trees; the trees of the table of contents and of the two lists, which every
+    // document has, are not counted.
     assert_eq!(same.0.len(), 2, "{same:?}");
     assert_eq!(same.1, [json!({ "tree": "tree#0", "text": "check the numbers" }), json!({ "tree": "tree#1", "text": "last" })]);
 }
@@ -618,21 +694,19 @@ fn the_count_stage_reads_both_options() {
         content.place(Arc::new(fragment));
         let request = PlanRequest::new().demand(WORDS).render_options(render);
         let plan = Arc::new(Plan::build(&registry, &request).expect("the plan builds"));
-        let mut run = Run::new(Arc::new(Doc::with_options(content, document)), plan, Externals::none()).expect("a run");
+        let mut run = Run::new(Arc::new(make_doc(content, document, &registry)), plan, Externals::none()).expect("a run");
         run.execute(&RunOptions::sequential()).expect("the run executes");
         run
     };
-    // Nothing written: every word counts, and no note.
+    // Nothing written: every word counts, and no note. The trees of the table of contents
+    // and of the two lists, which every document has, are not counted.
     let run = run_with(OptionValues::new(), OptionValues::new());
     assert_eq!(items(&run, WORDS), [json!({ "tree": "tree#0", "words": 5 })]);
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
-    // Both written: the words of five characters or more, and the note.
+    // Both written: the words of five characters or more, and the note of each tree.
     let run = run_with(document, render);
     assert_eq!(items(&run, WORDS), [json!({ "tree": "tree#0", "words": 3 })]);
-    assert_eq!(
-        common::diagnostics(&run),
-        ["wordcount.count: the tree `tree#0` holds 3 words of at least 5 characters"]
-    );
+    assert_eq!(common::diagnostics(&run), ["wordcount.count: the tree `tree#0` holds 3 words of at least 5 characters"]);
 }
 
 /// The count stage's capability joins `flm.validated`, so
@@ -655,13 +729,15 @@ fn the_count_s_note_appears_under_the_plain_workflows() {
             Plan::for_workflow(&registry, workflow, &flm_core::core::plan::Overrides::none()).expect("the plan builds"),
         );
         let mut run =
-            Run::new(Arc::new(Doc::with_options(content, document.clone())), plan, Externals::none()).expect("a run");
+            Run::new(Arc::new(make_doc(content, document.clone(), &registry)), plan, Externals::none()).expect("a run");
         run.execute(&RunOptions::sequential()).expect("the run executes");
         // The page's formulas are unchecked.
         let mut expected = Vec::new();
         if workflow == flm_core::stdlib::backends::html::WORKFLOW {
             expected.push(common::UNCHECKED_ON_HTML);
         }
+        // The trees of the table of contents and of the two lists, which every document
+        // has, are not counted.
         expected.push("wordcount.count: the tree `tree#0` holds 5 words of at least 1 characters");
         assert_eq!(common::diagnostics(&run), expected, "{workflow}");
     }
@@ -751,7 +827,12 @@ fn the_module_page_s_example_loads_and_runs() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(text, "Say HEY!.\n");
     let run = run_demanding(&registry, &["wc.words"], &["One two three."]);
-    assert_eq!(items(&run, "wc.words"), [json!({ "tree": "tree#0", "words": 3 })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold no words. The tree of the table of contents comes first.
+    let counts = |words: u64| {
+        [("tree#1", 0), ("tree#0", words), ("tree#2", 0), ("tree#3", 0)].map(|(tree, words)| json!({ "tree": tree, "words": words }))
+    };
+    assert_eq!(items(&run, "wc.words"), counts(3));
     // The option, set on the render request.
     let render = read(json!({ "min": 4 })).render_options().clone();
     let source = Arc::new(FlmSource::new("One two three.").with_origin(FlmOrigin::none()));
@@ -761,7 +842,7 @@ fn the_module_page_s_example_loads_and_runs() {
     content.place(Arc::new(fragment));
     let request = PlanRequest::new().demand("wc.words").render_options(render);
     let plan = Arc::new(Plan::build(&registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
-    assert_eq!(items(&run, "wc.words"), [json!({ "tree": "tree#0", "words": 1 })]);
+    assert_eq!(items(&run, "wc.words"), counts(1));
 }

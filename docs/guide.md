@@ -36,12 +36,12 @@ If you are new to FLM, start with the [Introduction](crate::guide::introduction)
   program that processes the document, such as the content of formulas and how anything
   is rendered.
 - [The flm command-line tool](crate::guide::command_line) describes the `flm` program
-  and its commands. These commands render, check and preview a document, print the
-  schema of the settings files, describe the commands and settings available to a
-  document (`flm info`), and print the trees, tables and outputs of the processing as
-  JSON for inspection (`flm dump`). The chapter also describes the settings of a
-  document, which are written in the front matter of the document or in the extensions
-  that the document uses.
+  and its commands. These commands render, check and preview a document, run a language
+  server for text editors (`flm lsp`), print the schema of the settings files, describe
+  the commands and settings available to a document (`flm info`), and print the trees,
+  tables and outputs of the processing as JSON for inspection (`flm dump`). The chapter
+  also describes the settings of a document, which are written in the front matter of
+  the document or in the extensions that the document uses.
 
 ## Developer Guide
 

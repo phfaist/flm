@@ -1,9 +1,7 @@
 //! The host service `programs` (`flm_host::host_programs`): `find` over the folders of `PATH`
-//! and the extra folders with their wildcards, `run` in a fresh temporary folder, a cache
-//! folder kept from one run to the next, and the service offered only when the embedding
-//! program asks. The tests that start a program use `sh` and run on Unix only.
-
-#![cfg(feature = "fs")]
+//! and the extra folders with their wildcards, `run` in a fresh temporary folder, and a cache
+//! folder kept from one run to the next. The tests that start a program use `sh` and run on
+//! Unix only.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -365,28 +363,4 @@ fn a_cache_folder_keeps_what_one_run_writes_under_its_path_for_the_next_and_noth
     let session = caches.open_folder(declaration, &cache.instance).unwrap();
     let kept = session.path().expect("the cache's folder").join("kept.txt");
     assert_eq!(std::fs::read_to_string(kept).unwrap(), "kept\n");
-}
-
-// --- the service offered only on request ----------------------------------------------------
-
-#[test]
-fn the_service_is_offered_only_when_the_embedding_program_asks() {
-    use flm_host::cache::ServiceCaches;
-    use flm_host::extensions::ExtensionFinder;
-    use flm_host::files::{BuildFiles, MemoryFiles, ServiceFiles};
-    use flm_host::packages::loader;
-    use flm_host::roots::Roots;
-    use flm_host::session::{Input, Request};
-
-    let files = Arc::new(MemoryFiles::new());
-    let service = ServiceFiles::new(files.clone());
-    let caches = ServiceCaches::default();
-    let roots = Roots::new(Default::default(), Arc::new(flm_ext::MemoryFiles::new()), service.clone(), String::new());
-    let finder = Arc::new(ExtensionFinder::new(BuildFiles::new(files), service, Vec::new()));
-    let mut request = Request::new(Input::Text(String::new()));
-    request.default_math = flm_host::seed::MathChoice::processor("passthrough");
-    assert!(!request.offer_programs);
-    assert_eq!(loader(&finder, &request, &caches, &roots).host_services(), ["cache", "files"]);
-    request.offer_programs = true;
-    assert_eq!(loader(&finder, &request, &caches, &roots).host_services(), ["cache", "files", "programs"]);
 }

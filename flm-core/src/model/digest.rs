@@ -26,11 +26,15 @@
 //!   ([`FeatureBuilder::fallback`](crate::core::registry::FeatureBuilder::fallback))
 //!   and override declarations
 //!   ([`FeatureBuilder::override_callable`](crate::core::registry::FeatureBuilder::override_callable)),
+//!   the owner and name of each placeholder function
+//!   ([`FeatureBuilder::placeholder_function`](crate::core::registry::FeatureBuilder::placeholder_function)),
 //!   the rewrite stages with the tables they publish and the capabilities those
-//!   tables refine, the ordering constraints between stages, the
+//!   tables refine, the assembly stages in their order with the placing
+//!   commands that each lists, the ordering constraints between stages, the
 //!   option declarations, and every feature's own [digest
-//!   input](crate::core::registry::FeatureBuilder::digest_input). What a stage
-//!   computes and what a backend emits are not inputs: they follow from these.
+//!   input](crate::core::registry::FeatureBuilder::digest_input).
+//!   What a stage or a placeholder function computes and what a backend emits
+//!   are not inputs: they follow from these.
 //! - **The digest of option values**: each option value is digested with
 //!   [`digest_of`], and a set of values with [`OptionValues::digest`] and
 //!   [`ResolvedOptions::digest`](crate::model::options::ResolvedOptions::digest).

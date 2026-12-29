@@ -1,10 +1,11 @@
 //! The table of contents (`flm_core::stdlib::features::toc`): the table
 //! `flm.toc.entries` (which headings, in which order, at which level, with
 //! which point; the setting `depth`), the piece `flm.toc` on the text and HTML
-//! outputs (the nesting, the numbers, the links, the stylesheet), the content
-//! of a title shown in an entry (a footnote's mark, an equation's number), the
-//! entries of headings written with `alt=`, and the recomposed LaTeX
-//! unchanged.
+//! outputs (the nesting, the numbers, the links, the stylesheet), its heading
+//! (left out, a heading of the document, left out by a template's rule), the
+//! content of a title shown in an entry (a footnote's mark, an equation's
+//! number), the entries of headings written with `alt=`, and the recomposed
+//! LaTeX unchanged.
 //!
 //! The tests build their registries from the standard features, as
 //! `tests/metadata.rs` and `tests/html_pieces.rs` do.
@@ -14,16 +15,17 @@ mod common;
 use std::sync::Arc;
 
 use flm_core::core::plan::Overrides;
-use flm_core::core::registry::FlmRegistry;
+use flm_core::core::registry::{FlmRegistry, LoweringSelection};
 use flm_core::core::run::{Run, RunOptions};
 use flm_core::dump::golden::{assert_json_golden, assert_text_golden};
+use flm_core::model::addr::TreeId;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::html::{self, DEFINITIONS_TABLE, PIECES_TABLE};
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 use flm_core::stdlib::backends::{latex_recomposed, text};
-use flm_core::stdlib::features::headings::{HeadingDecl, HeadingNumbering, HeadingsConfig};
-use flm_core::stdlib::features::toc::{self, ENTRIES, TocEntries, TocOptions};
+use flm_core::stdlib::features::headings::{HeadingCommand, HeadingDecl, HeadingNumbering, HeadingsConfig};
+use flm_core::stdlib::features::toc::{self, ENTRIES, TocConfig, TocEntries, TocOptions};
 use techy::error::Severity;
 
 use common::stdlib::{UNCHECKED_OUTPUT, assert_only_unchecked_output, diagnostic_lines, identifiers, registry, reports, run_workflow};
@@ -147,9 +149,9 @@ fn the_depth_chooses_the_deepest_level_listed() {
 
 #[test]
 fn a_starred_heading_is_listed_and_toc_false_and_a_kind_that_skips_the_contents_are_not() {
-    let mut kinds = HeadingsConfig::new().headings;
-    kinds.push(HeadingDecl::new("aside", 2).no_counter().skip_toc(true));
-    let registry = registry(StdlibConfig::new().headings(HeadingsConfig::new().headings(kinds)));
+    let mut config = HeadingsConfig::new();
+    config.headings.push(HeadingDecl::new("aside", 2).no_counter().skip_toc(true));
+    let registry = registry(StdlibConfig::new().headings(config.command(HeadingCommand::new("aside", "aside"))));
     let text = "\\section*{Starred}\n\n\\section[toc=false]{Hidden}\n\n\\aside{Aside}\n\n\\aside[toc=true]{Aside}\n\n\\section{Kept}";
     let run = entries_run(&registry, &[text], OptionValues::new());
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", diagnostic_lines(&run));
@@ -171,9 +173,10 @@ fn a_document_with_no_heading_has_an_empty_table_and_places_nothing() {
 
 #[test]
 fn a_heading_input_s_heading_comes_where_the_input_is_placed() {
+    use flm_core::core::assembly::make_doc;
     use flm_core::lang::{FlmOrigin, FlmSource, IncludedFile, InputHeading, ParseOptions};
     use flm_core::model::assemble::assemble;
-    use flm_core::model::doc::{Doc, FragmentLayout};
+    use flm_core::model::doc::FragmentLayout;
 
     /// One heading input, `two.flm`, held in memory.
     struct One;
@@ -204,7 +207,7 @@ fn a_heading_input_s_heading_comes_where_the_input_is_placed() {
     let source = Arc::new(FlmSource::new("\\section{One}\n\n\\input{two.flm}\n\n\\section{Three}").with_origin(FlmOrigin::new("main.flm")));
     let options = ParseOptions { input_resolver: Some(Arc::new(One)), ..ParseOptions::default() };
     let content = assemble(registry.lang(), source, FragmentLayout::default(), &options).expect("a parse");
-    let doc = Arc::new(Doc::with_options(content, OptionValues::new()));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
     let plan = common::pipeline::plan(&registry, &[ENTRIES.name()]);
     let run = common::pipeline::run(&doc, &plan, &RunOptions::sequential());
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", diagnostic_lines(&run));
@@ -279,7 +282,7 @@ fn the_html_page_writes_a_nav_of_nested_lists_with_numbers_and_links() {
     let page = page(&registry, &["\\section{One}\n\n\\subsection{Two}"]);
     assert_eq!(
         nav(&page),
-        "<nav class=\"flm-pres-block flm-toc\" role=\"doc-toc\" data-flm-kind=\"toc\">\n  <ul class=\"flm-pres-list\" data-flm-kind=\"unnumbered toc\">\n    <li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> One</a>\n      <ul class=\"flm-pres-list\" data-flm-kind=\"unnumbered toc\">\n        <li data-flm-level=\"2\"><a class=\"flm-pres-link\" href=\"#sec--Two\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1.1</span> Two</a></li>\n      </ul>\n    </li>\n  </ul>\n</nav>",
+        "<nav class=\"flm-pres-block flm-toc\" role=\"doc-toc\" data-flm-kind=\"toc\">\n  <h1 class=\"flm-pres-block--heading\" data-flm-heading=\"backmatter\" data-flm-level=\"1\" data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">Contents</span></h1>\n  <ul class=\"flm-pres-list\" data-flm-kind=\"unnumbered toc\">\n    <li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> <span class=\"flm-pres-span flm-toc-entry-title\">One</span></a>\n      <ul class=\"flm-pres-list\" data-flm-kind=\"unnumbered toc\">\n        <li data-flm-level=\"2\"><a class=\"flm-pres-link\" href=\"#sec--Two\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1.1</span> <span class=\"flm-pres-span flm-toc-entry-title\">Two</span></a></li>\n      </ul>\n    </li>\n  </ul>\n</nav>",
         "{page}"
     );
     // The stylesheet is in the page's definitions.
@@ -292,7 +295,7 @@ fn without_numbering_an_entry_has_no_number_span() {
     let page = page(&unnumbered(), &["\\section{One}\n\n\\subsection{Two}"]);
     let nav = nav(&page);
     assert!(!nav.contains("flm-toc-entry-number"), "{nav}");
-    assert!(nav.contains("<a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\">One</a>"), "{nav}");
+    assert!(nav.contains("<a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-title\">One</span></a>"), "{nav}");
 }
 
 #[test]
@@ -300,18 +303,18 @@ fn an_unnumbered_heading_has_no_number_and_a_heading_without_an_anchor_has_no_li
     let registry = numbered();
     let written = page(&registry, &["\\section{One}\n\n\\section*{Two}"]);
     let toc = nav(&written);
-    assert!(toc.contains("<li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> One</a></li>"), "{toc}");
-    assert!(toc.contains("<li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--Two\" data-flm-kind=\"toc\">Two</a></li>"), "{toc}");
+    assert!(toc.contains("<li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--One\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> <span class=\"flm-pres-span flm-toc-entry-title\">One</span></a></li>"), "{toc}");
+    assert!(toc.contains("<li data-flm-level=\"1\"><a class=\"flm-pres-link\" href=\"#sec--Two\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-title\">Two</span></a></li>"), "{toc}");
     // Without the references feature, no heading has an anchor.
     let config = StdlibConfig::new().headings(HeadingsConfig::new().numbering(HeadingNumbering::AllNumbered));
     let registry = common::stdlib::registry_over(common::stdlib::package_features_but(config, "refs"));
     let page = page(&registry, &["\\section{One}"]);
     let nav = nav(&page);
-    assert!(nav.contains("<li data-flm-level=\"1\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> One</li>"), "{nav}");
+    assert!(nav.contains("<li data-flm-level=\"1\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span> <span class=\"flm-pres-span flm-toc-entry-title\">One</span></li>"), "{nav}");
 }
 
 #[test]
-fn without_the_include_no_piece_is_built() {
+fn without_the_include_the_piece_is_not_placed_and_brings_no_definition() {
     let registry = numbered();
     let run = html_run(&registry, &["\\section{One}"], &Overrides::none());
     assert_only_unchecked_output(&run);
@@ -321,8 +324,6 @@ fn without_the_include_no_piece_is_built() {
     assert!(pieces.pieces.iter().all(|piece| piece.name.as_str() != toc::PIECE));
     let definitions = run.table(&DEFINITIONS_TABLE).expect("declared").expect("written");
     assert!(definitions.definitions.iter().all(|definition| definition.id.as_str() != toc::STYLE));
-    // The builder is not scheduled at all.
-    assert!(run.table(&flm_core::core::data::table::TableHandle::<flm_core::core::piece::Piece>::new(toc::PIECE)).map_or(true, |piece| piece.is_none()));
 }
 
 #[test]
@@ -377,6 +378,57 @@ fn a_labeled_equation_in_the_title_renders_with_the_contents_and_its_label_resol
     assert!(out.contains("and (1)."), "{out}");
 }
 
+// --- the heading ---------------------------------------------------------------------------
+
+#[test]
+fn without_a_heading_title_the_entries_have_no_title() {
+    let registry = registry(StdlibConfig::new().toc(TocConfig::new().without_heading()));
+    let page = page(&registry, &["\\section{One}"]);
+    let nav = nav(&page);
+    assert!(nav.contains("One") && !nav.contains("Contents") && !nav.contains("<h1"), "{nav}");
+}
+
+#[test]
+fn a_document_heading_is_numbered_listed_and_referred_to_with_and_without_the_piece() {
+    let toc = TocConfig::new().heading_kind("section").heading_labels(["sec:contents"]).document_heading(true);
+    let headings = HeadingsConfig::new().numbering(HeadingNumbering::AllNumbered);
+    let registry = registry(StdlibConfig::new().headings(headings).toc(toc));
+    let text = "\\section{One}\n\nSee \\ref{sec:contents}.";
+    // The table lists the heading first: it stands before the content. It is in
+    // the tree of the piece, and `One` is in the tree of the text, `tree#0`.
+    let run = entries_run(&registry, &[text], OptionValues::new());
+    assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", diagnostic_lines(&run));
+    let projected = format!("{:?}", common::stdlib::projection(&run, ENTRIES));
+    let trees: Vec<_> = table(&run).entries.iter().map(|entry| entry.addr.tree).collect();
+    assert_eq!(trees.len(), 2, "{projected}");
+    assert!(trees[0] != TreeId::tree(0) && trees[1] == TreeId::tree(0), "{projected}");
+    // The heading has its number and its anchor, and its own entry links to it.
+    let page = page(&registry, &[text]);
+    let nav = nav(&page);
+    let heading = &nav[nav.find("<h1").expect("a heading")..nav.find("</h1>").expect("its end")];
+    assert!(heading.contains("id=\"sec-contents\"") && heading.contains(">1</span>. ") && heading.contains("Contents"), "{nav}");
+    assert_eq!(nav.matches("<h1").count(), 1, "{nav}");
+    assert!(nav.contains("<a class=\"flm-pres-link\" href=\"#sec-contents\" data-flm-kind=\"toc\"><span class=\"flm-pres-span flm-toc-entry-number\">1</span>"), "{nav}");
+    // `printed` asserts that the reference resolves. Without the piece, the
+    // heading is not written, and it keeps its number.
+    let placed = printed(&registry, &[text], &with_toc());
+    let not_placed = printed(&registry, &[text], &Overrides::none());
+    assert!(placed.ends_with(&not_placed), "{placed}\n---\n{not_placed}");
+    assert!(not_placed.contains("2. One") && !not_placed.contains("Contents"), "{not_placed}");
+    assert!(not_placed.lines().any(|line| line.starts_with("See") && line.ends_with("1.")), "{not_placed}");
+}
+
+#[test]
+fn a_plan_that_prefers_the_rule_without_the_title_writes_the_entries_alone() {
+    let mut overrides = with_toc();
+    overrides.lowering.insert(html::BACKEND.into(), LoweringSelection::new().prefer(toc::UNTITLED_RULE));
+    let run = html_run(&numbered(), &["\\section{One}"], &overrides);
+    assert_only_unchecked_output(&run);
+    let page = common::html::page(&run);
+    let nav = nav(&page);
+    assert!(nav.contains("One") && !nav.contains("Contents") && !nav.contains("<h1"), "{nav}");
+}
+
 // --- alt= ----------------------------------------------------------------------------------
 
 #[test]
@@ -385,10 +437,10 @@ fn an_entry_shows_the_alternative_title_and_the_heading_and_a_reference_the_full
     let text = "\\section[alt={Short \\emph{title}}]{A long title}\\label{sec:a}\nSee \\ref{sec:a}.";
     let page = page(&registry, &[text]);
     let nav = nav(&page);
-    assert!(nav.contains("</span> Short <em class=\"flm-pres-span\" data-flm-style=\"emph\">title</em></a>"), "{nav}");
+    assert!(nav.contains("</span> <span class=\"flm-pres-span flm-toc-entry-title\">Short <em class=\"flm-pres-span\" data-flm-style=\"emph\">title</em></span></a>"), "{nav}");
     assert!(!nav.contains("long"), "{nav}");
     let rest = &page[page.find("</nav>").expect("a nav")..];
-    assert!(rest.contains("A long title</h1>"), "{rest}");
+    assert!(rest.contains("A long title</span></h1>"), "{rest}");
     assert!(!rest.contains("Short"), "{rest}");
 }
 

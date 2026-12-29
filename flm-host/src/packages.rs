@@ -81,23 +81,29 @@
 //! ([`workflow_def`](flm_core::core::settings::cascade::workflow_def)), and the library
 //! combines them
 //! ([`RegistryBuilder::workflow_fields`](flm_core::core::registry::RegistryBuilder::workflow_fields)).
+//!
+//! [`Request::initial_use`]: crate::session::Request::initial_use
+//! [`Request::default_initial_use`]: crate::session::Request::default_initial_use
+//! [`Request::math`]: crate::session::Request::math
+//! [`Request::default_math`]: crate::session::Request::default_math
+//! [`Request::uses`]: crate::session::Request::uses
+//! [`Request::profile`]: crate::session::Request::profile
 
 use std::fmt;
 use std::sync::Arc;
 
 use flm_core::core::registry::{PackageCatalog, PackageError, PackageFactory, UseErrorKind};
+use flm_core::progress::LogSink;
 use flm_ext::ExtensionLoader;
+use flm_ext::host::HostService;
+use flm_ext::paths::ExtensionsByName;
 use flm_ext::source::ExtensionSource;
 use serde_json::Value;
 
 use crate::bundled::Bundled;
-use crate::cache::ServiceCaches;
 use crate::extensions::ExtensionFinder;
-use crate::host_cache::CacheService;
-use crate::host_files::FilesService;
-use crate::roots::Roots;
-use crate::seed::{NodeValue, Place};
-use crate::session::Request;
+use crate::place::Place;
+use crate::yaml::NodeValue;
 
 /// Where an entry of the list that [`resolve`] takes is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,19 +144,6 @@ impl fmt::Display for PackageProblem {
 
 impl std::error::Error for PackageProblem {}
 
-/// One folder of the search path, where extensions are looked for by their locator
-/// ([`crate::extensions`]).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ExtensionFolder {
-    /// The folder, relative to the current folder or absolute, written as the host writes
-    /// paths ([`crate::files`]: `/` between names, on every system).
-    pub path: String,
-    /// Whether the folder must exist: `true` for a folder the user gave, `false` for one
-    /// the program looks in by default. A required folder that does not exist stops
-    /// [`prepare`](crate::session::prepare).
-    pub required: bool,
-}
-
 /// Returns the compiled packages of one command, in this order: `std`, the host's package
 /// made from the command's parts ([`crate::stdpkg::factory`]), the library's
 /// `math-passthrough` ([`flm_core::math_passthrough::factory`]), and `compiled`, the
@@ -166,87 +159,123 @@ pub fn carried(std: PackageFactory, compiled: &[PackageFactory]) -> Result<Vec<P
     Ok(factories)
 }
 
-/// Returns the loader of one preparation: `finder` its first source and the extensions that
-/// the request offers ([`Request::bundled`](crate::session::Request::bundled), and, under
-/// the cargo feature `wasm`, `Request::collections`;
-/// [`BundledSource`](crate::bundled::BundledSource)) its last, sharing the finder's
-/// [`ParsedManifests`](crate::extensions::ParsedManifests); under the cargo feature
-/// `native`, the engine `native` (`flm_ext::native::NativeEngine`) over the
-/// request's table of code; with the data engine,
-/// under the cargo feature `js`, the engine `js` over the request's
-/// [`js_host`](crate::session::Request::js_host)
-/// ([`ExtensionLoader::with_js`](flm_ext::ExtensionLoader::with_js)); and, under the cargo
-/// feature `wasm`, the engine `wasm` over the request's `wasm_host`, given the request's
-/// collections (`flm_ext::wasm::WasmEngine::with_collection`), each with the manifests of its
-/// rows as the bundled source reads them. When the request gives a log sink
-/// ([`Request::log_sink`](crate::session::Request::log_sink)), each of these engines writes
-/// its extensions' `console` output to it. Without a feature, an extension whose manifest
-/// names its engine fails its load with the loader's message for an engine the program
-/// does not have.
+/// What the host gives the extension loader of one preparation, besides the search path
+/// ([`loader`]): the table in which the loader registers the extensions by name, the host
+/// services, the extensions that the program offers, and what the engines need.
 ///
-/// The loader registers the files of each extension it loads in the table of `roots`
-/// ([`Roots::extensions`]), under each use name that reached it, for the root `ext+NAME`.
-///
-/// The loader offers the host service `files` ([`FilesService`]) over `roots`, the reader
-/// of qualified paths of the preparation, which reads the document's folder through the
-/// file reader of the registry's services, so that each read is recorded among the files
-/// of the build under way; the host service
-/// `cache` ([`CacheService`]) over `caches`, the handle of the registry's services, so that
-/// one session of a cache serves every call of the build under way; and, when the request
-/// asks for it ([`Request::offer_programs`](crate::session::Request::offer_programs), cargo
-/// feature `fs`), the host service `programs`
-/// ([`ProgramsService`](crate::host_programs::ProgramsService)), over `caches` as well, for
-/// the cache folders of a run; and, when the request gives a downloader
-/// ([`Request::downloads`](crate::session::Request::downloads)), the host service `download`
-/// ([`DownloadService`](crate::host_download::DownloadService)) over those downloads and
-/// `caches`, in which the downloaded files are kept.
-pub fn loader(
-    finder: &Arc<ExtensionFinder>,
-    request: &Request,
-    caches: &ServiceCaches,
-    roots: &Roots,
-) -> Arc<ExtensionLoader> {
-    let source: Arc<dyn ExtensionSource> = Arc::clone(finder) as Arc<dyn ExtensionSource>;
-    let bundled = crate::bundled::BundledSource::new(Arc::clone(finder.parsed_manifests()), request.bundled);
+/// Build one with [`LoaderParts::new`] and set the fields that the program needs.
+#[derive(Clone)]
+pub struct LoaderParts {
+    /// The table in which the loader registers the files of each extension it loads, under
+    /// each use name that reached it. The host gives the same table to its reader of
+    /// qualified paths, which reads the root `ext+NAME` from it
+    /// ([`Roots::extensions`](crate::roots::Roots::extensions)).
+    pub extensions_by_name: ExtensionsByName,
+    /// The host services that the loader offers to the extensions, each under its name
+    /// ([`HostService::name`]). When two services have the same name, the last one is offered;
+    /// otherwise the order has no effect. The loader refuses a package that declares a
+    /// service absent from this list.
+    pub host_services: Vec<Arc<dyn HostService>>,
+    /// The extensions that the program offers, compiled into it ([`crate::bundled`]).
+    pub bundled: Bundled,
+    /// The collections of extensions that the program loaded (cargo feature `wasm`;
+    /// [`crate::bundled`]), searched in this order, before [`bundled`](LoaderParts::bundled).
     #[cfg(feature = "wasm")]
-    let bundled = bundled.with_collections(request.collections.clone());
+    pub collections: Vec<flm_ext::wasm::Collection>,
+    /// The sink that receives the `console` output of the extensions. With `None`, the
+    /// engine of the extensions compiled into the program discards the output, and the
+    /// engines `js` and `wasm` use the log sink of their host, if it has one.
+    pub log_sink: Option<Arc<dyn LogSink>>,
+    /// The host of the JavaScript extensions (cargo feature `js`;
+    /// [`JsHost`](flm_ext::quickjs::JsHost)).
+    #[cfg(feature = "js")]
+    pub js_host: flm_ext::quickjs::JsHost,
+    /// The host of the extensions compiled to WebAssembly (cargo feature `wasm`;
+    /// [`WasmHost`](flm_ext::wasm::WasmHost)).
+    #[cfg(feature = "wasm")]
+    pub wasm_host: flm_ext::wasm::WasmHost,
+}
+
+impl LoaderParts {
+    /// Returns the parts of a loader that offers no host service and no extension of the
+    /// program: an empty table of extensions, no bundled extension and no collection, no log
+    /// sink, and the hosts of the engines `js` and `wasm` with their default settings.
+    pub fn new() -> LoaderParts {
+        LoaderParts {
+            extensions_by_name: ExtensionsByName::new(),
+            host_services: Vec::new(),
+            bundled: Bundled::default(),
+            #[cfg(feature = "wasm")]
+            collections: Vec::new(),
+            log_sink: None,
+            #[cfg(feature = "js")]
+            js_host: flm_ext::quickjs::JsHost::new(flm_ext::quickjs::JsSettings::default()),
+            #[cfg(feature = "wasm")]
+            wasm_host: flm_ext::wasm::WasmHost::new(flm_ext::wasm::WasmSettings::default()),
+        }
+    }
+}
+
+impl Default for LoaderParts {
+    fn default() -> LoaderParts {
+        LoaderParts::new()
+    }
+}
+
+/// Returns the loader of one preparation, made from `finder` and `parts`.
+///
+/// Its first source is `finder`. Its last source gives the extensions that the program
+/// offers ([`LoaderParts::bundled`], and, under the cargo feature `wasm`,
+/// `LoaderParts::collections`; [`BundledSource`](crate::bundled::BundledSource)), and shares
+/// the finder's [`ParsedManifests`](crate::extensions::ParsedManifests).
+///
+/// Its engines are the data engine and, each under the cargo feature of its name:
+///
+/// - `native` (`flm_ext::native::NativeEngine`), over the table of code of
+///   [`LoaderParts::bundled`];
+/// - `js`, over `LoaderParts::js_host`
+///   ([`ExtensionLoader::with_js`](flm_ext::ExtensionLoader::with_js));
+/// - `wasm`, over `LoaderParts::wasm_host`, given the collections
+///   (`flm_ext::wasm::WasmEngine::with_collection`), each with the manifests of its rows as
+///   the bundled source reads them.
+///
+/// When the parts have a log sink ([`LoaderParts::log_sink`]), each of these three engines
+/// writes its extensions' `console` output to it. Without a feature, an extension whose
+/// manifest names its engine fails its load with the loader's message for an engine the
+/// program does not have.
+///
+/// The loader offers the services of [`LoaderParts::host_services`], and registers the files
+/// of each extension it loads in the table [`LoaderParts::extensions_by_name`], under each
+/// use name that reached it.
+pub fn loader(finder: &Arc<ExtensionFinder>, parts: LoaderParts) -> Arc<ExtensionLoader> {
+    let source: Arc<dyn ExtensionSource> = Arc::clone(finder) as Arc<dyn ExtensionSource>;
+    let bundled = crate::bundled::BundledSource::new(Arc::clone(finder.parsed_manifests()), parts.bundled);
+    #[cfg(feature = "wasm")]
+    let bundled = bundled.with_collections(parts.collections.clone());
     let sources: Vec<Arc<dyn ExtensionSource>> = vec![source, Arc::new(bundled)];
-    let loader = ExtensionLoader::new(sources)
-        .with_extensions_by_name(roots.extensions().clone())
-        .with_host_service(Arc::new(FilesService::new(roots.clone())))
-        .with_host_service(Arc::new(CacheService::new(caches.clone())));
-    let loader = if request.downloads.is_given() {
-        loader.with_host_service(Arc::new(crate::host_download::DownloadService::new(request.downloads.clone(), caches.clone())))
-    } else {
-        loader
-    };
+    let loader = ExtensionLoader::new(sources).with_extensions_by_name(parts.extensions_by_name);
+    let loader = parts.host_services.into_iter().fold(loader, ExtensionLoader::with_host_service);
     #[cfg(feature = "native")]
     let loader = {
-        let engine = flm_ext::native::NativeEngine::new(request.bundled.code.iter().copied());
-        let engine = match &request.log_sink {
+        let engine = flm_ext::native::NativeEngine::new(parts.bundled.code.iter().copied());
+        let engine = match &parts.log_sink {
             Some(sink) => engine.with_log_sink(Arc::clone(sink)),
             None => engine,
         };
         loader.with_engine(Arc::new(engine))
     };
-    #[cfg(feature = "fs")]
-    let loader = if request.offer_programs {
-        loader.with_host_service(Arc::new(crate::host_programs::ProgramsService::new(caches.clone())))
-    } else {
-        loader
-    };
     #[cfg(feature = "js")]
-    let loader = loader.with_js(match &request.log_sink {
-        Some(sink) => request.js_host.clone().with_log_sink(Arc::clone(sink)),
-        None => request.js_host.clone(),
+    let loader = loader.with_js(match &parts.log_sink {
+        Some(sink) => parts.js_host.with_log_sink(Arc::clone(sink)),
+        None => parts.js_host,
     });
     #[cfg(feature = "wasm")]
     let loader = {
-        let host = match &request.log_sink {
-            Some(sink) => request.wasm_host.clone().with_log_sink(Arc::clone(sink)),
-            None => request.wasm_host.clone(),
+        let host = match &parts.log_sink {
+            Some(sink) => parts.wasm_host.with_log_sink(Arc::clone(sink)),
+            None => parts.wasm_host,
         };
-        let engine = request.collections.iter().cloned().fold(flm_ext::wasm::WasmEngine::new(host), |engine, collection| {
+        let engine = parts.collections.into_iter().fold(flm_ext::wasm::WasmEngine::new(host), |engine, collection| {
             engine.with_collection(collection, crate::bundled::collection_manifest)
         });
         loader.with_engine(Arc::new(engine))
@@ -317,9 +346,8 @@ pub fn suggestions<'a>(
 /// `suggestions` ([`suggestions`]), as a front matter's does. The `flm` program writes this
 /// schema with `flm schema`.
 pub fn extension_schema(factories: &[&PackageFactory], suggestions: &[String]) -> Value {
-    let mut defs = serde_json::Map::new();
-    let features = crate::seed::features_schema(factories, true, &mut defs);
-    let settings = crate::seed::features_schema(factories, false, &mut defs);
+    let features = crate::seed::features_schema(factories, true);
+    let settings = crate::seed::features_schema(factories, false);
     let names = |description: &str| {
         serde_json::json!({ "description": description, "type": "array", "items": { "type": "string" } })
     };
@@ -433,7 +461,7 @@ pub fn extension_schema(factories: &[&PackageFactory], suggestions: &[String]) -
         "properties": { "extension": extension, "flm": flm },
         "additionalProperties": false,
     });
-    crate::seed::document(schema, defs)
+    crate::seed::document(schema, crate::seed::features_definitions(factories))
 }
 
 /// Returns the package factories of a document that uses the packages `named`, in order:
@@ -525,80 +553,4 @@ pub fn resolve(
             })
             .collect()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::files::{BuildFiles, MemoryFiles};
-    use crate::output::{MemorySink, Naming};
-    use crate::session::Input;
-    use crate::stdpkg::{self, StdParts};
-
-    fn std_factory() -> PackageFactory {
-        stdpkg::factory(StdParts {
-            sink: Some(Arc::new(MemorySink::new())),
-            ..StdParts::new(Arc::new(Naming::Folder))
-        })
-        .unwrap()
-    }
-
-    fn parts(
-        files: MemoryFiles,
-        compiled: &[PackageFactory],
-    ) -> (Arc<ExtensionFinder>, Arc<ExtensionLoader>, PackageCatalog) {
-        let folder = ExtensionFolder { path: String::from("defs"), required: false };
-        let files: Arc<dyn crate::files::Files> = Arc::new(files);
-        let service = crate::files::ServiceFiles::new(Arc::clone(&files));
-        let finder =
-            Arc::new(ExtensionFinder::new(BuildFiles::new(Arc::clone(&files)), service.clone(), vec![folder]));
-        let caches = crate::cache::ServiceCaches::default();
-        let roots = Roots::new(Default::default(), Arc::new(flm_ext::MemoryFiles::new()), service, String::new());
-        let loader = loader(&finder, &Request::new(Input::Text(String::new())), &caches, &roots);
-        let catalog = catalog(std_factory(), compiled, Arc::clone(&loader)).unwrap();
-        (finder, loader, catalog)
-    }
-
-    fn names(factories: &[PackageFactory]) -> Vec<String> {
-        factories.iter().map(|factory| factory.name().to_string()).collect()
-    }
-
-    #[test]
-    fn the_compiled_packages_are_std_math_passthrough_then_the_program_s() {
-        let host = PackageFactory::new("hostpkg", |_| Ok(flm_core::core::registry::PackageEntry::new("hostpkg"))).unwrap();
-        assert_eq!(names(&carried(std_factory(), &[host]).unwrap()), ["std", "math-passthrough", "hostpkg"]);
-    }
-
-    #[test]
-    fn each_package_comes_after_those_it_uses_and_once() {
-        let host = PackageFactory::new("hostpkg", |_| Ok(flm_core::core::registry::PackageEntry::new("hostpkg")))
-            .unwrap()
-            .uses(stdpkg::PACKAGE);
-        let (finder, loader, catalog) = parts(MemoryFiles::new(), &[host]);
-        let given = || EntrySource::Given(String::from("the host's list"));
-        let found = resolve(&catalog, &loader, &finder, &[(String::from("hostpkg"), given())], None).unwrap();
-        assert_eq!(names(&found), ["std", "hostpkg"]);
-        // The initial list `std`, then the document's `hostpkg`: `std` once.
-        let place = Place { line: 3, column: 9 };
-        let named = [(String::from("std"), given()), (String::from("hostpkg"), EntrySource::File(place))];
-        assert_eq!(names(&resolve(&catalog, &loader, &finder, &named, None).unwrap()), ["std", "hostpkg"]);
-        assert!(resolve(&catalog, &loader, &finder, &[], None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_name_that_matches_no_package_is_placed() {
-        let (finder, loader, catalog) = parts(MemoryFiles::new(), &[]);
-        let place = Place { line: 3, column: 9 };
-        let named = [(String::from("nosuch"), EntrySource::File(place))];
-        let problems = resolve(&catalog, &loader, &finder, &named, Some("d.flm")).unwrap_err();
-        assert_eq!((problems[0].file.as_deref(), problems[0].place), (Some("d.flm"), Some(place)));
-        assert_eq!(problems[0].name, "nosuch");
-        // An entry the request gives is in no file.
-        let named = [(String::from("nosuch"), EntrySource::Given(String::from("the option `--initial-use`")))];
-        let problems = resolve(&catalog, &loader, &finder, &named, Some("d.flm")).unwrap_err();
-        assert_eq!((problems[0].file.as_deref(), problems[0].place), (None, None));
-        assert_eq!(problems[0].name, "nosuch");
-        // Its message carries the label of where its list comes from.
-        assert!(problems[0].detail.contains("the option `--initial-use`"), "{problems:?}");
-    }
 }

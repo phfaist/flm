@@ -124,14 +124,14 @@ fn the_page_of_the_shipped_kinds() {
     // class's name then the kind's; the heading's two spans carry their roles.
     let theorem = format!(
         "{}\n  {} ({}).</span>The square root",
-        block(Some("theorem-1"), "theoremlike theorem"),
+        block(Some("thm-a"), "theoremlike theorem"),
         runin(&name("Theorem&#xA0;1")),
         title("My theorem"),
     );
     assert!(html.contains(&theorem), "{html}");
     // A shown back-reference: a link of kind `ref` to the statement's anchor
     // inside the title span; a proof has no anchor, and closes with its mark.
-    let link = "<a class=\"flm-pres-link\" href=\"#theorem-1\" data-flm-kind=\"ref\">Theorem&#xA0;1</a>";
+    let link = "<a class=\"flm-pres-link\" href=\"#thm-a\" data-flm-kind=\"ref\">Theorem&#xA0;1</a>";
     let proof = format!(
         "{}\n  {} ({}).</span>We argue by contradiction.{MARK}</p>",
         block(None, "prooflike proof"),
@@ -224,7 +224,7 @@ fn the_page_of_a_host_s_kind() {
     );
     let exercise = format!(
         "{}\n  {} ({}).</span>Prove it.</p>",
-        block(Some("exercise-1"), "exerciselike exercise"),
+        block(Some("x-warmup"), "exerciselike exercise"),
         runin(&name("Exercise&#xA0;1")),
         title("Warm-up")
     );

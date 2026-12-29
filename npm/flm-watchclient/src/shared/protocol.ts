@@ -3,6 +3,12 @@
 
 import type { Part } from './messages';
 
+/**
+ * The prefix of the server's own addresses: an address under it is never a file of the
+ * output. The tools page is the only one of the server's own pages that shows a frame.
+ */
+export const PREFIX = '/.flm-preview/';
+
 /** The stream of the server's messages (server-sent events). */
 export const EVENTS = '/.flm-preview/events';
 

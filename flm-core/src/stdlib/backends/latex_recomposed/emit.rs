@@ -11,8 +11,8 @@
 //! ([`LatexRecomposedEmitStage`](super::stages::LatexRecomposedEmitStage))
 //! calls it once per document tree, and the regions stage
 //! ([`LatexRecomposedRegionsStage`](super::stages::LatexRecomposedRegionsStage))
-//! once per placed [piece](crate::core::piece) (a document-level value such
-//! as the title, placed beside the content). It returns an [`Emitted`] value: the tree's
+//! once per placed [piece](crate::core::piece) (a part of the output placed
+//! beside the content, such as the title). It returns an [`Emitted`] value: the tree's
 //! [`LatexFragment`] (the LaTeX text, the characters to declare, the
 //! requirement identifiers, the recomposed user definitions and the trees
 //! placed in it) and the diagnostics.
@@ -66,9 +66,12 @@
 //! bytes inside every argument are the document's. An optional argument is
 //! written `[…]` when every node in it is a text node or a raw node holding no
 //! `]`, or a brace group with any content, and `[{…}]` as soon as it holds
-//! anything else: a `]` in text, or a construct whose bytes are not inspected
-//! (a macro node, an environment, mathematics), so that a `]` cannot end the
-//! argument early. The decision reads the argument's nodes, never the output.
+//! anything else: a `]` in text, a construct whose bytes are not inspected
+//! (a macro node, an environment, mathematics), or a parameter of the
+//! definition being written (`\item[{#1}]`), so that a `]` cannot end the
+//! argument early. A parameter asks for the braces because LaTeX replaces it
+//! by what a call passes, which may hold a `]`, before it looks for the end
+//! of the argument. The decision reads the argument's nodes, never the output.
 //! A `\ref`'s options, staged (built into the lowered tree; see
 //! [`Lowerer`](crate::core::lowering::Lowerer)) as text nodes and raw nodes,
 //! take the first
@@ -183,7 +186,9 @@ use crate::lang::{nowhere, Flm, FlmDiagnostics, FlmGroupType, FlmOrigin};
 use crate::model::addr::TreeId;
 use crate::model::element::element_of;
 use crate::model::names::Name;
-use crate::stdlib::backends::latex::construct::{self, BEGIN_SLOT, END_SLOT, arg_slots, slot_named};
+use crate::stdlib::backends::latex::construct::{
+    self, BEGIN_SLOT, END_SLOT, arg_slots, optional_needs_braces, slot_named,
+};
 use crate::stdlib::backends::latex::{
     Declared, EscapeConfig, LatexArgShape, LatexDefinitionKind, LatexDefinitionPayload,
     LatexEnvironmentPayload, LatexMacroPayload, LatexRaw, LatexRawPayload, LatexSink,
@@ -990,24 +995,18 @@ impl Emitter<'_> {
     }
 
     /// An optional argument: `[…]` when every node of the slot is a text
-    /// node or a raw node holding no `]`, or a brace group; `[{…}]` as soon
-    /// as the slot holds anything else (see the module documentation).
+    /// node that holds no `]`, a raw node that holds neither a `]` nor a
+    /// parameter (`#1`) of the definition being written, or a brace group;
+    /// `[{…}]` as soon as the slot holds anything else
+    /// ([`optional_needs_braces`]; see the module documentation).
     fn optional(&mut self, nodes: &[NodeRef<'_, Flm>]) {
-        let plain = nodes.iter().all(|node| {
-            if let Some(text) = node.chars() {
-                !text.contains(']')
-            } else if let Some(raw) = payload_of::<LatexRawPayload>(node) {
-                !raw.text.contains(']')
-            } else {
-                node.group_type() == Some(FlmGroupType::Content)
-            }
-        });
+        let braces = optional_needs_braces(nodes);
         self.sink.open_bracket();
-        if !plain {
+        if braces {
             self.sink.open_brace();
         }
         self.run(nodes);
-        if !plain {
+        if braces {
             self.sink.close_brace();
         }
         self.sink.close_bracket();

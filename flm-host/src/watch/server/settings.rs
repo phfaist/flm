@@ -12,7 +12,6 @@ use tiny_http::Request;
 
 use super::Shared;
 use super::http::{QueryError, query_value, reply};
-use crate::seed::read_front_matter;
 use crate::watch::front_matter::{Change, Edit, KeyPath};
 use crate::watch::settings::{SettingsError, copied_record};
 
@@ -137,7 +136,7 @@ fn edit_of(position: usize, change: &Value) -> Result<Edit, String> {
     let Some(path) = path else { return Err(invalid()) };
     let change = match (change.get("value"), change.get("yaml"), change.get("remove")) {
         (Some(value), None, None) => Change::Set(value.clone()),
-        (None, Some(Value::String(yaml)), None) => match read_front_matter(yaml, 1) {
+        (None, Some(Value::String(yaml)), None) => match crate::yaml::read(yaml, 1) {
             Ok(node) => Change::Set(node.to_json()),
             Err(error) => {
                 let place = error.place.map(|place| format!(" at line {}, column {}", place.line, place.column)).unwrap_or_default();

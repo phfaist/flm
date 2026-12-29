@@ -5,19 +5,20 @@
 //!
 //! Each test runs the `flm` binary with `PATH` holding only a folder of its own, which holds
 //! a stand-in for `latexmk` (a `#!/bin/sh` script) or nothing. The stand-in writes
-//! `STEM.pdf` holding the line `%PDF-fake`, its arguments, the sorted list of the files in
-//! its folder, the `.tex` file it received and the byte 0xFF (not UTF-8, so the PDF crosses
-//! the extension's boundary as base64); it writes `_aux/STEM.log` (in the folder that the
-//! service gives for the extension's cache folder), and appends its arguments to the file
-//! whose path the environment variable `FAKE_LATEXMK_RECORD` gives, which reaches it
-//! through `flm` and the service. The stand-in that runs past its time records instead the
+//! `_aux/STEM.pdf` (in the folder that the service gives for the extension's cache folder)
+//! holding the line `%PDF-fake`, its arguments, the sorted list of the files in its folder,
+//! the `.tex` file it received and the byte 0xFF (not UTF-8, so the PDF crosses the
+//! extension's boundary as base64); it writes `_aux/STEM.log`, and appends its arguments to
+//! the file whose path the environment variable `FAKE_LATEXMK_RECORD` gives, which reaches
+//! it through `flm` and the service. The stand-in that runs past its time records instead the
 //! process ID of the program it starts, so that a test checks that this program is stopped
 //! with it. The variable `TMPDIR` points at a folder of the test's own, so that the service
 //! makes its temporary folders there, and a temporary folder that a signal leaves behind
 //! stays among the test's files.
 //!
-//! Three tests are gated. With `FLM_TESTS_LATEX_COMPILE` set, the real `latexmk` compiles a
-//! small document, and compiles it a second time with the auxiliary files of the first.
+//! Four tests are gated. With `FLM_TESTS_LATEX_COMPILE` set, the real `latexmk` compiles a
+//! small document, and compiles it a second time with the auxiliary files of the first; it
+//! also compiles a document with a LaTeX error twice, each time giving a PDF.
 //! With `FLM_TESTS_WASM_GUEST=1` (and the target `wasm32-unknown-unknown` installed), the
 //! script `extensions/rust/build-wasm.sh` builds the extension's WebAssembly
 //! form, and the document of the first test, rendered with `--extensions-dir` pointing at
@@ -35,11 +36,11 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// The arguments the extension gives `latexmk` for the entry file `paper.tex`.
-const ARGS: &str = "-norc -lualatex -f -interaction=nonstopmode -file-line-error -auxdir=_aux paper.tex";
+const ARGS: &str = "-norc -lualatex -f -interaction=nonstopmode -file-line-error -outdir=_aux paper.tex";
 
 /// The stand-in for `latexmk` that succeeds.
 const FAKE: &str = r#"#!/bin/sh
-# A stand-in for latexmk: writes STEM.pdf and _aux/STEM.log, and records its arguments.
+# A stand-in for latexmk: writes _aux/STEM.pdf and _aux/STEM.log, and records its arguments.
 PATH=/usr/bin:/bin
 for last; do :; done
 stem=$(basename "$last" .tex)
@@ -51,7 +52,7 @@ files=$(find . -type f | sort)
   printf 'tex:\n'
   cat "$last"
   printf '\377'
-} > "$stem.pdf"
+} > "_aux/$stem.pdf"
 printf 'This is a stand-in log.\n' > "_aux/$stem.log"
 printf '%s\n' "$*" >> "$FAKE_LATEXMK_RECORD"
 "#;
@@ -62,11 +63,33 @@ const FAILING: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
 for last; do :; done
 stem=$(basename "$last" .tex)
-printf '%%PDF-partial\377' > "$stem.pdf"
+printf '%%PDF-partial\377' > "_aux/$stem.pdf"
 printf 'This is LuaHBTeX\n(./paper.tex\n./paper.tex:3: Undefined control sequence.\nl.3 \\foo\n\n)\n' > "_aux/$stem.log"
 printf 'Latexmk: Errors, so I did not complete making targets\n' >&2
 printf '%s\n' "$*" >> "$FAKE_LATEXMK_RECORD"
 exit 1
+"#;
+
+/// The stand-in for `latexmk` that behaves as `latexmk` does when the sources have not
+/// changed since a run that reported an error: its first run writes `_aux/STEM.pdf`, a log
+/// recording an error and the marker `_aux/STEM.erred`, and exits with the status 12; a run
+/// that finds the marker writes nothing, records `nothing to do`, and exits with the
+/// status 12.
+const NOTHING_AFTER_AN_ERROR: &str = r#"#!/bin/sh
+PATH=/usr/bin:/bin
+for last; do :; done
+stem=$(basename "$last" .tex)
+if [ -e "_aux/$stem.erred" ]; then
+  printf "Latexmk: Nothing to do for '%s'.\n" "$last" >&2
+  printf 'nothing to do\n' >> "$FAKE_LATEXMK_RECORD"
+  exit 12
+fi
+printf '%%PDF-partial\377' > "_aux/$stem.pdf"
+printf 'This is LuaHBTeX\n(./paper.tex\n./paper.tex:3: Undefined control sequence.\nl.3 \\foo\n\n)\n' > "_aux/$stem.log"
+: > "_aux/$stem.erred"
+printf 'Latexmk: Errors, in force_mode: so I tried finishing targets\n' >&2
+printf '%s\n' "$*" >> "$FAKE_LATEXMK_RECORD"
+exit 12
 "#;
 
 /// The stand-in for `latexmk` that runs past any time it is given: it starts a program of
@@ -279,6 +302,27 @@ fn a_failing_latexmk_is_an_error_quoting_the_log_and_its_pdf_is_written() {
     let message = failure["message"].as_str().unwrap_or_default();
     assert!(message.contains("./paper.tex:3: Undefined control sequence.") && message.contains("l.3 \\foo"), "{failure}");
     assert_eq!(std::fs::read(dir.join("out/paper.pdf")).unwrap(), b"%PDF-partial\xff");
+}
+
+/// `latexmk` running nothing when the sources have not changed since a run that reported an
+/// error (the stand-in `NOTHING_AFTER_AN_ERROR`): each of two renders reports the error
+/// `pdf-latex.failed` quoting the log, exits with the status 1, and writes the PDF of the
+/// first run, which the cache folder keeps.
+#[test]
+fn a_render_after_one_with_a_latex_error_writes_the_pdf_of_that_one() {
+    let dir = folder("nothing-after-an-error", PAPER, Some(NOTHING_AFTER_AN_ERROR));
+    let render_once = || {
+        let output = render(&dir, &["-p", "pdf-latex", "--json-messages", "-o", "out/paper.pdf"]);
+        assert_eq!(output.status.code(), Some(1), "{}", reported(&output));
+        let failure = the_failure(&output, 12.into());
+        let message = failure["message"].as_str().unwrap_or_default();
+        assert!(message.contains("./paper.tex:3: Undefined control sequence."), "{failure}");
+        assert_eq!(std::fs::read(dir.join("out/paper.pdf")).unwrap(), b"%PDF-partial\xff");
+    };
+    render_once();
+    std::fs::remove_file(dir.join("out/paper.pdf")).unwrap();
+    render_once();
+    assert_eq!(recorded(&dir), [ARGS, "nothing to do"]);
 }
 
 /// With no `latexmk` on `PATH`: the error `pdf-latex.latexmk-missing`, status 1, nothing
@@ -544,6 +588,34 @@ fn a_second_render_with_the_real_latexmk_uses_the_cache_folder_of_the_first() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .any(|name| name.ends_with(".aux"));
     assert!(aux, "an `.aux` file in the instance's folder");
+}
+
+/// The real `latexmk` compiles a document with a LaTeX error (a command that LaTeX does not
+/// know, in mathematics, which FLM reports too) twice over one root of caches, with
+/// `--continue-with-errors`: each render reports the error `pdf-latex.failed`, exits with the
+/// status 1 and writes the PDF, also the second, for which `latexmk` runs nothing.
+#[test]
+fn a_document_with_a_latex_error_rendered_twice_with_the_real_latexmk_gives_its_pdf_both_times() {
+    if latex_compile_skipped() {
+        return;
+    }
+    let dir = folder("real-latex-error", &PAPER.replace("Hello", "Hello \\(\\nosuchmath x\\)"), None);
+    let render_once = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_flm"))
+            .args(["render", "--cache-dir", "cache", "-p", "pdf-latex", "--continue-with-errors", "--json-messages"])
+            .args(["-o", "out/paper.pdf", "paper.flm"])
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env_remove("FLMPATH")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", reported(&output));
+        assert_eq!(common::diagnostics_of(&output, "pdf-latex.failed").len(), 1, "{}", reported(&output));
+        assert!(std::fs::read(dir.join("out/paper.pdf")).unwrap().starts_with(b"%PDF-"));
+    };
+    render_once();
+    std::fs::remove_file(dir.join("out/paper.pdf")).unwrap();
+    render_once();
 }
 
 #[cfg(feature = "wasm")]

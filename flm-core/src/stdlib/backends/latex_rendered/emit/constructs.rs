@@ -25,18 +25,10 @@ impl Emitter<'_> {
             match shape {
                 LatexArgShape::Star => self.put("*"),
                 LatexArgShape::Optional => {
-                    let plain = nodes.iter().all(|node| {
-                        if let Some(text) = node.chars() {
-                            !text.contains(']')
-                        } else if let Some(raw) = payload_of::<LatexRawPayload>(node) {
-                            !raw.text.contains(']')
-                        } else {
-                            node.group_type() == Some(FlmGroupType::Content)
-                        }
-                    });
-                    self.put(if plain { "[" } else { "[{" });
+                    let braces = optional_needs_braces(&nodes);
+                    self.put(if braces { "[{" } else { "[" });
                     self.inline_content(Some(node), &nodes);
-                    self.put(if plain { "]" } else { "}]" });
+                    self.put(if braces { "}]" } else { "]" });
                 }
                 LatexArgShape::Mandatory => {
                     self.put("{");

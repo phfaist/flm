@@ -27,7 +27,7 @@ use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::{html, latex_recomposed, text};
 use flm_core::stdlib::features::headings::{
-    HeadingDecl, HeadingNumbering, HeadingsConfig, LEVELS_PARENT_SET,
+    BACKMATTER, HeadingDecl, HeadingNumbering, HeadingsConfig, LEVELS_PARENT_SET,
 };
 use flm_core::stdlib::features::math::{self, MathConfig};
 use flm_core::stdlib::features::numbering::{COUNTERS, JoinDecl, NumberingOptions, Within};
@@ -617,7 +617,7 @@ fn the_record_of_a_labeled_line_is_the_number_it_shows() {
         "\\begin{align}\n  a &= b \\\\\n  c &= d \\label{eq:c}\n\\end{align}\n",
     );
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    let target = targets.by_label.get(&Label::new("eq", "c")).expect("a target");
+    let target = targets.by_label.get(&Label::new("eq", "c").into()).expect("a target");
     assert_eq!(target.point.index, 1, "the second line");
     let counters = run.table(&COUNTERS).expect("declared").expect("written");
     let record = counters.record(target.point).expect("a record");
@@ -667,12 +667,10 @@ fn equations_within_the_heading_levels_follow_the_heading_that_applies() {
         HeadingDecl::new("section", 2).within(Within::parent("flm.headings.chapter")),
         HeadingDecl::new("subsection", 3).within(Within::parent("flm.headings.section")),
     ];
-    let registry = registry(
-        StdlibConfig::new()
-            .headings(
-                HeadingsConfig::new().headings(kinds).numbering(HeadingNumbering::AllNumbered),
-            ),
-    );
+    let mut headings = HeadingsConfig::new().headings(kinds).numbering(HeadingNumbering::AllNumbered);
+    // The heading kind of the lists' headings, without a command.
+    headings.headings.push(HeadingDecl::new(BACKMATTER, 1).no_counter());
+    let registry = registry(StdlibConfig::new().headings(headings));
     let document = format!(
         "\\chapter{{C}}\n\n{EQ}\\section{{S}}\n\n{EQ}{EQ}\\section{{T}}\n\n\\section{{U}}\n\n\
          \\subsection{{A}}\n\n\\subsection{{B}}\n\n{EQ}{EQ}{EQ}"
@@ -717,12 +715,10 @@ fn initial_values_count_as_advanced_outermost_first() {
         HeadingDecl::new("part", 1),
         HeadingDecl::new("chapter", 2).within(Within::parent("flm.headings.part")),
     ];
-    let registry = registry(
-        StdlibConfig::new()
-            .headings(
-                HeadingsConfig::new().headings(kinds).numbering(HeadingNumbering::AllNumbered),
-            ),
-    );
+    let mut headings = HeadingsConfig::new().headings(kinds).numbering(HeadingNumbering::AllNumbered);
+    // The heading kind of the lists' headings, without a command.
+    headings.headings.push(HeadingDecl::new(BACKMATTER, 1).no_counter());
+    let registry = registry(StdlibConfig::new().headings(headings));
     let options = NumberingOptions::new()
         .initial("flm.headings.part", 1)
         .initial("flm.headings.chapter", 0)

@@ -48,11 +48,16 @@
 //!    registry also needs a feature that processes mathematics, such as the
 //!    feature of the package [`math_passthrough`]. Without such a feature,
 //!    each formula is reported as an error when the document is rendered.
-//! 2. **Parse the source and place it in a document.**
+//! 2. **Parse the source and make a document.**
 //!    [`parse_fragment`](lang::parse_fragment) parses one source text into a
-//!    [fragment](model::doc::Fragment), and the program places the fragment in
-//!    a [document](model::doc::Doc). To parse a file together with the files
-//!    that it includes, use [`assemble`](model::assemble::assemble).
+//!    [fragment](model::doc::Fragment), and the program lists the fragment in
+//!    the content of a document ([`DocContent::place`](model::doc::DocContent::place)).
+//!    To parse a file together with the files that it includes, use
+//!    [`assemble`](model::assemble::assemble), which returns that content.
+//!    The program then makes the [document](model::doc::Doc) from the content
+//!    with [`make_doc`](core::assembly::make_doc), which also adds the trees
+//!    that the features of the registry add to every document, such as the
+//!    list of footnotes.
 //! 3. **Build a plan.** A [plan](core::plan::Plan) is the list of
 //!    [stages](core::stage::Stage) that a run executes, in the order of their
 //!    dependencies. A stage is one unit of processing work. The program states

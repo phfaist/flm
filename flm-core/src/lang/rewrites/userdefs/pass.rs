@@ -9,13 +9,19 @@
 //! the [`Expander`] interface that the aspect works through: it keeps track of
 //! the expansion depth, instantiates compiled templates (the substitution and
 //! re-sourcing passes of [`super::instantiate`](mod@super::instantiate), after which the result goes
-//! through this pass again, one level deeper), and replaces a use site that has
+//! through this pass again, one level deeper, with the set
+//! [`ExpandSet::within_instance`]), and replaces a use site that has
 //! a problem by its literal source text, with a diagnostic.
 //!
 //! The [`userdefs` feature](crate::stdlib::features::userdefs) runs the pass as
 //! two rewrite stages, `flm.userdefs.expand-always` and `flm.userdefs.expand`.
 //! A caller may also run it on any other tree, such as the tree of a short text
 //! parsed on its own.
+//!
+//! For each use that it replaces, the pass checks the keys of the key-value arguments
+//! ([the check of the keys](crate::lang::mint::keyvals#the-check-of-the-keys)): a key that
+//! the definition does not accept is the Error `flm.key-vals.unknown-key`. A use that an
+//! expansion hook leaves in the tree is checked by the block-structure pass.
 //!
 //! # The expansion depth limit, the recursion guard and the worker thread
 //!
@@ -46,6 +52,13 @@
 //! the condition `flm.userdefs.expansion-failed`, reported at the tree's root
 //! ([`ExpandFailure`]). Every failure of the substitution pass other than a
 //! placeholder without a value is such a failure.
+//! A list or a map that its place does not accept ends nothing: it is reported at the use
+//! site (`flm.userdefs.unwritable-value`), and the rest of the template is written. So
+//! are a text or a truth value inside a formula, in a language that states no command for
+//! it (`flm.userdefs.text-in-formula`), and a placeholder function that returns an error
+//! (`flm.userdefs.placeholder-function-failed`). Content or a text that `\IfBoolean…` tests
+//! and that is not a truth value is reported too (`flm.userdefs.bad-truth-value`), and the
+//! test does not hold.
 
 use std::fmt;
 use std::sync::Arc;
@@ -60,8 +73,11 @@ use crate::model::element::element_of;
 use crate::lang::flm::Flm;
 use crate::lang::BuiltLang;
 use crate::lang::guard::{self, GuardPolicy, NestingTooDeep};
-use crate::lang::origin::{FlmDiagnostic, FlmDiagnostics, FlmSpan};
+use crate::lang::mint::unknown_keys;
+use crate::lang::movable::as_written;
+use crate::lang::origin::{FlmDiagnostic, FlmDiagnostics, FlmSource, FlmSpan};
 use crate::lang::parse::WorkerThreadUnavailable;
+use crate::lang::rewrites::userdefs::definition::{ArgumentValues, ModeVariant};
 use crate::lang::rewrites::userdefs::diagnostics::{
     BadPlaceholder, ExpansionFailed, PlaceholderProblem, RecursionLimit,
 };
@@ -136,7 +152,8 @@ impl fmt::Display for ExpandFailure {
 impl std::error::Error for ExpandFailure {}
 
 /// Expands, throughout `tree`, the use sites of every definition whose expansion
-/// policy `set` includes, under the depth limit and recursion guard policy of
+/// policy `set` includes, and inside the instances the use sites that
+/// [`ExpandSet::within_instance`] includes, under the depth limit and recursion guard policy of
 /// `options`, and returns the expanded tree. `lang` is the built language the
 /// tree was parsed under, which the expansion hooks reach through
 /// [`Expander::lang`].
@@ -198,7 +215,41 @@ pub fn expand(
     set: ExpandSet,
     diags: &mut FlmDiagnostics,
 ) -> Result<Arc<NodeTree<Flm>>, ExpandFailure> {
-    let run = || run_pass(tree, lang, options, set, diags);
+    expand_with_checked_keys(tree, lang, options, set, Vec::new(), diags)
+}
+
+/// Expands the uses of `tree`, a frozen tree or a copy of a part of one, as [`expand`]
+/// does. The keys of the uses that a frozen tree holds have been checked ([the check of the
+/// keys](crate::lang::mint::keyvals#the-check-of-the-keys)), so this function checks only
+/// those of the uses that the templates bring.
+pub(crate) fn expand_kept(
+    tree: &NodeTree<Flm>,
+    lang: &BuiltLang,
+    options: &ExpandOptions,
+    set: ExpandSet,
+    diags: &mut FlmDiagnostics,
+) -> Result<Arc<NodeTree<Flm>>, ExpandFailure> {
+    let mut checked: Vec<Arc<FlmSource>> = Vec::new();
+    for node in std::iter::once(tree.root()).chain(tree.root().descendants()) {
+        let source = node.span().source();
+        if !checked.iter().any(|known| Arc::ptr_eq(known, source)) {
+            checked.push(Arc::clone(source));
+        }
+    }
+    expand_with_checked_keys(tree, lang, options, set, checked, diags)
+}
+
+/// [`expand`], without the check of the keys of a use whose node stands on one of the
+/// sources `checked`.
+fn expand_with_checked_keys(
+    tree: &NodeTree<Flm>,
+    lang: &BuiltLang,
+    options: &ExpandOptions,
+    set: ExpandSet,
+    checked: Vec<Arc<FlmSource>>,
+    diags: &mut FlmDiagnostics,
+) -> Result<Arc<NodeTree<Flm>>, ExpandFailure> {
+    let run = || run_pass(tree, lang, options, set, checked, diags);
     match guard::on_worker_thread(run) {
         Ok(result) => result,
         Err(error) => Err(ExpandFailure::WorkerThread(Diagnostic::error(
@@ -214,9 +265,10 @@ fn run_pass(
     lang: &BuiltLang,
     options: &ExpandOptions,
     set: ExpandSet,
+    checked: Vec<Arc<FlmSource>>,
     diags: &mut FlmDiagnostics,
 ) -> Result<Arc<NodeTree<Flm>>, ExpandFailure> {
-    let mut pass = ExpandPass::new(lang, options, set, diags);
+    let mut pass = ExpandPass::new(lang, options, set, checked, diags);
     let result = guard::restager(&mut pass, options.guard).restage(tree);
     match result {
         Ok(expanded) => Ok(Arc::new(expanded)),
@@ -253,6 +305,10 @@ struct ExpandPass<'d> {
     guard: GuardPolicy,
     set: ExpandSet,
     depth: usize,
+    /// The sources of the uses whose keys were checked before the run
+    /// ([`expand_kept`]). The nodes of an instance that come from a template stand on a
+    /// source created for the instance, and those of an argument keep their own.
+    checked: Vec<Arc<FlmSource>>,
 }
 
 impl<'d> ExpandPass<'d> {
@@ -260,6 +316,7 @@ impl<'d> ExpandPass<'d> {
         lang: &'d BuiltLang,
         options: &ExpandOptions,
         set: ExpandSet,
+        checked: Vec<Arc<FlmSource>>,
         diags: &'d mut FlmDiagnostics,
     ) -> ExpandPass<'d> {
         ExpandPass {
@@ -269,6 +326,17 @@ impl<'d> ExpandPass<'d> {
             guard: options.guard,
             set,
             depth: 0,
+            checked,
+        }
+    }
+
+    /// Reports the unknown keys of `site`, a use that the pass replaces.
+    fn report_unknown_keys(&mut self, site: &NodeRef<'_, Flm>) {
+        if self.checked.iter().any(|source| Arc::ptr_eq(source, site.span().source())) {
+            return;
+        }
+        for error in unknown_keys(site, &as_written(site)) {
+            self.diags.push(error);
         }
     }
 }
@@ -287,8 +355,13 @@ impl RestageVisitor<Flm, (), ()> for ExpandPass<'_> {
         if let Some(hook) = element_of(&node).aspect::<dyn Expand>() {
             if self.set.includes(hook.policy()) {
                 return Ok(match hook.expand(node, cx, self)? {
+                    // The use stays in the tree, where the block-structure pass
+                    // checks its keys.
                     Expansion::Default => Restage::Descend(()),
-                    Expansion::Emit(ids) => Restage::Emit(ids),
+                    Expansion::Emit(ids) => {
+                        self.report_unknown_keys(&node);
+                        Restage::Emit(ids)
+                    }
                 });
             }
         }
@@ -329,7 +402,7 @@ impl Expander for ExpandPass<'_> {
         // trees' nodes onto this use's synthesized sources. The recomposing
         // backend runs the same function for an omitted argument's default,
         // so the two agree about what a use site substitutes.
-        let instance = match instantiate(site.span(), template, bindings, self.guard) {
+        let instance = match instantiate(site.span(), template, bindings, self.guard, self.diags) {
             Ok(instance) => instance,
             Err(error) => {
                 // An unresolved placeholder, at whatever depth of the driver's
@@ -337,10 +410,10 @@ impl Expander for ExpandPass<'_> {
                 // use site's recovery; anything else is the pass's failure.
                 // Among those, techy's `ContentParentDropped` — a callable's
                 // content region anchored on a child the pass dropped — is
-                // unreachable: the pass drops only placeholder and conditional
-                // nodes, both callables, and techy anchors such regions on groups
-                // and body lists, never on a callable. A change that made a
-                // placeholder or a conditional a content anchor would turn a
+                // unreachable: the pass drops only placeholder, conditional
+                // and loop nodes, all callables, and techy anchors such regions on
+                // groups and body lists, never on a callable. A change that made
+                // one of these nodes a content anchor would turn a
                 // document condition into a whole-tree failure.
                 let Some(reference) = error.bad_placeholder().map(String::from) else {
                     return Err(error);
@@ -356,6 +429,8 @@ impl Expander for ExpandPass<'_> {
         };
         // Then expand: the instance flows through the pass one level deeper,
         // spliced into the use site's sibling run.
+        let set = self.set;
+        self.set = set.within_instance();
         self.depth += 1;
         let mut ids = Vec::new();
         let mut outcome = Ok(());
@@ -369,8 +444,17 @@ impl Expander for ExpandPass<'_> {
             }
         }
         self.depth -= 1;
+        self.set = set;
         outcome?;
         Ok(ids)
+    }
+
+    fn argument_values(
+        &mut self,
+        site: NodeRef<'_, Flm>,
+        variant: &ModeVariant,
+    ) -> Result<ArgumentValues, ExpandError> {
+        variant.argument_values(site, self.guard, self.diags)
     }
 
     fn recover(

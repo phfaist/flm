@@ -1,4 +1,4 @@
-//! The converter `magick`, which runs ImageMagick's program (cargo feature `graphics`). No
+//! The converter `magick`, which runs ImageMagick's program (cargo feature `magick`). No
 //! test starts the real program: each names, through the request's
 //! `magick_program` or the converter's constructor, a stand-in of its own — a shell script
 //! written under the build folder, which reads its standard input, notes its arguments

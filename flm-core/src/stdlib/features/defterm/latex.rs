@@ -145,13 +145,17 @@
 //! its term (`\term[#1]{…}`, `\term{#1}`, `\term[\emph{#1}]{…}`) is not kept
 //! as a LaTeX definition: the label such a link targets is computed from the
 //! term, which a call supplies. The rule returns
-//! [`LowerError::PlaceholderCharacters`] through the reading of source text at
+//! [`LowerError::NeedsUseSite`] through the reading of source text at
 //! lowering ([`spelling_at_lowering`]), and each use site is expanded instead,
 //! its link written under the safe label of its own term. A term link with a
 //! fixed term in the template of a kept definition (a user definition whose
 //! use sites a plan leaves in the tree; see [kept
 //! definitions](crate::stdlib::features::userdefs::kept)) is written as
-//! anywhere else, under its safe label.
+//! anywhere else, under its safe label. The exception is a link whose target
+//! has an identity that depends on where the definition is used: the rule
+//! returns the same error, and each use site is expanded (see [a target whose
+//! identity depends on the
+//! use](crate::stdlib::features::refs::latex#a-target-whose-identity-depends-on-the-use)).
 //!
 //! # The term pointer
 //!
@@ -170,6 +174,7 @@ use crate::core::lowering::{
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
+use crate::model::aspects::PointId;
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::latex::construct::{
     ARG_SLOT, BEGIN_SLOT, DEFINITION, END_SLOT, ENVIRONMENT as ENVIRONMENT_CONSTRUCT, MACRO, RAW,
@@ -182,14 +187,15 @@ use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOp
 use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
 use crate::stdlib::backends::pres::{BODY_SLOT, spelling_identity};
 use crate::stdlib::features::refs::{
-    self, SAFE_LABELS, SafeLabels, VALUE_SAFE_LABELS, ValueSafeLabels, stage_spelling,
+    self, SAFE_LABELS, SafeLabels, SiteId, VALUE_SAFE_LABELS, ValueSafeLabels, stage_spelling,
     target_spelling,
 };
 
 use super::FEATURE;
 use super::diagnostics::EmptyTerm;
 use super::elements::{
-    DEFTERM, SHOWN_ARG, TERM, TERM_ARG, computed_labels, decide_term, written_term,
+    DEFTERM, SHOWN_ARG, TERM, TERM_ARG, computed_labels, decide_term, reads_for_decision,
+    written_term,
 };
 use super::lead_in::{LeadIn, TERM_POINTER, lead_in_instance};
 
@@ -327,11 +333,11 @@ impl Lower for DefinitionLatexRule {
         // Every label of the point, in its order: the computed ones, then the
         // written ones, each under its safe key.
         let mut labels = Vec::new();
-        for label in computed_labels(&node) {
-            labels.push(refs::stage_label(cx, lw, &label.to_string(), Some(&label))?);
-        }
-        for written in refs::label_uses(&node) {
-            labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
+        let point = PointId { addr: lw.addr(), index: 0 };
+        let computed = computed_labels(&node).into_iter().map(|label| label.to_string());
+        let written = refs::label_uses(&node).into_iter().map(|written| written.text);
+        for (mention, text) in computed.chain(written).enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &text)?);
         }
         let labels = refs::stage_label_group(cx, lw, labels, true)?;
         let phantom = lw.pres_slots_with(
@@ -436,7 +442,7 @@ impl Lower for TermLatexRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let shown = lower_arg_named_or_nothing(cx, lw, &node, SHOWN_ARG)?;
-        let Some(decision) = decide_term(&node) else {
+        let Some(decision) = decide_term(lw, &node)? else {
             // The target is computed from the term's spelling, not its
             // characters: see [`spelling_at_lowering`].
             if let Some(written) = written_term(&node) {
@@ -464,7 +470,9 @@ impl Lower for TermLatexRule {
             return Ok(Lowering::Emit(vec![link]));
         }
         let target = decision.target;
-        let spelling = target_spelling(lw, &target.to_string(), Some(&target))?;
+        // A term link declares one site.
+        let site = SiteId { addr: lw.addr(), index: 0 };
+        let spelling = target_spelling(lw, site, &target.to_string())?;
         let key = stage_spelling(cx, lw, &spelling)?;
         Ok(Lowering::Emit(vec![term_link(cx, lw, key, shown)?]))
     }
@@ -499,7 +507,7 @@ fn term_latex_rule() -> LoweringRule {
     LoweringRule::new(
         TERM_LATEX_RULE,
         TERM,
-        LoweringDecl::new()
+        reads_for_decision(LoweringDecl::new())
             .reads_opt(SAFE_LABELS)
             .reads_opt(VALUE_SAFE_LABELS)
             .option::<LatexRecomposedRenderOptions>()
@@ -586,8 +594,9 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>, lead_in: Arc<LeadIn>) -> Resu
     )?;
     b.peer_table::<ValueSafeLabels>(
         VALUE_SAFE_LABELS.name(),
-        "the references feature's value names, which the term link's rule reads for the safe \
-         label of the target of a term link inside a synthesized value",
+        "the references feature's table of what is written for the references of a synthesized \
+         value, which the term link's rule reads for the target of a term link inside such a \
+         value",
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
     let on_latex = || DefaultMark::OnBackends(vec![BACKEND.into()]);

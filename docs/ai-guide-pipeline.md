@@ -59,6 +59,12 @@ plans](crate::guide::pipeline).
 
 ## The two kinds of stage
 
+A plan schedules two kinds of stage. A third kind, the
+[`AssemblyStage`](crate::core::assembly::AssemblyStage), runs once when a program makes
+the document ([`make_doc`](crate::core::assembly::make_doc)), before any run, and adds
+trees that every run reads as trees of the document; no plan schedules it ([making a
+document](crate::guide::document_model#making-a-document)).
+
 | | [`RewriteStage`](crate::core::stage::RewriteStage) | [`Stage`](crate::core::stage::Stage) |
 |---|---|---|
 | runs | before the trees are frozen | after the trees are frozen |
@@ -273,6 +279,7 @@ involved and lists what exists. Names the registry does not declare:
 | a stage reads an option type whose value is fixed when the registry is built | [`RegistryBoundRead`](crate::core::plan::PlanError::RegistryBoundRead) |
 | a rewrite declaring reads of computed data, or requiring a capability that a post-freeze stage provides | [`RewriteReads`](crate::core::plan::PlanError::RewriteReads), [`RewriteNeedsComputed`](crate::core::plan::PlanError::RewriteNeedsComputed) |
 | a stage requiring a collection | [`CollectionRequired`](crate::core::plan::PlanError::CollectionRequired) |
+| a stage reading a table that it writes itself, as a required or an optional read; checked for every registered stage | [`ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable) |
 | a stage requiring what scheduling it would rule out | [`SelfExclusion`](crate::core::plan::PlanError::SelfExclusion) |
 | no provider left, or several and nothing to choose | [`Unsatisfiable`](crate::core::plan::PlanError::Unsatisfiable), [`Contested`](crate::core::plan::PlanError::Contested) |
 | several rules could lower one element on one backend, nothing to choose | [`RuleContest`](crate::core::plan::PlanError::RuleContest) |
@@ -327,7 +334,8 @@ Execution, in the plan's batches:
    pieces of each stage in the run's order of the trees, the stages in the plan's order,
    the tables of one stage in table-identifier order.
 3. **The error gate.** Before the first batch that holds an `Io` stage, a run that has
-   recorded any Error diagnostic (from a parse or from a stage) stops, unless
+   recorded any Error diagnostic (from a parse, from the assembly of the document or
+   from a stage) stops, unless
    [`RunOptions::continue_with_errors`](crate::core::run::RunOptions#structfield.continue_with_errors)
    is set; the outcome
    [`RunOutcome::HaltedAtGate`](crate::core::run::RunOutcome::HaltedAtGate) reports it. **The standard features
@@ -437,8 +445,10 @@ Two consequences, also stated at `resolve_value`:
   inside a value *and* needs document-wide data reads a table that no per-tree stage of
   the catch-up writes, in practice one a `Document`-scope stage writes. The `refs`
   feature's resolve stage reads [`REF_TARGETS`](crate::stdlib::features::refs::REF_TARGETS)
-  (document scope) for that reason, not [`LABELS`](crate::stdlib::features::refs::LABELS)
-  (per tree).
+  (document scope) for that reason, and the identities of the targets of copied references
+  in [`TARGET_PLACES`](crate::stdlib::features::refs::TARGET_PLACES) (document scope), not
+  only in [`TARGET_IDENTITIES`](crate::stdlib::features::refs::TARGET_IDENTITIES) (per
+  tree); [`target_identity`](crate::stdlib::features::refs::target_identity) reads both.
 - **Writing.** A table piece of class
   [`PieceClass::DocumentFact`](crate::core::data::table::PieceClass::DocumentFact) is
   refused during a catch-up
@@ -514,7 +524,8 @@ table's capability; nothing lists the stages to run:
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Plan, PlanCx, PlanRequest};
 use flm_core::core::registry::{
     BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, RegistryBuilder, RegistryInputs,
@@ -524,6 +535,7 @@ use flm_core::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use flm_core::core::data::store::StageOut;
 use flm_core::core::data::table::{Table, TableName};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::{self, StdlibConfig};
 
 #[derive(Debug, Default)]
@@ -594,7 +606,7 @@ let mut content = DocContent::new();
 content.place(Arc::new(fragment));
 
 // One batch at a time; `execute` would run them all.
-let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none())?;
+let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none())?;
 while run.step(&RunOptions::new())? == Step::More {}
 assert!(run.is_done() && !run.diagnostics().has_errors());
 assert!(run.table(NODE_COUNT)?.expect("the stage was scheduled").0 > 0);

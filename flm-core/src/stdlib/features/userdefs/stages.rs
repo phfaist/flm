@@ -6,7 +6,9 @@
 //! ([`expand`](crate::lang::rewrites::userdefs::expand)) over one tree, for one
 //! set of definitions: `flm.userdefs.expand-always` for the definitions whose
 //! expansion policy is `always`, `flm.userdefs.expand` for those whose policy
-//! is `per-plan`. The two stages differ in nothing else. The pass takes the
+//! is `per-plan`, together with the use sites of `always` definitions that their
+//! templates hold. When both have run, the tree holds no use site of a user
+//! definition. The two stages differ in nothing else. The pass takes the
 //! expansion depth limit from the feature's configuration and the recursion
 //! guard's policy ([`GuardPolicy`](crate::lang::guard::GuardPolicy)) from the
 //! built language.
@@ -50,8 +52,8 @@ pub(super) enum Expands {
     /// The definitions whose policy is `always`: the stage
     /// `flm.userdefs.expand-always`.
     Always,
-    /// The definitions whose policy is `per-plan`: the stage
-    /// `flm.userdefs.expand`.
+    /// The definitions whose policy is `per-plan`, with every use site that their
+    /// instances hold: the stage `flm.userdefs.expand`.
     PerPlan,
 }
 
@@ -80,7 +82,8 @@ impl RewriteStage for ExpandStage {
                 .default()
                 .docs(
                     "Expands the use sites of the user definitions whose expansion policy \
-                     is `per-plan`. Publishes the trees as `flm.userdefs.expanded`, the \
+                     is `per-plan`, with every use site that their templates hold. \
+                     Publishes the trees as `flm.userdefs.expanded`, the \
                      default refinement of `flm.userdefs`. Runs after \
                      `flm.userdefs.expand-always` when both are in the plan.",
                 ),
@@ -181,21 +184,19 @@ pub(super) struct CompileTemplates {
 
 impl LateInit for CompileTemplates {
     fn late_init(&self, lang: &BuiltLang, diags: &mut FlmDiagnostics) -> Result<(), LateInitError> {
-        let language = match TemplateLanguage::new(lang) {
-            Ok(language) => language,
-            Err(errors) => {
-                refuse_all(&self.definitions, &errors, diags);
-                kept::record_recomposability(&self.definitions);
-                return Ok(());
+        let language = TemplateLanguage::new(lang);
+        match &language {
+            Ok(language) => {
+                for definition in &self.definitions {
+                    let (Ok(reported) | Err(reported)) = definition.compile_with(lang, language);
+                    for diagnostic in reported {
+                        diags.push(diagnostic);
+                    }
+                }
             }
-        };
-        for definition in &self.definitions {
-            let (Ok(reported) | Err(reported)) = definition.compile_with(lang, &language);
-            for diagnostic in reported {
-                diags.push(diagnostic);
-            }
+            Err(errors) => refuse_all(&self.definitions, errors, diags),
         }
-        kept::record_recomposability(&self.definitions);
+        kept::record_recomposability(&self.definitions, lang, language.as_ref().ok());
         Ok(())
     }
 }

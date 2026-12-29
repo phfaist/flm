@@ -38,6 +38,7 @@
       "flm.floats.check-handlers",
       "flm.input.spliced",
       "flm.math.content",
+      "flm.metadata.check-commands",
       "flm.metadata.read",
       "flm.output.text.document",
       "flm.refs.check-labels",
@@ -163,9 +164,63 @@
         ]
       },
       {
-        "name": "flm.refs.scan",
+        "name": "flm.refs.identify-labels",
         "owner": "refs",
         "batch": 2,
+        "reads": [
+          {
+            "table": "flm.refpoints",
+            "writer": "flm.refpoints.scan"
+          }
+        ],
+        "writes": [
+          "flm.refs.label-identities"
+        ],
+        "requires": [
+          "flm.refpoints"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.refs.identify-targets",
+        "owner": "refs",
+        "batch": 2,
+        "reads": [
+          {
+            "table": "flm.element-index",
+            "writer": "flm.index.build"
+          }
+        ],
+        "writes": [
+          "flm.refs.target-identities"
+        ],
+        "requires": [
+          "flm.element-index"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.refs.place-targets",
+        "owner": "refs",
+        "batch": 3,
+        "reads": [
+          {
+            "table": "flm.refs.target-identities",
+            "writer": "flm.refs.identify-targets"
+          }
+        ],
+        "writes": [
+          "flm.refs.target-places"
+        ],
+        "requires": [
+          "flm.refs.target-identities"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.refs.scan",
+        "owner": "refs",
+        "batch": 3,
         "reads": [
           {
             "table": "flm.element-index",
@@ -174,6 +229,10 @@
           {
             "table": "flm.refpoints",
             "writer": "flm.refpoints.scan"
+          },
+          {
+            "table": "flm.refs.label-identities",
+            "writer": "flm.refs.identify-labels"
           }
         ],
         "writes": [
@@ -181,14 +240,15 @@
         ],
         "requires": [
           "flm.element-index",
-          "flm.refpoints"
+          "flm.refpoints",
+          "flm.refs.label-identities"
         ],
         "options": []
       },
       {
         "name": "flm.refs.anchors",
         "owner": "refs",
-        "batch": 3,
+        "batch": 4,
         "reads": [
           {
             "table": "flm.counters",
@@ -201,6 +261,10 @@
           {
             "table": "flm.refpoints",
             "writer": "flm.refpoints.scan"
+          },
+          {
+            "table": "flm.refs.label-identities",
+            "writer": "flm.refs.identify-labels"
           }
         ],
         "writes": [
@@ -210,6 +274,7 @@
         "requires": [
           "flm.refpoints",
           "flm.counters",
+          "flm.refs.label-identities",
           "flm.labels"
         ],
         "options": []
@@ -217,7 +282,7 @@
       {
         "name": "flm.refs.resolve",
         "owner": "refs",
-        "batch": 4,
+        "batch": 5,
         "reads": [
           {
             "table": "flm.element-index",
@@ -226,6 +291,14 @@
           {
             "table": "flm.refs.external-index",
             "optional": true
+          },
+          {
+            "table": "flm.refs.target-identities",
+            "writer": "flm.refs.identify-targets"
+          },
+          {
+            "table": "flm.refs.target-places",
+            "writer": "flm.refs.place-targets"
           },
           {
             "table": "flm.refs.targets",
@@ -237,6 +310,8 @@
         ],
         "requires": [
           "flm.element-index",
+          "flm.refs.target-identities",
+          "flm.refs.target-places",
           "flm.refs.targets"
         ],
         "options": [
@@ -246,7 +321,7 @@
       {
         "name": "flm.refs.check-labels",
         "owner": "refs",
-        "batch": 5,
+        "batch": 6,
         "reads": [
           {
             "table": "flm.labels",
@@ -267,7 +342,7 @@
       {
         "name": "flm.xnotes.collect",
         "owner": "xnotes",
-        "batch": 5,
+        "batch": 6,
         "reads": [
           {
             "table": "flm.counters",
@@ -284,24 +359,6 @@
         "requires": [
           "flm.refpoints",
           "flm.counters"
-        ],
-        "options": []
-      },
-      {
-        "name": "flm.xnotes.build-list.footnote",
-        "owner": "xnotes",
-        "batch": 6,
-        "reads": [
-          {
-            "table": "flm.xnotes",
-            "writer": "flm.xnotes.collect"
-          }
-        ],
-        "writes": [
-          "flm.xnotes.list.footnote"
-        ],
-        "requires": [
-          "flm.xnotes"
         ],
         "options": []
       },
@@ -468,14 +525,12 @@
         "options": []
       },
       {
-        "name": "flm.metadata.build",
+        "name": "flm.metadata.parse",
         "owner": "metadata",
         "batch": 9,
         "reads": [],
         "writes": [
-          "flm.metadata.author",
-          "flm.metadata.date",
-          "flm.metadata.title"
+          "flm.metadata.parsed"
         ],
         "requires": [],
         "options": [
@@ -483,9 +538,157 @@
         ]
       },
       {
-        "name": "flm.text.pieces",
-        "owner": "text",
+        "name": "flm.metadata.build-piece.title",
+        "owner": "metadata",
         "batch": 10,
+        "reads": [
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          }
+        ],
+        "writes": [
+          "flm.metadata.title"
+        ],
+        "requires": [
+          "flm.metadata.parsed"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.metadata.build-piece.author",
+        "owner": "metadata",
+        "batch": 10,
+        "reads": [
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          }
+        ],
+        "writes": [
+          "flm.metadata.author"
+        ],
+        "requires": [
+          "flm.metadata.parsed"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.metadata.build-piece.date",
+        "owner": "metadata",
+        "batch": 10,
+        "reads": [
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          }
+        ],
+        "writes": [
+          "flm.metadata.date"
+        ],
+        "requires": [
+          "flm.metadata.parsed"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.metadata.build-piece.abstract",
+        "owner": "metadata",
+        "batch": 10,
+        "reads": [
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          }
+        ],
+        "writes": [
+          "flm.metadata.abstract"
+        ],
+        "requires": [
+          "flm.metadata.parsed"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.metadata.check-commands",
+        "owner": "metadata",
+        "batch": 10,
+        "reads": [
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          }
+        ],
+        "writes": [],
+        "requires": [
+          "flm.metadata.parsed"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.toc.build",
+        "owner": "toc",
+        "batch": 10,
+        "reads": [
+          {
+            "table": "flm.element-index",
+            "writer": "flm.index.build"
+          },
+          {
+            "table": "flm.refpoints",
+            "writer": "flm.refpoints.scan"
+          }
+        ],
+        "writes": [
+          "flm.toc",
+          "flm.toc.entries"
+        ],
+        "requires": [
+          "flm.element-index",
+          "flm.refpoints"
+        ],
+        "options": [
+          "TocOptions"
+        ]
+      },
+      {
+        "name": "flm.pieces.find-trees",
+        "owner": "pieces",
+        "batch": 10,
+        "reads": [],
+        "writes": [
+          "flm.pieces.trees"
+        ],
+        "requires": [],
+        "options": []
+      },
+      {
+        "name": "flm.xnotes.build-list.footnote",
+        "owner": "xnotes",
+        "batch": 11,
+        "reads": [
+          {
+            "table": "flm.pieces.trees",
+            "writer": "flm.pieces.find-trees"
+          },
+          {
+            "table": "flm.xnotes",
+            "writer": "flm.xnotes.collect"
+          }
+        ],
+        "writes": [
+          "flm.xnotes.list.footnote"
+        ],
+        "requires": [
+          "flm.xnotes",
+          "flm.pieces.trees"
+        ],
+        "options": []
+      },
+      {
+        "name": "flm.text.lower",
+        "owner": "text",
+        "batch": 12,
         "reads": [
           {
             "table": "flm.anchors",
@@ -516,20 +719,28 @@
             "writer": "flm.graphics.publish.text"
           },
           {
-            "table": "flm.metadata.author",
-            "writer": "flm.metadata.build"
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
           },
           {
-            "table": "flm.metadata.date",
-            "writer": "flm.metadata.build"
-          },
-          {
-            "table": "flm.metadata.title",
-            "writer": "flm.metadata.build"
+            "table": "flm.refs.label-identities",
+            "writer": "flm.refs.identify-labels"
           },
           {
             "table": "flm.refs.resolutions",
             "writer": "flm.refs.resolve"
+          },
+          {
+            "table": "flm.refs.target-identities",
+            "writer": "flm.refs.identify-targets"
+          },
+          {
+            "table": "flm.refs.target-places",
+            "writer": "flm.refs.place-targets"
+          },
+          {
+            "table": "flm.toc",
+            "writer": "flm.toc.build"
           },
           {
             "table": "flm.xnotes",
@@ -541,12 +752,15 @@
           }
         ],
         "writes": [
-          "flm.lowered.text.pieces"
+          "flm.lowered.text"
         ],
         "requires": [
           "flm.floats.check-handlers",
           "flm.blocks.structured",
           "flm.counters",
+          "flm.refs.label-identities",
+          "flm.refs.target-identities",
+          "flm.refs.target-places",
           "flm.anchors",
           "flm.refs.resolutions",
           "flm.xnotes.list.footnote",
@@ -556,19 +770,17 @@
           "flm.citations",
           "flm.citations.entries",
           "flm.citations.bibliography",
-          "flm.metadata.title",
-          "flm.metadata.author",
-          "flm.metadata.date"
+          "flm.metadata.parsed",
+          "flm.toc"
         ],
         "options": [
-          "GraphicsRenderOptions",
-          "PiecesRenderOptions"
+          "GraphicsRenderOptions"
         ]
       },
       {
-        "name": "flm.text.lower",
+        "name": "flm.text.pieces",
         "owner": "text",
-        "batch": 10,
+        "batch": 13,
         "reads": [
           {
             "table": "flm.anchors",
@@ -577,6 +789,10 @@
           {
             "table": "flm.citations",
             "writer": "flm.citations.retrieve"
+          },
+          {
+            "table": "flm.citations.bibliography",
+            "writer": "flm.citations.build-bibliography"
           },
           {
             "table": "flm.citations.entries",
@@ -595,37 +811,99 @@
             "writer": "flm.graphics.publish.text"
           },
           {
+            "table": "flm.lowered.text",
+            "writer": "flm.text.lower"
+          },
+          {
+            "table": "flm.metadata.abstract",
+            "writer": "flm.metadata.build-piece.abstract"
+          },
+          {
+            "table": "flm.metadata.author",
+            "writer": "flm.metadata.build-piece.author"
+          },
+          {
+            "table": "flm.metadata.date",
+            "writer": "flm.metadata.build-piece.date"
+          },
+          {
+            "table": "flm.metadata.parsed",
+            "writer": "flm.metadata.parse"
+          },
+          {
+            "table": "flm.metadata.title",
+            "writer": "flm.metadata.build-piece.title"
+          },
+          {
+            "table": "flm.pieces.trees",
+            "writer": "flm.pieces.find-trees"
+          },
+          {
+            "table": "flm.refs.label-identities",
+            "writer": "flm.refs.identify-labels"
+          },
+          {
             "table": "flm.refs.resolutions",
             "writer": "flm.refs.resolve"
           },
           {
+            "table": "flm.refs.target-identities",
+            "writer": "flm.refs.identify-targets"
+          },
+          {
+            "table": "flm.refs.target-places",
+            "writer": "flm.refs.place-targets"
+          },
+          {
+            "table": "flm.toc",
+            "writer": "flm.toc.build"
+          },
+          {
             "table": "flm.xnotes",
             "writer": "flm.xnotes.collect"
+          },
+          {
+            "table": "flm.xnotes.list.footnote",
+            "writer": "flm.xnotes.build-list.footnote"
           }
         ],
         "writes": [
-          "flm.lowered.text"
+          "flm.lowered.text.pieces"
         ],
         "requires": [
           "flm.floats.check-handlers",
           "flm.blocks.structured",
           "flm.counters",
+          "flm.refs.label-identities",
+          "flm.refs.target-identities",
+          "flm.refs.target-places",
           "flm.anchors",
           "flm.refs.resolutions",
+          "flm.xnotes.list.footnote",
           "flm.xnotes",
           "flm.graphics.info",
           "flm.graphics.published.text",
           "flm.citations",
-          "flm.citations.entries"
+          "flm.citations.entries",
+          "flm.citations.bibliography",
+          "flm.metadata.parsed",
+          "flm.metadata.title",
+          "flm.metadata.author",
+          "flm.metadata.date",
+          "flm.metadata.abstract",
+          "flm.toc",
+          "flm.pieces.trees",
+          "flm.lowered.text"
         ],
         "options": [
-          "GraphicsRenderOptions"
+          "GraphicsRenderOptions",
+          "PiecesRenderOptions"
         ]
       },
       {
         "name": "flm.text.emit",
         "owner": "text",
-        "batch": 11,
+        "batch": 14,
         "reads": [
           {
             "table": "flm.lowered.text",
@@ -634,12 +912,17 @@
           {
             "table": "flm.lowered.text.pieces",
             "writer": "flm.text.pieces"
+          },
+          {
+            "table": "flm.pieces.trees",
+            "writer": "flm.pieces.find-trees"
           }
         ],
         "writes": [
           "flm.output.text"
         ],
         "requires": [
+          "flm.pieces.trees",
           "flm.lowered.text",
           "flm.lowered.text.pieces"
         ],
@@ -650,7 +933,7 @@
       {
         "name": "flm.text.regions",
         "owner": "text",
-        "batch": 12,
+        "batch": 15,
         "reads": [
           {
             "table": "flm.output.text",
@@ -668,7 +951,7 @@
       {
         "name": "flm.text.final",
         "owner": "text",
-        "batch": 13,
+        "batch": 16,
         "reads": [
           {
             "table": "flm.output.text.regions",
@@ -686,7 +969,7 @@
       {
         "name": "flm.math-passthrough.check",
         "owner": "math-passthrough",
-        "batch": 13,
+        "batch": 16,
         "reads": [],
         "writes": [],
         "requires": [],
@@ -702,23 +985,33 @@
       "flm.floats.check-handlers",
       "flm.input.splice",
       "flm.math-passthrough.check",
-      "flm.metadata.build",
+      "flm.metadata.check-commands",
+      "flm.metadata.parse",
       "flm.text.final",
       "flm.text.regions",
       "flm.text.emit",
       "flm.text.lower",
       "flm.refs.anchors",
       "flm.blocks.structure",
+      "flm.citations.build-bibliography",
       "flm.numbering.number",
       "flm.graphics.inspect",
       "flm.graphics.publish.text",
       "flm.refs.scan",
       "flm.text.pieces",
-      "flm.citations.build-bibliography",
+      "flm.metadata.build-piece.abstract",
+      "flm.metadata.build-piece.author",
+      "flm.metadata.build-piece.date",
+      "flm.metadata.build-piece.title",
+      "flm.pieces.find-trees",
       "flm.refpoints.scan",
       "flm.refs.check-labels",
+      "flm.refs.identify-labels",
       "flm.refs.resolve",
+      "flm.refs.identify-targets",
+      "flm.refs.place-targets",
       "flm.theorems.check-proofs",
+      "flm.toc.build",
       "flm.userdefs.expand-always",
       "flm.xnotes.collect",
       "flm.xnotes.build-list.footnote",
@@ -786,6 +1079,10 @@
             "rule": "flm.citations.cite.lower.default"
           },
           {
+            "element": "flm.citations.list-marker",
+            "rule": "flm.citations.list-marker.lower.default"
+          },
+          {
             "element": "flm.citations.refcite",
             "rule": "flm.citations.refcite.lower.default"
           },
@@ -830,6 +1127,10 @@
             "rule": "flm.input.lower.default"
           },
           {
+            "element": "flm.key-vals.value",
+            "rule": "flm.key-vals.value.lower.default"
+          },
+          {
             "element": "flm.lists.item",
             "rule": "flm.lists.item.lower.default"
           },
@@ -866,12 +1167,20 @@
             "rule": "flm.math.text.lower.default"
           },
           {
+            "element": "flm.metadata.abstract",
+            "rule": "flm.metadata.abstract.lower.default"
+          },
+          {
             "element": "flm.metadata.author",
             "rule": "flm.metadata.author.lower.default"
           },
           {
             "element": "flm.metadata.author.affiliation",
             "rule": "flm.metadata.author.affiliation.lower.default"
+          },
+          {
+            "element": "flm.metadata.author.bylines",
+            "rule": "flm.metadata.author.bylines.lower.default"
           },
           {
             "element": "flm.metadata.author.email",
@@ -894,8 +1203,20 @@
             "rule": "flm.metadata.date.lower.default"
           },
           {
+            "element": "flm.metadata.show",
+            "rule": "flm.metadata.show.lower.default"
+          },
+          {
+            "element": "flm.metadata.show.blocks",
+            "rule": "flm.metadata.show.blocks.lower.default"
+          },
+          {
             "element": "flm.metadata.title",
             "rule": "flm.metadata.title.lower.text"
+          },
+          {
+            "element": "flm.metadata.value",
+            "rule": "flm.metadata.value.lower.default"
           },
           {
             "element": "flm.paragraph",
@@ -954,6 +1275,10 @@
             "rule": "flm.toc.list.lower.default"
           },
           {
+            "element": "flm.toc.marker",
+            "rule": "flm.toc.marker.lower.default"
+          },
+          {
             "element": "flm.unknown.environment",
             "rule": "flm.unknown.environment.lower.default"
           },
@@ -984,6 +1309,10 @@
           {
             "element": "flm.xnotes.footnote.list",
             "rule": "flm.xnotes.footnote.list.lower.default"
+          },
+          {
+            "element": "flm.xnotes.footnote.list-marker",
+            "rule": "flm.xnotes.footnote.list-marker.lower.default"
           },
           {
             "element": "flm.xnotes.mark-of",

@@ -27,6 +27,7 @@ The extensions:
 | extension | engine | what it provides |
 |---|---|---|
 | [`data/lecturenotes`](data/lecturenotes/README.md) | `data` | the compose template `lecturenotes` for the output `html`: a book-length document as one page, with a sticky bar, a sidebar holding the table of contents, and previews of references on hover |
+| [`js/jsuserdefs`](js/jsuserdefs/README.md) | `js` | placeholder functions written in the settings of a document or a package, each as one JavaScript expression, which a template applies to the values of its placeholders (`#[f]{a, b}`); macros, environments and special character sequences, each with such a function that computes a value from the arguments of a use |
 | [`js/letter`](js/letter/README.md) | `js` | the compose template `letter` for HTML and rendered LaTeX: letters with optional logos and page-width letterheads, European and US layouts, and custom CSS and LaTeX preambles |
 | [`js/math-mathjax`](js/math-mathjax/README.md) | `js` | mathematics processed by MathJax: the commands and environments of MathJax's TeX packages inside formulas, and each formula typeset by MathJax in the reader's browser (`load-in-browser`) or written as MathML into the page (`mathml`) |
 | [`rust/flmdoc`](rust/flmdoc/README.md) | `native` (compiled in), `wasm` | the markup of documentation pages, such as the pages `flm info` shows: code spans between backticks, the documentation of an item (its signature, summary, parameters and facts), and links to other pages, for the `text` and `html` profiles |

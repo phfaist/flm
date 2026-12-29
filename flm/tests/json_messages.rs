@@ -147,12 +147,18 @@ fn verbose_lines_are_log_records() {
     assert!(records[1].get("place").is_none());
 }
 
-/// A run with nothing to report writes nothing on standard error, not even the header.
+/// A run with nothing to report writes nothing on standard error, not even the header. A run that
+/// lasts past 500 ms writes `progress` records after the header, and nothing else.
 #[test]
 fn a_run_with_nothing_to_report_writes_nothing() {
     let dir = folder("quiet");
     let output = flm(&dir, &["--json-messages", "check", "--math", "passthrough", "-c", "Hello."]);
-    assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+    assert!(output.status.success(), "{output:?}");
+    if !output.stderr.is_empty() {
+        // The header with `progress` records, which `records` leaves out.
+        let lines = output.stderr.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).count();
+        assert!(records(&output).len() == 1 && lines > 1, "{output:?}");
+    }
 }
 
 /// The usage text of a command line that the parser rejects stays text, and `flm dump` does

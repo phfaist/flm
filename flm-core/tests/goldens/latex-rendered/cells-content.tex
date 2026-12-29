@@ -1,9 +1,9 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.5bb3396b.sty
+% flm: latex-rendered; style file flmx.a4e0c217.sty
 \documentclass{article}
-\usepackage{flmx.5bb3396b}
+\usepackage{flmx.a4e0c217}
 \begin{document}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-n, plain={Numbers}, alternate={Numbers}]{Numbers}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-n, plain={Numbers}, alternate={\flmxSpan[role=flm.heading.title]{Numbers}}]{\flmxSpan[role=flm.heading.title]{Numbers}}
 \begin{flmxCells}[rows=3, cols=2, cells={{row=1, col=1}, {row=1, col=2}, {row=2, col=2}, {row=3, col=1}, {row=3, col=2}}]
 {\(x^2\), see \flmxLink[kind=ref, href={\#sec-n}, target=sec-n]{Numbers}} & {First paragraph.\par Second
 paragraph.} \\
@@ -20,9 +20,9 @@ A list, then
 \par a paragraph.} & {One.\par [1] A paragraph that begins with a bracket.} \\
 \end{flmxCells}
 \end{document}
-% ===== latex-rendered:style flmx.5bb3396b.sty =====
+% ===== latex-rendered:style flmx.a4e0c217.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.5bb3396b}
+\ProvidesPackage{flmx.a4e0c217}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -440,21 +440,27 @@ A list, then
 
 \ExplSyntaxOff
 % flm.latex.def.flmx.headings.number
-% flm.latex.def.flmx.headings.number -- the number of a heading.
+% flm.latex.def.flmx.headings.number -- the number and the title of a heading.
 %
-% The headings feature writes a numbered heading's number inside its title,
-% in a span of role flm.heading.number, the title template supplying the
-% separator after it:
-%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. Results}
-% The headings feature's rule requires the style identifier
-% flm.headings.style at every heading it stages, and this piece delivers it,
-% so that it is in every style file that holds a heading.
+% The headings feature writes the number of a numbered heading in a span of
+% role flm.heading.number, and the title of every heading in a span of role
+% flm.heading.title. By default, the title template of the heading kind
+% supplies what stands between the two spans:
+%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. \flmxSpan[role=flm.heading.title]{Results}}
+% Under the lowering rule flm.heading.lower.parts, nothing stands between
+% them, and a template that prefers this rule joins them itself.
+% The two rules of the headings feature that write a heading with these spans
+% require the style identifier flm.headings.style at every heading they stage,
+% and this piece delivers it, so that it is in the style file of every
+% document that holds such a heading.
 %
-% Default: the number as it stands.
-% A template changes it with
+% Default: the number and the title as they stand.
+% A template changes them with
 %   \flmxDefineSpan{flm.heading.number}{<code over #1, the number>}
+%   \flmxDefineSpan{flm.heading.title}{<code over #1, the title>}
 
 \flmxDefineSpan{flm.heading.number}{#1}
+\flmxDefineSpan{flm.heading.title}{#1}
 % flm.latex.def.flmx.headings
 % flm.latex.def.flmx.headings -- headings.
 %
@@ -475,7 +481,8 @@ A list, then
 %   number    the heading's number as plain text, where the document numbered
 %             it (it also stands in the title);
 %   plain     the alternate title's characters as plain text, the number
-%             included;
+%             included, with one space between the number and the title where
+%             nothing stands between their two spans;
 %   alternate the alternate title: the title as it is shown away from the
 %             heading, composed as the title is, the number included, from
 %             the author's alt text where there is one, else from the title.

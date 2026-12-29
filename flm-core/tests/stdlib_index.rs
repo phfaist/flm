@@ -163,5 +163,5 @@ fn the_index_projects_its_node_references_per_tree() {
     let SerialValue::Map(trees) = &entries[0].1 else { panic!("a map per tree") };
     assert_eq!(trees[0].0, "tree#0");
     let SerialValue::List(nodes) = &trees[0].1 else { panic!("a list of node references") };
-    assert_eq!(nodes[0], SerialValue::Str("flm.container@1:1".into()));
+    assert_eq!(nodes[0], SerialValue::Str("flm.container@1:1 tree#0/0".into()));
 }

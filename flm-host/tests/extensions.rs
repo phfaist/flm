@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use flm_core::core::registry::{PackageEntry, PackageFactory};
 use flm_core::progress::Scope;
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::{FileError, Files, MemoryFiles};
 use flm_host::output::{MemorySink, Sink};
-use flm_host::packages::ExtensionFolder;
-use flm_host::report::{ContentOffsets, Place, Record, Reported};
+use flm_host::place::ContentOffsets;
+use flm_host::report::{Place, Record, Reported};
 use flm_host::session::{Built, Input, PrepareError, PrepareErrorKind, Prepared, Request, build, prepare};
 use flm_host::settings::{CommandLineSetting, UnknownFeature};
 use flm_core::techy::error::DiagnosticInfo;
@@ -202,13 +203,12 @@ fn each_source_wins_over_every_source_below_it() {
 #[test]
 fn a_package_replaces_a_default_of_the_program_and_the_front_matter_replaces_the_package_s_value() {
     // The program's defaults mark a footnote with a letter; the package marks it with a
-    // number, the front matter with a Roman numeral. The entry `footnote` is written whole,
-    // as a value of `xnotes.kinds` is today.
+    // number, the front matter with a Roman numeral. Each writes some fields of the entry
+    // `footnote`, and the entry keeps the others: its command is the library's.
     let note = |more: &str| format!("---\nflm:\n  use: [notes]\n{more}---\nA\\footnote{{note}}.\n");
     let kinds = |indent: &str, mark: &str| {
         format!(
-            "{indent}xnotes:\n{indent}  kinds:\n{indent}    footnote:\n{indent}      commands: [footnote]\n\
-             {indent}      words: {{base: {{one: Note~, other: Notes~}}}}\n{indent}      mark: {{formats: '{mark}'}}\n"
+            "{indent}xnotes:\n{indent}  kinds:\n{indent}    footnote:\n{indent}      mark: {{formats: '{mark}'}}\n"
         )
     };
     let files = |more: &str| {
@@ -253,12 +253,10 @@ fn using(uses: &str, rest: &str) -> String {
     flm(&format!("use: [{uses}]\n{rest}"))
 }
 
-/// The footnote kind, its mark written with `mark`, under `features:`.
+/// The mark of the footnote kind written with `mark`, under `features:`. The other fields
+/// of the kind are those of the lower sources.
 fn footnote(mark: &str) -> String {
-    format!(
-        "  xnotes:\n    kinds:\n      footnote:\n        commands: [footnote]\n\
-         \x20       words: {{base: {{one: Note~, other: Notes~}}}}\n        mark: {{formats: '{mark}'}}\n"
-    )
+    format!("  xnotes:\n    kinds:\n      footnote:\n        mark: {{formats: '{mark}'}}\n")
 }
 
 #[test]
@@ -366,7 +364,7 @@ fn a_package_wins_over_the_packages_it_uses_for_an_entry_a_switch_and_a_workflow
             .extension("defs/article.yaml", &flm(article))
             .extension("defs/my-article.yaml", &using("article", mine))
     };
-    // One entry: `my-article` replaces `article`'s footnote; `article`'s aside stays.
+    // One entry: `my-article`'s footnote mark wins over `article`'s; `article`'s aside stays.
     let aside = "      aside:\n        commands: [aside]\n        words: {base: {one: Aside~, other: Asides~}}\n";
     let entries = with(&format!("features:\n{}{aside}", footnote("#{arabic}")), &format!("features:\n{}", footnote("#{roman}")));
     let (built, text) = rendered(entries, request(&["defs"]));
@@ -732,9 +730,9 @@ fn float(kind: &str, content: &str, caption: &str) -> String {
 }
 
 #[test]
-fn a_package_adds_an_entry_the_front_matter_replaces_one_whole_and_false_removes_one() {
+fn a_package_adds_an_entry_the_front_matter_changes_fields_of_one_and_false_removes_one() {
     // The float types of the program are `figure` and `table`. A package adds
-    // `algorithm`; the front matter replaces `figure` and removes `table`.
+    // `algorithm`; the front matter changes two fields of `figure` and removes `table`.
     let algo = "features:\n  floats:\n    types:\n      algorithm: {handlers: [any], caption_name: Alg.}\n";
     let front = "  features:\n    floats:\n      types:\n        figure: {handlers: [any], caption_name: Figure}\n        table: false\n";
     let document = |content: &str| format!("---\nflm:\n  use: [algo]\n{front}---\n{content}");
@@ -743,10 +741,10 @@ fn a_package_adds_an_entry_the_front_matter_replaces_one_whole_and_false_removes
     };
     let (built, text) = rendered(files(&(float("figure", "A.", "One") + &float("algorithm", "B.", "Two"))), request(&["defs"]));
     assert!(!built.has_errors(), "{:?}", built.diagnostics);
-    // The entry `figure` is the front matter's, whole: the program's number format (Roman
-    // numerals) is not kept.
+    // The entry `figure` has the front matter's fields over the program's: the program's
+    // number format (Roman numerals) is kept.
     let text = text.replace('\u{a0}', " ");
-    assert!(text.contains("Figure 1: One") && text.contains("Alg. 1: Two"), "{text}");
+    assert!(text.contains("Figure I: One") && text.contains("Alg. 1: Two"), "{text}");
     let removed = build(&prepared(files(&float("table", "C.", "Three")), request(&["defs"])).unwrap(), &Scope::none())
         .unwrap();
     assert!(removed.has_errors(), "{:?}", removed.diagnostics);
@@ -780,12 +778,12 @@ fn the_four_configurations_arrive_from_a_package_and_from_a_front_matter_as_the_
     use flm_core::stdlib::features::citations::{CitationPlacement, CitationsConfig, MarkForm, default_style};
     use flm_core::stdlib::features::floats::{FloatType, FloatsConfig};
     use flm_core::stdlib::features::graphics::GraphicsConfig;
-    use flm_host::seed::read_front_matter;
+    use flm_host::yaml;
     use flm_host::settings::{Settings, Source, add_block};
 
-    let features = "  graphics: {global: true}\n  cells: {global: true}\n  floats:\n    types:\n      algorithm: {handlers: [any], caption_name: Alg.}\n  citations: {placement: in-place, mark: superscript, heading_title: null, heading_level: 3, note_separator: ', '}\n";
+    let features = "  graphics: {global: true}\n  cells: {global: true}\n  floats:\n    types:\n      algorithm: {handlers: [any], caption_name: Alg.}\n  citations: {placement: in-place, mark: superscript, heading_title: null, heading_kind: subsection, note_separator: ', '}\n";
     // Read from the block through the ranks, the values are the Rust values.
-    let node = read_front_matter(&format!("features:\n{features}"), 1).unwrap();
+    let node = yaml::read(&format!("features:\n{features}"), 1).unwrap();
     let block = flm_ext::block::read(&node.to_json()).unwrap();
     let source = Source::Package {
         factory: "defs/four.yaml#_".into(),
@@ -810,8 +808,11 @@ fn the_four_configurations_arrive_from_a_package_and_from_a_front_matter_as_the_
         mark: MarkForm::Superscript,
         style: default_style(),
         heading_title: None,
-        heading_level: 3,
+        heading_kind: "subsection".into(),
+        heading_labels: Vec::new(),
+        document_heading: false,
         note_separator: ", ".into(),
+        print_command: false,
     };
     assert_eq!(package.config::<CitationsConfig>("citations"), Some(&citations));
     // Through the whole preparation, the package and the front matter give one registry,
@@ -965,7 +966,7 @@ fn two_outputs_writing_different_files_at_one_path_write_nothing() {
     let failed: Vec<Option<&str>> = built
         .diagnostics
         .iter()
-        .filter_map(|diagnostic| diagnostic.data().downcast_ref::<flm_host::stdpkg::write::WriteFailed>())
+        .filter_map(|diagnostic| diagnostic.data().downcast_ref::<flm_host::write::WriteFailed>())
         .map(|failed| failed.output.as_deref())
         .collect();
     assert_eq!(failed, [Some("text")], "{:?}", built.diagnostics);

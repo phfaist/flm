@@ -589,7 +589,7 @@ fn without_dots(path: &str) -> Cow<'_, str> {
 /// to take off (`../a`, `/../a`).
 ///
 /// It gives the key under which files held in memory ([`MemoryFiles`], and the static table
-/// of [`StaticFiles`](crate::extensions::StaticFiles)) store and look up a file, and the
+/// of [`StaticFiles`](crate::static_files::StaticFiles)) store and look up a file, and the
 /// path, relative to the output folder, at which the output's files are placed
 /// ([`place`](crate::output::place)).
 pub(crate) fn resolved_as_text(path: &str) -> Cow<'_, str> {

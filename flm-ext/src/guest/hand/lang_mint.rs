@@ -1,8 +1,8 @@
 //! The guest's own types of `flm:lang/mint`: [`ArgDef`] (an argument
 //! declared by its standard kind, or read from its code), [`ArgListData`]
 //! (an argument list written as data, which an extension's settings hold),
-//! [`ArgStdKind`] and [`TackOnField`] (a standard kind, whose tack-on fields
-//! hold the guest's arguments), [`SyntaxDef`],
+//! [`ArgStdKind`], [`TackOnField`] and [`KeyValsKey`] (a standard kind, whose
+//! tack-on fields and whose keys hold the guest's arguments), [`SyntaxDef`],
 //! [`ElementDef`] (an element declaration as data, or a helper's, by its
 //! handle), [`FallbackDef`] and [`ScopedPackageDef`].
 
@@ -11,14 +11,14 @@ use std::fmt;
 
 use flm_core::lang::mint::{
     ArgCode, ArgData, ArgDataError, ArgDef as CoreArgDef, ArgListData as CoreArgListData, ArgListError, ArgStdKind as CoreArgStdKind,
-    TackOnField as CoreTackOnField,
+    KeyValsKey as CoreKeyValsKey, TackOnField as CoreTackOnField,
 };
 #[cfg(feature = "native")]
 use flm_core::model::names::Name;
 use serde::de::{SeqAccess, Visitor};
 use serde_json::{json, Map, Value};
 
-use super::{get, not_shape, object, single};
+use super::{get, object, single};
 #[cfg(feature = "native")]
 use crate::adapter::dispatch::entry;
 #[cfg(feature = "native")]
@@ -41,7 +41,9 @@ use crate::runtime::ExtError;
 /// Mirrors `flm-core`'s `ArgStdKind`: the standard argument kinds, each
 /// describing, as data, what one argument looks like in the source. The
 /// guest's own: the fields of a tack-on argument are the guest's
-/// [`TackOnField`]s, whose arguments are the guest's [`ArgDef`]s. A kind
+/// [`TackOnField`]s, whose arguments are the guest's [`ArgDef`]s, and the
+/// keys of a key-value argument are the guest's [`KeyValsKey`]s, whose value
+/// is the guest's [`ArgDef`]. A kind
 /// crosses as its structured syntax, the map the host reads and writes
 /// (`{"syntax": "delimited-group", "delimiters": ["(", ")"]}`).
 #[derive(Debug, Clone, PartialEq)]
@@ -90,8 +92,29 @@ pub enum ArgStdKind {
         /// The marker characters, at least one.
         markers: Vec<char>,
     },
-    /// Mirrors `ArgStdKind::KeyVals`: an optional `[key=value,…]` group.
-    KeyVals,
+    /// Mirrors `ArgStdKind::KeyVals`: an optional `[key=value, key, …]`
+    /// group, read as a list of entries during the parse. What differs: the
+    /// keys are the guest's [`KeyValsKey`]s.
+    KeyVals {
+        /// Whether an argument that holds no comma and no `=` at its top
+        /// level is read as one content.
+        plain_form: bool,
+        /// The declared keys.
+        keys: Vec<KeyValsKey>,
+        /// Whether a use may write keys that `keys` does not declare.
+        additional_keys: bool,
+    },
+    /// Mirrors `ArgStdKind::KeyValue`: the default form of the value of a
+    /// key, one `{…}` group or the content up to the next comma.
+    KeyValue,
+    /// Mirrors `ArgStdKind::CommaList`: a list of items separated by commas.
+    CommaList {
+        /// Whether the list is an optional `[…]` group rather than a
+        /// mandatory `{…}` group.
+        optional: bool,
+        /// Whether the items are read as plain characters.
+        chars: bool,
+    },
     /// Mirrors `ArgStdKind::CharsGroup`: a mandatory `{…}` group read as
     /// plain characters.
     CharsGroup,
@@ -126,18 +149,20 @@ pub enum ArgStdKind {
     },
 }
 
-/// A kind as `flm-core`'s, or the fields of a tack-on argument, which hold
-/// the guest's arguments.
+/// A kind as `flm-core`'s, or the fields of a tack-on argument or the keys
+/// of a key-value argument, which hold the guest's arguments.
 enum CoreForm<'k> {
     /// `flm-core`'s kind.
     Kind(CoreArgStdKind),
     /// A tack-on argument's fields.
     TackOn(&'k [TackOnField]),
+    /// A key-value argument's parameters.
+    KeyVals { plain_form: bool, keys: &'k [KeyValsKey], additional_keys: bool },
 }
 
 impl ArgStdKind {
-    /// The kind as `flm-core`'s, for every kind but a tack-on argument, whose
-    /// fields are answered as they are.
+    /// The kind as `flm-core`'s, for every kind but a tack-on argument and a
+    /// key-value argument, whose fields and keys are answered as they are.
     fn core_form(&self) -> CoreForm<'_> {
         CoreForm::Kind(match self {
             ArgStdKind::Mandatory => CoreArgStdKind::Mandatory,
@@ -152,7 +177,13 @@ impl ArgStdKind {
             ArgStdKind::OptionalAnyDelimitedGroup => CoreArgStdKind::OptionalAnyDelimitedGroup,
             ArgStdKind::BracedOnly => CoreArgStdKind::BracedOnly,
             ArgStdKind::Embellishments { markers } => CoreArgStdKind::Embellishments { markers: markers.clone() },
-            ArgStdKind::KeyVals => CoreArgStdKind::KeyVals,
+            ArgStdKind::KeyVals { plain_form, keys, additional_keys } => {
+                return CoreForm::KeyVals { plain_form: *plain_form, keys, additional_keys: *additional_keys };
+            }
+            ArgStdKind::KeyValue => CoreArgStdKind::KeyValue,
+            ArgStdKind::CommaList { optional, chars } => {
+                CoreArgStdKind::CommaList { optional: *optional, chars: *chars }
+            }
             ArgStdKind::CharsGroup => CoreArgStdKind::CharsGroup,
             ArgStdKind::Verbatim { delimiters } => CoreArgStdKind::Verbatim { delimiters: *delimiters },
             ArgStdKind::TackOn { fields } => return CoreForm::TackOn(fields),
@@ -166,13 +197,14 @@ impl ArgStdKind {
         })
     }
 
-    /// The kind of `flm-core`'s `kind`, its tack-on fields' arguments read as
-    /// the guest's ([`ArgDef`]'s reading of `flm-core`'s argument).
+    /// The kind of `flm-core`'s `kind`, its tack-on fields' arguments and the
+    /// values of its keys read as the guest's ([`ArgDef`]'s reading of
+    /// `flm-core`'s argument).
     ///
     /// # Errors
     ///
-    /// As that reading: an argument of a field has a parser of a feature's
-    /// own ([`ExtError::Value`]).
+    /// As that reading: an argument of a field, or the value of a key, has a
+    /// parser of a feature's own ([`ExtError::Value`]).
     fn from_core(kind: CoreArgStdKind) -> Result<ArgStdKind, ExtError> {
         Ok(match kind {
             CoreArgStdKind::Mandatory => ArgStdKind::Mandatory,
@@ -185,7 +217,13 @@ impl ArgStdKind {
             CoreArgStdKind::OptionalAnyDelimitedGroup => ArgStdKind::OptionalAnyDelimitedGroup,
             CoreArgStdKind::BracedOnly => ArgStdKind::BracedOnly,
             CoreArgStdKind::Embellishments { markers } => ArgStdKind::Embellishments { markers },
-            CoreArgStdKind::KeyVals => ArgStdKind::KeyVals,
+            CoreArgStdKind::KeyVals { plain_form, keys, additional_keys } => ArgStdKind::KeyVals {
+                plain_form,
+                keys: keys.into_iter().map(KeyValsKey::from_core).collect::<Result<_, _>>()?,
+                additional_keys,
+            },
+            CoreArgStdKind::KeyValue => ArgStdKind::KeyValue,
+            CoreArgStdKind::CommaList { optional, chars } => ArgStdKind::CommaList { optional, chars },
             CoreArgStdKind::CharsGroup => ArgStdKind::CharsGroup,
             CoreArgStdKind::Verbatim { delimiters } => ArgStdKind::Verbatim { delimiters },
             CoreArgStdKind::TackOn { fields } => {
@@ -201,7 +239,8 @@ impl ArgStdKind {
 /// The structured syntax, `{"syntax", ...}` with the kind's parameters
 /// beside the key `syntax`, as `flm-core` writes and reads its kind; a
 /// tack-on argument's fields are `{"name", "args", "repeatable", "docs"}`,
-/// their arguments each as [`ArgDef`] writes it.
+/// their arguments each as [`ArgDef`] writes it, and a key-value argument's
+/// keys are `{"name", "value", "docs"}`, their value as [`ArgDef`] writes it.
 impl JsonForm for ArgStdKind {
     fn to_value(&self) -> Value {
         match self.core_form() {
@@ -216,6 +255,13 @@ impl JsonForm for ArgStdKind {
                     .collect();
                 json!({ "syntax": "tack-on", "fields": fields })
             }
+            CoreForm::KeyVals { plain_form, keys, additional_keys } => {
+                let keys: Vec<Value> = keys
+                    .iter()
+                    .map(|key| json!({ "name": key.name, "value": key.value.to_value(), "docs": key.docs }))
+                    .collect();
+                json!({ "syntax": "key-vals", "plain_form": plain_form, "keys": keys, "additional_keys": additional_keys })
+            }
         }
     }
 
@@ -228,8 +274,9 @@ impl JsonForm for ArgStdKind {
 #[cfg(feature = "native")]
 impl ArgStdKind {
     /// `flm-core`'s kind, a tack-on argument's fields with their arguments
-    /// converted as [`args_to_core`] converts an argument list, as the host
-    /// reads the kind's structured syntax.
+    /// converted as [`args_to_core`] converts an argument list, and a
+    /// key-value argument's keys with their values converted in the same
+    /// way, as the host reads the kind's structured syntax.
     fn to_core(&self) -> CoreArgStdKind {
         match self.core_form() {
             CoreForm::Kind(kind) => kind,
@@ -244,7 +291,61 @@ impl ArgStdKind {
                     })
                     .collect(),
             },
+            CoreForm::KeyVals { plain_form, keys, additional_keys } => CoreArgStdKind::KeyVals {
+                plain_form,
+                keys: keys
+                    .iter()
+                    .map(|key| CoreKeyValsKey::new(key.name.clone()).value(key.value.to_core()).docs(key.docs.clone()))
+                    .collect(),
+                additional_keys,
+            },
         }
+    }
+}
+
+/// Mirrors `flm-core`'s `KeyValsKey`: one key of a key-value argument, with
+/// the declaration of its value. The guest's own: the value is the guest's
+/// [`ArgDef`]. It crosses inside its key-value argument's structured syntax
+/// ([`ArgStdKind`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyValsKey {
+    /// The key's name, as it is written before the `=`, distinct from the
+    /// names of the other keys of its argument.
+    pub name: String,
+    /// The declaration of the key's value.
+    pub value: ArgDef,
+    /// Documentation of the key.
+    pub docs: String,
+}
+
+impl KeyValsKey {
+    /// Mirrors `KeyValsKey::new`: the key `name`, whose value is read in the
+    /// default form ([`ArgStdKind::KeyValue`]).
+    pub fn new(name: impl Into<String>) -> KeyValsKey {
+        KeyValsKey { name: name.into(), value: ArgDef::new(ArgStdKind::KeyValue), docs: String::new() }
+    }
+
+    /// Mirrors `KeyValsKey::value`: sets the declaration of the key's value.
+    pub fn value(mut self, value: ArgDef) -> KeyValsKey {
+        self.value = value;
+        self
+    }
+
+    /// Mirrors `KeyValsKey::docs`: sets the key's documentation.
+    pub fn docs(mut self, docs: impl Into<String>) -> KeyValsKey {
+        self.docs = docs.into();
+        self
+    }
+
+    /// The key of `flm-core`'s `key`, its value read as the guest's
+    /// ([`ArgDef`]'s reading of `flm-core`'s argument).
+    ///
+    /// # Errors
+    ///
+    /// As that reading: the value has a parser of a feature's own
+    /// ([`ExtError::Value`]).
+    fn from_core(key: CoreKeyValsKey) -> Result<KeyValsKey, ExtError> {
+        Ok(KeyValsKey { name: key.name, value: ArgDef::from_core(&key.value)?, docs: key.docs })
     }
 }
 
@@ -398,7 +499,7 @@ impl ArgDef {
     /// was read from ([`ArgDef::code`]). What differs: a text that is not an
     /// argument code is [`ExtError::Core`]. The code is read here, where the
     /// argument is made, by `flm-core`'s reader (`ArgCode::read`), with no
-    /// request to the host, so that `define` reads one too; the argument
+    /// request to the host; the argument
     /// keeps it read, and crosses to the host with no second reading.
     ///
     /// # Errors
@@ -800,7 +901,9 @@ impl schemars::JsonSchema for ArgListData {
 }
 
 /// Mirrors `flm-core`'s `SyntaxDef`: the syntax of a declaration, in the
-/// forms that cross (an inclusion's syntax is `flm-core`'s alone). The
+/// forms that cross (an inclusion's syntax is `flm-core`'s alone, and a
+/// placing command is declared with
+/// [`placing_command`](crate::guest::stdlib::placing::placing_command)). The
 /// guest's own: its arguments are the guest's [`ArgDef`]s.
 #[derive(Debug, Clone)]
 pub enum SyntaxDef {
@@ -825,11 +928,20 @@ pub enum SyntaxDef {
     },
     /// An element made by the library, with no syntax.
     Synthesized,
+    /// An element that no document writes, whose nodes take the arguments:
+    /// the key of the declaration and the arguments.
+    Unwritten {
+        /// The key.
+        key: String,
+        /// The arguments.
+        args: Vec<ArgDef>,
+    },
 }
 
 /// `{"macro": {"args"}}`, `{"environment": {"args", "body"}}`,
-/// `{"specials": {"trigger", "args"}}` or `"synthesized"`, the arguments a
-/// list; read by the host's `syntax_def_from_value`.
+/// `{"specials": {"trigger", "args"}}`, `"synthesized"` or `{"unwritten":
+/// {"key", "args"}}`, the arguments a list; read by the host's
+/// `syntax_def_from_value`.
 impl JsonForm for SyntaxDef {
     fn to_value(&self) -> Value {
         let list = |args: &[ArgDef]| args.iter().map(JsonForm::to_value).collect::<Vec<_>>();
@@ -838,6 +950,7 @@ impl JsonForm for SyntaxDef {
             SyntaxDef::Environment { args, body } => json!({ "environment": { "args": list(args), "body": body.to_value() } }),
             SyntaxDef::Specials { trigger, args } => json!({ "specials": { "trigger": trigger, "args": list(args) } }),
             SyntaxDef::Synthesized => Value::String("synthesized".to_string()),
+            SyntaxDef::Unwritten { key, args } => json!({ "unwritten": { "key": key, "args": list(args) } }),
         }
     }
 
@@ -846,13 +959,17 @@ impl JsonForm for SyntaxDef {
         if value.as_str() == Some("synthesized") {
             return Ok(SyntaxDef::Synthesized);
         }
-        let (key, inner) = single(value, &["macro", "environment", "specials"])
-            .ok_or_else(|| not_shape(WHAT, "`\"synthesized\"` or a map of one of the keys `macro`, `environment`, `specials`", value))?;
+        let (key, inner) = single(value, &["macro", "environment", "specials", "unwritten"]).ok_or_else(|| ExtError::Value {
+            detail: format!(
+                "Invalid value ‘{value}’ for {WHAT} (accepted forms: ‘\"synthesized\"’, ‘{{\"macro\": …}}’, ‘{{\"environment\": …}}’, ‘{{\"specials\": …}}’, ‘{{\"unwritten\": …}}’)"
+            ),
+        })?;
         let map = object(WHAT, inner)?;
         let args = get::<Option<Vec<ArgDef>>>(WHAT, map, "args")?.unwrap_or_default();
         Ok(match key {
             "macro" => SyntaxDef::Macro { args },
             "environment" => SyntaxDef::Environment { args, body: get(WHAT, map, "body")? },
+            "unwritten" => SyntaxDef::Unwritten { key: get(WHAT, map, "key")?, args },
             _ => SyntaxDef::Specials { trigger: get(WHAT, map, "trigger")?, args },
         })
     }
@@ -871,6 +988,7 @@ impl<'c> IntoApi<'c> for &SyntaxDef {
             SyntaxDef::Environment { args, body } => Api::Environment { args: args_to_core(args), body: body.clone() },
             SyntaxDef::Specials { trigger, args } => Api::Specials { trigger: trigger.clone(), args: args_to_core(args) },
             SyntaxDef::Synthesized => Api::Synthesized,
+            SyntaxDef::Unwritten { key, args } => Api::Unwritten { key: key.clone(), args: args_to_core(args) },
         })
     }
 }
@@ -892,6 +1010,8 @@ struct ElementDefData {
     modes: Option<Vec<Mode>>,
     /// Whether it is weak.
     weak: bool,
+    /// Whether its command holds the text of a template in a formula.
+    holds_template_text: bool,
 }
 
 /// How an element declaration crosses.
@@ -927,6 +1047,7 @@ impl ElementDef {
                 docs: String::new(),
                 modes: None,
                 weak: false,
+                holds_template_text: false,
             })),
         }
     }
@@ -1026,6 +1147,38 @@ impl ElementDef {
         }
     }
 
+    /// Mirrors
+    /// [`ElementDef::holds_template_text`](crate::api::lang::mint::ElementDef::holds_template_text);
+    /// a helper's declaration asks the host.
+    ///
+    /// # Errors
+    ///
+    /// What the host answers for a helper's declaration.
+    pub fn holds_template_text(mut self) -> Result<ElementDef, ExtError> {
+        match &mut self.form {
+            ElementDefForm::Data(data) => {
+                data.holds_template_text = true;
+                Ok(self)
+            }
+            ElementDefForm::Lent(handle) => {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(*handle, "holds_template_text", vec![])?;
+                    ElementDef::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    let handle = *handle;
+                    abi::typed("holds_template_text", |table| {
+                        let this = entry!(table, handle, ElementDef, ElementDef).clone();
+                        let answer = this.holds_template_text();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+    }
+
     /// Mirrors [`ElementDef::owner`](crate::api::lang::mint::ElementDef::owner):
     /// `None` for a helper's declaration.
     pub fn owner(&self) -> Option<&str> {
@@ -1074,15 +1227,16 @@ impl fmt::Debug for ElementDef {
                 .field("docs", &data.docs)
                 .field("modes", &data.modes)
                 .field("weak", &data.weak)
+                .field("holds_template_text", &data.holds_template_text)
                 .finish(),
             ElementDefForm::Lent(handle) => f.debug_struct("ElementDef").field("handle", handle).finish(),
         }
     }
 }
 
-/// `{"owner", "names", "syntax", "element", "docs", "modes", "weak"}`, or a helper's
-/// handle (of the kind `element_def`); read by the host's
-/// `element_def_from_table`.
+/// `{"owner", "names", "syntax", "element", "docs", "modes", "weak",
+/// "holds_template_text"}`, or a helper's handle (of the kind `element_def`);
+/// read by the host's `element_def_from_table`.
 impl JsonForm for ElementDef {
     fn to_value(&self) -> Value {
         match &self.form {
@@ -1094,6 +1248,7 @@ impl JsonForm for ElementDef {
                 "docs": data.docs,
                 "modes": data.modes.as_ref().map_or(Value::Null, JsonForm::to_value),
                 "weak": data.weak,
+                "holds_template_text": data.holds_template_text,
             }),
             ElementDefForm::Lent(handle) => handle_to_value(*handle),
         }
@@ -1114,6 +1269,7 @@ impl JsonForm for ElementDef {
                 docs: get::<Option<String>>(WHAT, map, "docs")?.unwrap_or_default(),
                 modes: get(WHAT, map, "modes")?,
                 weak: get::<Option<bool>>(WHAT, map, "weak")?.unwrap_or(false),
+                holds_template_text: get::<Option<bool>>(WHAT, map, "holds_template_text")?.unwrap_or(false),
             })),
         })
     }
@@ -1144,6 +1300,9 @@ impl<'c> IntoApi<'c> for &ElementDef {
         }
         if data.weak {
             def = def.weak();
+        }
+        if data.holds_template_text {
+            def = def.holds_template_text();
         }
         Ok(def)
     }

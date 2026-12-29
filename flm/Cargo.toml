@@ -43,12 +43,16 @@ doc = false
 # default features: the program chooses the thread pool and the documentation texts
 # through the features `parallel` and `docs` of the host library, below.
 flm-core = { workspace = true }
-# The host library, with the features the program uses: the disk, images and the conversion
-# of SVG drawings into PDF files and PNG images in the program itself (`svg2pdf`, `resvg`),
-# citations, the live preview, the SQLite caches and downloads, and the thread pool
+# The host library, with the features the program uses: the processing of a document stored
+# in files (`session`), the disk, images, their conversion by ImageMagick (`magick`) and
+# that of SVG drawings into PDF files and PNG images in the program itself (`svg2pdf`,
+# `resvg`), citations and the fetcher of their records over the network (`citations-ureq`),
+# the messages of the program (`report`), the live preview (`watch-update`, `watch`), the
+# programs that extensions run (`host-programs`), the author's settings file, the SQLite
+# caches, the downloads over the network (`download-ureq`), and the thread pool
 # (`parallel`) and the documentation texts that `flm info` shows (`docs`). The engines are
 # the program's own features.
-flm-host = { workspace = true, default-features = false, features = ["fs", "graphics", "svg2pdf", "resvg", "citations", "watch", "sqlite", "download", "parallel", "docs"] }
+flm-host = { workspace = true, default-features = false, features = ["session", "fs", "graphics", "magick", "svg2pdf", "resvg", "citations", "citations-ureq", "report", "watch-update", "watch", "host-programs", "author-settings", "sqlite", "download-ureq", "parallel", "docs"] }
 # The extensions shipped with FLM, whose tables the executable gives to `run` (cargo feature
 # `bundled-extensions`).
 flm-extensions = { workspace = true, optional = true }
@@ -72,10 +76,18 @@ terminal_size = "0.4"
 # The system's folder of a user's caches (`dirs::cache_dir`), in which the program keeps its
 # cache when no option and no environment variable gives the folder.
 dirs = "7"
+# The language server `flm lsp` (cargo feature `lsp`): the connection to the client over
+# standard input and output, the messages of the Language Server Protocol as types, the
+# conversion between their `file:` addresses and paths, and the encoding of the characters
+# that such an address may not contain.
+lsp-server = { version = "0.10", optional = true }
+lsp-types = { version = "0.97", optional = true }
+url = { version = "2", optional = true }
+percent-encoding = { version = "2.3", optional = true }
 
 # On Unix, the signals that ask the program to end (Ctrl+C's interrupt, Ctrl+\'s quit
-# signal, the hang-up of a closed terminal, `SIGTERM`), handled under `watch`, `render` and
-# `check` to stop the programs that extensions run before the program ends: `signal-hook`
+# signal, the hang-up of a closed terminal, `SIGTERM`), handled under the commands that build
+# documents to stop the programs that extensions run before the program ends: `signal-hook`
 # tells which signal arrived and ends the process by that signal; `libc` tells whether the
 # program's parent left a signal ignored, which then stays ignored. `libc` also starts the
 # desktop app in a session of its own (`setsid`), apart from the terminal.
@@ -88,7 +100,7 @@ libc = "0.2"
 ctrlc = "3"
 
 [features]
-default = ["js", "wasm", "bundled-extensions"]
+default = ["js", "wasm", "bundled-extensions", "lsp"]
 # The program runs JavaScript extensions (the engine `js`), on by default.
 js = ["flm-host/js"]
 # The program runs extensions compiled to WebAssembly (the engine `wasm`), on by default.
@@ -97,6 +109,9 @@ wasm = ["flm-host/wasm"]
 # written in Rust compiled in, found by name with nothing installed, after every folder of
 # the search path: the executable gives their tables to `run`.
 bundled-extensions = ["dep:flm-extensions", "flm-extensions/all", "flm-host/native"]
+# The command `flm lsp`, a language server for editors and AI agents (the module `lsp`), on
+# by default.
+lsp = ["dep:lsp-server", "dep:lsp-types", "dep:url", "dep:percent-encoding"]
 
 [dev-dependencies]
 # The address of an image written into a page, compared in a test (`tests/graphics.rs`).

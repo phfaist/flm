@@ -15,13 +15,15 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::FlmRegistry;
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, Flm, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::addr::NodeAddr;
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::addr::{NodeAddr, TreeId};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::element::{element_of, element_value};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::latex::construct::{DEFINITION, MACRO, RAW};
 use flm_core::stdlib::backends::{html, latex_recomposed, pres};
 use flm_core::stdlib::features::math::{frame as core_frame, lines as core_lines, tex as core_tex, MathEnvironment};
@@ -107,7 +109,7 @@ fn the_readers_answer_what_the_library_answers() {
     }
     assert_eq!((groups, environments), (2, 2));
     // The first environment, as data: its three lines.
-    let tree = run.frozen_trees().next().expect("a tree").1;
+    let tree = run.frozen_tree(TreeId::tree(0)).expect("the author's first tree");
     let env = tree.root().descendants().find(|node| element_of(node).name.as_str() == math::ENVIRONMENT).expect("align");
     let lines: Vec<LineSummary> =
         math::equation_lines(&NodeFacade::shared(Arc::clone(tree), env.id())).iter().map(mirror_line).collect();
@@ -185,7 +187,7 @@ fn line_frames_from_a_stage_answers_what_the_library_answers() {
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::build(&registry, &PlanRequest::new().demand("mt.frames")).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let items = run.table(flm_core::core::data::table::TableHandle::<ExtTable>::new("mt.frames")).expect("declared");

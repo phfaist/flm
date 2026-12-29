@@ -17,10 +17,17 @@
 //!   packages that this document uses: those of its initial list (by default `std`), the
 //!   package of its math processor (its front matter's `math`, else the program's,
 //!   [`crate::default_math`]) and the packages its front matter lists under `use`,
-//!   compiled into the program or extensions found as `flm render` finds them
-//!   ([`flm_host::session::document_packages`]), on the search path that
-//!   `--extensions-dir`, `FLMPATH` and the user's folder give; a compiled package that the
-//!   front matter does not list is left out.
+//!   compiled into the program or extensions found as `flm render` finds them, on the
+//!   search path that `--extensions-dir`, `FLMPATH` and the user's folder give; a compiled
+//!   package that the front matter does not list is left out. The front matter's schema is
+//!   that of the document's preparation
+//!   ([`flm_host::session::Prepared::front_matter_schema`]): its packages and the metadata
+//!   fields that its packages and its settings declare. For a
+//!   document that cannot be prepared, the command reports the problems, and the schema
+//!   covers the packages found ([`flm_host::session::document_packages`]) with the
+//!   `metadata` feature's default fields
+//!   ([`flm_host::session::DocumentPackages::front_matter_schema`]). An extension's schema
+//!   needs only the packages found, so the command does not prepare the document for it.
 //!
 //! The schema suggests values for an entry of `use` and of `initial_use`, and for `math`,
 //! which an editor offers as completions and which restrict nothing
@@ -36,14 +43,14 @@
 //! The texts of the schema come from their owners: each feature's descriptions, from the
 //! declaration of its settings; the form of an extension's manifest, from
 //! [`flm_host::packages::extension_schema`]; the form of a front matter, from
-//! [`flm_host::seed::front_matter_schema`]. This module chooses the schema, prints it and
-//! writes it. The preview (`flm watch`) starts with the front matter's schema made without a
+//! [`flm_host::seed::front_matter_schema`], with the declared metadata fields (without a
+//! document, the `metadata` feature's default fields, [`DeclaredFields::defaults`]).
+//! This module chooses the schema, prints it and writes it. The preview (`flm watch`) starts with the front matter's schema made without a
 //! document ([`schema`]), the schema from which the *Settings* tab of the preview's tools
 //! page builds its rows, suggesting what the document's search path holds; after
-//! each build that prepared the document again, the preview takes the schema of the
-//! packages of that preparation
-//! ([`flm_host::watch::settings::DocumentSettings::set_prepared`]), the schema that
-//! this command prints for the document.
+//! each build that prepared the document again, the preview takes the schema of that
+//! preparation ([`flm_host::watch::settings::DocumentSettings::set_prepared`]), the schema
+//! that this command prints for the document.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -51,16 +58,18 @@ use std::sync::Arc;
 
 use clap::{Args, ValueEnum};
 use flm_core::core::registry::PackageFactory;
-use flm_host::extensions::ExtensionFinder;
+use flm_core::progress::Scope;
+use flm_core::stdlib::features::metadata::DeclaredFields;
+use flm_host::extensions::{ExtensionFinder, ExtensionFolder};
 use flm_host::files::{BuildFiles, DiskFiles, Files, ServiceFiles};
 use flm_host::output::{Naming, write_file};
-use flm_host::packages::{ExtensionFolder, carried, extension_schema, suggestions};
+use flm_host::packages::{carried, extension_schema, suggestions};
 use flm_host::seed::front_matter_schema;
-use flm_host::session::{Input, Request, document_packages};
+use flm_host::session::{Input, Request, document_packages, prepare};
 use flm_host::stdpkg::{self, StdParts};
 
 use crate::args::{BuildArgs, environment_search_path, flm_path};
-use crate::{CANNOT_START, Carried, DOCUMENT_ERRORS, DONE, PROGRAM_FAILURE, cannot_start, reporter};
+use crate::{CANNOT_START, Carried, DOCUMENT_ERRORS, DONE, PROGRAM_FAILURE, cannot_start, reporter, stopped};
 
 /// The kind of file that a schema describes: the values of `flm schema --of`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -81,7 +90,10 @@ pub struct SchemaArgs {
     /// A document whose packages the schema covers: those of its initial list (by default
     /// `std`), the package of its math processor (its front matter's `math`, else the
     /// program's) and the packages its front matter lists under `use`, compiled into the
-    /// program or extensions found as `flm render` finds them.
+    /// program or extensions found as `flm render` finds them. The front matter's schema
+    /// also covers the metadata fields that the document's packages and settings declare;
+    /// when the document cannot be prepared, its problems are reported and the schema has
+    /// only the `title`, `author`, `date` and `abstract` fields.
     /// Default: the compiled packages that the program carries, `std` and the package of
     /// the program's math processor.
     #[arg(value_name = "DOCUMENT")]
@@ -161,27 +173,35 @@ fn schema_over(of: SchemaOf, factories: &[PackageFactory], suggestions: &[String
     let refs: Vec<&PackageFactory> = factories.iter().collect();
     match of {
         SchemaOf::Extension => extension_schema(&refs, suggestions),
-        SchemaOf::FrontMatter => front_matter_schema(&refs, suggestions),
+        SchemaOf::FrontMatter => front_matter_schema(&DeclaredFields::defaults(), &refs, suggestions),
     }
 }
 
-/// Returns the schema that `args` ask for: without a document, [`schema`] over `packages`
-/// and the search path of a document given as text; with one, the schema over the packages
-/// that the document uses, suggesting what its search path holds ([`document_packages`]),
-/// found with the request that `flm render` would make for it ([`BuildArgs::request`]).
+/// Returns the schema that `args` ask for, with the exit status of the command once the
+/// schema is given out: without a document, [`schema`] over `packages` and the search path
+/// of a document given as text, with the status 0. With one, found with the request that
+/// `flm render` would make for it ([`BuildArgs::request`]): for an extension's manifest,
+/// the schema over the packages that the document uses, suggesting what its search path
+/// holds ([`document_packages`]), with the status 0; for a front matter, the schema of the
+/// document's preparation ([`prepare`],
+/// [`Prepared::front_matter_schema`](flm_host::session::Prepared::front_matter_schema)),
+/// with the status 0, or, when the document cannot be prepared, the preparation's problems
+/// reported, the schema over the packages found
+/// ([`DocumentPackages::front_matter_schema`](flm_host::session::DocumentPackages::front_matter_schema)),
+/// with the status 1.
 ///
 /// # Errors
 ///
 /// The exit status, once the problems are printed: 3 when the schema cannot be made, and
 /// the status of [`cannot_start`] (2) when the document cannot be read or its packages
 /// cannot be found.
-fn schema_of_args(args: &SchemaArgs, carried: &Carried) -> Result<serde_json::Value, u8> {
+fn schema_of_args(args: &SchemaArgs, carried: &Carried) -> Result<(serde_json::Value, u8), u8> {
     let Some(document) = &args.document else {
         let made = environment_search_path(&[], &Input::Text(String::new())).map_err(|detail| {
             reporter().error(&detail);
             CANNOT_START
         })?;
-        return schema(args.of, carried, made).map_err(|detail| {
+        return schema(args.of, carried, made).map(|schema| (schema, DONE)).map_err(|detail| {
             reporter().error(&detail);
             PROGRAM_FAILURE
         });
@@ -209,19 +229,32 @@ fn schema_of_args(args: &SchemaArgs, carried: &Carried) -> Result<serde_json::Va
         reporter().error(&message);
         CANNOT_START
     })?;
-    let found =
-        document_packages(request, Arc::new(DiskFiles), &carried.packages).map_err(|error| cannot_start(&error))?;
-    Ok(schema_over(args.of, &found.factories, &found.suggestions))
+    let files: Arc<dyn Files> = Arc::new(DiskFiles);
+    if args.of == SchemaOf::FrontMatter {
+        // The declared fields of the metadata come from the registry, which only a
+        // preparation builds; its warnings do not concern the schema.
+        let failed = match prepare(request.clone(), Arc::clone(&files), &carried.packages, &Scope::none()) {
+            Ok(prepared) => return Ok((prepared.front_matter_schema(), DONE)),
+            Err(error) => error,
+        };
+        let found = document_packages(request, files, &carried.packages).map_err(|error| cannot_start(&error))?;
+        stopped(&failed);
+        return Ok((found.front_matter_schema(), DOCUMENT_ERRORS));
+    }
+    let found = document_packages(request, files, &carried.packages).map_err(|error| cannot_start(&error))?;
+    Ok((schema_over(args.of, &found.factories, &found.suggestions), DONE))
 }
 
 /// Runs `flm schema`: prints the schema on standard output (indented JSON, ending with a
 /// newline), or writes it to the file of `-o` (through [`write_file`], which keeps no
-/// record of the file). Returns the exit status: 0 when done, 1 when the file cannot be
-/// written, 2 when the document given cannot be read or its packages cannot be found, 3
+/// record of the file). Returns the exit status: 0 when done; 1 when the file cannot be
+/// written, or when the document given cannot be prepared for the schema of its front
+/// matter, the schema then covering its packages with only the `metadata` feature's default
+/// fields; 2 when the document given cannot be read or its packages cannot be found; 3
 /// when the schema cannot be made or standard output cannot be written.
 pub(crate) fn run(args: &SchemaArgs, carried: &Carried) -> u8 {
-    let text = match schema_of_args(args, carried) {
-        Ok(schema) => format!("{schema:#}\n"),
+    let (text, status) = match schema_of_args(args, carried) {
+        Ok((schema, status)) => (format!("{schema:#}\n"), status),
         Err(status) => return status,
     };
     match args.output.as_deref().filter(|path| path.as_os_str() != "-") {
@@ -240,5 +273,5 @@ pub(crate) fn run(args: &SchemaArgs, carried: &Carried) -> u8 {
             }
         }
     }
-    DONE
+    status
 }

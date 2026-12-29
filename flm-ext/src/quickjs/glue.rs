@@ -9,9 +9,13 @@
 //! | `__flm.lend_expand(element, policy)` | two strings → envelope | [`Native::LendExpand`] |
 //! | `__flm.lend_lower(rule)` | a string → envelope | [`Native::LendLower`] |
 //! | `__flm.lend_rewrite(decl, needs)` | two JSON texts → envelope | [`Native::LendRewrite`] |
+//! | `__flm.lend_assembly(decl)` | a JSON text → envelope | [`Native::LendAssembly`] |
+//! | `__flm.lend_piece_node(piece)` | a string → envelope | [`Native::LendPieceNode`] |
+//! | `__flm.lend_shows_pieces(command)` | a string → envelope | [`Native::LendShowsPieces`] |
 //! | `__flm.lend_provider(name)` | a string → envelope | [`Native::LendProvider`] |
 //! | `__flm.lend_template(name)` | a string → envelope | [`Native::LendTemplate`] |
 //! | `__flm.lend_aspect(kind, element, methods)` | two strings and a JSON list → envelope | [`Native::LendAspect`] |
+//! | `__flm.lend_placeholder_function(name)` | a string → envelope | [`Native::LendPlaceholderFunction`] |
 //! | `__flm.lend_late_init(index)` | a number → envelope | [`Native::LendLateInit`] |
 //! | `__flm.lend_finalizer(index)` | a number → envelope | [`Native::LendFinalizer`] |
 //! | `__flm.console(level, text)` | two strings → nothing | the host's log sink, at the level of the `console` method named |
@@ -25,7 +29,7 @@
 //! nothing) and never throws into the engine: the prelude turns an `err`
 //! envelope into a thrown `FlmError`. The closures capture only `'static`
 //! data (the extension's identity, where the host's console output goes);
-//! what a call needs of the running handler, the shared body reads from the
+//! what a call needs of the running call, the shared body reads from the
 //! thread's frames ([`frames`](crate::binding::frames)).
 
 use std::sync::Arc;
@@ -118,6 +122,20 @@ pub(crate) fn install(ctx: &Ctx<'_>, host: &JsHost, extension: &ExtensionIdentit
             natives.answer(decl.and_then(|decl| Ok(Native::LendRewrite { decl, needs: needs? })))
         })?
     })?;
+    flm.set("lend_assembly", {
+        let natives = Arc::clone(&natives);
+        Function::new(ctx.clone(), move |decl: String| {
+            natives.answer(parse("the assembly stage's declaration", &decl).map(|decl| Native::LendAssembly { decl }))
+        })?
+    })?;
+    flm.set("lend_piece_node", {
+        let natives = Arc::clone(&natives);
+        Function::new(ctx.clone(), move |piece: String| natives.answer(Ok(Native::LendPieceNode { piece })))?
+    })?;
+    flm.set("lend_shows_pieces", {
+        let natives = Arc::clone(&natives);
+        Function::new(ctx.clone(), move |command: String| natives.answer(Ok(Native::LendShowsPieces { command })))?
+    })?;
     flm.set("lend_provider", {
         let natives = Arc::clone(&natives);
         Function::new(ctx.clone(), move |name: String| natives.answer(Ok(Native::LendProvider { name })))?
@@ -132,6 +150,10 @@ pub(crate) fn install(ctx: &Ctx<'_>, host: &JsHost, extension: &ExtensionIdentit
             let methods = parse("the aspect's methods", &methods);
             natives.answer(methods.map(|methods| Native::LendAspect { kind, element, methods }))
         })?
+    })?;
+    flm.set("lend_placeholder_function", {
+        let natives = Arc::clone(&natives);
+        Function::new(ctx.clone(), move |name: String| natives.answer(Ok(Native::LendPlaceholderFunction { name })))?
     })?;
     flm.set("lend_late_init", {
         let natives = Arc::clone(&natives);

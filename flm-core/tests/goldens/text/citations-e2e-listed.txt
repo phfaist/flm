@@ -34,12 +34,12 @@ Shor    [1; Sec. 3]
 Table 1: A table citing [6]
 
 Footnotes
----------
+=========
 
 ¹ A note citing [6] and [2; p. 2].
 
 References
-----------
+==========
 
 [1] P. Shor, a code of length \(9\), 1995
 

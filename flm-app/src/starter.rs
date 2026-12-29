@@ -315,7 +315,7 @@ mod tests {
         let copy = replaced("---\ntitle: 'Notes on @@NAME_YAML_SQ_ESCAPED@@'\n---\n", name, day());
         let split = flm_host::seed::split(&copy).expect("the front matter ends");
         let front_matter = split.front_matter.expect("the copy has a front matter");
-        let root = flm_host::seed::read_front_matter(front_matter, split.front_matter_line).expect("the front matter is read");
+        let root = flm_host::yaml::read(front_matter, split.front_matter_line).expect("the front matter is read");
         assert_eq!(root.get("title").and_then(|title| title.as_text()), Some(format!("Notes on {name}").as_str()));
     }
 
@@ -334,7 +334,7 @@ mod tests {
             let copy = replaced(shipped.text, name, day());
             let split = flm_host::seed::split(&copy).expect("the front matter ends");
             let front_matter = split.front_matter.expect("the starter has a front matter");
-            let read = flm_host::seed::read_front_matter(front_matter, split.front_matter_line);
+            let read = flm_host::yaml::read(front_matter, split.front_matter_line);
             assert!(read.is_ok(), "{}: {:?}", shipped.name, read.err());
         }
     }

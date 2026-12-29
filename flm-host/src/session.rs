@@ -148,7 +148,9 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, workflow_request};
+use flm_core::core::region::RegionsOutput;
 use flm_core::core::registry::{
     BuildError, FlmRegistry, PackageCatalog, PackageFactory, RegistryBuilder, RegistryInputs, Site,
 };
@@ -156,33 +158,40 @@ use flm_core::core::run::{Externals, Run, RunOptions, RunOutcome};
 use flm_core::lang::{BuiltLang, Flm, FlmDiagnostic, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::assemble::assemble_with_state;
 use flm_core::techy::core::ParsingState;
-use flm_core::model::doc::{Doc, FragmentLayout};
+use flm_core::model::doc::FragmentLayout;
 use flm_core::core::settings::PackageSettings;
 use flm_core::model::names::{CapName, Name};
 use flm_core::model::options::{OptionKey, OptionValues};
 use flm_core::progress::{Kind, LogSink, Pending, Scope};
-use flm_core::stdlib::features::metadata::DocMeta;
+use flm_core::stdlib::features::metadata::{DeclaredFields, DocMeta};
 
 use crate::cache::ServiceCaches;
 use crate::files::{BuildFiles, FileRead, Files, ServiceFiles};
+use crate::host_cache::CacheService;
+use crate::host_download::DownloadService;
+use crate::host_files::FilesService;
 use crate::inclusion::Inclusion;
-use crate::report::ContentOffsets;
+use crate::place::{ContentOffsets, Place, Problem};
 use crate::output::{Naming, OutputFolder, Sink};
-use crate::extensions::ExtensionFinder;
-use crate::packages::{EntrySource, ExtensionFolder, PackageProblem, catalog, loader, resolve, suggestions};
+use crate::extensions::{ExtensionFinder, ExtensionFolder};
+use crate::packages::{EntrySource, LoaderParts, PackageProblem, catalog, loader, resolve, suggestions};
 use crate::roots::Roots;
+use crate::schema::JsonSchemaChecker;
 use flm_ext::{ExtensionLoader, LoadedBlock, Manifest};
+use flm_ext::host::HostService;
 use flm_ext::paths::ExtensionsByName;
 use crate::seed::{
-    MathChoice, Node, Place, Seed, read_front_matter, read_metadata, read_packages_seed, read_seed, split,
+    MathChoice, Seed, read_metadata, read_packages_seed, read_seed, reserved_field, split,
 };
 use crate::settings::{
     CommandLineSetting, FeatureInEffect, Origin, Reach, ReadSettings, SettingValue, Settings, SettingsProblem, Source,
     add_assignment, add_block, warning_diagnostic,
 };
-use flm_core::core::settings::cascade::workflow_def;
-use flm_core::stdlib::features::compose::{self, ComposeOptions};
+use crate::yaml::{self, Node, YamlError};
+use flm_core::core::settings::cascade::{declaration_in_force, workflow_def};
+use flm_core::stdlib::features::compose::{self, ComposeOptions, Template};
 use crate::stdpkg::{self, StdParts};
+use crate::write;
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 
 /// The profile that runs when neither the request nor the front matter gives one: `html`.
@@ -560,7 +569,7 @@ pub struct Request {
     #[cfg(feature = "wasm")]
     pub wasm_host: flm_ext::wasm::WasmHost,
     /// Whether the extensions may run programs installed on the machine (cargo feature
-    /// `fs`). `false` by default; the `flm` program sets it to `true`.
+    /// `host-programs`). `false` by default; the `flm` program sets it to `true`.
     ///
     /// When `true`, the extension loader offers the host service `programs`
     /// ([`ProgramsService`](crate::host_programs::ProgramsService)), and a package whose
@@ -577,10 +586,10 @@ pub struct Request {
     /// The host process must ignore the signal `SIGPIPE`, as Rust programs do by default.
     /// Otherwise, a program that exits without reading the standard input that it is given
     /// terminates the host process.
-    #[cfg(feature = "fs")]
+    #[cfg(feature = "host-programs")]
     pub offer_programs: bool,
     /// The program that the converter `magick` runs to convert images (cargo feature
-    /// `graphics`; [`MagickConverter`](crate::graphics::MagickConverter)). This is either
+    /// `magick`; [`MagickConverter`](crate::graphics::MagickConverter)). This is either
     /// the name of a program, which the operating system looks for in its folders of
     /// programs, or a path written as the host writes paths ([Paths](crate::files#paths)).
     /// The default is
@@ -590,7 +599,7 @@ pub struct Request {
     ///
     /// The program is a property of the machine, and no setting of a document can change
     /// it, so that the author of a document cannot select a program for the host to start.
-    #[cfg(feature = "graphics")]
+    #[cfg(feature = "magick")]
     pub magick_program: String,
     /// The access to the machine that the host's citation provider receives (cargo feature
     /// `citations`; [`CitationsHost`](crate::citations::CitationsHost)): the network fetcher
@@ -602,7 +611,7 @@ pub struct Request {
     /// The downloader of the files at `https` addresses
     /// ([`Downloads`](crate::download::Downloads)). By default, there is no downloader, and
     /// every download is refused. The `flm` program gives a downloader that connects to the
-    /// internet (`download::network_downloader`, cargo feature `download`).
+    /// internet (`download::network_downloader`, cargo feature `download-ureq`).
     ///
     /// With a downloader, the extension loader offers the host service `download`
     /// ([`crate::host_download`]), and the [qualified paths](crate::roots) with the root
@@ -611,6 +620,26 @@ pub struct Request {
     /// field: the host's citation provider fetches only through the field `citations`. No
     /// setting of a document can change this field.
     pub downloads: crate::download::Downloads,
+    /// Whether the preparation and the builds made from this request run in offline mode, in
+    /// which the host sends no request to the network. `false` by default. No setting of a
+    /// document can change this field.
+    ///
+    /// In [offline mode](crate::download#the-offline-mode), downloaded files and the records
+    /// of cited works are read from the caches, however old they are. A download that is not
+    /// in the cache fails with the reason [`download::OFFLINE`](crate::download::OFFLINE),
+    /// and so does a citation whose record would have to be fetched from the network.
+    /// Citations from bibliography files and `manual` citation keys need no network, and work
+    /// as when this field is `false`. The host also offers the same services, so the same
+    /// packages load.
+    ///
+    /// Without a downloader in the field [`downloads`](Request::downloads), every download
+    /// fails with the reason [`download::NO_NETWORK`](crate::download::NO_NETWORK), in both
+    /// modes. The same reason is given for a citation whose record would have to be fetched
+    /// from the network when the field `citations` contains no fetcher.
+    ///
+    /// This field has no effect on programs and extensions that access the network without
+    /// the services of the host.
+    pub offline: bool,
     /// The caches of the host ([`CacheHost`](crate::cache::CacheHost)): the manager that
     /// stores the results of costly work, and the text that identifies the document among
     /// the documents that use the manager's root. By default, a manager that stores nothing,
@@ -620,7 +649,7 @@ pub struct Request {
     ///
     /// - the images converted by the converter `magick`
     ///   ([`MagickConverter::CACHE`](crate::graphics::MagickConverter::CACHE), cargo feature
-    ///   `graphics`);
+    ///   `magick`);
     /// - the citation records of all documents
     ///   ([`StandardProvider::CACHE`](crate::citations::StandardProvider::CACHE), cargo
     ///   feature `citations`);
@@ -670,47 +699,34 @@ impl Request {
             js_host: flm_ext::quickjs::JsHost::new(flm_ext::quickjs::JsSettings::default()),
             #[cfg(feature = "wasm")]
             wasm_host: flm_ext::wasm::WasmHost::new(flm_ext::wasm::WasmSettings::default()),
-            #[cfg(feature = "fs")]
+            #[cfg(feature = "host-programs")]
             offer_programs: false,
-            #[cfg(feature = "graphics")]
+            #[cfg(feature = "magick")]
             magick_program: crate::graphics::MagickConverter::DEFAULT_PROGRAM.into(),
             #[cfg(feature = "citations")]
             citations: crate::citations::CitationsHost::default(),
             downloads: crate::download::Downloads::default(),
+            offline: false,
             cache: crate::cache::CacheHost::default(),
         }
     }
 }
 
-/// A problem that stopped [`prepare`] or [`build`] before the document was processed: the
-/// message, and the file and the place of the problem when they are known.
-/// [`crate::report::problem`] formats a problem as text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Problem {
-    /// The file that contains the problem, if any.
-    pub file: Option<String>,
-    /// The place of the problem in the file, if known.
-    pub place: Option<Place>,
-    /// The message.
-    pub detail: String,
+/// Returns the problem with the message `detail`, in no file.
+fn unplaced_problem(detail: impl Into<String>) -> Problem {
+    Problem { file: None, place: None, detail: detail.into() }
 }
 
-impl Problem {
-    fn new(detail: impl Into<String>) -> Problem {
-        Problem { file: None, place: None, detail: detail.into() }
-    }
-
-    /// Returns the problem with the message `detail` about a setting written at `origin`.
-    /// When the origin is in a file, the problem is placed in this file. Otherwise, the
-    /// message ends with the origin in parentheses, as in "… (in the program's defaults)".
-    fn at_origin(origin: Option<&Origin>, detail: String) -> Problem {
-        match origin {
-            Some(Origin { source, place }) if source.file().is_some() => {
-                Problem { file: source.file().map(str::to_string), place: *place, detail }
-            }
-            Some(origin) => Problem::new(format!("{detail} (in {origin})")),
-            None => Problem::new(detail),
+/// Returns the problem with the message `detail` about a setting written at `origin`.
+/// When the origin is in a file, the problem is placed in this file. Otherwise, the
+/// message ends with the origin in parentheses, as in "… (in the program's defaults)".
+fn problem_at_origin(origin: Option<&Origin>, detail: String) -> Problem {
+    match origin {
+        Some(Origin { source, place }) if source.file().is_some() => {
+            Problem { file: source.file().map(str::to_string), place: *place, detail }
         }
+        Some(origin) => unplaced_problem(format!("{detail} (in {origin})")),
+        None => unplaced_problem(detail),
     }
 }
 
@@ -737,7 +753,8 @@ pub enum PrepareErrorKind {
     /// not registered, or it does not provide the requested [`format`](Request::format).
     Workflow,
     /// No compose template of the name selected for an output exists for this output, or
-    /// several do.
+    /// several do, or the selected compose template requires a piece or prefers a lowering
+    /// rule that no package in use declares.
     Template,
     /// The plan cannot be built, or the request has a [`sink`](Request::sink) while the
     /// feature `write` is switched off.
@@ -921,10 +938,13 @@ impl Prepared {
         &self.plan
     }
 
-    /// Sets [`Request::continue_with_errors`] for the builds made from this preparation. The
-    /// live preview sets this option for each export, without preparing again.
-    #[cfg(feature = "watch")]
-    pub(crate) fn set_continue_with_errors(&mut self, continue_with_errors: bool) {
+    /// Sets [`Request::continue_with_errors`] for the builds made from this preparation after
+    /// this call.
+    ///
+    /// The value has no effect on the preparation itself. A program can therefore build the
+    /// same document once with each value, without preparing it again. For instance, the live
+    /// preview sets it for each export.
+    pub fn set_continue_with_errors(&mut self, continue_with_errors: bool) {
         self.request.continue_with_errors = continue_with_errors;
     }
 
@@ -1012,6 +1032,18 @@ impl Prepared {
     /// ([`crate::packages::suggestions`]).
     pub fn suggestions(&self) -> &[String] {
         &self.suggestions
+    }
+
+    /// Returns the JSON Schema of the front matter of the document
+    /// ([`crate::seed::front_matter_schema`]): the metadata fields that the registry declares
+    /// ([`DeclaredFields::of`], no field when the registry has no `metadata` feature), the
+    /// settings of the packages in use ([`factories`](Prepared::factories)), and the values
+    /// suggested for an entry of `use` ([`suggestions`](Prepared::suggestions)). The live
+    /// preview and `flm schema` give this schema for a document that is prepared.
+    pub fn front_matter_schema(&self) -> serde_json::Value {
+        let factories: Vec<&PackageFactory> = self.factories.iter().collect();
+        let fields = DeclaredFields::of(&self.registry).unwrap_or_default();
+        crate::seed::front_matter_schema(&fields, &factories, &self.suggestions)
     }
 
     /// Returns the manifest of the extension `identity`, as the extension loader read it
@@ -1116,7 +1148,7 @@ impl Prepared {
     }
 
     /// Returns the option values that [`build`] sets on the document
-    /// ([`Doc::with_options`]).
+    /// ([`make_doc`]).
     ///
     /// These values contain the value of each option type that can be set on the document
     /// and for which the settings set at least one key. They also contain the metadata of
@@ -1244,6 +1276,19 @@ pub struct DocumentPackages {
     pub names_in_use: Vec<String>,
 }
 
+impl DocumentPackages {
+    /// Returns the JSON Schema of the front matter of the document
+    /// ([`crate::seed::front_matter_schema`]) over these packages: their settings, the values
+    /// suggested for an entry of `use`, and the `metadata` feature's default fields
+    /// ([`DeclaredFields::defaults`]). The fields that a package or a setting
+    /// declares are known only from a preparation ([`Prepared::front_matter_schema`]), since
+    /// [`document_packages`] builds no registry.
+    pub fn front_matter_schema(&self) -> serde_json::Value {
+        let factories: Vec<&PackageFactory> = self.factories.iter().collect();
+        crate::seed::front_matter_schema(&DeclaredFields::defaults(), &factories, &self.suggestions)
+    }
+}
+
 /// Finds the packages that the document of `request` uses, in the same way as [`prepare`].
 /// The parameters `request`, `files` and `compiled` are those of [`prepare`].
 ///
@@ -1285,7 +1330,6 @@ struct Found {
     input: ReadInput,
     seed: Seed,
     profile: Profile,
-    meta: DocMeta,
     service_files: ServiceFiles,
     service_caches: ServiceCaches,
     /// The reader of qualified paths, passed on to [`Prepared`] for the tests only.
@@ -1303,8 +1347,9 @@ struct Found {
 /// matter of the input is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
-    /// The whole front matter, including the metadata, as [`prepare`] reads it. Every
-    /// problem in the front matter stops the work.
+    /// The whole front matter, as [`prepare`] reads it; the metadata is kept as written,
+    /// for [`prepare`] to read once the registry is built. Every problem in the front
+    /// matter stops the work.
     Whole,
     /// Only the four keys with which the author of the document selects the packages
     /// ([`read_packages_seed`]), as [`document_packages`] reads the front matter. The
@@ -1342,18 +1387,6 @@ fn find_packages(
     let input = read_input(&request.input, reads)?;
     let seed = read_input_seed(&input, reading)?;
     let file = input.name.clone().unwrap_or_else(|| String::from(TEXT_INPUT_NAME));
-    let meta = match reading {
-        Reading::Whole => read_metadata(&seed.metadata, &file).map_err(|errors| {
-            PrepareError::new(
-                PrepareErrorKind::FrontMatter,
-                errors
-                    .into_iter()
-                    .map(|error| Problem { file: input.name.clone(), place: error.place, detail: error.detail })
-                    .collect(),
-            )
-        })?,
-        Reading::Packages => DocMeta::default(),
-    };
     let service_files = ServiceFiles::new(Arc::clone(files));
     let service_caches = ServiceCaches::new(request.cache.clone());
     // The document's folder, for the root `doc` of the reader of qualified paths: the folder
@@ -1364,41 +1397,50 @@ fn find_packages(
     };
     // The reader of qualified paths, made before the loader, which fills its table of the
     // extensions by use name as it loads them.
-    let std_files = Arc::new(crate::stdpkg::compose_standard::templates::std_files());
+    let std_files = Arc::new(crate::compose_minijinja::templates::std_files(crate::stdpkg::PACKAGE));
+    let downloads = if request.offline { request.downloads.clone().offline() } else { request.downloads.clone() };
     let roots = Roots::new(ExtensionsByName::new(), std_files, service_files.clone(), document.to_string())
-        .with_downloads(request.downloads.clone(), service_caches.clone());
+        .with_downloads(downloads, service_caches.clone());
+    #[cfg(feature = "citations")]
+    let citations = if request.offline { request.citations.clone().offline() } else { request.citations.clone() };
     let parts = StdParts {
         namer: Arc::new(request.naming.clone()),
         sink: request.sink.clone(),
         files: service_files.clone(),
-        roots: roots.clone(),
+        reader: Arc::new(roots.clone()),
         output_folder: request.output_folder.clone(),
-        #[cfg(feature = "graphics")]
+        #[cfg(feature = "magick")]
         magick_program: request.magick_program.clone(),
         #[cfg(feature = "citations")]
-        citations: request.citations.clone(),
+        citations,
         cache: service_caches.clone(),
     };
     let std = stdpkg::factory(parts).map_err(|error| {
-        PrepareError::one(PrepareErrorKind::Packages, Problem::new(error.to_string()))
+        PrepareError::one(PrepareErrorKind::Packages, unplaced_problem(error.to_string()))
     })?;
     let finder = Arc::new(ExtensionFinder::new(reads.clone(), service_files.clone(), request.extension_folders.clone()));
-    let packages_problem = |problems: Vec<PackageProblem>| {
-        PrepareError::new(
-            PrepareErrorKind::Packages,
-            problems
-                .into_iter()
-                .map(|problem| Problem { file: problem.file, place: problem.place, detail: problem.detail })
-                .collect(),
-        )
-    };
     let missing = finder.missing_folders();
     if !missing.is_empty() {
-        return Err(packages_problem(missing));
+        let problems = missing.iter().map(|folder| unplaced_problem(folder.to_string())).collect();
+        return Err(PrepareError::new(PrepareErrorKind::Packages, problems));
     }
-    let loader = loader(&finder, request, &service_caches, &roots);
+    let loader = loader(
+        &finder,
+        LoaderParts {
+            extensions_by_name: roots.extensions().clone(),
+            host_services: host_services(request, &service_caches, &roots),
+            bundled: request.bundled,
+            #[cfg(feature = "wasm")]
+            collections: request.collections.clone(),
+            log_sink: request.log_sink.clone(),
+            #[cfg(feature = "js")]
+            js_host: request.js_host.clone(),
+            #[cfg(feature = "wasm")]
+            wasm_host: request.wasm_host.clone(),
+        },
+    );
     let catalog = catalog(std, compiled, Arc::clone(&loader))
-        .map_err(|error| PrepareError::one(PrepareErrorKind::Packages, Problem::new(error.to_string())))?;
+        .map_err(|error| PrepareError::one(PrepareErrorKind::Packages, unplaced_problem(error.to_string())))?;
     // The profile's package comes last, unless no compiled package, no folder of the search
     // path and no bundled extension holds its name: that absence adds nothing and is no
     // problem, since the packages already listed may declare the profile's workflow. A lookup
@@ -1436,6 +1478,15 @@ fn find_packages(
         .chain(request.uses.iter().flat_map(given_entries))
         .chain(profile_entry)
         .collect();
+    let packages_problem = |problems: Vec<PackageProblem>| {
+        PrepareError::new(
+            PrepareErrorKind::Packages,
+            problems
+                .into_iter()
+                .map(|problem| Problem { file: problem.file, place: problem.place, detail: problem.detail })
+                .collect(),
+        )
+    };
     let factories = resolve(&catalog, &loader, &finder, &named, input.name.as_deref()).map_err(packages_problem)?;
     let suggestions = suggestions(catalog.compiled_names().map(|name| name.as_str()), &finder, &request.bundled);
     let flm = FlmInEffect { initial_use, uses, math, default_profile };
@@ -1443,7 +1494,6 @@ fn find_packages(
         input,
         seed,
         profile,
-        meta,
         service_files,
         service_caches,
         #[cfg(test)]
@@ -1455,6 +1505,31 @@ fn find_packages(
         suggestions,
         flm,
     })
+}
+
+/// Returns the host services that `request` offers to the extensions:
+///
+/// - `files`, always, over the reader of qualified paths `roots`, which reads the document's
+///   folder through the file reader of the build under way, so that each file read is
+///   recorded among the files of that build;
+/// - `cache`, always, over `caches`, so that one session of a cache serves every call of the
+///   build under way;
+/// - `download`, when the request gives a downloader ([`Request::downloads`]), over `roots`
+///   too, which reads the root `https` through the same downloader;
+/// - `programs`, when the request offers it ([`Request::offer_programs`], cargo feature
+///   `host-programs`), over `caches`, which gives the cache folders of a run.
+fn host_services(request: &Request, caches: &ServiceCaches, roots: &Roots) -> Vec<Arc<dyn HostService>> {
+    let reader = Arc::new(roots.clone());
+    let mut services: Vec<Arc<dyn HostService>> =
+        vec![Arc::new(FilesService::new(reader.clone())), Arc::new(CacheService::new(caches.clone()))];
+    if request.downloads.is_given() {
+        services.push(Arc::new(DownloadService::new(reader)));
+    }
+    #[cfg(feature = "host-programs")]
+    if request.offer_programs {
+        services.push(Arc::new(crate::host_programs::ProgramsService::new(caches.clone())));
+    }
+    services
 }
 
 /// Returns the origin of a value of [`FlmInEffect`] that comes from the program's defaults.
@@ -1577,7 +1652,6 @@ fn prepare_reading(
         input,
         seed,
         profile,
-        meta,
         service_files,
         service_caches,
         #[cfg(test)]
@@ -1607,7 +1681,7 @@ fn prepare_reading(
     for factory in &factories {
         let settings = read.packages.get(factory.name()).cloned().unwrap_or_default();
         let entry = factory.build(&settings).map_err(|error| {
-            PrepareError::one(PrepareErrorKind::Registry, Problem::new(error.to_string()))
+            PrepareError::one(PrepareErrorKind::Registry, unplaced_problem(error.to_string()))
         })?;
         builder.use_package(entry);
     }
@@ -1631,6 +1705,7 @@ fn prepare_reading(
         )
     })?;
     diagnostics.extend(registry.build_diagnostics().iter().cloned());
+    let meta = read_document_metadata(&registry, &seed, &input, &file)?;
     let extension_profiles = extension_profiles(&registry, &suggestions, &factories, &blocks, &catalog);
     part.finish();
     if scope.cancelled() {
@@ -1655,11 +1730,18 @@ fn prepare_reading(
     // The outputs are set up before the run's stages are scheduled, so only an output's
     // declaration (`made_from`) can say which outputs it is made from; each of those gets its
     // compose template too.
+    let mut composed = Vec::new();
     for output in with_sources(&registry, &outputs) {
-        compose(&registry, &settings, &output, &mut overrides)?;
+        composed.extend(compose(&registry, &settings, &refs, &output, &mut overrides)?);
     }
     let mut plan_request = workflow_request(&registry, &workflow, &overrides)
-        .map_err(|error| PrepareError::one(PrepareErrorKind::Workflow, Problem::new(error.to_string())))?;
+        .map_err(|error| PrepareError::one(PrepareErrorKind::Workflow, unplaced_problem(error.to_string())))?;
+    // The request holds the lowering rules that the workflow prefers; those of the compose
+    // templates follow them.
+    for (served, template) in composed {
+        compose::check_and_prefer_rules(&registry, template, served, &mut plan_request)
+            .map_err(|error| template_error(&settings, &refs, served.output.as_str(), error.to_string()))?;
+    }
     // With `format`, the demands of the workflow's other outputs are dropped.
     let others: Vec<CapName> = outputs_of(&registry, &workflow)
         .iter()
@@ -1668,17 +1750,17 @@ fn prepare_reading(
         .collect();
     plan_request.demands.retain(|demand| !others.contains(demand));
     if request.sink.is_some() {
-        if let Some(origin) = settings.switched_off(stdpkg::write::FEATURE) {
+        if let Some(origin) = settings.switched_off(write::FEATURE) {
             let detail = format!(
                 "Feature ‘{}’ must be switched on to write the output of workflow ‘{workflow}’",
-                stdpkg::write::FEATURE
+                write::FEATURE
             );
-            return Err(PrepareError::one(PrepareErrorKind::Plan, Problem::at_origin(Some(&origin), detail)));
+            return Err(PrepareError::one(PrepareErrorKind::Plan, problem_at_origin(Some(&origin), detail)));
         }
-        plan_request.demands.push(CapName::from(stdpkg::write::WRITTEN));
+        plan_request.demands.push(CapName::from(write::WRITTEN));
     }
     let plan = Plan::build(&registry, &plan_request)
-        .map_err(|error| PrepareError::one(PrepareErrorKind::Plan, Problem::new(error.to_string())))?;
+        .map_err(|error| PrepareError::one(PrepareErrorKind::Plan, unplaced_problem(error.to_string())))?;
     let layout = request.layout.or(seed.layout.map(|(layout, _)| layout)).unwrap_or_default();
     let ReadSettings { packages: package_settings, document: mut document_options, .. } = read;
     // The metadata is set only where a feature of the registry declares it: a value set for
@@ -1746,60 +1828,85 @@ fn read_settings(
 
 /// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) with one
 /// problem for each of `problems`. Each problem is placed at the origin of the setting
-/// concerned, when this origin is known ([`Problem::at_origin`]).
+/// concerned, when this origin is known ([`problem_at_origin`]).
 fn settings_error(problems: Vec<SettingsProblem>) -> PrepareError {
     PrepareError::new(
         PrepareErrorKind::Settings,
-        problems.into_iter().map(|problem| Problem::at_origin(problem.origin.as_ref(), problem.detail)).collect(),
+        problems.into_iter().map(|problem| problem_at_origin(problem.origin.as_ref(), problem.detail)).collect(),
     )
 }
 
 /// Sets up in `overrides` the compose template of the output `output`, when the feature
-/// `compose` assembles this output.
+/// `compose` assembles this output, and returns the output made of regions together with
+/// this compose template.
 ///
 /// The function looks up the compose template of the output in the registry
 /// ([`chosen_template`](flm_core::stdlib::features::compose::chosen_template)). The name of
 /// this template is the value of the setting `compose.template` for the output, which the
-/// render options of `overrides` contain; by default, it is `simple`. The function then
-/// sets the [pieces](flm_core::core::piece::Piece) of the backend of the output
-/// (document-level values placed beside the content, such as the title) to the pieces that
-/// this template accepts. Finally, it adds the stage of the feature `compose` for this output
-/// to the preferred stages. The function does nothing when the feature `compose` does not
-/// assemble the output, or when this feature is switched off.
+/// render options of `overrides` contain. The program's defaults give each output its
+/// compose template ([`stdpkg::default_templates`](crate::stdpkg::default_templates)); an
+/// output that no source of settings lists uses the library's default,
+/// [`DEFAULT_TEMPLATE`](flm_core::stdlib::features::compose::DEFAULT_TEMPLATE). The
+/// function then sets the [pieces](flm_core::core::piece) of the backend of the output (the
+/// parts of the output placed before or after the content, such as the title) to the pieces
+/// that this template accepts. Finally, it adds the stage of the feature `compose` for this
+/// output to the preferred stages. The function does nothing and returns `None` when the feature
+/// `compose` does not assemble the output, or when this feature is switched off.
 ///
 /// [`prepare`] calls this function for each output that the request produces, in the order
 /// of the workflow, then for each output that these outputs are made from
 /// ([`with_sources`]). When two outputs have the same backend, the pieces set for the later
-/// output apply.
+/// output apply. Once the plan request of the workflow is made from `overrides`, [`prepare`]
+/// checks the names that each returned compose template lists, and adds to the plan request
+/// the lowering rules that this compose template prefers
+/// ([`check_and_prefer_rules`](flm_core::stdlib::features::compose::check_and_prefer_rules)),
+/// in the same order.
 ///
 /// # Errors
 ///
 /// Returns a [`PrepareError`] of the kind [`Template`](PrepareErrorKind::Template) when no
-/// compose template of this name exists for the output, or when several exist. The problem
-/// is placed where the setting `compose.template` is written.
-fn compose(
-    registry: &FlmRegistry,
+/// compose template of this name exists for the output, or when several exist
+/// ([`template_error`], which reads `settings` with the declarations of `factories`, the
+/// packages in use).
+fn compose<'r>(
+    registry: &'r FlmRegistry,
     settings: &Settings,
+    factories: &[&PackageFactory],
     output: &str,
     overrides: &mut Overrides,
-) -> Result<(), PrepareError> {
-    let Some(served) = compose::served_output(registry, output) else { return Ok(()) };
+) -> Result<Option<(&'r RegionsOutput, &'r Template)>, PrepareError> {
+    let Some(served) = compose::served_output(registry, output) else { return Ok(None) };
     let stage = compose::stage_name(served.output.as_str());
     // A registry in which the feature is switched off assembles the output in the
     // library's fixed skeleton.
     if registry.stage_named(&stage).is_none() {
-        return Ok(());
+        return Ok(None);
     }
     let options = overrides.render_options.get::<ComposeOptions>().cloned().unwrap_or_default();
-    let template = compose::chosen_template(registry, &options, served.output.as_str()).map_err(|detail| {
-        let origin = settings.value(compose::FEATURE, "template").map(|value| value.origin);
-        PrepareError::one(PrepareErrorKind::Template, Problem::at_origin(origin.as_ref(), detail))
-    })?;
+    let template = compose::chosen_template(registry, &options, served.output.as_str())
+        .map_err(|detail| template_error(settings, factories, served.output.as_str(), detail))?;
     let mut pieces = overrides.render_options.get::<PiecesRenderOptions>().cloned().unwrap_or_default();
     compose::select_pieces(registry, template, served, &mut pieces);
     overrides.render_options.set(pieces);
     overrides.prefer.push(stage.into());
-    Ok(())
+    Ok(Some((served, template)))
+}
+
+/// Returns a [`PrepareError`] of the kind [`Template`](PrepareErrorKind::Template) with the
+/// message `detail` about the compose template selected for the output `output`.
+///
+/// The problem is placed where the source of `settings` that gives the output its compose
+/// template writes it: the entry of the output in the setting `compose.template`, or the one
+/// name that this setting gives to every output
+/// ([`Cascade::decided_at`](flm_core::core::settings::cascade::Cascade::decided_at), with the
+/// declaration of the feature `compose` among `factories`, the packages in use). The problem
+/// has no place when no source gives the output a compose template.
+fn template_error(settings: &Settings, factories: &[&PackageFactory], output: &str, detail: String) -> PrepareError {
+    let off = |feature: &str| settings.switched_off(feature).is_some();
+    let decl = declaration_in_force(factories, compose::FEATURE, off);
+    let decided = settings.decided_at(decl.as_deref(), compose::FEATURE, "template", &[output]);
+    let origin = decided.and_then(|decided| decided.origin);
+    PrepareError::one(PrepareErrorKind::Template, problem_at_origin(origin.as_ref(), detail))
 }
 
 /// Returns the problem to report for the registry build error `error`.
@@ -1837,11 +1944,47 @@ fn registry_problem(error: &BuildError, settings: &Settings) -> Problem {
                 } else {
                     format!("{unknown} ({plural}: ‘{}’)", known.join("’, ‘"))
                 };
-                return Problem::at_origin(Some(&written.origin), detail);
+                return problem_at_origin(Some(&written.origin), detail);
             }
         }
     }
-    Problem::new(error.to_string())
+    unplaced_problem(error.to_string())
+}
+
+/// Reads the metadata of the input (the root keys of `seed`, its front matter, other than
+/// `flm`) with the declared fields of `registry` and the host's checker
+/// ([`JsonSchemaChecker`]); `file` is the input's name, which each text's place names.
+/// Without the `metadata` feature in the registry, the metadata is not read, and the
+/// document has none.
+///
+/// # Errors
+///
+/// A [`PrepareError`] of the kind [`Packages`](PrepareErrorKind::Packages) when a declared
+/// field's key is the reserved key `flm` ([`reserved_field`]) or a declared field's schema
+/// is not valid, and of the kind [`FrontMatter`](PrepareErrorKind::FrontMatter) when a
+/// value breaks the schema of its field, each problem at the place of the value.
+fn read_document_metadata(
+    registry: &FlmRegistry,
+    seed: &Seed,
+    input: &ReadInput,
+    file: &str,
+) -> Result<DocMeta, PrepareError> {
+    let Some(fields) = DeclaredFields::of(registry) else { return Ok(DocMeta::default()) };
+    if let Some(detail) = reserved_field(&fields) {
+        return Err(PrepareError::one(PrepareErrorKind::Packages, unplaced_problem(detail)));
+    }
+    read_metadata(&seed.metadata, file, &fields, &JsonSchemaChecker).map_err(|errors| {
+        let values = errors
+            .values
+            .into_iter()
+            .map(|error| Problem { file: input.name.clone(), place: error.place, detail: error.detail });
+        if errors.schemas.is_empty() {
+            PrepareError::new(PrepareErrorKind::FrontMatter, values.collect())
+        } else {
+            let schemas = errors.schemas.into_iter().map(unplaced_problem);
+            PrepareError::new(PrepareErrorKind::Packages, schemas.chain(values).collect())
+        }
+    })
 }
 
 /// Reads the front matter of `input`. The caller selects with `reading` how much of the
@@ -1853,7 +1996,7 @@ fn registry_problem(error: &BuildError, settings: &Settings) -> Problem {
 /// when the front matter is not closed, is not valid YAML, or contains a key or a value that
 /// is not valid. Each problem is placed in the input file.
 fn read_input_seed(input: &ReadInput, reading: Reading) -> Result<Seed, PrepareError> {
-    let front_matter = |error: crate::seed::SeedError| Problem {
+    let front_matter = |error: YamlError| Problem {
         file: input.name.clone(),
         place: error.place,
         detail: error.detail,
@@ -1861,7 +2004,7 @@ fn read_input_seed(input: &ReadInput, reading: Reading) -> Result<Seed, PrepareE
     let split = split(&input.text)
         .map_err(|error| PrepareError::one(PrepareErrorKind::FrontMatter, front_matter(error)))?;
     let Some(text) = split.front_matter else { return Ok(Seed::default()) };
-    let root: Node = read_front_matter(text, split.front_matter_line)
+    let root: Node = yaml::read(text, split.front_matter_line)
         .map_err(|error| PrepareError::one(PrepareErrorKind::FrontMatter, front_matter(error)))?;
     let read = match reading {
         Reading::Whole => read_seed(&root),
@@ -2043,8 +2186,8 @@ fn add_workflow_settings(
 ///
 /// # Errors
 ///
-/// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) when the
-/// program's defaults cannot be read, or when settings of the request cannot be read.
+/// Returns a [`PrepareError`] of the kind [`Settings`](PrepareErrorKind::Settings) when
+/// settings of the request cannot be read.
 fn combine(
     request: &Request,
     input: &ReadInput,
@@ -2055,12 +2198,10 @@ fn combine(
     reach: Reach,
 ) -> Result<Settings, PrepareError> {
     let mut settings = Settings::with_reach(reach);
-    let defaults = stdpkg::defaults()
-        .map_err(|detail| PrepareError::one(PrepareErrorKind::Settings, Problem::new(detail)))?;
     let in_use = |feature: &str| {
         factories.iter().any(|factory| factory.features().iter().any(|entry| entry.name == feature))
     };
-    for (feature, key, value) in defaults.into_iter().filter(|(feature, ..)| in_use(feature)) {
+    for (feature, key, value) in stdpkg::defaults().into_iter().filter(|(feature, ..)| in_use(feature)) {
         settings.set(feature, key, value, Origin { source: Source::Defaults, place: None });
     }
     for block in blocks {
@@ -2071,7 +2212,7 @@ fn combine(
     let mut problems = Vec::new();
     for (index, setting) in request.options.iter().enumerate() {
         if let Err(problem) = add_assignment(&mut settings, setting, index + 1) {
-            problems.push(Problem::new(problem.detail));
+            problems.push(unplaced_problem(problem.detail));
         }
     }
     if problems.is_empty() { Ok(settings) } else { Err(PrepareError::new(PrepareErrorKind::Settings, problems)) }
@@ -2152,7 +2293,7 @@ fn choose_workflow(
         Some(format) if provided.contains(format) => vec![format.clone()],
         Some(format) => {
             let detail = unprovided_format(format, &workflow, &provided);
-            return Err(PrepareError::one(PrepareErrorKind::Workflow, Problem::new(detail)));
+            return Err(PrepareError::one(PrepareErrorKind::Workflow, unplaced_problem(detail)));
         }
     };
     Ok((workflow, outputs))
@@ -2222,11 +2363,11 @@ impl Built {
 ///
 /// `build` reads the input again and parses its content from the root state of the request
 /// ([`Request::root_state`]; by default, the initial state of the language of the
-/// registry). It then creates the document and executes one run of the plan. When the
-/// request has a [`sink`](Request::sink), the run passes the output files to the sink,
-/// unless the document has errors
-/// ([`continue_with_errors`](Request::continue_with_errors)). A problem in the content of
-/// the document does not make `build` fail: it is reported as a diagnostic in
+/// registry). It then makes the document ([`make_doc`], which adds the trees of the assembly
+/// stages of the registry) and executes one run of the plan. When the request has a
+/// [`sink`](Request::sink), the run passes the output files to the sink, unless the document
+/// has errors ([`continue_with_errors`](Request::continue_with_errors)). A problem in the
+/// content of the document does not make `build` fail: it is reported as a diagnostic in
 /// [`Built::diagnostics`].
 ///
 /// During the run, the services of the registry, such as those that convert images or read
@@ -2288,30 +2429,34 @@ fn build_reading(prepared: &Prepared, reads: BuildFiles, progress: &Scope) -> Re
     })?;
     let name = input.name.clone().unwrap_or_else(|| String::from(TEXT_INPUT_NAME));
     let mut content_offsets = ContentOffsets::new();
-    content_offsets.insert(name.clone(), &split);
+    content_offsets.insert(name.clone(), split.content, split.content_offset(), split.content_line);
     let source = FlmSource::new(split.content.to_string())
         .with_origin(FlmOrigin::new(name))
         .with_line_column_number_offsets(split.content_line as usize, 1);
     let lang = prepared.registry.lang();
-    let answerer = Arc::new(Inclusion::new(reads.clone()));
+    // The metadata of an included file is read with the fields of the registry, or with
+    // the `metadata` feature's default ones where the registry has none: the title of a
+    // heading input is then read in the form of the default field `title`.
+    let fields = DeclaredFields::of(&prepared.registry).unwrap_or_else(DeclaredFields::defaults);
+    let answerer = Arc::new(Inclusion::new(reads.clone(), fields, Arc::new(JsonSchemaChecker)));
     let options = ParseOptions { input_resolver: Some(Arc::clone(&answerer) as _), ..ParseOptions::default() };
     let state = match &prepared.request.root_state {
         Some(root_state) => root_state(lang).map_err(|error| {
             let detail = format!("Failed to obtain the root parsing state: {error}");
-            PrepareError::one(PrepareErrorKind::Input, Problem::new(detail))
+            PrepareError::one(PrepareErrorKind::Input, unplaced_problem(detail))
         })?,
         None => Arc::clone(lang.initial_state()),
     };
     let content = assemble_with_state(lang, Arc::new(source), prepared.layout, &options, state)
-        .map_err(|error| PrepareError::one(PrepareErrorKind::Input, Problem::new(error.to_string())))?;
-    let doc = Arc::new(Doc::with_options(content, prepared.document_options.clone()));
+        .map_err(|error| PrepareError::one(PrepareErrorKind::Input, unplaced_problem(error.to_string())))?;
+    let doc = Arc::new(make_doc(content, prepared.document_options.clone(), &prepared.registry));
     parse.finish();
     if progress.cancelled() {
         return Err(cancelled());
     }
     let running = run_row.start();
     let mut run = Run::new(doc, Arc::clone(&prepared.plan), Externals::none())
-        .map_err(|error| PrepareError::one(PrepareErrorKind::Run, Problem::new(error.to_string())))?
+        .map_err(|error| PrepareError::one(PrepareErrorKind::Run, unplaced_problem(error.to_string())))?
         .with_progress(running.scope());
     let mut options = RunOptions::new();
     options.continue_with_errors = prepared.request.continue_with_errors;
@@ -2326,7 +2471,7 @@ fn build_reading(prepared: &Prepared, reads: BuildFiles, progress: &Scope) -> Re
     drop(attached_caches);
     drop(attached);
     let outcome =
-        executed.map_err(|error| PrepareError::one(PrepareErrorKind::Run, Problem::new(error.to_string())))?;
+        executed.map_err(|error| PrepareError::one(PrepareErrorKind::Run, unplaced_problem(error.to_string())))?;
     if outcome == RunOutcome::Cancelled {
         return Err(PrepareError { diagnostics: run.diagnostics().iter().cloned().collect(), ..cancelled() });
     }
@@ -2450,5 +2595,24 @@ mod tests {
         assert_eq!(unknown.kind, crate::roots::RootsErrorKind::Path(expected));
         let above = flm_ext::paths::WrittenPath::parse("ext+inner:../outer/flmextension.yaml").unwrap_err();
         assert_eq!(above.kind, flm_ext::paths::PathErrorKind::Above(String::from("ext+inner")));
+    }
+
+    #[cfg(feature = "host-programs")]
+    #[test]
+    fn the_service_programs_is_offered_only_when_the_embedding_program_asks() {
+        let service = ServiceFiles::new(Arc::new(crate::files::MemoryFiles::new()));
+        let caches = ServiceCaches::default();
+        let roots = Roots::new(Default::default(), Arc::new(flm_ext::MemoryFiles::new()), service, String::new());
+        let mut request = Request::new(Input::Text(String::new()));
+        let offered = |request: &Request| {
+            let mut names: Vec<String> =
+                host_services(request, &caches, &roots).iter().map(|service| service.name().to_string()).collect();
+            names.sort();
+            names
+        };
+        assert!(!request.offer_programs);
+        assert_eq!(offered(&request), ["cache", "files"]);
+        request.offer_programs = true;
+        assert_eq!(offered(&request), ["cache", "files", "programs"]);
     }
 }

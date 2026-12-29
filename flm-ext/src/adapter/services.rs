@@ -24,11 +24,15 @@
 //! 2. A slot of the table of standard data-valued slots
 //!    (`STANDARD_DATA_SLOTS`): data, read into the slot's value type by the
 //!    slot's reader in [`slots`], the value's own
-//!    name checked under the extension's stem. The table holds the five
-//!    slots of the numbering feature and of the recomposed LaTeX that take
-//!    a value written as data: `flm.numbering.counters`,
-//!    `flm.numbering.styles`, `flm.numbering.parent-sets`,
-//!    `flm.latex.packages` and `flm.latex.preamble`.
+//!    name checked under the extension's stem where the rule applies. The
+//!    table holds the seven slots of the numbering feature, of the recomposed
+//!    LaTeX, of the metadata and of the pieces that take a value written as
+//!    data: `flm.numbering.counters`, `flm.numbering.styles`,
+//!    `flm.numbering.parent-sets`, `flm.latex.packages`,
+//!    `flm.latex.preamble`, `flm.metadata.fields` and `flm.pieces`.
+//!    `flm.pieces` also takes the declaration of a piece that is a tree of
+//!    the document ([`PieceDecl`](crate::api::core::piece::PieceDecl)), which
+//!    holds a handler object, contributed by `pieces::contribute_piece`.
 //! 3. Any other slot: data, as an [`ExtService`]. A handler object there is
 //!    refused. A data value contributed to a slot of another type fails the
 //!    registry build with `flm-core`'s own check, which names the slot and
@@ -47,6 +51,7 @@ use serde_json::{json, Value};
 use crate::adapter::citations::ExtCitationProvider;
 use crate::adapter::compose::{digest_of, template_of, ExtTemplateEngine};
 use crate::adapter::names::Owner;
+use crate::adapter::pieces::contribute_piece;
 use crate::adapter::slots;
 use crate::adapter::values::{check_data, content_from_value};
 use crate::api::core::registry::Contributed;
@@ -112,6 +117,8 @@ pub(crate) const STANDARD_DATA_SLOTS: &[StandardDataSlot] = &[
     StandardDataSlot { name: slots::PARENT_SETS, contribute: slots::contribute, read: None },
     StandardDataSlot { name: slots::PACKAGES, contribute: slots::contribute, read: None },
     StandardDataSlot { name: slots::PREAMBLE, contribute: slots::contribute, read: None },
+    StandardDataSlot { name: slots::FIELDS, contribute: slots::contribute, read: None },
+    StandardDataSlot { name: slots::PIECES, contribute: slots::contribute, read: None },
 ];
 
 /// How a value is contributed: which method of the builder.
@@ -164,6 +171,7 @@ fn what_of(value: &Contributed) -> &'static str {
         Contributed::Data(_) => "data",
         Contributed::CitationProvider(_) => "a citation provider",
         Contributed::TemplateModule(_) => "a template module",
+        Contributed::Piece(_) => "a piece declaration",
     }
 }
 
@@ -172,8 +180,9 @@ fn what_of(value: &Contributed) -> &'static str {
 ///
 /// # Errors
 ///
-/// A value that is not what the slot takes, a handler object contributed
-/// first, or a handler object with no name ([`ExtError::Argument`]); data
+/// A value that is not what the slot takes, a citation provider or a
+/// template module contributed first, or a handler object with no name
+/// ([`ExtError::Argument`]); data
 /// that cannot cross or does not read as a standard data-valued slot's type
 /// ([`ExtError::Value`]); a citation provider, or such a slot's value, named
 /// outside the extension's stem ([`ExtError::NameOutsideExtension`]); a
@@ -191,13 +200,13 @@ pub(crate) fn contribute(
 ) -> Result<(), ExtError> {
     let (package, stem) = (&who.owner.package, &who.owner.stem);
     let refused = |detail: String| ExtError::Argument { method: how.method().to_string(), detail };
-    let is_data = matches!(value, Contributed::Data(_));
-    if !is_data && how == How::First {
-        return Err(refused(
-            "the value must be data; a citation provider or a template module is contributed with `contribute_to` or \
-             `peer_slot`"
-                .to_string(),
-        ));
+    let is_handler = matches!(value, Contributed::CitationProvider(_) | Contributed::TemplateModule(_));
+    if is_handler && how == How::First {
+        return Err(refused(format!(
+            "Invalid contribution of {} to the service slot ‘{slot}’: only data and piece declarations may be \
+             contributed first; use ‘contribute_to’ or ‘peer_slot’",
+            what_of(&value)
+        )));
     }
     if let Some((name, takes)) = HANDLER_SLOTS.iter().find(|(name, _)| *name == slot) {
         return match (value, *name) {
@@ -223,12 +232,17 @@ pub(crate) fn contribute(
             ))),
         };
     }
-    let Contributed::Data(data) = value else {
-        return Err(refused(format!(
-            "the service slot `{slot}` takes data, and the package `{package}` of the extension `{stem}` contributed \
-             an object with methods; the slots that take an object are `flm.citations.providers` (a citation \
-             provider) and `flm.compose.templates` (a template module)"
-        )));
+    let data = match value {
+        Contributed::Data(data) => data,
+        Contributed::Piece(decl) if slot == slots::PIECES => return contribute_piece(b, who.owner, slot, decl, how),
+        _ => {
+            return Err(refused(format!(
+                "Invalid contribution of {} to the service slot ‘{slot}’ (package ‘{package}’ of the extension \
+                 ‘{stem}’): only ‘flm.citations.providers’ (a citation provider), ‘flm.compose.templates’ (a template \
+                 module) and ‘flm.pieces’ (a piece declaration) take an object",
+                what_of(&value)
+            )))
+        }
     };
     check_data(&data)?;
     if let Some(standard) = STANDARD_DATA_SLOTS.iter().find(|standard| standard.name == slot) {

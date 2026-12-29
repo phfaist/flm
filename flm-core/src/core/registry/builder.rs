@@ -73,14 +73,17 @@ use crate::core::registry::entities::{
     OrderingDef, OutputDef, ScriptDef, StyleDef, WorkflowDef,
 };
 use crate::core::registry::feature::FeatureInfo;
-use crate::core::registry::frozen::ElementTypeText;
+use crate::core::registry::frozen::{AssemblyStageEntry, ElementTypeText};
 use crate::core::registry::order::FeatureChain;
 use crate::core::services::{
     Arity, Contribution, ServiceError, ServiceRequirement, Services, SlotDecl, SlotTarget,
 };
+use crate::core::assembly::AssemblyStage;
 use crate::core::stage::{RewriteDecl, RewriteStage, Stage, StageDecl};
 use crate::core::data::table::{Table, TableDef, TableHandle, TableName, TableType};
 use crate::lang::mint::{CallableKind, ElementDef, FallbackDef, OverrideDef, ScopedPackageDef};
+use crate::lang::rewrites::userdefs::function::is_function_name;
+use crate::lang::rewrites::userdefs::{PlaceholderFunction, TemplateValue};
 use crate::lang::{LangBuildError, PresPayload};
 
 /// The place in a declaration where a reference to another entity was written.
@@ -223,8 +226,9 @@ pub enum Site {
 /// [`BuildError::UndeclaredArgumentRole`] refers to.
 ///
 /// Its [`Display`](fmt::Display) form writes the argument as a message does,
-/// for example `` argument 1 of `\k` `` or
-/// `` the argument `name` of the field `\tag` of `\k` ``.
+/// for example `` argument 1 of `\k` ``,
+/// `` the argument `name` of the field `\tag` of `\k` `` or
+/// `` the value of the key `ref` of the argument `options` of `\k` ``.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArgumentPlace {
     /// The command whose declaration holds the argument, as it is written:
@@ -235,6 +239,10 @@ pub struct ArgumentPlace {
     /// own argument list holds the argument; `None` for an argument of the
     /// command itself.
     pub field: Option<String>,
+    /// The name of the [key](crate::lang::mint::KeyValsKey) of the key-value
+    /// argument for whose value the place stands; `None` when the place is the
+    /// argument itself.
+    pub key: Option<String>,
     /// The argument's name, or `None` for an argument without one.
     pub argument: Option<String>,
     /// The argument's position, counting from zero, in the argument list that
@@ -291,6 +299,9 @@ impl fmt::Display for Site {
 
 impl fmt::Display for ArgumentPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(key) = &self.key {
+            write!(f, "the value of the key `{key}` of ")?;
+        }
         match &self.argument {
             Some(name) => write!(f, "the argument `{name}`")?,
             None => write!(f, "argument {}", self.index + 1)?,
@@ -355,6 +366,16 @@ pub enum BuildError {
         feature: FeatureName,
         /// What is wrong, as text for a person to read.
         detail: String,
+    },
+    /// A feature refused the build with an error of a type of its own, such
+    /// as a fault that it finds in its configuration when the registry is
+    /// built. A program reads the error as its type with
+    /// [`BuildError::refusal`]; `Display` writes the error's own message.
+    Refused {
+        /// The feature.
+        feature: FeatureName,
+        /// The feature's error.
+        error: Arc<dyn std::error::Error + Send + Sync>,
     },
     /// A feature gave a documentation text to an element type
     /// ([`FeatureBuilder::element_type_text`]) that it does not declare.
@@ -631,6 +652,38 @@ pub enum BuildError {
         /// written and with its origin, in the order of the cycle.
         chains: Vec<FeatureChain>,
     },
+    /// A feature declares a placing command
+    /// ([`crate::lang::placing`]) that no assembly stage lists among the
+    /// commands whose sites it receives
+    /// ([`AssemblyDecl::placing_commands`](crate::core::assembly::AssemblyDecl::placing_commands)).
+    PlacingCommandWithoutStage {
+        /// The feature that declares the placing command.
+        feature: FeatureName,
+        /// The name of the command, without the backslash.
+        command: Name,
+    },
+    /// Two assembly stages list one placing command among the commands whose
+    /// sites they receive: the sites of a placing command go to one stage.
+    PlacingCommandTwoStages {
+        /// The name of the command, without the backslash.
+        command: Name,
+        /// The assembly stage registered first.
+        first: StageName,
+        /// The assembly stage registered second.
+        second: StageName,
+    },
+    /// Two pieces that are trees of the document name one piece element
+    /// ([`PieceForm::Tree`](crate::core::piece::PieceForm::Tree)): the piece
+    /// of a node is read through its element, so a piece element belongs to
+    /// one piece.
+    PieceElementTwice {
+        /// The piece element.
+        element: ElementName,
+        /// The piece contributed first.
+        first: Name,
+        /// The piece contributed second.
+        second: Name,
+    },
 }
 
 /// The giver of a documentation text, or a declarer, as a message names it:
@@ -664,6 +717,7 @@ impl fmt::Display for BuildError {
             BuildError::Feature { feature, detail } => {
                 write!(f, "feature `{feature}`: {detail}")
             }
+            BuildError::Refused { error, .. } => write!(f, "{error}"),
             BuildError::UndeclaredElementTypeText { feature, element, declarers } => {
                 if declarers.is_empty() {
                     write!(
@@ -865,6 +919,20 @@ impl fmt::Display for BuildError {
                     names.join(" < ")
                 )
             }
+            BuildError::PlacingCommandWithoutStage { feature, command } => write!(
+                f,
+                "Misconfigured feature ‘{feature}’: missing assembly stage for placing command \
+                 ‘\\{command}’"
+            ),
+            BuildError::PlacingCommandTwoStages { command, first, second } => write!(
+                f,
+                "Misconfigured assembly stages ‘{first}’ and ‘{second}’: both list placing \
+                 command ‘\\{command}’"
+            ),
+            BuildError::PieceElementTwice { element, first, second } => write!(
+                f,
+                "Misconfigured pieces ‘{first}’ and ‘{second}’: both name piece element ‘{element}’"
+            ),
         }
     }
 }
@@ -874,6 +942,23 @@ impl std::error::Error for BuildError {}
 impl From<ServiceError> for BuildError {
     fn from(error: ServiceError) -> BuildError {
         BuildError::Service(error)
+    }
+}
+
+impl BuildError {
+    /// Returns the refusal of the feature `feature` with the error `error`
+    /// ([`BuildError::Refused`]).
+    pub fn refused(feature: FeatureName, error: impl std::error::Error + Send + Sync + 'static) -> BuildError {
+        BuildError::Refused { feature, error: Arc::new(error) }
+    }
+
+    /// Returns the error of a [`BuildError::Refused`] as the type `E`, or
+    /// `None` for another variant or an error of another type.
+    pub fn refusal<E: std::error::Error + 'static>(&self) -> Option<&E> {
+        match self {
+            BuildError::Refused { error, .. } => error.downcast_ref::<E>(),
+            _ => None,
+        }
     }
 }
 
@@ -1115,6 +1200,8 @@ pub struct Roster {
     pub collections: Vec<(FeatureName, CollectionDef)>,
     /// The argument roles, each with the declaring feature.
     pub argument_roles: Vec<(FeatureName, ArgumentRoleDef)>,
+    /// The placeholder functions, in registration order.
+    pub placeholder_functions: Vec<PlaceholderFunction>,
     /// The documentation texts that features gave to element types
     /// ([`FeatureBuilder::element_type_text`]), in declaration order. The
     /// build checks them and adds the texts of the language's structural
@@ -1127,6 +1214,8 @@ pub struct Roster {
     pub tables: Vec<TableRecord>,
     /// The stages of both forms.
     pub stages: Vec<StageRecord>,
+    /// The assembly stages, in registration order.
+    pub assembly_stages: Vec<AssemblyStageEntry>,
     /// The ordering edges, each with the feature that placed them.
     pub orderings: Vec<(FeatureName, OrderingDef)>,
     /// The lowering rules, each with the registering feature.
@@ -1213,6 +1302,7 @@ enum Round {
 /// [`scoped_package`](FeatureBuilder::scoped_package),
 /// [`override_callable`](FeatureBuilder::override_callable),
 /// [`argument_role`](FeatureBuilder::argument_role),
+/// [`placeholder_function`](FeatureBuilder::placeholder_function),
 /// [`element_type_text`](FeatureBuilder::element_type_text)); capabilities and
 /// tables ([`capability`](FeatureBuilder::capability),
 /// [`collection`](FeatureBuilder::collection),
@@ -1221,6 +1311,7 @@ enum Round {
 /// [`external_table`](FeatureBuilder::external_table)); stages
 /// ([`stage`](FeatureBuilder::stage),
 /// [`rewrite_stage`](FeatureBuilder::rewrite_stage),
+/// [`assembly_stage`](FeatureBuilder::assembly_stage),
 /// [`ordering`](FeatureBuilder::ordering)); lowering and output
 /// ([`lowering_rule`](FeatureBuilder::lowering_rule),
 /// [`presentation_element`](FeatureBuilder::presentation_element),
@@ -1631,6 +1722,75 @@ impl<'a> FeatureBuilder<'a> {
         Ok(())
     }
 
+    /// Registers a [placeholder function](PlaceholderFunction) called `name`,
+    /// described by `docs`: a function that a placeholder `#[name]{a, b}` of any
+    /// template applies to the values of its references `a` and `b`.
+    ///
+    /// The function receives one value for each reference, in order, and returns
+    /// one value, or a text that describes why it returns none, which is reported at
+    /// the use of the template. A template can give it any number of references, none
+    /// included. The module
+    /// [`function`](crate::lang::rewrites::userdefs::function) describes the values.
+    ///
+    /// A name consists of letters, digits, `_`, `-` and `.`. It need not start
+    /// with the stem of the package that provides the feature. Write `docs` for a
+    /// person who writes templates: what the function returns for which values.
+    ///
+    /// The [registry digest](crate::model::digest) covers the feature and the name
+    /// of the function. Data from the configuration of the feature that changes
+    /// what the function returns is given to
+    /// [`digest_input`](FeatureBuilder::digest_input).
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::Feature`] for a name with another character and for an empty
+    /// name. A name that another call, of this feature or another, registers too is
+    /// reported when the registry is built, as [`BuildError::Duplicate`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use flm_core::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature, build_registry};
+    /// use flm_core::lang::rewrites::userdefs::TemplateValue;
+    ///
+    /// struct Texts;
+    /// impl FlmFeature for Texts {
+    ///     fn info(&self) -> FeatureInfo { FeatureInfo::new("texts", "Texts") }
+    ///     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+    ///         b.placeholder_function("uppercase", "The given text, in uppercase.", |values| match values {
+    ///             [TemplateValue::Text(text)] => Ok(TemplateValue::Text(text.to_uppercase())),
+    ///             _ => Err(String::from("The one value must be a text")),
+    ///         })
+    ///     }
+    /// }
+    ///
+    /// let registry = build_registry([Arc::new(Texts) as Arc<dyn FlmFeature>])?;
+    /// let function = registry.lang().placeholder_function("uppercase").expect("registered above");
+    /// assert_eq!(function.owner(), "texts");
+    /// # Ok::<(), flm_core::core::registry::RegistryBuildError>(())
+    /// ```
+    pub fn placeholder_function(
+        &mut self,
+        name: impl Into<Name>,
+        docs: impl Into<String>,
+        function: impl Fn(&[TemplateValue]) -> Result<TemplateValue, String> + Send + Sync + 'static,
+    ) -> Result<(), BuildError> {
+        let name = name.into();
+        if !is_function_name(name.as_str()) {
+            return Err(BuildError::Feature {
+                feature: self.feature.clone(),
+                detail: format!(
+                    "Invalid placeholder function name ‘{name}’: a name must be made of letters, \
+                     digits, ‘_’, ‘-’ and ‘.’"
+                ),
+            });
+        }
+        let function = PlaceholderFunction::new(self.feature.clone(), name, docs, function);
+        self.roster.placeholder_functions.push(function);
+        Ok(())
+    }
+
     /// Declares that this feature sets the [argument role](ArgumentRoleDef)
     /// `name`, which another feature declares, on arguments of its own
     /// declarations, without depending on that feature: a peer declaration
@@ -1913,6 +2073,27 @@ impl<'a> FeatureBuilder<'a> {
             decl,
             rewrite: Some(rewrite),
         });
+        Ok(())
+    }
+
+    /// Registers an [assembly stage](AssemblyStage): a stage that adds trees to
+    /// a document when the document is made
+    /// ([`make_doc`](crate::core::assembly::make_doc)).
+    ///
+    /// The builder reads the stage's [`decl`](AssemblyStage::decl) once, here.
+    /// The registry keeps the assembly stages in the order of their features,
+    /// and those of one feature in the order of the calls
+    /// ([`FlmRegistry::assembly_stages`](super::FlmRegistry::assembly_stages));
+    /// a stage states no order against another. The stage's name is unique
+    /// among the stages of every kind.
+    ///
+    /// # Errors
+    ///
+    /// Never fails. A duplicate stage name is reported when the registry is
+    /// built.
+    pub fn assembly_stage(&mut self, stage: Arc<dyn AssemblyStage>) -> Result<(), BuildError> {
+        let decl = stage.decl();
+        self.roster.assembly_stages.push(AssemblyStageEntry { stage, decl, owner: self.feature.clone() });
         Ok(())
     }
 
@@ -2637,8 +2818,8 @@ impl<'a> FeatureBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// Never fails. A failure of the hook itself makes the build fail in the
-    /// late-initialization phase.
+    /// Never fails. An error the hook returns makes the build fail in the
+    /// late-initialization phase (see [`LateInit`]).
     pub fn late_init(&mut self, hook: Arc<dyn LateInit>) -> Result<(), BuildError> {
         self.roster.late_inits.push((self.feature.clone(), hook));
         Ok(())

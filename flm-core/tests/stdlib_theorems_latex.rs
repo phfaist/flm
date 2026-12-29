@@ -708,7 +708,7 @@ fn a_theorem_in_a_kept_template_is_written_as_the_environment() {
     for resolved in [false, true] {
         let (output, style) = written(&registry, document, resolved);
         assert!(output.contains("\\begin{flmUEclaim}{Main}\nEvery claim holds.\n\\end{flmUEclaim}"), "{output}");
-        assert!(style.contains("\\begin{theorem}[#1]\n#2\n\\end{theorem}"), "{style}");
+        assert!(style.contains("\\begin{theorem}[{#1}]\n#2\n\\end{theorem}"), "{style}");
         let body = if resolved {
             styled("theoremlike", "\\newtheorem{theorem}[flmtheorem]{Theorem}")
         } else {

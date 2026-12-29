@@ -14,6 +14,10 @@ one of two ways:
   library `flm-host`" covers it. Everything it does is a composition of the `flm-core`
   steps, so read those first.
 
+A program of the first kind can also take single parts of `flm-host`, each under a cargo
+feature of its own, such as the template engine `minijinja` or the loader of extensions
+([below](#the-parts-of-flm-host-in-a-host-of-your-own)).
+
 A third crate, **`flm-info`**, describes what a program embeds rather than processing a
 document: the commands, settings, workflows and names of a registry, as typed views, JSON
 and documentation pages. Section "Describing an environment: `flm-info`" covers it.
@@ -61,7 +65,7 @@ Minimum Rust version: 1.86 for `flm-core`, 1.88 for `flm-host` and `flm`.
 ```text
 1 registry   RegistryBuilder::build → Arc<FlmRegistry>        once per program
 2 parse      parse_fragment, or assemble → Fragment / DocContent   once per source
-3 document   DocContent::place, Doc::new → Doc                once per document
+3 document   DocContent::place, make_doc → Doc                once per document
 4 plan       Plan::for_workflow or Plan::build → Plan         once per plan request
 5 run        Run::new, then execute or step → Run             per document and plan
 6 read       Run::table, frozen_trees, diagnostics
@@ -74,11 +78,13 @@ enough to run.
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text::{self, TEXT_DOCUMENT};
 use flm_core::stdlib::{self, StdlibConfig};
 
@@ -103,7 +109,7 @@ let fragment = parse_fragment(
 // 3. Document: one placed fragment.
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
 // 4. Plan of the `text` workflow, with nothing changed about it.
 let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);
@@ -162,7 +168,7 @@ adds to `flm.validated`); two processors in one registry are an error. The entry
 ### The configuration of the standard features
 
 [`StdlibConfig`](crate::stdlib::StdlibConfig) holds the configuration of each of the
-sixteen standard features that take one; the other seventeen take none. A feature's
+eighteen standard features that take one; the other fifteen take none. A feature's
 configuration is the plain Rust value the feature is constructed from, fixed when the
 registry is built ([settings, options and
 configuration](crate::guide::concepts_overview#settings-options-and-configuration)). Each
@@ -172,12 +178,12 @@ field has a builder method of the same name (`StdlibConfig::new().theorems(…)`
 |---|---|---|
 | `blocks` | [`BlocksConfig`](crate::stdlib::features::blocks::BlocksConfig) | the text options (typographic substitutions) |
 | `userdefs` | [`UserdefsConfig`](crate::stdlib::features::userdefs::UserdefsConfig) | no user definition; a program that gathers definitions from several sources merges them into this one value |
-| `headings` | [`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig) | the kinds `section` (level 1) to `subparagraph` (level 5), one command each, none run in, none numbered |
+| `headings` | [`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig) | the kinds `section` (level 1) to `subparagraph` (level 5), one command each, and the kind `backmatter` (level 1, no counter, no command); none run in, none numbered |
 | `numbering` | [`NumberingConfig`](crate::stdlib::features::numbering::NumberingConfig) | no counter style replaced |
 | `math` | [`MathConfig`](crate::stdlib::features::math::MathConfig) | equations numbered |
 | `refs` | [`RefsConfig`](crate::stdlib::features::refs::RefsConfig) | join texts `A and B`, `A, B, and C` |
 | `lists` | [`ListsConfig`](crate::stdlib::features::lists::ListsConfig) | `itemize`, `enumerate` (numbered), `description` |
-| `xnotes` | [`XnotesConfig`](crate::stdlib::features::xnotes::XnotesConfig) | one xnote kind, `footnote`, numbered and listed after the content |
+| `xnotes` | [`XnotesConfig`](crate::stdlib::features::xnotes::XnotesConfig) | one xnote kind, `footnote`, numbered and listed after the content under the title `Footnotes`, of the heading kind `backmatter`; no `\printxnotes` (`print_command: false`) |
 | `defterm` | [`DeftermConfig`](crate::stdlib::features::defterm::DeftermConfig) | lead-in template `#{term}: ` |
 | `theorems` | [`TheoremsConfig`](crate::stdlib::features::theorems::TheoremsConfig) | eight kinds in the classes `theoremlike`, `definitionlike`, `prooflike` ([`simpleset`](crate::stdlib::features::theorems::TheoremsConfig::simpleset), [`richset`](crate::stdlib::features::theorems::TheoremsConfig::richset) are the other shipped sets) |
 | `quote` | [`QuoteConfig`](crate::stdlib::features::quote::QuoteConfig) | `quote`, `blockquote`, `address` |
@@ -185,7 +191,9 @@ field has a builder method of the same name (`StdlibConfig::new().theorems(…)`
 | `graphics` | [`GraphicsConfig`](crate::stdlib::features::graphics::GraphicsConfig) | `\includegraphics` only in a float's body (`global: false`) |
 | `floats` | [`FloatsConfig`](crate::stdlib::features::floats::FloatsConfig) | float types `figure` and `table`, numbered when labeled |
 | `cells` | [`CellsConfig`](crate::stdlib::features::cells::CellsConfig) | `cells` only in a `table` float's body (`global: false`) |
-| `citations` | [`CitationsConfig`](crate::stdlib::features::citations::CitationsConfig) | bracketed marks with the citation counter style (`[1]`, words `ref.~`, `refs.~`), the list under `References` at level 2, `; ` before a note |
+| `citations` | [`CitationsConfig`](crate::stdlib::features::citations::CitationsConfig) | bracketed marks with the citation counter style (`[1]`, words `ref.~`, `refs.~`), the list under the title `References`, of the heading kind `backmatter` (level 1), `; ` before a note; no `\printbibliography` (`print_command: false`) |
+| `metadata` | [`MetadataConfig`](crate::stdlib::features::metadata::MetadataConfig) | the fields `title`, `author`, `date`, `abstract` (`fields`) and a piece for each (`pieces`) |
+| `toc` | [`TocConfig`](crate::stdlib::features::toc::TocConfig) | the title `Contents` above the entries, of the heading kind `backmatter` (level 1); the table of contents itself is off by default (the render option `pieces.include` places it) |
 
 Each configuration is declared with the binding
 [`Bind::Registry`](crate::model::options::Bind::Registry) and enters the registry digest.
@@ -193,6 +201,18 @@ The registry build checks every configuration; a refused one fails the build and
 error identifies the part at fault. [Configuring the standard
 features](crate::guide::embedding#configuring-the-standard-features) gives a worked
 example for each of the configurations a host most often changes.
+
+The heading of each list of xnotes, of the list of cited works and of the table of
+contents has the heading kind `backmatter` by default, and a list with a title whose
+heading kind the `headings` feature does not declare fails the build
+([`ListHeadingError::UnknownKind`](crate::stdlib::features::headings::ListHeadingError::UnknownKind)).
+A host that replaces the heading kinds therefore keeps `backmatter`, without a command,
+or sets `heading_kind` of each xnote kind, of `CitationsConfig` and of `TocConfig` to one
+of its own heading kinds, or removes the headings (`without_heading`).
+[`HeadingsConfig::headings`](method@crate::stdlib::features::headings::HeadingsConfig::headings)
+gives a command to every kind it is passed, `backmatter` included: to add a kind to the
+shipped ones, push it onto the field `headings` and add its command with
+[`HeadingsConfig::command`](crate::stdlib::features::headings::HeadingsConfig::command).
 
 ### The registry inputs
 
@@ -289,7 +309,14 @@ front matter) uses this route instead of building `StdlibConfig` in Rust.
   For that order, `flm-core` turns on `serde_json`'s cargo feature `preserve_order`,
   which then applies to every JSON map of your program.
 - [`SettingsDecl::json_schema`](crate::core::settings::SettingsDecl::json_schema) is the
-  JSON Schema of a feature's settings, with descriptions from the fields' documentation.
+  JSON Schema of a feature's settings, with descriptions from the fields' documentation:
+  the value combined from every source, as `SettingsDecl::read` reads it.
+  [`SettingsDecl::source_json_schema`](crate::core::settings::SettingsDecl::source_json_schema)
+  is the schema of what one source may write (a settings file, a front matter): an entry
+  of a map marked `remove-key-when-value-is-false` may also be `false`, a setting marked
+  `set-to-default-with-null` may also be `null`, and a place marked
+  `merge-object-key-values` (the node, its alternatives and the definition its `$ref`
+  names, changed where it stands in `$defs`) requires no key.
 - Combining several sources of settings into one map per feature is the host's task,
   done before reading (`flm-host` does it; see [The host library
   `flm-host`](#the-host-library-flm-host)).
@@ -472,12 +499,22 @@ node places which tree).
   `TreeId`: arena only, for a tree that the walk reaches through a node that places it.
 - [`DocContent::resolve`](crate::model::doc::DocContent::resolve)`(site, target)` →
   `Result<(), PlacementError>`: records that the node `site` places the tree `target`, so
-  that the walk visits that tree at the node (a heading input is placed this way).
+  that the walk visits that tree at the node (a heading input is placed this way, and a
+  tree that an assembly stage returns for a site).
 - Placing one shared `Arc<Fragment>` twice makes **two trees**, each with computed data of
   its own; the fragment's parse diagnostics are reported once.
-- [`Doc::new`](crate::model::doc::Doc::new)`(content)` binds no option value;
-  [`Doc::with_options`](crate::model::doc::Doc::with_options)`(content, OptionValues)`
-  binds the document's option values (see [Options](#options)).
+- [`make_doc`](crate::core::assembly::make_doc)`(content, OptionValues, &FlmRegistry)` →
+  [`Doc`](crate::model::doc::Doc), the only way to make one: binds the document's option
+  values (`OptionValues::new()` for none; see [Options](#options)) and runs the
+  registry's assembly stages, which add the trees of the features before the author's
+  trees, after them, or at the uses of their placing commands ([making a
+  document](crate::guide::document_model#making-a-document)). Pass the registry of the
+  plans that run the document. Call it once the content holds every author's tree, also
+  for content built tree by tree.
+- The assembly's diagnostics stay in the document
+  ([`Doc::assembly_diags`](crate::model::doc::Doc::assembly_diags)), and every run
+  reports them after the parse diagnostics. The added trees take
+  `TreeId`s after the author's trees; a tree added before them comes first in the walk.
 
 ### Documents of several files
 
@@ -645,10 +682,10 @@ undeclared name also lists the declared ones (except `UnknownElement`). The vari
 `UnknownWorkflow`, `UnknownOutput`, `RenderOption` (a render value the option type's
 binding does not admit, or an option type no feature declares), `RegistryBoundRead` (a
 stage reads a configuration type), `NeedsUndeclared`, `NeedsTableType`, `RewriteReads`,
-`RewriteNeedsComputed`, `CollectionRequired`, `SelfExclusion`, `Unsatisfiable`,
-`Contested`, `RuleContest`, `Cycle`, `ProducesCycle`, `TwoWriters`, `RewriteTie`,
-`IoProductReadByPure`, `Incomplete`. Every variant `Plan::build` returns holds the
-workflow the request was made from, and its message names it.
+`RewriteNeedsComputed`, `CollectionRequired`, `ReadsOwnTable`, `SelfExclusion`,
+`Unsatisfiable`, `Contested`, `RuleContest`, `Cycle`, `ProducesCycle`, `TwoWriters`,
+`RewriteTie`, `IoProductReadByPure`, `Incomplete`. Every variant `Plan::build` returns
+holds the workflow the request was made from, and its message names it.
 
 ## 5. The run
 
@@ -926,7 +963,7 @@ identity**, so options need no names ([`crate::model::options`]). Values are hel
 [`merge_from`](crate::model::options::OptionValues::merge_from)), given at one of two
 places:
 
-- on the document: [`Doc::with_options`](crate::model::doc::Doc::with_options);
+- on the document: [`make_doc`](crate::core::assembly::make_doc);
 - on the render request: [`PlanRequest::render_options`](crate::core::plan::PlanRequest#structfield.render_options),
   or `Overrides::render_options` for a workflow.
 
@@ -1096,7 +1133,7 @@ The standard use is a **corpus**: documents processed separately whose reference
 each other must resolve. The `refs` feature declares the external table
 [`EXTERNAL_INDEX`](crate::stdlib::features::refs::EXTERNAL_INDEX)
 (`flm.refs.external-index`), an [`ExternalIndex`](crate::stdlib::features::refs::ExternalIndex)
-mapping a label of *another* document to an
+mapping the identity of a label of *another* document to an
 [`ExternalTarget`](crate::stdlib::features::refs::ExternalTarget) (the link target as
 you want it written, and the content a reference to it shows). The resolve stage looks a
 label up there only when no reference point of the document carries it; a run without the
@@ -1105,6 +1142,15 @@ read the labels it defines and their anchors from [`LABELS`](crate::stdlib::feat
 (`flm.labels`) and [`ANCHORS`](crate::stdlib::features::refs::ANCHORS) (`flm.anchors`);
 build the index ([`ExternalIndex::with`](crate::stdlib::features::refs::ExternalIndex::with));
 run each document again with `Externals::none().install_unstamped(EXTERNAL_INDEX, index)`.
+
+Keys of `LABELS` and of the index are
+[`LabelIdentity`](crate::stdlib::features::refs::LabelIdentity) values (by default the label
+as written); `ExternalIndex::with` accepts one, or a
+[`Label`](crate::model::aspects::Label). A document made of several independently written
+parts (several fragments placed in one document) reports equal labels of two parts as
+`flm.refs.duplicate-label`: give each part's source a canonical path and register a [rule for
+the identities of labels](crate::guide::extending#a-rule-for-the-identities-of-labels) that
+makes them local to a source, with its two stages in `Overrides::prefer`.
 
 ```rust
 use flm_core::core::run::Externals;
@@ -1146,35 +1192,110 @@ assert_eq!(externals.len(), 1);
 
 ## The document's metadata
 
-A document's metadata (its title, authors, date, and any other key its author writes
+A document's metadata (its title, authors, date, abstract, and any other key its author writes
 about it) is one option value bound on the document,
-[`DocMeta`](crate::stdlib::features::metadata::DocMeta), declared by the `metadata` feature. The
-title, the date and each author's name, affiliations and notes are FLM text
-([`MetaText`](crate::stdlib::features::metadata::MetaText)), each with the place where it was
-written when it was read from a file; an author
-([`MetaAuthor`](crate::stdlib::features::metadata::MetaAuthor)) also has an optional email
-address, a plain text, and other keys kept as data.
+[`DocMeta`](crate::stdlib::features::metadata::DocMeta), declared by the `metadata` feature. It
+holds the metadata as data (each key with its value as written) and the place of each text
+when it was read from a file. A *field* is a key declared with the JSON Schema of its value
+([`fields`](crate::stdlib::features::metadata::fields)), in the feature's setting `fields`
+([`MetadataConfig`](crate::stdlib::features::metadata::MetadataConfig); default entries
+`title`, `author`, `date`, `abstract`, each replaceable, or removed by `false`) or by any
+feature ([`declare_field`](crate::stdlib::features::metadata::declare_field)). The
+title, the date, the abstract and each author's name, affiliations and notes are FLM text
+([`MetaText`](crate::stdlib::features::metadata::MetaText)); an author also has an optional
+email address, a plain text, and other keys kept as data.
 
-- Set it with `Doc::with_options(content, OptionValues::new().with(meta))`.
-- From data (a map from key to value):
-  [`DocMeta::from_data`](crate::stdlib::features::metadata::DocMeta::from_data)`(&Map, place_of)`
-  → `Result<DocMeta, Vec<MetaDataError>>`: `title` and `date` one text each, `author` one
+- Set it with `make_doc(content, OptionValues::new().with(meta), &registry)`.
+- From data (a map from key to value), the only way to make one that holds something:
+  [`DocMeta::read`](crate::stdlib::features::metadata::DocMeta::read)`(&fields, &Map, place_of, &checker)`
+  → `Result<DocMeta, Vec<MetaDataError>>`, with the registry's
+  [`DeclaredFields::of`](crate::stdlib::features::metadata::DeclaredFields::of) and a
+  [`SchemaChecker`](crate::core::schema::SchemaChecker) (`flm-host` has one). The value of each
+  declared key is checked against its schema; every other key is kept as data, unchecked and
+  shown only through `\metadata{path}` or a piece that another feature builds. The default
+  fields: `title` and `date` one text each, `author` one
   author or a list, an author a text (the name) or a map (`name` required; `affiliation`
   and `note` one text or a list; `email`; other keys kept), a number or truth value read
-  as the text it is written as, every other key kept as data
-  ([`DocMeta::other`](crate::stdlib::features::metadata::DocMeta::other), never shown).
+  as the text it is written as; `abstract` one text laid out as blocks (no number).
   `place_of` gives the place of each value when the host knows it (`|_| None` otherwise),
   by its [`MetaPath`](crate::stdlib::features::metadata::MetaPath) (`author.0.affiliation`);
   each error gives the path at fault.
-- The title, the authors and the date are each a piece placed before the content
-  (`flm.metadata.title`, `flm.metadata.author`, `flm.metadata.date`), placed by default; a render
-  leaves any of them out through `PiecesRenderOptions`. A document with no metadata
+- The title, the authors, the date and the abstract are each a piece placed before the
+  content (`flm.metadata.title`, `flm.metadata.author`, `flm.metadata.date`,
+  `flm.metadata.abstract`: the default entries of the setting `pieces`), placed by default; a
+  render leaves any of them out through `PiecesRenderOptions`. A document with no metadata
   places none. The authors piece holds one `flm.metadata.author.entry` node per author,
   holding `flm.metadata.author.name`, `.affiliation` (numbered across the document,
   `AffiliationPayload`), `.email` (`EmailPayload`) and `.note` nodes; on the text, HTML and
   rendered-LaTeX outputs each author is a `flm.pres.lines`, one line per part in a span of
   the part's role; on the recomposed LaTeX, `name\thanks{note} \\ affiliation \\ email`,
   joined by `\and`.
+- Marks of a field's schema: `markup` (the text is FLM), with `x-flm-markup: {layout:
+  inline|blocks}` ([`MarkupReading`](crate::core::settings::MarkupReading); `inline` by
+  default; the keyword without `markup`, another key or another layout is refused).
+  `markup` and `path` apply by the type of their node
+  ([`KeyMark::applies_to`](crate::core::settings::KeyMark::applies_to)). A key declared
+  twice, a key with `.`, unreadable marks fail the registry build;
+  [`DeclaredFields::defaults`](crate::stdlib::features::metadata::DeclaredFields::defaults)
+  gives the default fields `title`, `author`, `date` and `abstract` without a registry.
+- The stage `flm.metadata.parse` ([`ParseMetadata`](crate::stdlib::features::metadata::ParseMetadata);
+  capability `flm.metadata.read`, a member of `flm.validated`) parses every marked text
+  under its layout (a paragraph break or block at the top level of an inline text is an
+  Error, `ParbreakInInline` / `BlockInInline`) and writes
+  [`PARSED`](crate::stdlib::features::metadata::PARSED) (`flm.metadata.parsed`,
+  [`ParsedMetadata`](crate::stdlib::features::metadata::ParsedMetadata)): `value_at(path)`
+  (data), `text(path)` ([`ParsedText`](crate::stdlib::features::metadata::ParsedText)),
+  `content(path)` (the content nodes, to copy with `copy_pieces_into_value`). A text that
+  cannot be parsed, or that shows itself through `\metadata` (`CyclicText`), has no entry.
+- The setting `pieces` ([`MetadataConfig::pieces`](crate::stdlib::features::metadata::MetadataConfig::pieces),
+  [`PieceConfig`](crate::stdlib::features::metadata::PieceConfig) `{content, place =
+  before-content, default_on = true}`; default entries `title` `#{title}`, `author`
+  `\authorbylines{#{author}}`, `date` `#{date}`, `abstract` `#{abstract}`; placed in the order
+  of the entries) declares, per entry `NAME`, the piece
+  `flm.metadata.NAME` (element, rule: a `flm.pres.block` of role `flm.metadata.NAME`, kind
+  token `metadata`; table; declaration; stage `flm.metadata.build-piece.NAME`). The
+  template (user-definition template language, placeholders `#{path}`) is compiled once in
+  a late-initialization hook; a template that does not compile, or a placeholder path
+  that reaches no node of a declared field's schema, fails the build (`LateInitError`).
+  Refused names: `read`, `check-commands`, `parsed`, `show`, `value`.
+  Binding: absent or `null` → nothing; else by the declared field. Schema of the path states
+  the type `array` or `object` (alone or in a list of types) → a *value node*
+  (`flm.metadata.value`, payload `ValueRef {path, piece}`,
+  [`value_node`](crate::stdlib::features::metadata::value_node)), for every value written
+  there, a single text included; a command around the placeholder reads it
+  (`\mycommand{#{catalog}}`); unread, it shows a text, number or boolean, and is the Error
+  `flm.metadata.unsupported-value` for a list or a map. Otherwise → content: the parsed tree
+  of a `markup` text, else characters. No type stated → a list or a map gives a value node, any
+  other value content. An argument read as characters (`\url{…}`) takes no value node, so it
+  needs a field of one form: type `string` with `#{homepage}`, or a list alone with
+  `#{homepage.0}` (its first item; `\Foreach{h}{#{homepage}}{\url{#{h}}}` for every item; for
+  a field that admits both, `#{homepage.0}` shows nothing for a single text, unreported). A piece none of whose placeholders has a value to show (an
+  empty list has none) is not placed ([`template_pieces`](crate::stdlib::features::metadata::template_pieces)).
+- `\authorbylines{#{path}}` ([`bylines`](crate::stdlib::features::metadata::bylines)), only in
+  a piece's content: the authors at a path whose value has the form of `author`. Errors, at
+  lowering only (no `check`): `flm.metadata.invalid-bylines-argument` (the argument is not one
+  value node; every use in a document), `flm.metadata.invalid-authors` (another form).
+- Changing the defaults: an `author` field of another form needs the piece `author` removed
+  (`pieces: {author: false}`), else a render reports the Error above; a removed field needs
+  every piece that refers to it removed, else the registry build fails, naming the piece.
+- `\metadata{path}` ([`show`](crate::stdlib::features::metadata::show)): shows the value
+  as a value copied from the parsed tree (characters for a plain value); a block where the
+  declared fields lay the text at `path` out as blocks, inline otherwise. Errors
+  `flm.metadata.missing-value`, `flm.metadata.unsupported-value`: reported by the stage
+  `flm.metadata.check-commands` (member of `flm.validated`) for the content and the
+  metadata texts, and by [`ShowRule`](crate::stdlib::features::metadata::ShowRule) for a
+  command inside a synthesized value (a piece's template), during a render only.
+- A compose template reads `metadata` as
+  [`template_value`](crate::stdlib::features::metadata::template_value)`(&meta)`: every
+  key as written, in the order written; `title`, `date` as text; `author` a list of maps
+  (`name`, `affiliation` list, `email` if any, `note` list, other keys); one of these three
+  with another form than the default field's, as written. A template that writes
+  `metadata.abstract` itself beside every piece shows it twice: remove the piece
+  (`pieces: {abstract: false}`).
+- Host (`flm-host`): `seed::read_metadata(metadata, file, &fields, &checker)` after the
+  registry is built, with `schema::JsonSchemaChecker`; a value problem is a front-matter
+  problem at its place, an invalid field schema and a field keyed `flm` are package
+  problems; an included file is read with the same fields.
 
 [The document's metadata](crate::guide::embedding#the-documents-metadata) holds a compiled
 example.
@@ -1188,9 +1309,11 @@ the library's tests use. It keeps two forms apart.
 **The projection** ([`crate::dump::project`]): a one-way rendering of a tree, a node, a
 table or a diagnostic as a [`SerialValue`](crate::techy::serialize::SerialValue), in a
 vocabulary this library owns and keeps stable (`elem`, `chars`, `args`, `children`,
-`body`, `payload`; spans as `line:col` on request). It never shows a parsing state or a
-node identifier, and **cannot be read back**. Tests compare it; `flm dump --view compact`
-prints it.
+`body`, `payload`; spans as `line:col` on request). A table shows a node as
+`ELEMENT@LINE:COL tree#N/NODE`, a description and the node's address
+([`ProjectCx::node_ref`](crate::core::data::table::ProjectCx::node_ref)). The projection
+never shows a parsing state or the tag of techy's node identifiers, and **cannot be read
+back**. Tests compare it; `flm dump --view compact` prints it.
 
 - [`project_tree`](crate::dump::project::project_tree),
   [`project_node`](crate::dump::project::project_node),
@@ -1295,8 +1418,8 @@ condition with the same identifier and data).
   through `on_worker_thread`: in place on a marked thread.
 - **Who chooses the two features**: the program. `flm-ext` and `flm-info` take `flm-core`
   without default features. `flm-host` takes it without them too, and has features
-  `parallel` and `docs` of its own that turn on `flm-core`'s, both in its default set with
-  `fs`: a program on `flm-host` chooses both through `flm-host`. The `flm` program turns
+  `parallel` and `docs` of its own that turn on `flm-core`'s, both among its default
+  features: a program on `flm-host` chooses both through `flm-host`. The `flm` program turns
   both on.
 - **The parallel and sequential paths produce identical results**: results computed in
   parallel are always collected in the same order. The tests run under both, and again
@@ -1306,9 +1429,9 @@ condition with the same identifier and data).
 - The sequential path is always compiled and is the only one under
   `--no-default-features`, the configuration of the **WebAssembly** build: continuous
   integration checks that `flm-core` without default features compiles for
-  `wasm32-unknown-unknown`, and so does `flm-host` without its default features (no `fs`,
+  `wasm32-unknown-unknown`, and so does `flm-host` with `session` alone (no `fs`,
   no `parallel`, no `docs`). A program with one thread builds `flm-host` with
-  `default-features = false` and the features it needs (`docs` to show the texts; `js`,
+  `default-features = false`, `session` and the features it needs (`docs` to show the texts; `js`,
   `wasm`, `native`), and marks its thread (see "The worker-thread requirement").
   Nothing else changes there for `flm-core`, since the processing performs no input or
   output and reads no clock. A program on `flm-host` for that target gives its clock to
@@ -1323,7 +1446,11 @@ condition with the same identifier and data).
 
 ## The host library `flm-host`
 
-`flm-host` is the host library shipped with the project: it finds and reads a document,
+`flm-host` contains the parts a host is built from, and their assembly for documents in
+files (cargo feature `session`, in the default set). A part compiles without the assembly:
+its cargo feature does not turn `session` on (see [the parts in a host of
+your own](#the-parts-of-flm-host-in-a-host-of-your-own)).
+The assembly is the host library this section describes: it finds and reads a document,
 reads its settings, chooses its packages and workflow, prepares the registry and the plan,
 runs `flm-core` and writes the outputs. It parses no command line, prints nothing and sets
 no exit status; the `flm` program, built from the crate of the same name, is a command
@@ -1343,11 +1470,12 @@ build(prepared: &Prepared, progress: &Scope) -> Result<Built, PrepareError>
 ```
 
 - **`prepare`** does the work that depends on the request and the front matter, not on
-  the content: it reads the input's front matter and the metadata there, finds the
+  the content: it reads the input's front matter, finds the
   packages the document uses (`compiled` are the compiled packages your program carries
   besides `std` and `math-passthrough`, such as the factory of the
   package `shout` that the example `own_package` of `flm` writes), combines the settings,
-  builds the registry, chooses the workflow and the output, and builds the plan.
+  builds the registry, reads the metadata with the registry's declared fields
+  (`read_metadata`), chooses the workflow and the output, and builds the plan.
 - **`build`** reads the input again, parses its content with `assemble_with_state`
   from the request's root state (positions counted from the top of the file, front
   matter included) and the host's input resolver `flm_host::inclusion::Inclusion`,
@@ -1403,15 +1531,16 @@ assert_eq!(sink.files()["paper.txt"].bytes, b"=====\nNotes\n=====\n\nHello world
 | `output_folder` | `OutputFolder`: the folder the output is written to and the program's current folder; from them the host computes the address of a file the output refers to instead of holding it (`OutputFolder::default()`: the output is written to the current folder, and the program's current folder is not given) |
 | `sink` | `Option<Arc<dyn Sink>>`, the receiver of the outputs' files, in one delivery (`None`: nothing is written; read the output from `Built::run`'s tables) |
 | `continue_with_errors` | write the output although the document has errors (`false`); passed to `RunOptions::continue_with_errors` |
-| `extension_folders` | the search path of extensions, `Vec<ExtensionFolder>` (`path`, `required`: a required folder that does not exist stops `prepare`) (empty) |
+| `extension_folders` | the search path of extensions, `Vec<flm_host::extensions::ExtensionFolder>` (`path`, `required`: a required folder that does not exist stops `prepare`) (empty) |
 | `bundled` | `flm_host::bundled::Bundled`, the extensions compiled into the program: `Bundled::new(files)` (the table of files, `&'static [flm_ext::source::BundledExtension]`: folder `data`/`js`/`rust`, stem, files) and, cargo feature `native`, `.with_code(code)` (the table of code, `&'static [flm_ext::guest::NamedExtension]`: stem, `&CompiledExtension`); searched last; identity `bundled:FOLDER/STEM`; a row with code is given to the engine `native` with its manifest's `engine` set to `native` and `wasm` removed (empty tables: no extension) |
 | `collections` | cargo feature `wasm`: `Vec<flm_ext::wasm::Collection>`, each read by the program with `Collection::read(label, bytes)` from a `.flmextensions.wasm` file; searched after the folders and before `bundled`, in order; identity `LABEL:FOLDER/STEM`; the engine `wasm` runs every row with code on one instance of the collection's module per thread, memory limit the sum over those rows (empty; the `flm` program loads none) |
 | `log_sink` | `Option<Arc<dyn LogSink>>`, the log sink that `packages::loader` gives every engine for the extensions' `console` output, each line with the extension's name as its source (`None`: the engines keep the sinks their hosts were given; the default hosts have none) |
 | `js_host` | cargo feature `js`: `flm_ext::quickjs::JsHost`, the settings of the engine instances of JavaScript extensions, the modules the program offers them, and the clock of the time budgets, set with `JsHost::with_clock(Fn() -> Duration + Send + Sync)`, a function that answers the elapsed time from any origin, never decreasing, cheap (the default settings, no module, the standard monotonic clock; on `wasm32-unknown-unknown` no clock, so an extension with a time budget, 10 s by default, fails to load until the program gives one) |
-| `magick_program` | cargo feature `graphics`: the program the converter `magick` runs (`MagickConverter::DEFAULT_PROGRAM`); the `flm` program takes it from the environment variable `MAGICK` |
-| `citations` | cargo feature `citations`: `flm_host::citations::CitationsHost` (`fetcher`: network access or `None`; `cache_folder`: the folder of the cache file `.flm-citations.jsonl` or `None`), neither by default; a fetch reports a row `flm.citations.fetch` (`flm_host::citations::FETCH_KIND`) per pass, counted in the keys to fetch, and an `Info` log line per request and per wait |
+| `magick_program` | cargo feature `magick`: the program the converter `magick` runs (`MagickConverter::DEFAULT_PROGRAM`); the `flm` program takes it from the environment variable `MAGICK` |
+| `citations` | cargo feature `citations`: `flm_host::citations::CitationsHost` (`fetcher`: network access or `None`; `cache_folder`: the folder of the cache file `.flm-citations.jsonl` or `None`; both `None` by default), made with `CitationsHost::new(fetcher, cache_folder)`; a fetch reports a row `flm.citations.fetch` (`flm_host::citations::FETCH_KIND`) per pass, counted in the keys to fetch, and an `Info` log line per request and per wait |
 | `cache` | `flm_host::cache::CacheHost` (`manager`: the `cachette::Manager` that keeps the results of costly work; `document`: the text that identifies the document among those of the manager's root), `Manager::none()` and no document by default; see "Caches and the host services" below |
-| `downloads` | `flm_host::download::Downloads`, what downloads the file at an `https` address: `Downloads::new(Arc<dyn Downloader>)` (trait `Downloader`, one method `get(url) -> Result<Response, String>`, `Response { bytes, media_type }`), none by default (`Downloads::default()`: every download refused with the words of `download::NO_NETWORK`, and the loader does not offer the service `download`); cargo feature `download`: `download::network_downloader()` (ureq; 60 s, 32 MiB, five redirects each `https`, the proxy variables `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`; a status outside 200..300 fails), which the `flm` program gives; clones share the five-minute record of failed addresses (`RETRY_AFTER`), timed on the value's clock: the standard monotonic clock, or `Downloads::with_clock(f)` (the same kind of function as `JsHost::with_clock`; called when the value is made, before cloning; the value has an empty record of its own); on `wasm32-unknown-unknown` no clock by default, so no record is kept and every call requests again; the citations never use it |
+| `downloads` | `flm_host::download::Downloads`, what downloads the file at an `https` address: `Downloads::new(Arc<dyn Downloader>)` (trait `Downloader`, one method `get(url) -> Result<Response, String>`, `Response { bytes, media_type }`), none by default (`Downloads::default()`: every download refused with the words of `download::NO_NETWORK`, and the loader does not offer the service `download`); cargo feature `download-ureq`: `download::network_downloader()` (ureq; 60 s, 32 MiB, five redirects each `https`, the proxy variables `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`; a status outside 200..300 fails), which the `flm` program gives; clones share the five-minute record of failed addresses (`RETRY_AFTER`), timed on the value's clock: the standard monotonic clock, or `Downloads::with_clock(f)` (the same kind of function as `JsHost::with_clock`; called when the value is made, before cloning; the value has an empty record of its own); on `wasm32-unknown-unknown` no clock by default, so no record is kept and every call requests again; the citations never use it |
+| `offline` | make no request to the network (`false`): downloads and citations are answered from the caches whatever the age of the kept value (a warning past its hard expiry), and otherwise fail with the words of `download::OFFLINE` (`DownloadErrorKind::Offline`), or of `NO_NETWORK` when the request gives no downloader or no fetcher; the service `download` is offered all the same, so the same packages load; nothing enters the five-minute record of failed addresses; applied by `prepare` through `Downloads::offline()` and `CitationsHost::offline()`, which a program that builds `Roots` or `StdParts` itself calls itself |
 
 `magick_program`, `citations` and `downloads` depend on the machine the program runs on, so the program
 embedding the host gives them; they are never settings, so that no document can choose a
@@ -1435,11 +1564,12 @@ nothing was found included), and `has_errors()`.
 
 **`PrepareError`** `{ kind, problems, diagnostics, files_read }` stops the work before the document is
 processed; a problem with the content is a diagnostic in `Built::diagnostics`. Each
-`Problem` has `file`, `place` (line and column) and `detail`. `diagnostics` holds what
+`flm_host::place::Problem` has `file`, `place` (line and column) and `detail`. `diagnostics` holds what
 was found before the step that stopped and does not stop the work, in the order found, to
 report with the problems (for `build`, `prepare`'s diagnostics among them). `kind` is a
 `PrepareErrorKind`: `Input`, `FrontMatter`, `Packages`, `Settings`, `Registry`,
-`Workflow`, `Template` (no compose template of the chosen name serves the output),
+`Workflow`, `Template` (no compose template of the chosen name serves the output, or the
+chosen one requires a piece or prefers a lowering rule that no package in use declares),
 `Plan` (also: the feature `write` switched off while the request gives a sink), `Run` (a
 failure of the program, never the document's errors), `Cancelled` (the build was
 cancelled through the progress sheet; no problem). `files_read` lists every path read
@@ -1514,7 +1644,7 @@ With the citations cargo feature, the host adds the workflows `bibtex` and `csl-
   other artifact `STEM-NAME.EXT` (`NAME` = `ArtifactId::name`; `EXT` = the artifact's
   extension, else the media type's (`image/jpeg` → `jpg`), else none). The scheme does not
   read `ArtifactRef::output`. An artifact with a fixed path keeps it.
-  The setting `write.output_names` (`flm_host::stdpkg::write::WriteRenderOptions`,
+  The setting `write.output_names` (`flm_host::write::WriteRenderOptions`,
   `output_names: BTreeMap<String, String>`, `Bind::Render`, merged entry by entry, no
   default entries) maps an output's name to the path of its entry file, taken literally
   (no stem, no extension added or removed; a folder part allowed). The write stage wraps
@@ -1559,8 +1689,8 @@ With the citations cargo feature, the host adds the workflows `bibtex` and `csl-
   instead of holding it (an image under the graphics strategy `reference`).
 
 Without the cargo feature `fs`, `flm-host` reads and writes no file and compiles for
-WebAssembly (where it is built without its default features, so without the thread pool
-`parallel` too; see "Threads, the `parallel` feature and WebAssembly"): read from
+WebAssembly (where it is built without its default features and with `session`, so without the
+thread pool `parallel` too; see "Threads, the `parallel` feature and WebAssembly"): read from
 `MemoryFiles` (or your own `Files`) and write to `MemorySink`. Two exceptions. Under the
 cargo feature `citations`, the citations provider reads and writes its cache file in
 `CitationsHost::cache_folder` directly. The caches are read and written by the manager
@@ -1572,7 +1702,7 @@ over a file system of the program's own reads and writes no file.
 
 - **Front matter** (`flm_host::seed`, named after `Seed`, the value a front matter is read
   into): the block of YAML between a first line `---` and the next `---` line of a file;
-  its root keys are the author's metadata (title, authors, date; read into `DocMeta`),
+  its root keys are the author's metadata (title, authors, date, abstract; read into `DocMeta`),
   and the reserved key `flm` holds the document's settings: `use` (packages),
   `initial_use` (the packages used before those of `use`, in place of the host's initial
   list, exactly as written), `math` (the math processor: a name `NAME` for the package
@@ -1597,9 +1727,20 @@ over a file system of the program's own reads and writes no file.
   key gives its value, whole, unless the marks of the feature's declaration (on the
   schema's nodes, `x-flm-marks`: `merge-object-key-values`, `remove-key-when-value-is-false`,
   `sort-object-keys`, `set-to-default-with-null`, `path`, `markup`) say otherwise; a map marked
-  `merge-object-key-values` (every collection of named things, and
+  `merge-object-key-values` (every collection of named things, `compose.template`, and
   `compose.template_config` at its three levels) is combined key by key over its default
-  entries; a value marked `path` receives the root of its origin
+  entries; where the schema admits another form beside the map (`compose.template`: one name
+  for every output, or a map by output), a value of that form replaces the lower sources and
+  the default entries whole, a map over it starts from no entry, and two peers of which one
+  writes a map and the other that form disagree;
+  an entry of a collection of records (`Entries::Records`: every collection but
+  `userdefs.macros`/`environments`/`specials`, `graphics.strategy`/`convert`/`magnification`,
+  `metadata.fields`, `write.output_names` and `citations-standard.sources`, whose entries
+  are replaced whole) is combined field by field over the default entry of its name, a
+  field's value replaced whole, and the highest-ranked source that writes the entry
+  decides between `false` (removed) and fields; `path` and `markup` apply by the type of
+  their node (only to a value of a type the node's `type` lists, which tells
+  `anyOf`/`oneOf`/`allOf` alternatives at one path apart), the four others by path; a value marked `path` receives the root of its origin
   (`flm_host::settings::Origin::resolve_path`: `doc:` for the front matter, `cwd:` for the
   command line, `ext+NAME:` for an extension's manifest, `std:` for the defaults; a
   one-file extension has no files, so a bare path in it names no file; an empty path, or a
@@ -1633,7 +1774,8 @@ over a file system of the program's own reads and writes no file.
   `bundled-extensions` turns on `all` and `flm-host/native`). [The extensions a program
   offers](crate::guide::embedding#the-extensions-a-program-offers).
   `flm_host::packages::loader` makes the preparation's
-  `flm_ext::ExtensionLoader` over `flm_host::extensions::ExtensionFinder`, and
+  `flm_ext::ExtensionLoader` over `flm_host::extensions::ExtensionFinder` and a
+  `flm_host::packages::LoaderParts` (the services, the tables, the engines' hosts), and
   `flm_host::session::document_packages` resolves a document's packages without
   preparing it. `ExtensionFinder::locators` lists the extensions installed on the search
   path (`NAME.yaml`, `NAME/flmextension.yaml`, and the same under a folder `@SCOPE`),
@@ -1641,10 +1783,25 @@ over a file system of the program's own reads and writes no file.
   `flm_host::packages::suggestions` adds the compiled packages (first, in name order) and
   the stems of `Request::bundled` (last; not those of the collections);
   `Prepared::suggestions` and
-  `DocumentPackages::suggestions` carry them, and `front_matter_schema(factories,
-  suggestions)` and `extension_schema(factories, suggestions)` write them as `examples`
+  `DocumentPackages::suggestions` carry them, and `front_matter_schema(fields, factories,
+  suggestions)` (`fields`: the declared metadata fields, each a root property with its
+  schema and marks; `DeclaredFields::defaults()` without a document, so
+  `flm schema --of front-matter` without a document lists only `title`, `author`, `date`, `abstract`) and `extension_schema(factories, suggestions)` write them as `examples`
   of `use` and `initial_use` (and `NAME` of each `math-NAME` for `math`), never as an
-  `enum`. [Extensions](crate::guide::command_line#extensions).
+  `enum`. Both, and a workflow's `settings`, describe each feature through
+  `seed::features_schema`, which describes what one file writes: each feature's settings
+  as `SettingsDecl::source_json_schema` gives them (an entry of a map marked
+  `remove-key-when-value-is-false` may be `false`, a setting marked
+  `set-to-default-with-null` may be `null`, and a place marked
+  `merge-object-key-values` requires no key, so a file may write one field of an entry),
+  with an empty value, the key `enabled` and its shorthand `false` where the file may
+  switch a feature off (not in a workflow's `settings`), and the settings of a feature
+  that no package in use has; a new entry that lacks a required field is
+  reported when the settings are read. `seed::features_definitions` gives the definitions
+  that this schema refers to under `$defs`: each feature's entry, under the feature's name,
+  and the types that the entries refer to; a type is there once when every feature that
+  has a type of this name has an equal one.
+  [Extensions](crate::guide::command_line#extensions).
 
 ### The package `std`, and the program's defaults
 
@@ -1656,8 +1813,36 @@ it off. The host's features of `std`:
 
 - `compose`: assembles an output's entry artifact from its output regions through a
   compose template (a text with named places for those regions), instead of the
-  backend's final stage; `prepare` adds the preference for its stage and selects the
-  pieces the template accepts. A template ships files and folders (`TemplateArtifact::File`,
+  backend's final stage. It contributes the compose template `none` (every piece accepted,
+  nothing around the parts; `compose::none_templates`) for `html`, `text`,
+  `latex-recomposed` and `latex-rendered`, which an output uses when `compose.template`
+  gives it no name (`compose::DEFAULT_TEMPLATE`).
+  `prepare` adds the preference for its stage, selects the
+  pieces the template accepts, and adds the lowering rules the template prefers
+  (`Template::lowering`, the description's key `lowering`) to the plan request after those
+  of the workflow. `compose::check_and_prefer_rules(registry, template, output, request)`
+  adds them only if every name under `lowering` is a rule of the registry and every name
+  under `requires` (`Template::requires`) is a declared piece (`compose::check_names`);
+  otherwise it returns `compose::UndeclaredName { template, output, key, name }`, which
+  `prepare` reports as `PrepareErrorKind::Template` at the place where `compose.template`
+  gives the output its compose template, before the plan is built.
+  Only the templates of the outputs that the
+  workflow makes are checked. In a plan built without the check, a required piece that no
+  feature declares is the Error `flm.compose.template-failed` of the composer. The
+  tables a template reads (`Template::reads`, the description's key `reads`) are read by the
+  composer, which declares them, and given as the value `tables`, each in the form
+  `Table::project` writes. A listed name has no key in `tables` for one of two causes, which
+  the template cannot tell apart: it is no table of the registry, or it is an external table
+  with no value installed in the run (the read of an external table is optional, that of any
+  other table required). A table that the composer of the template's output writes, its
+  artifact set or `flm.compose.html.regions`, is not declared, and is the Error
+  `flm.compose.template-failed` of the composer when it runs, not a `PlanError`. `prepare`
+  does nothing for the listed tables. The data form writes a
+  node as the text `ELEMENT@LINE:COL tree#N/NODE`: a description for a reader, which several
+  nodes can share, a space, and the address, which identifies the node in the run
+  (`ProjectCx::node_ref`); a reference point adds `#INDEX` (the keys of `flm.anchors`,
+  `flm.counters`, `flm.refpoints`). A template ships
+  files and folders (`TemplateArtifact::File`,
   `TemplateArtifact::Folder`; `Template::from_data(.., text, files, folders, place)`
   reads them, and the text the description's `main` gives, through the caller's three readers, and
   `place(path)` gives each file's qualified path) and states the place of its text
@@ -1668,7 +1853,8 @@ it off. The host's features of `std`:
   place, context, shipper)` receive a `&Arc<dyn TemplateShipper>`: `ship(ShippedFile {stem,
   extension, media_type, bytes})` writes the file beside the main file as the artifact
   `compose:<stem>-<digest>` (once per identity per application) and returns its path.
-  The engine `minijinja` (`MinijinjaEngine::new(roots)`, the preparation's `Roots`) offers the
+  The engine `minijinja` (`MinijinjaEngine::new(files)`, `files` an `Arc<dyn
+  flm_host::path_reader::QualifiedPathReader>`, here the preparation's `Roots`) offers the
   statements `include`/`extends`/`import`, the functions
   `include_raw(path)`, `include(path, html=…, NAME=…)`,
   `eval(text, html=…, NAME=…)` and `include_artifact_url(path, media_type=…)`
@@ -1682,7 +1868,9 @@ it off. The host's features of `std`:
   the document's folder or of an extension found in a folder is recorded and watched; no
   statement `macro` or `call`: minijinja is built without its feature `macros`, and
   `import` gives the variables a file sets), and the filter `escape_for(place)` (`html-style`,
-  `html-script`, `html-comment`). An inner template of `include`/`eval` reads the
+  `html-script`, `html-comment`; `latex` for plain text that LaTeX prints, `latex-url` for
+  an address in the first argument of `\href`; no value is escaped automatically in a LaTeX
+  output, and minijinja's own `escape` escapes for HTML). An inner template of `include`/`eval` reads the
   application's values and the named values of its call and of the calls above it, not
   the outer text's own variables; `html` sets its escaping, by default the outer text's.
 - `write`: the `Io` stage `flm.write.files`, the naming scheme, and the render-bound
@@ -1699,23 +1887,29 @@ it off. The host's features of `std`:
   `resvg` (cargo feature `resvg`, which turns on `graphics`: SVG to PNG in
   the program, one pixel per SVG pixel or the rule's `dpi` pixels per inch, rounded up,
   more than 100 million pixels an error; background transparent, white under
-  `transparent_bg: false`; fonts and images as `svg2pdf`) and `magick` (any pair, by
-  running ImageMagick). The inspector, `svg2pdf` and `resvg` read an SVG pixel as
+  `transparent_bg: false`; fonts and images as `svg2pdf`) and `magick` (cargo
+  feature `magick`, which turns on `graphics`: any pair, by running ImageMagick). The inspector, `svg2pdf` and `resvg` read an SVG pixel as
   1/`svg_pixels_per_inch` inch (setting of `graphics-files`, 96 by default).
 - `citations-standard` (cargo feature `citations`): a citation provider that fetches from
-  the arXiv and doi.org through the crate `autocitefetch`, reads bibliography files, or
+  the arXiv, doi.org, Hexagon and GitHub through the crate `autocitefetch`, reads bibliography files through
+  the preparation's reader of qualified paths (`StdParts::reader`), or
   takes a `manual:` key's own text, and formats entries with a citation style (a CSL
   file); it also adds the outputs and workflows `bibtex` and `csl-json`.
-- `compose-standard`: the template engine `minijinja` and the program's own compose
-  templates.
+- `compose-minijinja` (`flm_host::compose_minijinja`): the template engine `minijinja` and
+  the program's own compose templates. Off, a document also needs `compose: {template: none}`
+  or a template of another package and engine, since the program's defaults select `simple`.
 
 Any of them can be switched off in the settings (`flm: {features: {preview: false}}`).
 
-The host also sets the `flm` program's own defaults (`flm_host::stdpkg::defaults`) below
+The host also sets the `flm` program's own defaults (`flm_host::stdpkg::defaults`, a
+`Vec` of feature, key and value as data; in a collection of records only the fields that
+differ from the library's entry) below
 every source a document writes, so a document rendered through `flm-host` can differ from
-one rendered with the library's defaults: footnotes marked a, b, c with their list's
-heading at level 1; figures captioned `Fig.` and tables `Tab.`, both numbered I, II, III;
-the list of cited works at level 1; under the cargo feature `graphics`, `html` images
+one rendered with the library's defaults: footnotes marked a, b, c; figures captioned
+`Fig.` and tables `Tab.`, both numbered I, II, III; the compose template `simple` for the
+four outputs `html`, `text`, `latex-recomposed` and `latex-rendered`
+(`flm_host::stdpkg::default_templates`; the library: `none`);
+under the cargo feature `graphics`, `html` images
 written into the page (`data-uri`, PDF converted to PNG at 192 dots per inch) and
 `latex-rendered` and `latex-recomposed` conversions under `copy` (SVG to PDF, by
 `svg2pdf` where the host has it; GIF to PNG). [The program's defaults](crate::guide::command_line#the-programs-defaults).
@@ -1745,7 +1939,7 @@ and `Record::Progress { fraction, text, row }`; the header is
 `Place` is `file`, `line` (from 1, top of the file, front matter included), `column` (from
 1, in bytes) and, only in a file's parsed content, `offset` (bytes from the top of the
 file) and `end`; content the library made gives its `label` alone. The offsets come from
-`ContentOffsets`, which `session::Built::content_offsets` holds for the input and every
+`flm_host::place::ContentOffsets`, which `session::Built::content_offsets` holds for the input and every
 included file; with `ContentOffsets::new()` no place gets an offset.
 
 `Prepared` also exposes what a describer needs: `profile()`, `profile_package()`,
@@ -1792,8 +1986,9 @@ receives the extensions' `console` lines.
   system's time (`cachette::SystemClock`): the citation crate compares the stored expiry
   times with the system's clock.
 - **Sessions.** `prepare` makes `flm_host::cache::ServiceCaches` from the request's
-  `CacheHost` and gives it to the package `std` (`StdParts::cache`) and to
-  `flm_host::packages::loader(finder, request, files, caches, document)`. `build`
+  `CacheHost` and gives it to the package `std` (`StdParts::cache`) and to the host
+  services `cache` and `programs`, which `flm_host::packages::loader(finder, parts)`
+  receives in `LoaderParts::host_services` (`parts` is a `LoaderParts`). `build`
   attaches to it: a values session opened during a build is shared by every caller of
   that build and closed when the build ends. Every preparation and build of one request
   (the live preview's included) share the caches. Owners open sessions through
@@ -1824,18 +2019,18 @@ receives the extensions' `console` lines.
   calls it after `render` and `check`, and once at the start of `watch`);
   `Manager::instances` and `Manager::remove_instances` back `flm cache list` and `flm cache
   clean`.
-- **Host services on the loader.** `packages::loader` offers `files`
+- **Host services on the loader.** `prepare` gives `packages::loader` the services `files`
   (`host_files::FilesService`) and `cache` (`host_cache::CacheService`: `get`, `put`,
   `remove` on a values cache the caller's package declares under `caches`; keys any JSON,
   hashed; blobs `{text}` or `{base64}`; `get` answers `freshness` and `refresh` for
   volatile values) always, and `programs` (`host_programs::ProgramsService`: `find`,
   `run`; `run`'s argument `cache` links declared folder caches into the run's temporary
-  folder) when `Request::offer_programs` (cargo feature `fs`), and `download`
+  folder) when `Request::offer_programs` (cargo feature `host-programs`), and `download`
   (`host_download::DownloadService`: `get { url }` answering `{ content, media_type,
   warning? }`, protocol `flm_ext::host::download`) when `Request::downloads` gives a
   downloader. `Roots` (`flm_host::roots`, `Roots::new(extensions_by_name, std_files,
   files, document_folder)`, `.with_downloads(downloads, caches)`) reads every qualified path
-  of a preparation for `files`, `minijinja` and the citations; `Roots::read` answers a
+  of a preparation for `files`, `download`, `minijinja` and the citations; `Roots::read` answers a
   `RootsFile { bytes, media_type, warning }`. A program on `flm-ext`
   alone offers only what it registers with `ExtensionLoader::with_host_service`; the
   shipped `math-mathjax` declares `cache`, so such a program registers a service named
@@ -1859,28 +2054,35 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
   after)` on the calling thread until `Handle::stop`. It prints nothing and handles no
   signal; one preview per document, each on its own thread, sharing one `viewer_settings()`
   value. FLM's desktop application (`flm-app/` in FLM's repository) runs on it.
+  `serve_viewer_settings(&viewer)` → `Result<watch::server::ViewerServer, ServeError>`:
+  the server of the viewer settings alone (no document, no build) on a port the system
+  chooses, editors found as `Preview::start` finds them; `url()` is its Preferences page
+  (`/.flm-preview/preferences`); it shares `viewer` with the previews, so a change made
+  through any of them reaches every page; dropping it stops it.
 
 - **Loop** (cargo feature `watch`): `Watch::new(request, files, compiled:
   Vec<PackageFactory>)`, `.watching_files()` to watch the disk, `.handle()` for a
   `Handle`, `.run(|event| …)`. It builds the document, then builds again whenever a file
   the last build attempt read changes (found or not, also when the attempt stopped
   early) or the handle asks, one build at a time; it prepares again only when
-  `Prepared::is_current` is false. The request is used as given (`continue_with_errors`
-  and `options` included), except that `Watch::new` keeps the output in memory, resets
-  the request's `output_folder` to its default, and `set_profile` replaces `profile`; the
-  exports use the request as given. `.preview_settings(watch::build_settings())` puts the
-  settings of a served page before the request's (source spans on; the preview's script
-  and stylesheet and the HTML backend's stylesheet of the error marks required); exports
-  leave them out. `.writing_to(sink, naming)` (from `output::disk_destination(path)`)
-  writes each ended build's files to disk as `flm render -o` does (`watch::written`;
-  `Built::written`: `Some(Ok(Written { folder, files }))` or `Some(Err(WriteError))`,
-  `ReadByBuild` when a file of the build is a file it read, nothing written then);
-  without it, no file is written. The page script starts only on a page served over
-  HTTP(S).
-- **Handle**: `stop()`, `build_again()`, `set_profile(name)` (the profile of the next
-  builds; clears `format`; never written to the document) — each of these three first
-  cancels the build under way, as a changed file does (an export is never cancelled, and
-  asking for one cancels nothing); `progress()` → `Option<watch::BuildProgress>`
+  `Prepared::is_current` is false or the request was changed. The request is used as given
+  (`continue_with_errors` and `options` included), except that `Watch::new` keeps the
+  output in memory and resets the request's `output_folder` to its default; a handle
+  changes it for the next builds; the exports use the request as given.
+  `.preview_settings(watch::build_settings())` puts the settings of a served page before
+  the request's (source spans on; the preview's script and stylesheet and the HTML
+  backend's stylesheet of the error marks required); exports leave them out.
+  `.writing_to(sink, naming)` (from `output::disk_destination(path)`) writes each ended
+  build's files to disk as `flm render -o` does (`watch::written`; `Built::written`:
+  `Some(Ok(Written { folder, files }))` or `Some(Err(WriteError))`, `ReadByBuild` when a
+  file of the build is a file it read, nothing written then); without it, no file is
+  written. The page script starts only on a page served over HTTP(S).
+- **Handle**: `stop()`, `build_again()`, `change_request(|request| …)` (changes the
+  request of the next builds, on the loop's thread; no effect on `input`, `sink`,
+  `output_folder`, nor on `naming` under `writing_to`), `set_profile(name)` (a change of
+  the request: sets `profile`, clears `format`; never written to the document) — each of
+  these four first cancels the build under way, as a changed file does (an export is never
+  cancelled, and asking for one cancels nothing); `progress()` → `Option<watch::BuildProgress>`
   (`sheet`, `expected`: the last handed-over build's `measure` over
   `expected_durations()`, `origin: Instant`; `None` between builds), `export_name(profile)` (the
   export's name `STEM.EXT`), `export_place(profile)` (an `ExportPlace { folder, name }`,
@@ -1897,10 +2099,11 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
   `flm_host::watch::Built`, not the session's `Built`: the update `update::Update` with
   the build number, what the page must do, the output regions and files that changed and
   the problems; the output now current; the profile; the last successful `Prepared`; the
+  run, `Option<Arc<Run>>`, `None` when the build stopped with an error; the
   `snapshot::Snapshot`, with the problems and the processed document's headings, labels
   and constructs by place) or `Watcher` (a problem of the file watcher; the loop
   continues). `watch::update`, the comparison of two builds, performs no input or output
-  and is compiled without the cargo feature.
+  and is compiled under the cargo feature `watch-update`, which `watch` turns on.
 - **Server**: `watch::server::Server::start(port, document, handle, editors, &viewer,
   openings, settings, services)` serves the output from memory on the loopback address, the tools
   page at `/.flm-preview/` and the stream (with `progress {"text"}` messages, at most four
@@ -1912,8 +2115,9 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
   `.with_command(Option<EditorCommand>)`; `viewer`: the viewer settings of the process,
   one `watch::viewer::SharedViewer::new(ViewerFile::read(Some(author_settings::path_in(&home))))`
   (`~/.flm/settings.json`, the author's settings file: the viewer keys at its top level
-  beside other programs' keys such as `open_in`; `author_settings::read`/`write` keep
-  unknown keys; `ViewerError` is `Refused(String)` or `File(AuthorSettingsError)`) (or
+  beside other programs' keys such as `open_in` and `citations_github_token` (the `flm`
+  program's GitHub token, `CitationsHost::github`); `author_settings::read`/`write` keep
+  unknown keys, and `write` the file's permissions; `ViewerError` is `Refused(String)` or `File(AuthorSettingsError)`) (or
   `ViewerFile::in_memory()`) given to every server, so that a change through one reaches
   the pages of all; `openings` receives each `Opening`;
   `settings`: `watch::settings::DocumentSettings::on_disk(front_matter_schema,
@@ -1929,6 +2133,102 @@ preview](crate::guide::command_line#watching-a-document-the-live-preview).
   of the request, which waits for the author.
 - A program that updates pages its own way follows [a page updated in
   place](crate::guide::rendering#a-page-updated-in-place).
+
+## The parts of `flm-host` in a host of your own
+
+A program on `flm-core` with its own host services takes single modules of `flm-host` with
+`default-features = false` and their cargo features. The *parts* are all modules but
+`stdpkg`, `session` and `watch`, which are the *assembly*: they combine the parts for
+documents in files. The feature of a part turns on those of the parts it uses, and never one
+of the assembly. The table lists the features of all parts, and the two features of the
+assembly that do not turn on `session`: `stdpkg`, and `watch-update`, which compiles a piece
+of the module `watch`. The features `session` and `watch` (the loop and the server; turns on
+`session`) are for [the host library](#the-host-library-flm-host). The feature has the
+module's name with `-` for `_`, unless the table says otherwise; `place` (`Place`,
+`Problem`, `ContentOffsets`) and `path_reader` are always compiled.
+
+| Cargo feature | Turns on | Gives (in `flm_host`; without a module: in the module of the feature) |
+|---|---|---|
+| `files` | – | `Files`, `MemoryFiles`, `BuildFiles` (records the files read), `ServiceFiles` |
+| `cache` | – | `CacheHost`, `ServiceCaches`, the re-export `cache::cachette` |
+| `schema` | – | `JsonSchemaChecker` |
+| `yaml` | – | `read(text, first_line)` -> `Node`, `YamlError` (values with their places) |
+| `report` | – | `diagnostic`, `Record` |
+| `preview` | – | `PreviewFeature` |
+| `author-settings` | `fs` | `author_settings::{path_in, read, write}` |
+| `output` | `files` | `Naming`, `Sink`, `MemorySink`, `OutputFolder` |
+| `write` | `output` | `WriteFeature::new(namer, sink)` |
+| `download` | `cache` | `Downloads`, `Downloader`; no downloader |
+| `seed` | `yaml` | `split`, `read_seed`, `read_metadata`, `front_matter_schema` |
+| `settings` | `yaml` | `add_block`, `add_assignment`, `Origin`, `Source` |
+| `inclusion` | `files`, `seed` | `Inclusion::new(files, fields, checker)`, `checker` an `Arc<dyn SchemaChecker>` |
+| `graphics` | `files`, `output` | `graphics::graphics_files::GraphicsFilesFeature::new(config, files, output)` |
+| `citations` | `cache`, `files`, `yaml`, `download` | `citations::citations_standard::CitationsStandardFeature::new(config, reader, host, caches)`; no fetcher |
+| `compose-minijinja`, `compose-minijinja-templates` | the second: the first, `files`, `yaml` | below |
+| `roots` | `files`, `cache`, `download` | `Roots`, a ready `QualifiedPathReader` |
+| `host-files`, `host-download` | – | `FilesService::new(reader)`, `DownloadService::new(reader)` |
+| `host-cache` | `cache` | `CacheService::new(caches)` |
+| `host-programs` | `fs`, `cache`, `files` | `ProgramsService::new(caches)` |
+| `extensions` | `files`, `yaml` | `extensions::{ExtensionFinder, ExtensionFolder, MissingFolder}`, `bundled::{Bundled, BundledSource}`, `static_files::StaticFiles` |
+| `packages` | `extensions`, `seed` | `packages::{loader, LoaderParts, catalog, resolve}` |
+| `stdpkg` | `write`, `preview`, `compose-minijinja-templates`, `roots`, `cache`, `files`, `output` | the package `std`: `factory(StdParts)`, `defaults` |
+| `watch-update` | `output`, `report`, `settings`, `preview` | `watch::{update, snapshot, build_settings}` |
+
+Features that add items to these modules: `fs` (turns on nothing: `files::DiskFiles`,
+`output::DiskSink`), `sqlite` (`cache`), `download-ureq` (`download`:
+`download::network_downloader`), `citations-ureq` (`citations`: `citations::network_fetcher`),
+`magick` (`graphics`, `cache`: `GraphicsFilesFeature::with_magick(MagickConverter::new(program,
+caches))`), `svg2pdf` and `resvg` (`graphics`), and the engines `js`, `wasm`, `native`
+(`packages`). `parallel` and `docs` turn on those of `flm-core`.
+
+- **One reader.** The engine `minijinja`, the citation provider and the services `files` and
+  `download` each take an `Arc<dyn flm_host::path_reader::QualifiedPathReader>`: write one (step
+  1 below), or take `Roots`, and give it to all of them.
+- **The loader.** `packages::loader(&finder, parts)` returns an `Arc<flm_ext::ExtensionLoader>`.
+  `finder`: `Arc<ExtensionFinder>`, from `ExtensionFinder::new(build_files, service_files,
+  folders)`; the caller reports `finder.missing_folders()` (the required folders that cannot be
+  listed), the loader does not. `parts`: `LoaderParts { extensions_by_name, host_services, bundled,
+  log_sink, .. }`, and `collections` and `wasm_host` under `wasm`, `js_host` under `js`;
+  `LoaderParts::new()` offers no service and no extension. `host_services` is a
+  `Vec<Arc<dyn flm_ext::host::HostService>>`: services of `flm-host`, your own, or both. For the
+  root `ext+NAME`, answer in your reader from a clone of `extensions_by_name`
+  (`ExtensionsByName::files(name)`).
+
+Code of a loader: [the same section of the guide for
+people](crate::guide::embedding#the-parts-of-the-host-library-for-a-host-of-your-own).
+
+### The template engine `minijinja` in a host of your own
+
+A program on `flm-core` with its own host services takes the engine `minijinja` and the
+built-in compose templates from `flm-host` with `default-features = false` and one of two
+cargo features (minimum Rust 1.88 either way):
+
+- `compose-minijinja`: `flm_host::compose_minijinja::{MinijinjaEngine,
+  ComposeMinijinjaFeature}`; the templates are your own.
+- `compose-minijinja-templates` (turns on the first): also
+  `flm_host::compose_minijinja::templates::{std_templates, std_files}`, both taking the name
+  of your package. The files are compiled in, among them the Latin Modern fonts of the `html`
+  template `article`, under the GUST Font License
+  (`templates/html/article/latin-modern/GUST-FONT-LICENSE.txt` in `std_files`).
+
+Neither compiles `session`, so no `prepare`, no `Roots`, no package `std`. Steps:
+
+1. Implement `flm_host::path_reader::QualifiedPathReader`:
+   `read(&self, path: &flm_ext::paths::QualifiedPath) -> Result<Option<ReadFile>, PathReadError>`
+   (`Debug + Send + Sync`). Match `path.root()`: for `Root::Std`, answer from
+   `std_files(PACKAGE)` with `flm_ext::source::ExtensionFiles::read_bytes("", path.path())`
+   (the built-in templates read their stylesheets there); serve the other roots you want
+   (`Root::Doc`, …); refuse the rest with `PathReadError::new(message)`, a complete message
+   in one line with no final period (the engine writes the place of the read after it). `Ok(None)`: no such file. `ReadFile::new(bytes)` leaves
+   `media_type` and `warning` at `None`, which are for the root `https` only.
+2. Register both features in your package: `compose::ComposeFeature::new(PACKAGE)` of
+   `flm-core` and `ComposeMinijinjaFeature::new(templates, MinijinjaEngine::new(Arc::new(reader)))?`,
+   `templates` being `std_templates(PACKAGE)?`, a selection of them, your own, or none.
+3. In the plan's `Overrides`, `prefer: vec![compose::stage_name("html").into()]` and
+   `render_options` with `ComposeOptions { template: TemplateChoice::Name("article".into()),
+   ..Default::default() }`.
+
+Code: [the same section of the guide for people](crate::guide::embedding#the-template-engine-minijinja-in-a-host-of-your-own).
 
 ## Describing an environment: `flm-info`
 

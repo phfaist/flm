@@ -97,6 +97,10 @@ const NEEDS_MORE_THAN_AMSMATH: &[&str] = &[
     r"\odmatrixel",
 ];
 
+/// The uses whose replacement holds a text command.
+const WITH_TEXT: &[&str] =
+    &[r"\bit{0}", r"\bitstring{0110}", r"\gate{C-not}", r"\AND", r"\XOR", r"\CNOT", r"\NOT", r"\NOOP"];
+
 /// The name of the macro a use calls: the control word it begins with.
 fn macro_name(use_: &str) -> &str {
     let end = use_[1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(use_.len(), |i| i + 1);
@@ -125,13 +129,20 @@ fn each_macro_is_replaced_in_the_text_output() {
     }
 }
 
+/// The renderer receives the source of the replacement. The text of the uses [`WITH_TEXT`] is
+/// content of the page, as for the replacement written in the formula.
 #[test]
 fn each_macro_is_replaced_in_the_formula_the_web_page_hands_the_renderer() {
     let registry = registry();
     for (use_, expected) in MACROS {
         let (html, diagnostics) = html_of(&registry, &format!(r"\({use_}\)"));
         assert_only_unchecked_output(&workflow_plan(&registry, html::WORKFLOW), &diagnostics);
-        assert!(html.contains(&format!(r"\({}\)", handed(expected))), "{use_}: {html}");
+        let written = format!(r"\({}\)", handed(expected));
+        if WITH_TEXT.contains(use_) {
+            assert_eq!(html, html_of(&registry, &written).0, "{use_}");
+        } else {
+            assert!(html.contains(&written), "{use_}: {html}");
+        }
     }
 }
 

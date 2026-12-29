@@ -11,7 +11,7 @@
 //! ([`NumberSource`](crate::model::aspects::NumberSource)) specifies, and
 //! writes a [`CounterRecord`] to the counter table [`COUNTERS`], with the
 //! place where the point is written, the span of its node as the table of
-//! reference points carries it ([`Counters::own_point`] reads it for a
+//! reference points carries it ([`Counters::resolve_own`] reads it for a
 //! copy).
 //!
 //! A counter record contains the counter value of a reference point, and not

@@ -7,7 +7,7 @@
 //! Each extension has a cargo feature of its own, named after its folder in the crate:
 //!
 //! - `lecturenotes` (the folder `data/`, the engine `data`);
-//! - `letter` and `math-mathjax` (the folder `js/`, the engine `js`);
+//! - `jsuserdefs`, `letter` and `math-mathjax` (the folder `js/`, the engine `js`);
 //! - `flmdoc`, `math-techxt`, `phfpack`, `profile-pdf-latex`, `profile-tty` and
 //!   `syntax-highlight` (the folder `rust/`, extensions written in Rust).
 //!
@@ -243,6 +243,7 @@ mod tests {
     feature = "phfpack",
     not(any(
         feature = "lecturenotes",
+        feature = "jsuserdefs",
         feature = "letter",
         feature = "math-mathjax",
         feature = "flmdoc",

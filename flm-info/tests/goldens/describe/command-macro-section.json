@@ -19,11 +19,67 @@
       },
       {
         "syntax": {
-          "syntax": "key-vals"
+          "syntax": "key-vals",
+          "keys": [
+            {
+              "name": "numbered"
+            },
+            {
+              "name": "toc"
+            },
+            {
+              "name": "alt"
+            },
+            {
+              "name": "pdfbookmark"
+            }
+          ]
         },
         "written": "[options]",
         "name": "options",
-        "layout": "inline"
+        "layout": "inline",
+        "keys": [
+          {
+            "name": "numbered",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          },
+          {
+            "name": "toc",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          },
+          {
+            "name": "alt",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          },
+          {
+            "name": "pdfbookmark",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          }
+        ]
       },
       {
         "syntax": {
@@ -85,7 +141,7 @@
         "flm_core::model::aspects::Sectioning",
         "flm_core::model::aspects::Referenceable"
       ],
-      "number": 50
+      "number": 51
     }
   }
 ]

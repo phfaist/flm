@@ -17,12 +17,16 @@
 //!    handler runs ([`ExtRuntime::register`]) against a façade over the real
 //!    builder.
 //! 4. Later, `flm-core` calls the adapter's stages, rewrite stages,
-//!    expansion hooks and rule bodies wherever the registry holds them, and
-//!    they call the extension's
+//!    assembly stages, expansion hooks and rule bodies wherever the registry
+//!    holds them, and they call the extension's
 //!    [`Stage`](crate::api::core::stage::Stage),
 //!    [`RewriteStage`](crate::api::core::stage::RewriteStage),
+//!    [`AssemblyStage`](crate::api::core::assembly::AssemblyStage),
 //!    [`Expand`](crate::api::lang::rewrites::userdefs::Expand) and
-//!    [`Lower`](crate::api::core::lowering::Lower) objects; a
+//!    [`Lower`](crate::api::core::lowering::Lower) objects, and the objects
+//!    of a piece that is a tree of the document
+//!    ([`BuildPieceNode`](crate::api::core::piece::BuildPieceNode),
+//!    [`ShowsPieces`](crate::api::stdlib::backends::pieces::ShowsPieces)); a
 //!    late-init hook compiles the templates of the extension's user
 //!    definitions once the language is built. A lowering rule the extension
 //!    built is registered by a finalizer, in the build's second round
@@ -30,7 +34,11 @@
 //!    backends (a backend's own stages typed by the tables they write, once
 //!    every feature has declared its tables). A rewrite stage is registered
 //!    at once ([`rewrite::ExtRewriteStage`]): the table it publishes is a
-//!    table of trees, whose type is known.
+//!    table of trees, whose type is known. An assembly stage is registered at
+//!    once too ([`assembly::ExtAssemblyStage`]), and so are a placing
+//!    command (`assembly::declare_placing_command`), a piece that is a tree
+//!    of the document and a command that places pieces
+//!    (`pieces::declare_piece_command`): none writes a table.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -45,6 +53,7 @@ use crate::runtime::ExtRuntime;
 use services::DeclaredServices;
 
 pub mod aspects;
+pub mod assembly;
 pub mod builder;
 pub mod citations;
 pub mod compose;
@@ -60,6 +69,7 @@ pub mod lower;
 pub mod names;
 pub mod node;
 pub mod payloads;
+pub mod pieces;
 pub(crate) mod progress;
 pub mod rewrite;
 pub mod services;

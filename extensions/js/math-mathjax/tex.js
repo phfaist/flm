@@ -30,11 +30,12 @@
 //     the line's start.
 //
 // The nodes are written as follows: a node of MathJax's (a macro, an
-// environment) and a character run as their source as written; a group as
-// its delimiters around its content; `\ensuremath{…}` (the `math` feature's
-// `flm.math.ensuremath`) as its argument's content alone, the command left
-// out, since inside a formula it stands for its argument; a text command as
-// a hole; a comment as
+// environment) as its source as written; a character run as its characters,
+// which the source does not hold where the template of a definition computed
+// them (a number, the value of a placeholder); a group as its delimiters around its content;
+// `\ensuremath{…}` (the `math` feature's `flm.math.ensuremath`) as its
+// argument's content alone, the command left out, since inside a formula it
+// stands for its argument; a text command as a hole; a comment as
 // one space (the comment takes in its line end, so that dropping it would run
 // the tokens on either side together: `\alpha%c` then `b` on the next line
 // is `\alpha b`, not `\alphab`). Where the TeX written so far ends with a
@@ -142,7 +143,7 @@ class Builder {
       this.text(`\\end{${node.name()}}`);
       return;
     }
-    this.text(node.span_content());
+    this.text(node.chars() ?? node.span_content());
   }
 }
 

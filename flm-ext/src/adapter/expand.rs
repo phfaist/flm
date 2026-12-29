@@ -25,6 +25,12 @@
 //! an answer naming nodes this call did not stage) recovers the use site as
 //! its literal text with the Error `flm.ext.handler-failed`.
 //!
+//! A default without a value does not end the pass: when the use site leaves
+//! out an argument whose default refers to an extra placeholder,
+//! [`Expander::argument_values`] answers [`ExtError::Core`] of kind
+//! `flm.userdefs.bad-placeholder`. A hook may catch this error; a hook that
+//! propagates it fails, and the use site is recovered as above.
+//!
 //! # The definition façades
 //!
 //! A variant owns the definition's `Arc` and the mode, which a use site's
@@ -45,6 +51,7 @@
 use std::sync::Arc;
 
 use flm_core::lang::rewrites::userdefs::{
+    BadPlaceholder, PlaceholderProblem,
     CompiledTemplate as CoreCompiledTemplate, DefinitionBindings as CoreDefinitionBindings, Expand as CoreExpand,
     ExpandCx as CoreExpandCx, ExpandError, ExpandPolicy, Expander as CoreExpander, Expansion as CoreExpansion,
     ExtraValues as CoreExtraValues, ModeVariant as CoreModeVariant, PlaceholderBindings as CorePlaceholderBindings,
@@ -54,15 +61,16 @@ use flm_core::lang::{Flm, FlmDiagnostic};
 use flm_core::model::element::element_of;
 use flm_core::techy::core::node::{BuildId, NodeKind, NodeRef};
 use flm_core::techy::core::Lang;
+use flm_core::techy::error::DiagnosticInfo;
 use flm_core::techy::source::TextContent;
 
 use crate::adapter::diag::ExtCondition;
 use crate::adapter::names::Owner;
 use crate::adapter::node::NodeFacade;
-use crate::adapter::values::diagnostic_to_core;
+use crate::adapter::values::{diagnostic_to_core, diagnostic_value_to_json};
 use crate::api::lang::mint::Mode;
 use crate::api::lang::rewrites::userdefs::{
-    CompiledTemplate, Expand, ExpandCx, Expander, Expansion, ModeVariant, PlaceholderBindings, PlaceholderRef, Staged,
+    ArgumentValues, CompiledTemplate, Expand, ExpandCx, Expander, Expansion, ModeVariant, PlaceholderBindings, PlaceholderRef, Staged,
     UserDefinition,
 };
 use crate::api::techy::error::Diagnostic;
@@ -130,7 +138,7 @@ impl CoreExpand for ExtExpand {
         match answer {
             Ok(expansion) => Ok(expansion),
             Err(error) => {
-                let handler = format!("the expansion hook of `{}`", element_of(&node).name);
+                let handler = format!("Expansion hook of ‘{}’", element_of(&node).name);
                 let diagnostic =
                     FlmDiagnostic::error(ExtCondition::handler_failed(&error, &handler), node.span().clone());
                 Ok(CoreExpansion::Emit(xp_facade.xp.recover(cx_facade.cx, node, diagnostic)?))
@@ -176,6 +184,16 @@ fn same_node(a: NodeRef<'_, Flm>, b: NodeRef<'_, Flm>) -> bool {
 /// A failure of the pass, as the hook sees it.
 fn core_error(error: &ExpandError) -> ExtError {
     ExtError::Core { kind: "expand".to_string(), detail: error.to_string(), data: serde_json::Value::Null }
+}
+
+/// The condition `condition`, as the hook sees it: [`ExtError::Core`] whose kind is the
+/// condition's identifier, with its message and its data.
+pub(crate) fn condition_error(condition: &impl DiagnosticInfo) -> ExtError {
+    ExtError::Core {
+        kind: condition.identifier().to_string(),
+        detail: condition.to_string(),
+        data: diagnostic_value_to_json(&condition.serializable_data()),
+    }
 }
 
 /// What was lent to one call: the context (by its address) and the use site.
@@ -389,6 +407,38 @@ impl Expander for ExpanderFacade<'_, '_> {
         }
     }
 
+    fn argument_values<'t>(&mut self, site: &dyn Node<'_>, variant: &dyn ModeVariant) -> Result<ArgumentValues<'t>, ExtError> {
+        const METHOD: &str = "argument_values";
+        self.lent.check_site(METHOD, site)?;
+        let site = self.lent.site;
+        let xp = &mut *self.xp;
+        let mut answer = None;
+        variant.with_core(Token::new(), &mut |variant| {
+            answer = Some(xp.argument_values(site, variant).map_err(|error| {
+                let unresolvable = error.bad_placeholder().map(|reference| {
+                    let definition = variant.template().definition();
+                    condition_error(&BadPlaceholder::new(definition, reference, PlaceholderProblem::Unresolvable))
+                });
+                (error, unresolvable)
+            }));
+        });
+        match answer {
+            Some(Ok(values)) => Ok(ArgumentValues::from_core(values)),
+            Some(Err((_, Some(unresolvable)))) => Err(unresolvable),
+            Some(Err((error, None))) => {
+                let reported = core_error(&error);
+                self.failure.get_or_insert(error);
+                Err(reported)
+            }
+            // The variant of a definition with no compiled variant for its mode, which
+            // `variant_for_use` never answers.
+            None => Err(ExtError::Argument {
+                method: METHOD.to_string(),
+                detail: "the variant must come from a compiled definition".to_string(),
+            }),
+        }
+    }
+
     fn diagnose(&mut self, diagnostic: Diagnostic) -> Result<(), ExtError> {
         let diagnostic = self.diagnostic(diagnostic)?;
         self.xp.diagnose(diagnostic);
@@ -478,14 +528,16 @@ impl CompiledTemplate for CompiledTemplateFacade {
 }
 
 /// The placeholders of `template`, in its tree's storage order, each with the
-/// text of its substitution argument.
+/// text of its substitution argument and the function it is given to.
 pub(crate) fn placeholder_refs(template: &CoreCompiledTemplate) -> Vec<PlaceholderRef> {
     template
         .placeholders()
         .map(|(node, reference)| PlaceholderRef {
             written: reference.written.clone(),
             target: reference.target.clone(),
+            path: reference.path.clone(),
             substitution: template.substitution_text(node),
+            function: template.function_call(node).map(|call| call.function.name().to_string()),
         })
         .collect()
 }

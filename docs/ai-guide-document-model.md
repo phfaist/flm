@@ -25,7 +25,10 @@ here. Full treatment: [The document model](crate::guide::document_model).
   identity](crate::guide::concepts_overview#names-and-identity)).
 - **A document has no structure of its own**: no front matter, no chapters, no parts.
   Its structure is computed from the headings in its content. Its metadata (title,
-  authors, date) is an option value bound on the document, not part of its trees.
+  authors, date, abstract, any other key; [`DocMeta`](crate::stdlib::features::metadata::DocMeta),
+  data checked against the declared fields) is an option value bound on the document, not
+  part of its trees; its FLM texts are parsed by the stage `flm.metadata.parse` into the
+  table `flm.metadata.parsed`, and `\metadata{path}` shows one as a synthesized value.
 - **Document order is one operation**,
   [`DocContent::walk`](crate::model::doc::DocContent::walk).
 - **A parse is tolerant**: a problem in the source is a diagnostic, and the tree covers
@@ -188,11 +191,14 @@ else ([`Doc`](crate::model::doc::Doc)).
      ([`resolve`](crate::model::doc::DocContent::resolve), which refuses a placement that
      would break the walk with a [`PlacementError`](crate::model::doc::PlacementError)).
      The library uses it for an included file that opens with a heading (a heading input,
-     placed by [`assemble`](crate::model::assemble::assemble)); an embedding program may
-     use it to assemble a document from several fragments.
-- [`Doc::new`](crate::model::doc::Doc::new) and
-  [`Doc::with_options`](crate::model::doc::Doc::with_options) build a document from its
-  content and the option values bound on it.
+     placed by [`assemble`](crate::model::assemble::assemble)) and for a tree that an
+     assembly stage places at a site; an embedding program may use it to assemble a
+     document from several fragments.
+- [`make_doc`](crate::core::assembly::make_doc)`(content, options, &registry)` is the only
+  way to make a [`Doc`](crate::model::doc::Doc): the content, the option values bound on
+  the document, and the diagnostics of its assembly
+  ([`Doc::assembly_diags`](crate::model::doc::Doc::assembly_diags), reported by every run
+  after the parse diagnostics). It runs the registry's assembly stages (below).
 
 **The walk** ([`DocContent::walk`](crate::model::doc::DocContent::walk)): the traversal
 list in order, each tree entered at most once (a tree that no node places and that is not
@@ -219,6 +225,42 @@ the including file's tree at the command and inserted in place of it by the rewr
 [`IncludedFile::heading`](crate::lang::IncludedFile::heading)) becomes a tree of its own,
 placed at the command's node ([content inputs and heading
 inputs](crate::lang::input#content-inputs-and-heading-inputs)).
+
+**Assembly stages and placing commands** ([`crate::core::assembly`]; [making a
+document](crate::guide::document_model#making-a-document)):
+
+- An [`AssemblyStage`](crate::core::assembly::AssemblyStage), registered by a feature
+  ([`FeatureBuilder::assembly_stage`](crate::core::registry::FeatureBuilder::assembly_stage)),
+  runs once in `make_doc`, never in a run and never over a value. It reads the registry
+  and its sites ([`AssemblyCx`](crate::core::assembly::AssemblyCx)), no tree, option
+  value or table, and returns finished fragments
+  ([`AssemblyOut`](crate::core::assembly::AssemblyOut)): `add(Position::Before |
+  Position::After, fragment)`, `place(&site, fragment)`, `error_at(&site, condition)`
+  (an Error at the use; a site gives no span), and `report(diagnostic)` (a diagnostic in
+  a source that the stage made).
+- Order of the walk: the trees added before (by stage, in the registry's order of the
+  stages, [`FlmRegistry::assembly_stages`](crate::core::registry::FlmRegistry::assembly_stages)),
+  the author's trees, the trees added after. An added tree takes a `TreeId` after the
+  author's trees, so the author's trees keep theirs; the first tree of the walk is not
+  always an author's tree (with the standard features, it is the tree of the table of
+  contents). An added tree is a tree of the document in every respect (rewritten,
+  numbered, listed in the table of contents).
+- A placing command ([`crate::lang::placing`], declared with
+  [`crate::stdlib::placing`]) is a block command whose node carries the same mark as a
+  heading input's `\input` ([`is_placing`](crate::lang::placing::is_placing)). A site
+  ([`Site`](crate::core::assembly::Site)) is one use in an author's tree; `make_doc`
+  collects the sites in walk order (as parsed) and gives each stage those of the
+  commands its [`AssemblyDecl`](crate::core::assembly::AssemblyDecl) lists. One tree at
+  most per site (a second: [`TwoTreesAtSite`](crate::core::assembly::TwoTreesAtSite));
+  no tree: the command writes nothing.
+- Each placing command is listed by exactly one stage, else the registry build fails
+  ([`BuildError::PlacingCommandWithoutStage`](crate::core::registry::BuildError::PlacingCommandWithoutStage),
+  [`BuildError::PlacingCommandTwoStages`](crate::core::registry::BuildError::PlacingCommandTwoStages)).
+- As for `\input`: refused in a user definition
+  ([`PlacingInDefinition`](crate::lang::placing::PlacingInDefinition)); a copy that an
+  expansion makes places nothing and is reported (`flm.run.placed-twice`); a removed site
+  removes its tree. A use in an added tree or in a synthesized value is an Error
+  ([`PlacingOutsideDocument`](crate::lang::placing::PlacingOutsideDocument)).
 
 ## Tree states
 
@@ -251,15 +293,17 @@ keyed by node address.
   [`RestrictedInterior`](crate::lang::RestrictedInterior) says what such an interior
   still recognizes).
 - **Opaque regions**: an opaque region is a part of a tree that the rewrite passes carry
-  over untouched (mathematics and verbatim content, any run parsed in math mode, the
-  content of an opaque wrapper); the lowering copies mathematics and verbatim content
-  unchanged and writes an opaque wrapper through its children ([opaque
+  over untouched (mathematics and verbatim content, the content of an opaque wrapper, the
+  entries of a key-value or comma-separated argument except for the content of each
+  value); the lowering copies mathematics and verbatim content unchanged and writes an
+  opaque wrapper through its children ([opaque
   regions](crate::guide::concepts_overview#opaque-regions)). An opaque wrapper is a group
   with no delimiters (`FlmGroupType::OpaqueWrapper`, element `flm.opaque-wrapper`) that
   the parser places around the content of an argument or a body declared
-  `with_opaque_wrapper()`, of every characters-only group, and of a proof title that
-  begins with a star, so that the element reads that text as typed. Opacity belongs to
-  the region, not to the spelling that opened it.
+  `with_opaque_wrapper()`, of every characters-only group, of every comma-separated
+  argument of plain characters, and of a proof title that begins with a star, so that the
+  element reads that text as typed. Opacity belongs to the region, not to the spelling
+  that opened it.
 
 ## Tables and the store
 
@@ -269,7 +313,7 @@ also a capability ([`Table`](crate::core::data::table::Table)).
 
 | item | what it is |
 |---|---|
-| [`Table`](crate::core::data::table::Table) | the trait of a table's value type. Required: [`absorb`](crate::core::data::table::Table::absorb), how two table pieces combine (a table piece is the part of one table that one stage invocation produced). Optional: [`project`](crate::core::data::table::Table::project) (the serialized form `flm dump` and tests read), [`piece_class`](crate::core::data::table::Table::piece_class) ([`PieceClass`](crate::core::data::table::PieceClass): whether a table piece states a fact about the document as a whole) |
+| [`Table`](crate::core::data::table::Table) | the trait of a table's value type. Required: [`absorb`](crate::core::data::table::Table::absorb), how two table pieces combine (a table piece is the part of one table that one stage invocation produced). Optional: [`project`](crate::core::data::table::Table::project) (the serialized form that `flm dump`, the tests, the stages of extensions and the compose templates read), [`piece_class`](crate::core::data::table::Table::piece_class) ([`PieceClass`](crate::core::data::table::PieceClass): whether a table piece states a fact about the document as a whole) |
 | [`TableName`](crate::core::data::table::TableName) | typed key for a fixed name, `const`-constructible |
 | [`TableHandle`](crate::core::data::table::TableHandle) | typed key for a name computed while the registry is built (`flm.lowered.<backend>`) |
 | [`SingletonTable`](crate::core::data::table::SingletonTable) | a value type with exactly one table |
@@ -316,13 +360,33 @@ reference displays, a formatted citation entry, a piece such as the list of foot
   that its rules write as the xnote's mark); `Own`, content the value holds as its own,
   copied as written.
 - A copy shown again shows the number of what it copies, and writes no anchor: a rule
-  showing its own node's number asks the counter table with
-  [`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)`(point,
-  node.span())`, which answers, for a node of a synthesized value (which the numbering
-  stage never read), the point of the document written at the same span with the same
-  index (none where two share it); the rules of equation lines (`line_frames`), headings,
-  floats, theorems and list items do ([the number of a copied
-  node](crate::guide::numbering#the-number-of-a-copied-node)).
+  showing its own node's number asks with
+  [`own_number`](crate::stdlib::features::numbering::own_number)`(lw, &node, point)`,
+  which answers, for a node of a synthesized value (which the numbering stage never
+  read), the point of the document written at the same span with the same index (none
+  where two share it, unreported); where none is written there, a numbered node has no
+  number and is reported as
+  [`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument); the rules of
+  equation lines (`line_frames`, which carries the condition in
+  [`LineFrame::outside`](crate::stdlib::features::math::frame::LineFrame::outside) for
+  its caller to report), headings, floats, theorems and list items do ([the number of a
+  copied node](crate::guide::numbering#the-number-of-a-copied-node)).
+- A reference point of a value has no anchor
+  ([`own_anchor`](crate::stdlib::features::refs::own_anchor) returns `None`, unreported):
+  nothing can link into a value. A heading in a value keeps `in_toc: true` in its
+  presentation data (`data-flm-toc="true"`), and no table of contents lists it. An xnote
+  in a value that copies nothing of the document is
+  [`xnotes::OutsideDocument`](crate::stdlib::features::xnotes::OutsideDocument).
+- The two `outside-document` Errors are reported by the rules that write FLM's numbers
+  (HTML, text, rendered LaTeX). The recomposed LaTeX reports neither: its rules write a
+  numbered construct, a note or a citation inside a piece as its LaTeX command, LaTeX
+  numbers it (so later numbers of that counter differ from FLM's), and the backend also
+  lowers kept user definitions as synthesized values, where a report would flag valid
+  documents ([pieces in the recomposed
+  LaTeX](crate::guide::rendering#pieces-in-the-recomposed-latex)).
+- A reference in a copy shown again refers to the label to which it refers where it is
+  written, under any rule for the identities of labels
+  ([`target_identity`](crate::stdlib::features::refs::target_identity)).
 - A copy shown again holds no label of what it copies: a display-math environment
   answers `VerbatimWithout` with the `\label` fields of its lines (`Verbatim` where it
   has none, and for `Own`), so the copy declares no label, its catch-up is accepted,
@@ -395,7 +459,7 @@ Placement and document order; one fragment placed twice is two trees:
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::lang::{
     FlmOrigin, FlmSource, LangInputs, ParseOptions, build_language, parse_fragment,
 };
@@ -419,8 +483,7 @@ let third = content.place(body);
 assert_ne!(first, second);
 assert_eq!(content.walk_trees().collect::<Vec<_>>(), [first, second, third]);
 
-let doc = Doc::new(content);
-assert_eq!(doc.content().len(), 3);
+assert_eq!(content.len(), 3);
 ```
 
 ## See also

@@ -11,7 +11,7 @@ use flm_core::model::names::FeatureName;
 use flm_core::lang::mint::{
     ArgDef, ArgLayout, ArgStdKind, DefinitionShape, FlmArgumentParser, BodyDef, CallableKind, ClashKind, ElementDef, FallbackDef, FallbackKind, MintError,
     OverrideDef, ScopedPackageDef, Symbol, FALLBACK_PACKAGE_NAME, FALLBACK_PROVIDER_NAME,
-    FIELDS_PACKAGE_NAME, LANGUAGE_OWNER,
+    FIELDS_PACKAGE_NAME, LANGUAGE_OWNER, UNWRITTEN_PACKAGE_NAME,
 };
 use flm_core::lang::{build_language, BuiltLang, Flm, LangBuildError, LangInputs};
 use techy::core::constructs::{
@@ -574,7 +574,14 @@ fn the_providers_list_the_fallback_gate_and_package_then_every_minted_package() 
     let names: Vec<&str> = lang.providers().iter().map(|provider| provider.name()).collect();
     assert_eq!(
         names,
-        [FALLBACK_PROVIDER_NAME, FALLBACK_PACKAGE_NAME, FIELDS_PACKAGE_NAME, "alpha", "beta"]
+        [
+            FALLBACK_PROVIDER_NAME,
+            FALLBACK_PACKAGE_NAME,
+            FIELDS_PACKAGE_NAME,
+            UNWRITTEN_PACKAGE_NAME,
+            "alpha",
+            "beta"
+        ]
     );
 }
 

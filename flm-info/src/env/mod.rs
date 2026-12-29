@@ -39,6 +39,7 @@ mod workflows;
 
 use std::sync::Arc;
 
+use flm_core::core::piece::{PieceDecl, PieceForm};
 use flm_core::core::plan::Plan;
 use flm_core::core::registry::{ElementKind, FlmRegistry, PackageFactory};
 use flm_core::lang::mint::{CallableKind, ElementDef, ScopedPackageDef, SyntaxDef, TackOnField};
@@ -46,7 +47,7 @@ use flm_core::model::element::ElementSpec;
 use serde::Serialize;
 
 pub use commands::{
-    ArgumentView, BodyView, CommandView, CommandsView, ElementView, FieldView, ScopedPackageView,
+    ArgumentView, BodyView, CommandView, CommandsView, ElementView, FieldView, KeyView, ScopedPackageView,
     UseSiteView,
 };
 pub use entities::{EntityDeclarationView, EntityView, StageStatusView};
@@ -202,8 +203,10 @@ impl Environment {
 
     /// The commands written for the element value `element`: every declaration whose
     /// nodes carry it and, when it is the language's field element (the structural
-    /// element `flm.field`), every tack-on field that a declaration lists among the fields
-    /// of its arguments, since every tack-on field's node carries that element.
+    /// element `flm.field`), every tack-on field that the declaration of a command lists
+    /// among the fields of its arguments, since every tack-on field's node carries that
+    /// element. The fields of a declaration that no document writes are not written
+    /// either, and are not listed.
     pub(super) fn commands_for(&self, element: &Arc<ElementSpec>) -> Vec<CommandRef> {
         let tack_on = Arc::ptr_eq(element, &self.registry.structural().field);
         let mut out = Vec::new();
@@ -211,14 +214,14 @@ impl Environment {
             if Arc::ptr_eq(&def.element, element) {
                 out.extend(command_refs(def, within, None));
             }
-            if tack_on {
+            if let (true, Some(kind)) = (tack_on, def.syntax.kind()) {
                 for field in fields_of(def.syntax.args()) {
                     out.push(CommandRef {
                         kind: CallableKind::Macro,
                         name: field.name.clone(),
                         feature: def.owner.to_string(),
                         within: within.map(|package| package.name.to_string()),
-                        field_of: def.syntax.kind().map(|kind| CommandName { kind, name: written_name(def) }),
+                        field_of: Some(CommandName { kind, name: written_name(def) }),
                     });
                 }
             }
@@ -270,14 +273,17 @@ pub(crate) fn written_name(def: &ElementDef) -> String {
     }
 }
 
-/// Every tack-on field of the arguments `args`, and of those fields' own arguments, in the
-/// order written.
+/// Every tack-on field of the arguments `args`, of those fields' own arguments, and of the
+/// values of the keys of key-value arguments, in the order written.
 fn fields_of(args: &[flm_core::lang::mint::ArgDef]) -> Vec<&TackOnField> {
     let mut out = Vec::new();
     for arg in args {
         for field in arg.kind.tack_on_fields().unwrap_or_default() {
             out.push(field);
             out.extend(fields_of(&field.args));
+        }
+        for key in arg.kind.key_vals_keys().unwrap_or_default() {
+            out.extend(fields_of(std::slice::from_ref(&key.value)));
         }
     }
     out
@@ -324,6 +330,20 @@ pub(crate) fn is_empty(text: &str) -> bool {
 /// Whether a flag is `false`; for `skip_serializing_if`.
 pub(crate) fn is_false(flag: &bool) -> bool {
     !*flag
+}
+
+/// The feature that declares the piece `piece` of `registry`: the owner of the table that
+/// holds a piece that is a value, or of the piece element of a piece that is a tree of the
+/// document.
+pub(crate) fn piece_owner(registry: &FlmRegistry, piece: &PieceDecl) -> Option<String> {
+    match &piece.form {
+        PieceForm::Value { table } => registry.table_named(table.name()).map(|table| table.def.owner.to_string()),
+        PieceForm::Tree { element, .. } => registry
+            .elements_named(element)
+            .first()
+            .and_then(|idx| registry.element(*idx))
+            .map(|entry| entry.owner.to_string()),
+    }
 }
 
 /// One package of an environment, as [`Environment::packages`] lists it.
@@ -374,7 +394,7 @@ pub struct FeatureView {
     pub elements: Vec<ElementTypeView>,
     /// Everything else the feature declares, by namespace (scoped packages, stages, tables,
     /// capabilities, rules, backends, outputs, workflows, option types, service slots,
-    /// argument roles, styles, scripts, settings keys and the others; see
+    /// argument roles, placeholder functions, styles, scripts, settings keys and the others; see
     /// [`Environment::namespaces`]), in the order of the namespaces; a namespace in which
     /// the feature declares nothing is left out.
     pub declares: Vec<DeclaredView>,

@@ -4,7 +4,8 @@
 //!
 //! The pass makes two walks over a tree (see the [module documentation](super)),
 //! after checking the content of every argument declared movable ([arguments
-//! declared movable](super#arguments-declared-movable)).
+//! declared movable](super#arguments-declared-movable)) and the keys of every
+//! key-value argument ([key-value arguments](super#key-value-arguments)).
 //! The first, the **cut step**, replaces every node of a
 //! [block-transparent](super::transparent) element whose content crosses a
 //! paragraph break or holds a block by the cut parts its element builds. The
@@ -51,25 +52,26 @@
 //! **Inline.** No paragraph is built. The text is resolved (merged and
 //! collapsed), and the whitespace at the edges of the content region is kept. A
 //! node of block role `Block` is kept where it is and reported
-//! ([`BlockInInline`]); a paragraph break is read as one space and reported
-//! ([`ParbreakInInline`]). A displayed item is inline content here as in a
-//! paragraph, and is not reported.
+//! ([`BlockInInline`](super::BlockInInline)); a paragraph break is read as one
+//! space and reported ([`ParbreakInInline`](super::ParbreakInInline)). A
+//! displayed item is inline content here as in a paragraph, and is not
+//! reported.
 //!
 //! **Opaque.** An [opaque
 //! region](crate::guide::concepts_overview#opaque-regions) is copied unchanged,
 //! node for node: the content of a mathematics group, of a verbatim group or
 //! of an opaque wrapper (the group without delimiters that minting places
 //! around the content of an argument or a body declared with one, and of every
-//! characters-only group), a verbatim body, and any run whose nodes were
-//! parsed in math mode (the body of a math-mode environment, the root of a
-//! mathematics snippet). Opacity is a property of the content region, not of
+//! characters-only group), a verbatim body, and any other region of mathematics
+//! (an argument or a body read in math mode, the top level of a mathematics
+//! snippet). Opacity is a property of the content region, not of
 //! the command that opened it, so the different ways of writing mathematics
 //! behave alike. Inside an opaque region,
 //! no text is resolved, no paragraph-break marker is removed or reported (what
 //! a blank line inside mathematics means is checked by the mathematics feature)
 //! and no block-structure hook is called.
 //!
-//! **Text inside mathematics.** Inside an opaque region, the layout step still
+//! **Text inside mathematics.** Inside mathematics, the layout step still
 //! lays out one kind of content region: an argument or a body that a
 //! construct of mathematics reads in *text* mode, such as the argument of a
 //! text command (`\text{…}`). Such a content region is document content, so it
@@ -77,14 +79,27 @@
 //! by its body declaration), with whitespace resolved, typographic substitutions
 //! applied, and a paragraph break reported as in any content region laid out
 //! inline. Everything else in the mathematics around it stays byte for byte
-//! what the author wrote. The parsing mode of a run decides, in both
-//! directions: a run parsed in math mode is opaque wherever it is, and a run
-//! parsed in text mode inside mathematics is content wherever it is. The
-//! exception does not reach inside a verbatim group or an opaque wrapper:
-//! there nothing is laid out, in any parsing mode. Reading verbatim content
-//! changes no mode, and an opaque wrapper keeps everything under it as
-//! written, a formula included: in an argument placed under an opaque wrapper
-//! that holds `$\text{x}$`, the argument of `\text` stays as typed.
+//! what the author wrote, including text read in text mode that the template of
+//! a user definition places there directly, as the first thing in the region or
+//! after other content. The exception does not reach inside
+//! a verbatim group or an opaque wrapper: there nothing is laid out, in any
+//! parsing mode. Reading verbatim content changes no mode, and an opaque
+//! wrapper keeps everything under it as written, a formula included: in an
+//! argument placed under an opaque wrapper that holds `$\text{x}$`, the
+//! argument of `\text` stays as typed.
+//!
+//! **Lists of entries.** A key-value argument or a comma-separated argument
+//! in its list form ([`ArgStdKind::KeyVals`](crate::lang::mint::ArgStdKind::KeyVals),
+//! [`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList)) is data
+//! that its construct reads. Its entries are an opaque region of a third
+//! kind: the keys, the separators and the whitespace and comments around them
+//! are copied as written. One kind of node is still laid out inside it, as a
+//! text command is inside mathematics: the value of a key is an argument of
+//! its own, on a node of its own, and its content is laid out by the
+//! declaration of the key (inline by default). A list under an opaque wrapper
+//! is copied whole, its values included. A key-value argument written in its
+//! plain form (`\item[My tag]`) is one content, laid out by the argument's own
+//! declared layout.
 //!
 //! # Which layout each content region gets
 //!
@@ -115,10 +130,20 @@
 //!   block-level node are reported with the context `argument`. An argument
 //!   whose content stands in a verbatim group or an opaque wrapper (a verbatim
 //!   argument, an argument placed under an opaque wrapper) is opaque, whatever
-//!   its declared layout.
+//!   its declared layout, and so are the entries of a list (above).
+//! - The value of a key of a key-value argument is laid out as an argument is,
+//!   by the layout that the key declares for it.
 //! - The content of a `{…}` group is laid out inline.
 //!
-//! In every case, a run parsed in math mode is opaque.
+//! In every case, a region whose mode is math is opaque. The mode of a region is
+//! that of what holds it, and not that of the nodes in it: the root of the tree
+//! for the top level, the group for the content of a group (a mathematics group
+//! holds mathematics), and for an argument or a body the mode in which it was
+//! read, which is its declared mode or, without one, the mode of the place where
+//! the command is written. The two can differ in the content that the template of
+//! a user definition places. Text read in math mode that stands in a region of
+//! text is content of that region, at its start as in the middle of a sentence:
+//! the region is laid out, and the characters of this text are copied.
 //!
 //! # Text
 //!
@@ -204,8 +229,11 @@
 //!   its first child with a non-empty span, so that a paragraph that begins
 //!   with a created decorator (whose span is empty, on a synthesized source)
 //!   still points at real content. Its parsing state is that of its first
-//!   child that is kept: blank text and whitespace nodes at the head are
-//!   removed, a comment is kept.
+//!   child that is kept (blank text and whitespace nodes at the head are
+//!   removed, a comment is kept). Where this child was read in math mode, such as
+//!   an argument that the template of a user definition places at the start of
+//!   running text, it is instead the state of the first child read in text mode,
+//!   or else that of the nearest node around the paragraph read in text mode.
 //! - A [`Leads`](Placement::Leads) or [`Trails`](Placement::Trails) decorator
 //!   in a content region laid out inline (a `{…}` group, an argument, a
 //!   fragment laid out inline) is placed like any inline node and is not
@@ -214,9 +242,9 @@
 //!   so the pass never builds an empty paragraph, which the
 //!   [checker](super::check) would reject.
 
-// The run's parsing mode alone decides whether a region is opaque: a run parsed in
-// mathematics mode is opaque wherever it stands, and a run read in text mode inside
-// mathematics is content. The argument's or body's declared mode already says which,
+// For mathematics, the mode of the region alone decides whether it is opaque: a region of
+// mathematics is opaque wherever it stands, and an argument or a body read in text mode
+// inside mathematics is content. The argument's or body's declared mode already says which,
 // so the element does not declare it a second time.
 
 // Why the pass drives its own descent: techy's restager has no exit callback, so
@@ -256,14 +284,15 @@ use techy::transform::{Restage, RestageVisitor, RestagedArgument, RestagedSlot};
 
 use super::config::BlocksConfig;
 use super::cut;
-use super::error::{BlockInInline, DecoratorWithoutHome, ParbreakInInline, StructureError};
+use super::error::{DecoratorWithoutHome, StructureError};
 use super::hook::{
     BlockStructure, BlockStructurer, RegionLayout, StructureCx, Structuring, SynthesizedNode,
 };
-use super::movable;
+use super::{keys, movable};
 use super::predicates::{
-    Opacity, Region, argument_layout, group_opacity, is_content, is_math_run, is_opaque_group,
-    is_parbreak, run_holds_blocks, run_opacity, slot_layout,
+    Region, argument_layout, children_opacity, enters_opaque, inline_fault, is_content,
+    is_parbreak, is_raw_chars, placed_node, run_holds_blocks, run_opacity, slot_layout,
+    top_level_opacity,
 };
 use super::text::{Edges, Tape, resolve};
 use crate::model::aspects::{BlockRole, Placement, block_role_of, is_whitespace_of};
@@ -272,7 +301,7 @@ use crate::model::element::{ElementSpec, element_of};
 use crate::lang::ext::TextSourceMap;
 use crate::lang::flm::{Flm, FlmGroupType};
 use crate::lang::guard::{self, GuardPolicy};
-use crate::lang::mint::reads_text_in_math;
+use crate::lang::mint::specs::state_in_mode;
 use crate::lang::origin::{FlmDiagnostic, FlmDiagnostics, FlmSpan};
 use crate::lang::text::is_blank_text;
 
@@ -286,9 +315,11 @@ use crate::lang::text::is_blank_text;
 /// fragment the tree was parsed from
 /// ([`Fragment::layout`](crate::model::doc::Fragment::layout)). `config` holds
 /// the options of text resolution. The conditions the pass reports and
-/// recovers from ([`BlockInInline`], [`ParbreakInInline`],
-/// [`DecoratorWithoutHome`], a node tied to its place in an argument declared
-/// movable ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), and those the
+/// recovers from ([`BlockInInline`](super::BlockInInline),
+/// [`ParbreakInInline`](super::ParbreakInInline), [`DecoratorWithoutHome`], a
+/// node tied to its place in an argument declared movable
+/// ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), an unknown key in a
+/// key-value argument ([`UnknownKey`](crate::lang::mint::UnknownKey)), and those the
 /// elements' aspects report) are pushed onto `diags`, and the tree is still
 /// returned.
 ///
@@ -388,6 +419,7 @@ fn structure_on_worker_thread(
     policy: GuardPolicy,
     diags: &mut FlmDiagnostics,
 ) -> Result<Arc<NodeTree<Flm>>, StructureError> {
+    keys::report_unknown_keys(tree, diags);
     movable::report_tied_in_movable_arguments(tree, diags);
     let cut = cut::cut(tree, policy, diags)?;
     let mut pass = Pass::new(layout, config, diags);
@@ -472,25 +504,19 @@ impl RestageVisitor<Flm, (), ()> for Pass<'_> {
         }
         self.note_placed(&node);
         // Opaque regions are carried over verbatim: no hook, no layout, no text
-        // resolution. The one exception is a construct of mathematics that
-        // reads a region of its own in text mode — a text command, whose
-        // argument is document content: that region is laid out like any
-        // other, and the rest of the node is carried over unchanged. The
-        // exception holds in mathematics only; a verbatim group or an opaque
-        // wrapper met there opens a region opaque in any mode, where it does
-        // not apply.
-        match self.region {
-            Region::Raw(Opacity::AnyMode) => return Ok(Restage::Descend(())),
-            Region::Raw(Opacity::Math) => {
-                if is_opaque_group(&node) {
-                    return Ok(Restage::Emit(self.group_node(cx, node)?));
-                }
-                if reads_text_in_math(&node) {
-                    return Ok(Restage::Emit(self.callable_node(cx, node)?));
-                }
+        // resolution. The exceptions are the nodes that `enters_opaque` names,
+        // each in one kind of region: inside mathematics, a construct that reads
+        // a region of its own in text mode (a text command, whose argument is
+        // document content); inside a list of entries, the value of a key. That
+        // region or value is laid out by its declaration, and the rest of the
+        // node is carried over unchanged. A verbatim group or an opaque wrapper
+        // met in either kind of region opens a region opaque in any mode, where
+        // neither exception applies.
+        if let Region::Raw(opacity) = self.region {
+            if !enters_opaque(opacity, &node) {
                 return Ok(Restage::Descend(()));
             }
-            Region::Blocks | Region::Inline => {}
+            return Ok(Restage::Emit(self.default_node(cx, node)?));
         }
         if let Some(hook) = element_of(&node).aspect::<dyn BlockStructure>() {
             let mark = self.synthesized.len();
@@ -516,15 +542,12 @@ impl Pass<'_> {
         cx: &mut StructureCx<'_>,
         node: NodeRef<'_, Flm>,
     ) -> Result<Vec<BuildId>, StructureError> {
-        if node.is_list() {
-            let run: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-            let layout = self.root_layout(&run);
-            let out = self.lay_out(cx, &run, layout, "fragment")?;
-            return Ok(vec![copy_over(cx, &node, out)?]);
-        }
-        let run = vec![node];
+        let run = if node.is_list() { node.children().iter().collect() } else { vec![node] };
         let layout = self.root_layout(&run);
         let out = self.lay_out(cx, &run, layout, "fragment")?;
+        if node.is_list() {
+            return Ok(vec![copy_over(cx, &node, out)?]);
+        }
         if out.len() == 1 {
             return Ok(out);
         }
@@ -534,11 +557,15 @@ impl Pass<'_> {
         Ok(vec![mint(cx, kind, span, state, out)?])
     }
 
-    /// The layout of the top level: the fragment's layout, with
+    /// The layout of the top level: opaque when it is mathematics
+    /// ([`top_level_opacity`]), and otherwise the fragment's layout, with
     /// `InlineOrBlocks` meaning blocks when the run holds a paragraph break or
     /// a block-level node, the same test as for an argument declared
     /// `InlineOrBlocks`.
     fn root_layout(&self, run: &[NodeRef<'_, Flm>]) -> Region {
+        if let Some(opacity) = top_level_opacity(run) {
+            return Region::Raw(opacity);
+        }
         match self.layout {
             FragmentLayout::Blocks => Region::Blocks,
             FragmentLayout::Inline => Region::Inline,
@@ -549,17 +576,10 @@ impl Pass<'_> {
 
     // -- regions -------------------------------------------------------------------------
 
-    /// Lays out a run with the given layout (opaque as mathematics, when
-    /// `layout` is not opaque already and the run's nodes were parsed in math
-    /// mode), and restores the current region layout afterwards. `context` is
-    /// the kind of content region that a `parbreak-in-inline` diagnostic
+    /// Lays out a run with the layout `layout`, which says whether the run is an
+    /// opaque region, and restores the current region layout afterwards. `context`
+    /// is the kind of content region that a `parbreak-in-inline` diagnostic
     /// reports.
-    ///
-    /// A run opaque in any mode comes with that layout already: the layout of
-    /// an argument or a slot says so ([`argument_layout`], [`slot_layout`]),
-    /// a hook's run is tested ([`hook_layout`]), and the content of a `{…}`
-    /// group is never opaque in any mode, since the walk enters no region
-    /// under a verbatim group or an opaque wrapper.
     fn lay_out(
         &mut self,
         cx: &mut StructureCx<'_>,
@@ -567,10 +587,6 @@ impl Pass<'_> {
         layout: Region,
         context: &'static str,
     ) -> Result<Vec<BuildId>, StructureError> {
-        let layout = match layout {
-            Region::Blocks | Region::Inline if is_math_run(run) => Region::Raw(Opacity::Math),
-            layout => layout,
-        };
         let saved = self.region;
         self.region = layout;
         let result = match layout {
@@ -584,7 +600,8 @@ impl Pass<'_> {
 
     /// Copies a run unchanged, node for node (the current layout is already
     /// [`Region::Raw`], so every visit descends, except at the nodes that
-    /// [`restage`](RestageVisitor::restage) singles out inside mathematics).
+    /// [`restage`](RestageVisitor::restage) singles out inside mathematics and
+    /// inside a list of entries).
     fn raw(
         &mut self,
         cx: &mut StructureCx<'_>,
@@ -597,9 +614,10 @@ impl Pass<'_> {
         Ok(out)
     }
 
-    /// The default handling of one node reached through the visitor. It is
-    /// never called while the current layout is raw (a raw visit descends
-    /// before reaching it), so the `Raw` arms below only complete the match.
+    /// The default handling of one node reached through the visitor. While the
+    /// current layout is raw, it is called for the groups and the callables that
+    /// [`enters_opaque`] names only, so the `Raw` arm below only completes the
+    /// match.
     fn default_node(
         &mut self,
         cx: &mut StructureCx<'_>,
@@ -613,9 +631,10 @@ impl Pass<'_> {
                 // A list that is not the root: a multi-node argument value, a body
                 // reached outside the slot route — laid out in the current region.
                 let run: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-                let layout = match self.region {
-                    Region::Blocks => Region::Blocks,
-                    Region::Inline | Region::Raw(_) => Region::Inline,
+                let layout = match (children_opacity(&node), self.region) {
+                    (Some(opacity), _) => Region::Raw(opacity),
+                    (None, Region::Blocks) => Region::Blocks,
+                    (None, Region::Inline | Region::Raw(_)) => Region::Inline,
                 };
                 let out = self.lay_out(cx, &run, layout, "list")?;
                 Ok(vec![copy_over(cx, &node, out)?])
@@ -624,16 +643,15 @@ impl Pass<'_> {
         }
     }
 
-    /// A group: the content of a verbatim group or of an opaque wrapper is an
-    /// opaque region of the kind [`Opacity::AnyMode`], the content of a
-    /// mathematics group one of the kind [`Opacity::Math`]
-    /// ([`group_opacity`]); the content of any other group is laid out inline.
+    /// A group: its content is copied where it is an opaque region, such as that
+    /// of a mathematics group, a verbatim group or an opaque wrapper
+    /// ([`children_opacity`]), and is laid out inline otherwise.
     fn group_node(
         &mut self,
         cx: &mut StructureCx<'_>,
         node: NodeRef<'_, Flm>,
     ) -> Result<Vec<BuildId>, StructureError> {
-        let children = if let Some(opacity) = group_opacity(&node) {
+        let children = if let Some(opacity) = children_opacity(&node) {
             let saved = self.region;
             self.region = Region::Raw(opacity);
             let children = cx.restage_children(node, self);
@@ -800,13 +818,15 @@ impl Pass<'_> {
             return Ok(());
         }
         let span = run_span(current);
-        // The first kept child's state: a blank head run is dropped by the
-        // trim, a comment or content is kept.
-        let first_kept = current
-            .iter()
-            .find(|node| node.is_comment() || is_content(node))
-            .unwrap_or(&current[0]);
-        let state = Arc::clone(first_kept.parsing_state());
+        // The kept children: a blank head run is dropped by the trim, a comment
+        // or content is kept.
+        let is_kept = |node: &NodeRef<'_, Flm>| node.is_comment() || is_content(node);
+        let kept = &current[current.iter().position(is_kept).unwrap_or(0)..];
+        // Blocks are laid out in a region of text only.
+        let states = kept.iter().map(|node| Arc::clone(node.parsing_state()));
+        let state = placed_node(kept)
+            .and_then(|node| state_in_mode(Mode::Text, states, &node))
+            .unwrap_or_else(|| Arc::clone(kept[0].parsing_state()));
         let saved = self.region;
         self.region = Region::Inline;
         let children = self.inline(cx, current, Trim::BOTH, "paragraph");
@@ -836,11 +856,10 @@ impl Pass<'_> {
         // 1. Classify.
         let mut items: Vec<Item<'_>> = Vec::with_capacity(run.len());
         for node in run {
+            if let Some(fault) = inline_fault(node, context) {
+                self.diags.push(fault);
+            }
             if is_parbreak(node) {
-                self.diags.push(Diagnostic::error(
-                    ParbreakInInline::new(context),
-                    node.span().clone(),
-                ));
                 items.push(Item::Space(*node));
             } else if node.is_comment() {
                 items.push(Item::Comment(*node));
@@ -849,13 +868,7 @@ impl Pass<'_> {
             } else if is_whitespace_of(node) {
                 items.push(Item::Whitespace(*node));
             } else {
-                let role = block_role_of(node);
-                if matches!(role, BlockRole::Block) {
-                    let condition = BlockInInline::new(element_of(node).name.as_str());
-                    self.diags
-                        .push(Diagnostic::error(condition, node.span().clone()));
-                }
-                items.push(Item::Node(*node, role));
+                items.push(Item::Node(*node, block_role_of(node)));
             }
         }
 
@@ -1091,7 +1104,7 @@ impl BlockStructurer for Pass<'_> {
 
 /// The layout of a run that a hook asks to lay out as `layout`: raw when the
 /// run is an opaque region ([`run_opacity`]: a run that stands in a verbatim
-/// group or an opaque wrapper, or was parsed in math mode), `layout`
+/// group or an opaque wrapper, or in a region of mathematics), `layout`
 /// otherwise.
 fn hook_layout(run: &[NodeRef<'_, Flm>], layout: Region) -> Region {
     run_opacity(run).map_or(layout, Region::Raw)
@@ -1196,24 +1209,6 @@ fn edges_of(items: &[Item<'_>], range: Range<usize>, trim: Trim) -> Edges {
 fn whitespace_removed(items: &[Item<'_>], index: usize, trim: Trim) -> bool {
     let edges = edges_of(items, index..index + 1, trim);
     edges.drop_leading || edges.drop_trailing
-}
-
-/// Whether text resolution must leave this text node alone: text read in math
-/// mode, or a child of a group opaque in any mode (a verbatim group, an opaque
-/// wrapper).
-///
-/// The layout step never enters an opaque region (mathematics, verbatim groups
-/// and opaque wrappers are walked raw, math-mode runs and the content of
-/// verbatim and opaque-wrapped arguments and bodies are laid out raw), so a
-/// text item that reaches the inline layout is in text mode and outside every
-/// such group. The test remains for a run a hook assembles itself. It tests
-/// the immediate parent only, which covers the flat content of a verbatim
-/// group (the group's children are the raw text). The checker walks the
-/// ancestors instead, because it checks whole trees, including trees built by
-/// hand.
-fn is_raw_chars(node: &NodeRef<'_, Flm>) -> bool {
-    node.parsing_state().mode() != Mode::Text
-        || node.parent().is_some_and(|parent| is_opaque_group(&parent))
 }
 
 /// The span of a run: the union of its nodes' spans in the source of the first

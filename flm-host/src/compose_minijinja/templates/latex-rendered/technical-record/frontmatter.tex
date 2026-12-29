@@ -1,0 +1,64 @@
+<<!-- The title block: `rows` holds the rows of the table of labeled values, `own` the names
+     of the pieces that have a place of their own here, and `masthead` tells whether a line
+     with the collection and the identifier stands first. -->>
+<<* set has_abstract = "flm.metadata.abstract" in own *>>
+<<* set has_toc = "flm.toc" in own *>>
+\begingroup
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+<<* if masthead *>>
+{\RecordCollectionStyle\MakeUppercase{\RecordCollection}\hfill{\RecordIDStyle\RecordID}\par}
+<<* endif *>>
+<<* if "flm.metadata.title" in own *>>
+\addvspace{\RecordTitleBlockAboveSpace}
+{\raggedright\RecordTitleStyle\RecordTitle\par}
+<<* endif *>>
+<<* if "flm.metadata.author" in own *>>
+<<< pieces["flm.metadata.author"].text >>>
+<<* endif *>>
+\par
+\nobreak{\vspace{\RecordAuthorAffiliationsBelowSpace}}\par
+<<* if rows or not (has_abstract or has_toc) *>>
+\RecordAccentRule
+<<* else *>>
+\RecordRule
+<<* endif *>>
+<<* if rows *>>
+\RecordTitleBlockGap
+\begingroup
+\RecordFieldValuesStyle
+<<* for line in rows|batch(2) *>>
+\noindent
+<<* for row in line *>>
+<<* if not loop.first *>>\hfill
+<<* endif *>>
+\RecordField{<<< row.label | escape_for("latex") >>>}{%
+<<* if row.piece is defined *>>
+<<< pieces[row.piece].text|trim >>>%
+<<* else *>>
+<<< row.value | escape_for("latex") >>>%
+<<* endif *>>
+}%
+<<* endfor *>>
+\par
+<<* if not loop.last *>>\vspace{\RecordInterFieldSpace}
+<<* endif *>>
+<<* endfor *>>
+\endgroup
+\RecordTitleBlockGap
+\RecordRule
+<<* endif *>>
+<<* if has_abstract *>>
+\RecordTitleBlockGap
+<<< pieces["flm.metadata.abstract"].text >>>
+<<* endif *>>
+<<* if has_toc *>>
+\RecordTitleBlockGap
+<<< pieces["flm.toc"].text >>>
+<<* endif *>>
+<<* if has_abstract or has_toc *>>
+\RecordTitleBlockGap
+\RecordRule
+<<* endif *>>
+\endgroup
+\addvspace{\RecordTitleBlockBelowSpace}

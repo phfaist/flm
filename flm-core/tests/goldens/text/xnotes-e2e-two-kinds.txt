@@ -22,7 +22,7 @@ An empty note.¹¹ A refused label argument.¹² See Footnote 12.
 Endnotes too.¹ A labeled one.² See Endnote 2. Two paragraphs.³ And on.
 
 Footnotes
----------
+=========
 
 ¹  The heading’s note.
 
@@ -55,7 +55,7 @@ Footnotes
 ¹² The refused label’s note.
 
 Endnotes
---------
+========
 
 ¹ The first endnote.
 

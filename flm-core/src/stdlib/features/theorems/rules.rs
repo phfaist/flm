@@ -40,15 +40,16 @@ use techy::core::node::{BuildId, NodeRef};
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
+    UseSiteReason,
 };
-use crate::lang::{Flm, FlmSpan};
+use crate::lang::Flm;
 use crate::model::aspects::PointId;
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::lowering::lower_blocks_with_edges;
 use crate::stdlib::backends::pres::{self, BlockPayload, DecorationPayload};
-use crate::stdlib::features::numbering::{COUNTERS, FormatOptions, NumberSegment};
-use crate::stdlib::features::refs::ANCHORS;
+use crate::stdlib::features::numbering::{COUNTERS, FormatOptions, NumberSegment, own_number};
+use crate::stdlib::features::refs::{ANCHORS, own_anchor};
 
 use super::elements::{
     THEOREM, TheoremElement, TitleReading, relation_site, theorem_point, title_reading,
@@ -71,7 +72,7 @@ pub const THEOREM_RULE: &str = "flm.theorems.theorem.lower.default";
 /// definitions](crate::stdlib::features::userdefs::kept)) whose first
 /// characters a call supplies
 /// ([`TitleReading::Unknown`]) makes the rule return
-/// [`LowerError::PlaceholderCharacters`], so that each use site is expanded
+/// [`LowerError::NeedsUseSite`], so that each use site is expanded
 /// instead.
 ///
 /// At every theorem the rule requires the feature's style identifier
@@ -91,19 +92,21 @@ impl TheoremRule {
         TheoremRule { headings }
     }
 
-    /// The number of the theorem at `point`, written at `written_at`, as the
-    /// numbering feature wrote it with the kind's word; `None` where this
-    /// document did not number it, or the registry holds no numbering
-    /// feature. A theorem of content copied to be shown again shows the
-    /// number of the theorem it copies
-    /// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+    /// The number of the theorem `node` at `point`, as the numbering feature
+    /// wrote it with the kind's word; `None` where this document did not
+    /// number it, or the registry holds no numbering feature. A theorem of
+    /// content copied to be shown again shows the number of the theorem it
+    /// copies, and a numbered theorem inside a synthesized value that copies
+    /// none is reported
+    /// ([`own_number`](crate::stdlib::features::numbering::own_number)).
     fn number(
-        lw: &dyn Lowerer,
+        lw: &mut dyn Lowerer,
+        node: &NodeRef<'_, Flm>,
         point: PointId,
-        written_at: &FlmSpan,
     ) -> Result<Option<Vec<NumberSegment>>, LowerError> {
+        let Some(point) = own_number(lw, node, point)? else { return Ok(None) };
         let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
-        match counters.format(counters.own_point(point, written_at), &FormatOptions::new()) {
+        match counters.format(point, &FormatOptions::new()) {
             None => Ok(None),
             Some(written) => written.map(Some).map_err(|error| LowerError::structure(error.to_string())),
         }
@@ -146,13 +149,14 @@ impl Lower for TheoremRule {
             TitleReading::Malformed => TitleShown::Title,
             // A kept template's title whose characters a call supplies: the
             // use sites are expanded, and each is lowered with its own.
-            TitleReading::Unknown => return Err(LowerError::PlaceholderCharacters),
+            TitleReading::Unknown => return Err(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters)),
         };
         let point = theorem_point(lw.addr());
-        // The anchors table is absent in a registry holding no references
-        // feature: the theorem is written with no anchor.
-        let anchor = lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from);
-        let number = TheoremRule::number(lw, point, node.span())?;
+        // The theorem is written with no anchor where its point received none,
+        // where it is inside a synthesized value, and in a registry holding no
+        // references feature.
+        let anchor = own_anchor(lw, point)?;
+        let number = TheoremRule::number(lw, &node, point)?;
         let instance = heading_instance(&self.headings, &node, lw, value, number.as_deref(), title)?;
         let heading = lw.splice(cx, &instance)?;
         let leading = TheoremRule::decoration(cx, lw, pres::DECO_RUNIN, HEADING_ROLE, heading)?;

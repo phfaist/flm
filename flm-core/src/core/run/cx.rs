@@ -92,16 +92,21 @@ use crate::progress;
 ///
 /// A [synthesized value](crate::guide::concepts_overview#synthesized-values) is
 /// content that a stage generates during the run, such as the content of a
-/// piece. The tables that contain data about the whole document, such as the
-/// counters and the anchors, are computed from the document's trees only.
-/// These tables therefore contain no entry for a node inside a synthesized
-/// value. For instance, an item of a list inside a piece has no number and no
-/// anchor.
+/// piece. A table contains an entry for a node only where the stage that
+/// writes it saw the node: in a tree of the document, or in a synthesized
+/// value that the code processing it brought up to date through value
+/// catch-up ([`StageCx::resolve_value`]). For instance, a reference inside a
+/// synthesized value that was not brought up to date has no entry in the
+/// table of the resolved references.
 ///
-/// Reported by the lowering rule or the stage that needs the entry. A stage
-/// builds the diagnostic with [`StageCx::missing_entry`]. The node is written
-/// without the missing data; for instance, the list item is written without
-/// its number and its anchor.
+/// Reported by the lowering rule or the stage that requires the entry. A
+/// stage builds the diagnostic with [`StageCx::missing_entry`]. The rule or
+/// the stage then writes the node without the missing data, or fails. A rule
+/// for which a node inside a synthesized value has no entry by design reports
+/// no such error: an item of a list inside a piece has no anchor, and nothing
+/// is reported for it; an item of a numbered list there that copies no item
+/// of the document has no number, and is reported as
+/// [`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument).
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.run.missing-entry",
@@ -458,6 +463,9 @@ type ValueTrees = Vec<(usize, TreeId, Arc<NodeTree<Flm>>)>;
 /// counter that numbers them. The contexts that [`StageCx::resolve_value_with`]
 /// creates within the call share it, so that [`StageCx::tree`] and
 /// [`StageCx::addr`] find every synthesized value of the call.
+///
+/// Each identifier names a tree object that the call made for that identifier
+/// alone, so the tree object of a node determines the node's address.
 struct ValueSpace {
     next: Cell<u32>,
     trees: RefCell<ValueTrees>,
@@ -480,6 +488,12 @@ pub struct CaughtUp {
     /// means for the tables that a stage writes.
     pub id: TreeId,
     /// The synthesized value after the rewrite stages.
+    ///
+    /// `resolve_value` makes this tree object for [`CaughtUp::id`] alone. The
+    /// address of a node ([`StageCx::addr`]) follows from the tree object that
+    /// the node refers to: a node of this tree has an address in the value,
+    /// and a node of the tree that you passed to `resolve_value` has none
+    /// there, even when no rewrite stage changed the content.
     pub tree: Arc<NodeTree<Flm>>,
     /// The catch-up store: the tables that the stages computed during value
     /// catch-up.
@@ -748,7 +762,10 @@ impl<'a> StageCx<'a> {
     ///
     /// Returns `Ok(None)` when no stage of the plan provides the table. This
     /// happens only for a table that you declared as an optional read
-    /// ([`Needs::reads_opt`](crate::core::stage::Needs::reads_opt)).
+    /// ([`Needs::reads_opt`](crate::core::stage::Needs::reads_opt)). You cannot
+    /// declare a read of a table that the stage itself writes: building the plan
+    /// then fails with
+    /// [`PlanError::ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable).
     ///
     /// # Errors
     ///
@@ -835,9 +852,20 @@ impl<'a> StageCx<'a> {
     /// Returns the address of `node`, which is the key of the computed data
     /// about the node.
     ///
+    /// The address follows from the tree object that `node` refers to. Each
+    /// tree of the run and each synthesized value has a tree object of its own,
+    /// which [`StageCx::tree`] returns. Two trees that hold the same nodes, such
+    /// as those of a fragment placed twice
+    /// ([`DocContent::place`](crate::model::doc::DocContent::place)), therefore
+    /// give different addresses.
+    ///
     /// Returns `None` when `node` belongs neither to a frozen tree of the run
     /// nor to a synthesized value that [`StageCx::resolve_value`] brought up to
-    /// date during this stage call.
+    /// date during this stage call. A node of a fragment's tree as parsed
+    /// ([`Fragment::tree`](crate::model::doc::Fragment::tree),
+    /// [`StageCx::fragment`]), or of a tree in a rewrite stage's table
+    /// ([`TreesTable`](crate::core::stage::TreesTable)), has no address, even
+    /// when no rewrite stage changed the content.
     pub fn addr(&self, node: &NodeRef<'_, Flm>) -> Option<NodeAddr> {
         let key = node.tree() as *const NodeTree<Flm> as usize;
         if let Some(id) = self.run.tree_index.get(&key) {
@@ -923,7 +951,9 @@ impl<'a> StageCx<'a> {
     /// Synthesized values are numbered per stage call. The identifier of this
     /// value, and the address of every node inside it, therefore identify the
     /// value only within this stage call. Another stage call gives the same
-    /// identifiers to a different tree. Two rules follow:
+    /// identifiers to a different tree. If you bring one tree up to date twice
+    /// in a stage call, you get two values, each with its own identifier and
+    /// its own tree. Two rules follow:
     ///
     /// - **Never store the identifier of a synthesized value, or the address
     ///   of a node inside one, in a table that ends up in the run's store**,
@@ -1002,6 +1032,11 @@ impl<'a> StageCx<'a> {
                 }
             }
         }
+        // The tree object of a node determines the node's address, so each
+        // identifier names a tree object made for it alone. `value`, and a tree
+        // that a rewrite returned, can be in use elsewhere, for instance under
+        // another identifier. The clone shares the nodes.
+        let current = Arc::new(NodeTree::clone(&current));
         self.values.trees.borrow_mut().push((
             Arc::as_ptr(&current) as usize,
             id,

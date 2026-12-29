@@ -30,25 +30,26 @@ use techy::core::node::{BuildId, NodeRef};
 
 use crate::core::lowering::{Lower, LowerCx, LowerError, Lowerer, Lowering, NodeRegion};
 use crate::core::run::MissingEntry;
+use crate::lang::movable::written_name;
 use crate::lang::rewrites::blocks::{argument_holds_blocks, slot_holds_blocks, stands_in_blocks};
 use crate::lang::text::{is_blank, plain_text};
 use crate::lang::{Flm, FlmGroupType};
 use crate::model::aspects::{BlockRole, PointId, block_role_of};
 use crate::model::element::element_value;
 use crate::model::names::{CapName, ElementName, Name};
-use crate::stdlib::backends::lowering::{lower_blocks_with_edges, lower_run};
+use crate::stdlib::backends::lowering::{lower_blocks_with_edges, lower_run, part_span};
 use crate::stdlib::backends::pres::{
     self, BlockPayload, DocRole, LinkPayload, SpanPayload, SpanStyle,
 };
 use crate::stdlib::features::numbering::{self, COUNTERS, FormatOptions};
-use crate::stdlib::features::refs::{ANCHORS, CAPITAL_VARIANT};
+use crate::stdlib::features::refs::{CAPITAL_VARIANT, own_anchor};
 
 use super::config::{XnoteKind, XnotePlacement};
-use super::diagnostics::{BadLabelArgument, Empty, EntryOutsideList};
+use super::diagnostics::{BadLabelArgument, Empty, EntryOutsideList, OutsideDocument};
 use super::stages::{XNOTES, XnoteRecord};
 use super::{
-    contents_of_kind, labels_of, mark_style_name, XnoteElement, INPLACE_ROLE, KIND_XNOTES, LINK_KIND, MARK_ROLE,
-    STYLE,
+    contents_of_kind, labels_of, mark_style_name, XnoteElement, CONTENT_ROLE, INPLACE_ROLE, KIND_XNOTES, LINK_KIND,
+    MARK_ROLE, STYLE,
 };
 
 /// How the brackets around an in-place xnote are written: the only
@@ -170,8 +171,9 @@ fn is_paragraph(node: &NodeRef<'_, Flm>) -> bool {
 
 /// Stages (builds into the lowered tree, through `lw`; see [`Lowerer`]) the
 /// mark of one xnote that the node `node` carries, of the xnote kind `kind`: the shape a listed kind writes where the xnote was written.
-/// It also reports the problems of the xnote: [`Empty`](super::Empty) and
-/// `flm.run.missing-entry`, in the cases listed below.
+/// It also reports the problems of the xnote: [`Empty`](super::Empty),
+/// [`OutsideDocument`](super::OutsideDocument) and `flm.run.missing-entry`,
+/// in the cases listed below.
 ///
 /// It writes the mark alone, never the content: the content is shown, and
 /// lowered once, where the kind's list shows it.
@@ -192,7 +194,7 @@ fn is_paragraph(node: &NodeRef<'_, Flm>) -> bool {
 /// **What the calling rule must declare.** It must declare that it reads
 /// [`XNOTES`] and that it produces `flm.pres.span` and `flm.pres.link`. It may
 /// declare optional reads of the numbering feature's counter table
-/// [`COUNTERS`] and of the references feature's anchors table [`ANCHORS`]:
+/// [`COUNTERS`] and of the references feature's anchors table [`ANCHORS`](crate::stdlib::features::refs::ANCHORS):
 /// without the first, the mark has no number; without the second, it has no
 /// anchor and no link.
 ///
@@ -217,13 +219,16 @@ fn is_paragraph(node: &NodeRef<'_, Flm>) -> bool {
 /// **Other cases.** An xnote written inside another xnote's content is an
 /// xnote like any other: its mark is written where it is written, which is
 /// where the other xnote's content is shown. A node for which the table holds
-/// no record is written as nothing and reported as the Error
-/// `flm.run.missing-entry`: a node of the document that the collect stage did
-/// not reach, or an xnote in content that the run builds itself, apart from
-/// the document's trees (for instance a list's own label template, whose
-/// xnote is not one the document wrote at that place). A position `nth`
-/// beyond the node's recorded xnotes of the kind is likewise written as
-/// nothing and reported as `flm.run.missing-entry`. Content shown again (a
+/// no record is written as nothing. An xnote in content that the run builds
+/// itself, apart from the document's trees (a
+/// [synthesized value](crate::guide::concepts_overview#synthesized-values),
+/// such as the title of the document's metadata or a list's own label
+/// template), is reported as the Error
+/// [`OutsideDocument`](super::OutsideDocument); a node of the document that
+/// the collect stage did not reach is reported as the Error
+/// `flm.run.missing-entry`. A position `nth` beyond the node's recorded
+/// xnotes of the kind is likewise written as nothing and reported in the
+/// same way. Content shown again (a
 /// heading's title that a reference shows) holds no xnote, only the node that
 /// represents it ([`MarkOf`](super::MarkOf)), which
 /// [`MarkOfRule`](super::MarkOfRule) writes as the mark.
@@ -245,24 +250,26 @@ pub fn stage_mark(
     nth: usize,
 ) -> Result<Vec<BuildId>, LowerError> {
     let Some(record) = find(lw, node, kind, nth)? else {
-        report_missing(lw, node);
+        report_unrecorded(lw, node);
         return Ok(Vec::new());
     };
     report_empty(lw, node, kind, nth)?;
+    let (mark_anchor, xnote_anchor) = identifiers(lw, &record)?;
     let mark = Mark { anchored: true, linked: true };
-    Ok(vec![write_mark(cx, lw, kind, &record, mark)?])
+    Ok(vec![write_mark(cx, lw, kind, &record, mark_anchor.as_deref(), xnote_anchor.as_deref(), mark)?])
 }
 
 /// Stages (builds into the lowered tree, through `lw`; see [`Lowerer`]) one
 /// xnote that the node `node` carries, of the xnote kind `kind`, in place: the shape an in-place kind writes where the xnote was written. It
-/// also reports the problems of the xnote: [`Empty`](super::Empty) and
-/// `flm.run.missing-entry`, in the cases that [`stage_mark`] lists.
+/// also reports the problems of the xnote: [`Empty`](super::Empty),
+/// [`OutsideDocument`](super::OutsideDocument) and `flm.run.missing-entry`,
+/// in the cases that [`stage_mark`] lists.
 ///
 /// **What the caller passes** is what [`stage_mark`] states, `nth` included:
 /// an element carrying several xnotes of an in-place kind calls the helper
 /// once for each, and each xnote is written in place with its own mark and
 /// content. A position beyond the node's recorded xnotes of the kind is
-/// written as nothing and reported as `flm.run.missing-entry`. `brackets`
+/// written as nothing and reported as [`stage_mark`] states. `brackets`
 /// says how the brackets around the xnote are written: as text
 /// ([`Brackets::Text`], the general rule) or not at all
 /// ([`Brackets::Drawn`], the HTML page, whose stylesheet draws them); nothing
@@ -271,7 +278,7 @@ pub fn stage_mark(
 /// **What the calling rule must declare.** It must declare that it reads
 /// [`XNOTES`] and that it produces `flm.pres.span`, `flm.pres.block` and
 /// `flm.pres.par`; it may declare optional reads of [`COUNTERS`] and
-/// [`ANCHORS`], as for [`stage_mark`].
+/// [`ANCHORS`](crate::stdlib::features::refs::ANCHORS), as for [`stage_mark`].
 ///
 /// **What it stages.** For an xnote that the table records and whose content
 /// is inline, it stages
@@ -282,11 +289,13 @@ pub fn stage_mark(
 ///   ├ "["
 ///   ├ flm.pres.span { style: Superscript, role: flm.xnotes.xnote.mark,
 ///   │                 anchor: <the mark's anchor> }  [ the mark text ]
-///   ├ the content, lowered through the rules
+///   ├ flm.pres.span { role: flm.xnotes.xnote.content }  [ the content, lowered
+///   │                                                     through the rules ]
 ///   └ "]"
 /// ```
 ///
-/// The mark span holds no link, since the xnote is right beside it. Where the
+/// The mark span holds no link, since the xnote is right beside it. An xnote
+/// whose content is lowered to nothing has no content span. Where the
 /// xnote is a block (its content holds paragraphs, and its element's block
 /// role makes it a block of its own), it stages instead a `flm.pres.block` of
 /// the same role, kinds, anchor and document role, whose children are the
@@ -314,7 +323,7 @@ pub fn stage_in_place(
     brackets: Brackets,
 ) -> Result<Vec<BuildId>, LowerError> {
     let Some(record) = find(lw, node, kind, nth)? else {
-        report_missing(lw, node);
+        report_unrecorded(lw, node);
         return Ok(Vec::new());
     };
     report_empty(lw, node, kind, nth)?;
@@ -424,6 +433,21 @@ pub fn append_to_last_paragraph(
     lower_blocks_with_edges(cx, lw, content, Vec::new(), appended)
 }
 
+/// Reports, at `node`, an xnote the lowering rule of the xnote writes as
+/// nothing since the table of xnotes holds no record for it:
+/// [`OutsideDocument`] for a node of a synthesized value (content that is not
+/// part of the document, which the collect stage never reads), and
+/// `flm.run.missing-entry` ([`report_missing`]) for a node of a document
+/// tree.
+pub(super) fn report_unrecorded(lw: &mut dyn Lowerer, node: &NodeRef<'_, Flm>) {
+    if lw.tree_id().is_document_tree() {
+        report_missing(lw, node);
+    } else {
+        let name = written_name(node).unwrap_or_else(|| node.ext().element.name.to_string());
+        lw.error(OutsideDocument { name }, node.span().clone());
+    }
+}
+
 /// Reports `flm.run.missing-entry` at `node`, a node for which the table of
 /// xnotes holds no record, with the table, the stage that writes it and the
 /// node's element.
@@ -448,20 +472,21 @@ pub(super) fn report_empty(
     Ok(())
 }
 
-/// The anchors of the mark and of the xnote of `record`, from the anchors
-/// table where the plan computes it.
+/// The anchors of the mark and of the xnote of `record`, for a rule of the
+/// xnote's own node, whose two points they are, as the references feature
+/// gives them to a rule's own points ([`own_anchor`]): none for a point that
+/// received none, for an xnote inside a synthesized value, and where the plan
+/// computes no anchors.
 ///
 /// # Errors
 ///
 /// [`LowerError`] when the calling rule did not declare its read of
-/// [`ANCHORS`].
+/// [`ANCHORS`](crate::stdlib::features::refs::ANCHORS).
 pub(super) fn identifiers(
     lw: &dyn Lowerer,
     record: &XnoteRecord,
 ) -> Result<(Option<String>, Option<String>), LowerError> {
-    let Some(anchors) = lw.get(ANCHORS)? else { return Ok((None, None)) };
-    let id = |point| anchors.lookup(point).flatten().map(String::from);
-    Ok((id(record.mark), id(record.point)))
+    Ok((own_anchor(lw, record.mark)?, own_anchor(lw, record.point)?))
 }
 
 /// The accessible name of the link from the mark of the xnote whose point is
@@ -535,12 +560,15 @@ pub(super) struct Mark {
 /// Stages the mark of the xnote of the xnote kind `kind` whose record is
 /// `record`, shaped as `mark` says: one
 /// `flm.pres.span { style: Superscript, role: flm.xnotes.xnote.mark }`,
-/// carrying the mark's anchor where `mark` is anchored and the plan computes
-/// one, and holding the mark text ([`stage_mark_text`]), inside a
-/// `flm.pres.link` to the xnote, with the document role `NoteRef` and the
-/// accessible name that [`stage_mark`] documents, where `mark` is linked and
-/// the xnote has an anchor. Every mark of an xnote in the running text is
-/// staged by this function.
+/// carrying `mark_anchor` where `mark` is anchored and there is one, and
+/// holding the mark text ([`stage_mark_text`]), inside a `flm.pres.link` to
+/// `xnote_anchor`, with the document role `NoteRef` and the accessible name
+/// that [`stage_mark`] documents, where `mark` is linked and there is one.
+/// Every mark of an xnote in the running text is staged by this function.
+///
+/// `mark_anchor` and `xnote_anchor` are the anchors of the mark and of the
+/// xnote of `record`: a rule of the xnote's own node gets them from
+/// [`identifiers`]; a rule of another node reads them from the anchors table.
 ///
 /// # Errors
 ///
@@ -551,9 +579,10 @@ pub(super) fn write_mark(
     lw: &mut dyn Lowerer,
     kind: &XnoteKind,
     record: &XnoteRecord,
+    mark_anchor: Option<&str>,
+    xnote_anchor: Option<&str>,
     mark: Mark,
 ) -> Result<BuildId, LowerError> {
-    let (mark_anchor, xnote_anchor) = identifiers(lw, record)?;
     let text = stage_mark_text(cx, lw, kind, record.point)?;
     let body = match xnote_anchor.filter(|_| mark.linked) {
         Some(anchor) => {
@@ -571,7 +600,7 @@ pub(super) fn write_mark(
     let payload = SpanPayload {
         style: Some(SpanStyle::Superscript),
         role: Some(Name::from(MARK_ROLE)),
-        anchor: mark_anchor.filter(|_| mark.anchored),
+        anchor: mark_anchor.filter(|_| mark.anchored).map(String::from),
         ..SpanPayload::default()
     };
     lw.pres_with(cx, &ElementName::from(pres::SPAN), payload, body)
@@ -591,12 +620,13 @@ fn in_place(
 ) -> Result<Vec<BuildId>, LowerError> {
     let content = Content::of(node, kind, nth);
     let kinds = vec![Name::from(KIND_XNOTES), kind.name.clone()];
-    let (_, anchor) = identifiers(lw, record)?;
+    let (mark_anchor, anchor) = identifiers(lw, record)?;
     let mut leading = Vec::new();
     if brackets == Brackets::Text {
         leading.push(lw.text(cx, "[")?);
     }
-    leading.push(write_mark(cx, lw, kind, record, Mark { anchored: true, linked: false })?);
+    let mark = Mark { anchored: true, linked: false };
+    leading.push(write_mark(cx, lw, kind, record, mark_anchor.as_deref(), anchor.as_deref(), mark)?);
     let trailing = match brackets {
         Brackets::Text => vec![lw.text(cx, "]")?],
         Brackets::Drawn => Vec::new(),
@@ -618,6 +648,7 @@ fn in_place(
     } else {
         lower_run(cx, lw, content.nodes())?
     };
+    let run = part_span(cx, lw, CONTENT_ROLE, run)?;
     let payload = SpanPayload {
         role: Some(Name::from(INPLACE_ROLE)),
         kinds,

@@ -389,7 +389,7 @@ impl RestageVisitor<Flm, (), ()> for ExtVisitor<'_> {
         match answer {
             Ok(restage) => Ok(restage),
             Err(error) => {
-                let handler = format!("the rewrite stage `{}`", self.name);
+                let handler = format!("Rewrite stage ‘{}’", self.name);
                 let condition = ExtCondition::handler_failed(&error, &handler);
                 self.diagnostics.push(FlmDiagnostic::error(condition, node.span().clone()));
                 Ok(CoreRestage::Descend(()))

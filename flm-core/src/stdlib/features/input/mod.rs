@@ -98,8 +98,9 @@ use crate::core::plan::PlanCx;
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::run::RewriteCx;
 use crate::core::stage::{Needs, RewriteDecl, RewriteError, RewriteStage, TreesTable};
-use crate::lang::input::{is_placing, REFERENCE_ARGUMENT};
-use crate::stdlib::backends::pres::SubtreePayload;
+use crate::lang::input::REFERENCE_ARGUMENT;
+use crate::lang::placing::is_placing;
+use crate::stdlib::placing::placed_tree;
 use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, SyntaxDef};
 use crate::lang::rewrites::input::{SpliceFailure, splice};
 use crate::lang::{Flm, FlmDiagnostics};
@@ -110,7 +111,7 @@ use crate::model::names::{ElementName, FeatureName, Name};
 use crate::core::data::table::TableName;
 use crate::stdlib::VALIDATED;
 use crate::stdlib::backends::pres::{self, DroppedPayload};
-use crate::stdlib::features::blocks::STRUCTURED;
+use crate::stdlib::features::blocks::BLOCKS;
 use crate::stdlib::features::userdefs::{ALWAYS_EXPANDED, EXPANDED};
 
 /// The feature's registered name, `input`.
@@ -196,7 +197,7 @@ impl RewriteStage for SpliceStage {
         // The order is declared here, by edges of this stage: no other feature
         // knows of file inclusion, so none orders itself after this rewrite.
         let mut needs = Needs::new();
-        for later in [ALWAYS_EXPANDED.name(), EXPANDED.name(), STRUCTURED.name()] {
+        for later in [ALWAYS_EXPANDED.name(), EXPANDED.name(), BLOCKS] {
             if cx.registry().cap_id(later).is_some() {
                 needs = needs.before(later);
             }
@@ -237,8 +238,7 @@ impl Lower for InputRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         if is_placing(&node) {
-            if let Some(tree) = lw.placement() {
-                let subtree = lw.pres_with(cx, &ElementName::from(pres::SUBTREE), SubtreePayload { tree }, Vec::new())?;
+            if let Some(subtree) = placed_tree(cx, lw)? {
                 return Ok(Lowering::Emit(vec![subtree]));
             }
         }

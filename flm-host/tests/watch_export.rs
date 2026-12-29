@@ -15,10 +15,10 @@ use std::thread;
 use std::time::Duration;
 
 use flm_core::progress::Scope;
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::DiskFiles;
 use flm_host::files::system::from_system;
 use flm_host::output::{DiskSink, Naming, OutputFolder, Sink};
-use flm_host::packages::ExtensionFolder;
 use flm_host::session::{Input, Request, build, prepare};
 use flm_host::watch::editor::Editors;
 use flm_host::watch::server::{Port, Server};

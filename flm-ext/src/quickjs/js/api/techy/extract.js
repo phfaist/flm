@@ -6,10 +6,64 @@ import { Handle, Traversal, Sequence, call, module, register_class, record_stage
 
 const MODULE = module("techy/extract");
 
-// Mirrors `parse_keyval_drop_annotations`: reads `nodes` as a key-value list.
+// Mirrors `keyvals_argument`: the list, or the plain value, of the argument `index` of `node`;
+// `None` for an argument that was not written, and for an empty value without delimiters, as in
+// `[style=]`.
+export function keyvals_argument(node, index) { return call(MODULE, "keyvals_argument", [node, index]); }
+
+// Mirrors `ParsedKeyVals`: a key-value list of a parsed tree, whose entries are in the order
+// written, repeated keys included.
+export class ParsedKeyVals extends Handle {
+  // Mirrors `ParsedKeyVals::list`: the group node of the list.
+  list() { return call(this, "list", []); }
+  // Mirrors `ParsedKeyVals::len`.
+  len() { return call(this, "len", []); }
+  // Mirrors `ParsedKeyVals::is_empty`.
+  is_empty() { return call(this, "is_empty", []); }
+  // Mirrors `ParsedKeyVals::entry`: the entry at position `i`.
+  entry(i) { return call(this, "entry", [i]); }
+  // Mirrors `ParsedKeyVals::iter`.
+  iter() { return call(this, "iter", []); }
+  // Mirrors `ParsedKeyVals::get`: the last entry of key `key`.
+  get(key) { return call(this, "get", [key]); }
+}
+register_class("parsed_key_vals", ParsedKeyVals);
+
+// Mirrors `ParsedKeyValEntry`: one entry of a `ParsedKeyVals`, its key and, when it has one, its
+// value.
+export class ParsedKeyValEntry extends Handle {
+  // Mirrors `ParsedKeyValEntry::node`: the group node of the entry.
+  node() { return call(this, "node", []); }
+  // Mirrors `ParsedKeyValEntry::key_node`: the group node of the key.
+  key_node() { return call(this, "key_node", []); }
+  // Mirrors `ParsedKeyValEntry::key_nodes`: the nodes of the key, which are the item of a
+  // comma-separated argument.
+  key_nodes() { return call(this, "key_nodes", []); }
+  // Mirrors `ParsedKeyValEntry::key`: the text of the key.
+  key() { return call(this, "key", []); }
+  // Mirrors `ParsedKeyValEntry::value`: the value, or `None` for a key written without `=`.
+  value() { return call(this, "value", []); }
+}
+register_class("parsed_key_val_entry", ParsedKeyValEntry);
+
+// Mirrors `ParsedKeyValValue`: the value of a `ParsedKeyValEntry`, an argument that the parser of
+// the key read.
+export class ParsedKeyValValue extends Handle {
+  // Mirrors `ParsedKeyValValue::node`: the node of the value, whose argument `0` is the value.
+  node() { return call(this, "node", []); }
+  // Mirrors `ParsedKeyValValue::nodes`: all nodes of the value, the `=` and the delimiters
+  // included.
+  nodes() { return call(this, "nodes", []); }
+  // Mirrors `ParsedKeyValValue::content`: the content nodes of the value.
+  content() { return call(this, "content", []); }
+}
+register_class("parsed_key_val_value", ParsedKeyValValue);
+
+// Mirrors `parse_keyval_drop_annotations`: reads `nodes`, content that an extension splits itself,
+// as a key-value list.
 export function parse_keyval_drop_annotations(nodes) { return call(MODULE, "parse_keyval_drop_annotations", [nodes]); }
 
-// Mirrors `KeyVals`: a key-value list.
+// Mirrors `KeyVals`: a key-value list read from content that an extension split itself.
 export class KeyVals extends Handle {
   // Mirrors `KeyVals::len`.
   len() { return call(this, "len", []); }
@@ -24,7 +78,7 @@ export class KeyVals extends Handle {
 }
 register_class("key_vals", KeyVals);
 
-// Mirrors `KeyValEntry`: one entry of a key-value list.
+// Mirrors `KeyValEntry`: one entry of a `KeyVals`.
 export class KeyValEntry extends Handle {
   // Mirrors `KeyValEntry::key`.
   key() { return call(this, "key", []); }
@@ -32,9 +86,5 @@ export class KeyValEntry extends Handle {
   value() { return call(this, "value", []); }
   // Mirrors `KeyValEntry::value_content`.
   value_content() { return call(this, "value_content", []); }
-  // Mirrors `key_value_pieces` of `flm_core::lang::copy`, called with the bracket the list was read
-  // from and this entry's value: the value as pieces of the document, whitespace at either end
-  // dropped.
-  value_pieces() { return call(this, "value_pieces", []); }
 }
 register_class("key_val_entry", KeyValEntry);

@@ -3,24 +3,46 @@
 // which shows the file when it is a text, and otherwise one line that states its media type,
 // with a link to the Export tab; one line that says that the build type gives no output,
 // with that link; before any output, the document's name and the build state. Over the
-// frame, the Inspect card (`inspect.tsx`).
+// frame, the Inspect card (`inspect.tsx`). The frame's page and the text view show the level
+// of the zoom of the HTML output (`zoom.tsx`). Back and Forward go along the history of the
+// places in the frame's page that its links within the page left (`view-history.ts`).
 
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useCallback, useLayoutEffect, useRef } from 'preact/hooks';
+import type { HistoryStep } from '../../shared/history';
 import { buildLine, view } from '../state/build';
+import { IN_APP } from '../host';
 import { frameClosed, InspectCard, inspectLoaded, inspectScrolled, inspectSelected } from '../inspect';
 import { dispatch, preview, showTab, shown } from '../state/store';
 import { reportUnopened } from '../requests';
-import { connect } from './channel';
+import { historyShown, recordJump, stepViewHistory, useViewHistory } from '../view-history';
+import { htmlZoom, useViewZoom, zoomHtml, zoomShown } from '../zoom';
+import { connect, toPage } from './channel';
 import { PdfView } from './pdf';
 import { TextView } from './text';
 
-/** The document's page at `/`, in a frame, and the channel to its page script. */
+/**
+ * The document's page at `/`, in a frame, and the channel to its page script. The page
+ * follows the level of the zoom of the HTML output. The field `app` of `attach` tells the
+ * page whether the tools page is shown in a program's window (`IN_APP`), where the page
+ * takes no key. The page script follows the links within the page and reports each, which
+ * the history of the HTML view records; a step of that history sends the page the place to
+ * scroll to.
+ */
 function Frame() {
   const frame = useRef<HTMLIFrameElement>(null);
+  useViewZoom(htmlZoom.value, zoomHtml);
+  // A step of the history, once the frame's page has answered.
+  const step = useCallback((which: HistoryStep) => {
+    if (!shown.peek()) return;
+    const to = stepViewHistory('html', which);
+    if (to !== null) toPage({ type: 'scroll-to', place: to });
+  }, []);
+  useViewHistory(step);
   // Connected as soon as the frame is in the page, before its page can load.
   useLayoutEffect(() => {
     if (frame.current === null) return undefined;
-    const channel = connect(frame.current, (message) => {
+    const attachment = () => ({ zoom: htmlZoom.peek(), app: IN_APP });
+    const channel = connect(frame.current, attachment, (message) => {
       switch (message.type) {
         case 'loaded':
           shown.value = true;
@@ -40,6 +62,18 @@ function Frame() {
           // The server answered the place a click asked to open, for want of an editor; the
           // page script copied it to the clipboard, or could not.
           reportUnopened({ place: message.place, reason: message.reason }, message.copied);
+          break;
+        case 'zoom-asked':
+          // A zoom key pressed in the page.
+          zoomShown(message.action);
+          break;
+        case 'link-followed':
+          // A link within the page, followed from the place `from` to the place `to`.
+          recordJump('html', message.from, message.to);
+          break;
+        case 'history-asked':
+          // A key or a mouse's button of the history pressed in the page.
+          historyShown(message.step);
           break;
       }
     });

@@ -6,7 +6,7 @@
 // written and what it is, and the others around it (each inspected in turn when clicked),
 // the place, Open in editor, Help, the copy of the code that refers to the element's label,
 // and the problems on the element. The card closes on Escape, on a click elsewhere, when the
-// document scrolls, changes or is resized, and when Inspect is turned off.
+// document scrolls, changes, is zoomed or is resized, and when Inspect is turned off.
 
 import { signal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
@@ -74,6 +74,11 @@ export function inspectLoaded(): void {
 
 /** The page scrolled: the element's rectangle is out of date. */
 export function inspectScrolled(): void {
+  closeCard();
+}
+
+/** The zoom of the page changed: the element's rectangle is out of date. */
+export function inspectZoomed(): void {
   closeCard();
 }
 
@@ -234,11 +239,13 @@ export function InspectCard({ room }: { room: () => HTMLElement | null }) {
   const answer = current.answer;
   return (
     <div ref={element} class="flm-inspect-card" role="dialog" aria-label="Inspect" tabIndex={-1}>
-      {answer === null ? null : 'value' in answer ? (
-        <CardContent selection={current} answer={answer.value} />
-      ) : (
-        <p class="flm-inspect-failure">{answer.failure}</p>
-      )}
+      <div class="flm-inspect-content">
+        {answer === null ? null : 'value' in answer ? (
+          <CardContent selection={current} answer={answer.value} />
+        ) : (
+          <p class="flm-inspect-failure">{answer.failure}</p>
+        )}
+      </div>
     </div>
   );
 }

@@ -8,13 +8,14 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageFactory, PackageResolver};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::{FeatureSettings, Mark, PackageSettings};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::{Bind, OptionKey, OptionValues};
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::api::core::registry::FeatureBuilder;
@@ -64,7 +65,7 @@ fn run_with(registry: &Arc<FlmRegistry>, demand: &str, document: OptionValues, r
     content.place(Arc::new(fragment));
     let request = PlanRequest::new().demand(demand).render_options(render);
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::with_options(content, document)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, document, registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -219,7 +220,7 @@ fn a_render_bound_option_set_on_the_request_reaches_the_stage() {
             Err(ExtError::Core { kind, .. }) => json!([kind]),
             other => json!(format!("{other:?}")),
         };
-        let piece = out.table("wc.seen")?;
+        let mut piece = out.table("wc.seen")?;
         piece.push(width)?;
         piece.push(undeclared)
     });

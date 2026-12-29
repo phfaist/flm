@@ -150,9 +150,9 @@ fn the_standard_package_declares_both_slots_with_the_standard_contributions() {
     let expected_pieces: Vec<String> =
         preamble::standard_pieces().iter().map(|d| d.id.as_str().to_string()).collect();
     assert_eq!(pieces, expected_pieces);
-    // The family's own eleven come first, then one piece per snippet chunk of
+    // The family's own twelve come first, then one piece per snippet chunk of
     // the Unicode-to-LaTeX table.
-    assert_eq!(&pieces[..11], [
+    assert_eq!(&pieces[..12], [
         preamble::REFS,
         preamble::HYPERREF,
         preamble::LABEL_DISPLAY_TEXT,
@@ -162,11 +162,12 @@ fn the_standard_package_declares_both_slots_with_the_standard_contributions() {
         preamble::VERBATIM,
         preamble::MATH_ENVIRONMENT,
         preamble::IF_BLANK,
+        preamble::IF_TRUE,
         preamble::USER_ARGS,
         preamble::TAB_WIDTH,
     ]);
     assert_eq!(
-        &pieces[11..],
+        &pieces[12..],
         preamble::chunk_pieces().iter().map(|d| d.id.as_str()).collect::<Vec<_>>()
     );
     let zref = packages_named(services, packages::ZREF_CLEVER).next().expect("zref-clever");

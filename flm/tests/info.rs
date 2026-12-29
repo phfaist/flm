@@ -64,6 +64,14 @@ fn shown(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The text output `text` of `flm info` as its pages, up to the end of their last line, and
+/// the closing line that follows them after one blank line.
+#[cfg(feature = "bundled-extensions")]
+fn pages_and_closing_line(text: &str) -> (&str, &str) {
+    let (pages, closing) = text.split_at(text.rfind("\n\n").expect("a blank line before the closing line") + 1);
+    (pages, closing.trim_matches('\n'))
+}
+
 /// The JSON output of `flm info --json` with `args`, read back.
 fn json(dir: &Path, args: &[&str]) -> Value {
     let text = shown(dir, &[&["--json"], args].concat());
@@ -111,11 +119,30 @@ fn an_option_shapes_the_environment_not_the_pages() {
     let text = shown(&dir, &["--math", "passthrough", "-O", "text.width=40", "settings/text"]);
     assert!(text.contains("\nWritten in: the option `-O text.width=40`\n"), "{text}");
     let page = ["--math", "passthrough", "features/headings/macros/section"];
-    assert_eq!(shown(&dir, &[&["-O", "text.width=40"], &page[..]].concat()), shown(&dir, &page));
+    let with_option = shown(&dir, &[&["-O", "text.width=40"], &page[..]].concat());
+    let without = shown(&dir, &page);
+    assert_eq!(pages_and_closing_line(&with_option).0, pages_and_closing_line(&without).0);
+}
+
+/// The text output ends with a line that holds the command that shows a page, with the
+/// options of the invocation that shape the environment; the outputs of `--json` and
+/// `--write-flm` do not hold it.
+#[cfg(feature = "bundled-extensions")]
+#[test]
+fn the_text_output_ends_with_the_command_that_shows_a_page() {
+    let dir = folder("closing-line", true);
+    let args = ["--math", "passthrough", "-O", "text.width=60", "-d", "doc/paper.flm", "settings/text"];
+    let command = "flm info -d doc/paper.flm --math passthrough -O text.width=60 PATH";
+    let text = shown(&dir, &args);
+    assert!(pages_and_closing_line(&text).1.ends_with(&format!("‘{command}’")), "{text}");
+    for other in [&["--json"][..], &["--write-flm", "-"][..]] {
+        let output = shown(&dir, &[other, &args[..]].concat());
+        assert!(!output.contains(command), "{other:?}: {output}");
+    }
 }
 
 /// Under `-r`, each page is followed by every page below it; two pages are separated by one
-/// blank line.
+/// blank line, and the closing line is printed once.
 #[cfg(feature = "bundled-extensions")]
 #[test]
 fn recursive_text_shows_the_pages_below() {
@@ -126,6 +153,7 @@ fn recursive_text_shows_the_pages_below() {
         assert!(text.contains(&format!("=\n{title}")), "{title:?} in {text}");
     }
     assert!(!text.contains("\n\n\n"), "one blank line between pages:\n{text}");
+    assert_eq!(text.matches("flm info --math passthrough PATH").count(), 1, "{text}");
 }
 
 /// `--json` prints the header and the page; the children of a page are entries, and full
@@ -358,7 +386,7 @@ fn flm_render(dir: &Path, args: &[&str]) -> Output {
 
 /// `--write-flm FILE` writes the page's source in FLM to FILE, ending with one newline, and
 /// prints nothing; `flm render FILE -p text` prints the text that `flm info` prints for the
-/// page. `--write-flm -` prints the same source on standard output.
+/// page, without the closing line. `--write-flm -` prints the same source on standard output.
 #[cfg(feature = "bundled-extensions")]
 #[test]
 fn a_page_written_as_flm_renders_as_its_text() {
@@ -375,7 +403,7 @@ fn a_page_written_as_flm_renders_as_its_text() {
     assert_eq!(shown(&dir, &[&["--write-flm", "-"], &page[..]].concat()), source);
     let rendered = flm_render(&dir, &["section.flm", "-p", "text"]);
     assert!(rendered.status.success() && rendered.stderr.is_empty(), "{rendered:?}");
-    assert_eq!(String::from_utf8(rendered.stdout).unwrap(), shown(&dir, &page));
+    assert_eq!(String::from_utf8(rendered.stdout).unwrap(), pages_and_closing_line(&shown(&dir, &page)).0);
 }
 
 /// `--write-flm` writes one page: two paths that give two pages exit with status 2 and

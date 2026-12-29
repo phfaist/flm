@@ -1,0 +1,165 @@
+% !TeX program = lualatex
+\documentclass[<<< config.font_size >>>,a4paper]{article}
+\PassOptionsToPackage{pdfdisplaydoctitle}{hyperref}
+\usepackage{<<< regions["style-package"] >>>}
+\usepackage[margin=28mm,top=24mm,bottom=25.5mm,
+            headheight=16pt,headsep=17pt,footskip=25pt]{geometry}
+\usepackage{fancyhdr,lastpage,truncate}
+
+\definecolor{Ink}{HTML}{<<< config.ink >>>}
+\definecolor{Muted}{HTML}{<<< config.muted >>>}
+\definecolor{Accent}{HTML}{<<< config.accent >>>}
+\colorlet{Rule}{Muted!40!white}
+\colorlet{SecondaryHeading}{Accent!50!Ink}
+
+<<!-- The rows of the table of labeled values. A row holds the name of the piece that it
+     shows, or the value of the metadata as plain text; a key with neither gives no row. -->>
+<<* set table = namespace(rows=[], pieces=[]) *>>
+<<* for item in config.metadata_fields *>>
+<<* set key = item if item is string else item.field *>>
+<<* set label = item.label|default(key|replace("_", " ")|capitalize) *>>
+<<* set name = "flm.metadata." ~ key *>>
+<<* set value = metadata[key]|default(none) *>>
+<<* if value is sequence and value is not string *>>
+<<* set value = value|join(", ") *>>
+<<* endif *>>
+<<* if name in pieces *>>
+<<* set table.rows = table.rows + [{"label": label, "piece": name}] *>>
+<<* set table.pieces = table.pieces + [name] *>>
+<<* elif value is not none and value|string|trim != "" *>>
+<<* set table.rows = table.rows + [{"label": label, "value": value}] *>>
+<<* endif *>>
+<<* endfor *>>
+<<!-- The pieces that the title block writes: those of the table, and beside the table those
+     that have a place of their own there. The loops over the pieces leave them out. -->>
+<<* set own = ["flm.metadata.title", "flm.metadata.author", "flm.metadata.abstract"] *>>
+<<* if config.titleblock_toc *>>
+<<* set own = own + ["flm.toc"] *>>
+<<* endif *>>
+<<* set titleblock = namespace(own=[]) *>>
+<<* for name, piece in pieces|items if name in own and name not in table.pieces and piece.place == "before-content" *>>
+<<* set titleblock.own = titleblock.own + [name] *>>
+<<* endfor *>>
+<<* set front = table.pieces + titleblock.own *>>
+<<!-- The names and the affiliations of the authors. A document can declare the field with
+     another form: an author that is no map is left out, a missing name is empty, and
+     affiliations that are no list count as none. -->>
+<<* set record = namespace(authors=[]) *>>
+<<* set written = metadata.author|default([]) *>>
+<<* if written is sequence and written is not string *>>
+<<* for person in written if person is mapping *>>
+<<* set name = person.name|default("", true) *>>
+<<* set affiliation = person.affiliation|default([]) *>>
+<<* set affiliation = affiliation if affiliation is sequence and affiliation is not string else [] *>>
+<<* set record.authors = record.authors + [{"name": name, "affiliation": affiliation}] *>>
+<<* endfor *>>
+<<* endif *>>
+<<* set identifier = metadata[config.record_id_field]|default(none) if config.record_id_field else none *>>
+<<* set identifier = identifier|string|trim if identifier is not none else "" *>>
+<<* set masthead = config.collection or identifier *>>
+<<< include("typography.tex") >>>
+<<< include("body.tex", titleblock_toc="flm.toc" in titleblock.own) >>>
+
+% The title block. These lengths are commands, read where they are used, so that
+% the setting preamble may change the scale of the spaces or a single one.
+\newcommand{\RecordSmallSpace}{.2\RecordLine}
+\newcommand{\RecordMediumSpace}{.9\RecordLine}
+\newcommand{\RecordLargeSpace}{1.5\RecordLine}
+\newcommand{\RecordTitleBlockAboveSpace}{\RecordLargeSpace}
+\newcommand{\RecordAuthorAboveSpace}{\RecordMediumSpace}
+\newcommand{\RecordAuthorAffiliationsSpace}{\RecordSmallSpace}
+\newcommand{\RecordAuthorAffiliationsBelowSpace}{\RecordMediumSpace}
+\newcommand{\RecordInterFieldSpace}{\RecordSmallSpace}
+\newcommand{\RecordTitleBlockBelowSpace}{\RecordLargeSpace}
+\newcommand{\RecordTitleBlockGap}{\nobreak\vspace{\RecordMediumSpace}}
+\newcommand{\RecordRule}{\par\nobreak{\color{Rule}\hrule height .5pt}\nobreak}
+\newcommand{\RecordAccentRule}{\par\nobreak{\color{Accent}\hrule height .8pt}\nobreak}
+\newlength{\RecordLabelWidth}
+\setlength{\RecordLabelWidth}{.18\textwidth}
+\newcommand\RecordTitleblockTocStart{}
+\newcommand\RecordTitleblockTocEnd{}
+\newcommand{\RecordLabel}[1]{%
+  {\RecordLabelStyle
+   \parbox[t]{\dimexpr\RecordLabelWidth-.6em\relax}{\raggedright #1}\hspace{.6em}}}
+\newcommand{\RecordField}[2]{%
+  \RecordLabel{#1}%
+  \parbox[t]{\dimexpr.48\linewidth-\RecordLabelWidth\relax}{\raggedright\RecordValueStyle #2}}
+\flmxDefineBlock{flm.metadata.abstract}
+  {\RecordSmallStyle\setlength{\leftskip}{\RecordLabelWidth}%
+   \noindent\llap{\RecordLabel{\RecordAbstractName}}%
+   \setlength{\parskip}{\RecordSmallSpace}\RecordAbstractStyle\ignorespaces}
+  {\par}
+<<* if "flm.metadata.author" in pieces *>>
+<<< include("authors.tex", authors=record.authors) >>>
+<<* endif *>>
+<<!-- In a row of the table, the authors and the abstract are plain paragraphs. The looks
+     stand here, before the setting `preamble`, which may change them. -->>
+<<* for name in ["flm.metadata.author", "flm.metadata.abstract"] if name in table.pieces *>>
+\flmxDefineBlock{<<< name >>>}{\par}{\par}
+<<* endfor *>>
+
+% The title stands inside a line, in the title block and in the page headers.
+\flmxDefineBlock{flm.metadata.title}{}{\unskip}
+% The date is a paragraph, in the table of labeled values and outside it.
+\flmxDefineBlock{flm.metadata.date}{\par}{\par}
+\newcommand{\RecordTitle}{%
+<<* if "flm.metadata.title" in pieces *>>
+<<< pieces["flm.metadata.title"].text|trim >>>%
+<<* endif *>>
+}
+<<* if config.short_title *>>
+\newcommand{\RecordShortTitle}{<<< config.short_title | escape_for("latex") >>>}
+<<* else *>>
+\newcommand{\RecordShortTitle}{\RecordTitle}
+<<* endif *>>
+\newcommand{\RecordCollection}{<<< config.collection | escape_for("latex") >>>}
+\newcommand{\RecordSeries}{<<< config.series | escape_for("latex") >>>}
+\newcommand{\RecordID}{<<< identifier | escape_for("latex") >>>}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyhead[L]{\RecordLabelStyle\truncate{.79\textwidth}{\RecordShortTitle}}
+\fancyhead[R]{\RecordIDStyle\RecordID}
+\fancyfoot[L]{\RecordLabelStyle\RecordCollection%
+<<* if config.collection and config.series *>>
+  \enspace/\enspace
+<<* endif *>>
+  \RecordSeries}
+\fancyfoot[R]{\RecordLabelStyle\thepage\enspace/\enspace\pageref*{LastPage}}
+\fancypagestyle{opening}{\fancyhead{}}
+
+% Apply the final palette to the document and FLM links.
+\colorlet{flmxLinkColor}{Ink}
+\colorlet{flmxUrlColor}{Accent}
+\colorlet{flmxCiteColor}{Accent}
+
+<<* if config.preamble *>>
+% The setting preamble.
+<<< eval(config.preamble, html=false) >>>
+<<* endif *>>
+
+\color{Ink}
+
+\begin{document}
+\thispagestyle{opening}
+\frenchspacing\raggedbottom
+\setlength{\parindent}{1.2em}
+\setlength{\emergencystretch}{1em}
+\widowpenalty=10000 \clubpenalty=10000
+<<* set pdf_title = config.short_title or metadata.title|default("") *>>
+\hypersetup{pdftitle={<<< pdf_title | escape_for("latex") >>>},
+            pdfauthor={<<< record.authors|map(attribute="name")|select|join(", ") | escape_for("latex") >>>},
+            pdfsubject={<<< [config.collection, identifier]|select|join(" ") | escape_for("latex") >>>}}
+<<* if masthead or table.rows or titleblock.own *>>
+<<< include("frontmatter.tex", rows=table.rows, own=titleblock.own, masthead=masthead) >>>
+<<* endif *>>
+
+<<* for name, piece in pieces|items if name not in front and piece.place == "before-content" *>>
+<<< piece.text >>>
+<<* endfor *>>
+<<< regions.content >>>
+<<* for name, piece in pieces|items if name not in front and piece.place == "after-content" *>>
+<<< piece.text >>>
+<<* endfor *>>
+\end{document}

@@ -17,14 +17,14 @@
 //!   index, the table of reference points, numbering, and the checks every workflow runs
 //!   (see [Every workflow validates](#every-workflow-validates-the-collection-flmvalidated)
 //!   below);
-//! - the document's metadata (title, authors, date), shown before the content, and the
+//! - the document's metadata (title, authors, date, abstract), shown before the content, and the
 //!   table of contents;
 //! - four output formats: plain text (`text`), HTML (`html`), rendered LaTeX
 //!   (`latex-rendered`) and recomposed LaTeX (`latex-recomposed`), the last two built
 //!   on `latex`, which every LaTeX backend shares, with the lowering stage, the
-//!   presentation elements and the pieces (document-level values such as the title,
-//!   placed before or after the content; [`Piece`](crate::core::piece::Piece)) they
-//!   share ([`backends`]);
+//!   presentation elements and the pieces (the parts of the output placed before or
+//!   after the content, such as the title; [`crate::core::piece`]) they share
+//!   ([`backends`]);
 //! - the `check` workflow, which validates a document and writes no output.
 //!
 //! The standard features process no mathematics: the `math` feature introduces
@@ -65,8 +65,8 @@
 //! The package's name is the program's choice, and so are the features it adds to the
 //! package after the standard ones.
 //!
-//! [`StdlibConfig`] holds the configuration of each of the sixteen standard features
-//! that take one; the other seventeen take none. A feature's configuration is the plain
+//! [`StdlibConfig`] holds the configuration of each of the eighteen standard features
+//! that take one; the other fifteen take none. A feature's configuration is the plain
 //! Rust value the feature is constructed from; it is fixed when the registry is built
 //! and cannot vary per document or per render (see [settings, options and
 //! configuration](crate::guide::concepts_overview#settings-options-and-configuration)).
@@ -123,7 +123,7 @@
 //!     substitution.
 //! 24. `lowering` ([`backends::lowering`]): the lowering stage, and the lowering rules
 //!     of the structural elements.
-//! 25. `metadata` ([`features::metadata`]): the document's title, authors and date.
+//! 25. `metadata` ([`features::metadata`]): the document's title, authors, date and abstract.
 //! 26. `toc` ([`features::toc`]): the table of contents, a table of the listed
 //!     headings and a piece placed before the content.
 //! 27. `pieces` ([`backends::pieces`]): what a backend places before or after the
@@ -177,8 +177,8 @@
 //!   reported.
 //! - `flm.citations.check` ([`citations`](features::citations)): every cited key with
 //!   no entry is reported.
-//! - `flm.metadata.read` ([`metadata`]): the document's metadata is parsed, and
-//!   the problems the parse finds are reported.
+//! - `flm.metadata.read` ([`metadata`](features::metadata)): the document's metadata is
+//!   parsed, and the problems the parse finds are reported.
 //! - `flm.input.spliced` ([`input`]): the content of every included
 //!   file is in place in the document's trees.
 //!
@@ -230,6 +230,7 @@
 
 pub mod backends;
 pub mod features;
+pub mod placing;
 
 use std::sync::Arc;
 
@@ -248,14 +249,16 @@ use crate::stdlib::features::graphics::{Graphics, GraphicsConfig};
 use crate::stdlib::features::headings::{Headings, HeadingsConfig};
 use crate::stdlib::features::lists::{Lists, ListsConfig};
 use crate::stdlib::features::math::{Math, MathConfig};
+use crate::stdlib::features::metadata::{Metadata, MetadataConfig};
 use crate::stdlib::features::numbering::{Numbering, NumberingConfig};
 use crate::stdlib::features::quote::{Quote, QuoteConfig};
 use crate::stdlib::features::refs::RefsConfig;
 use crate::stdlib::features::theorems::{Theorems, TheoremsConfig};
+use crate::stdlib::features::toc::{Toc, TocConfig};
 use crate::stdlib::features::userdefs::{Userdefs, UserdefsConfig};
 use crate::stdlib::features::xnotes::{XnotesConfig, XnotesFeature};
 use crate::stdlib::features::{
-    href, index, input, literals, metadata, refpoints, refs, textstyles, toc, verbatim,
+    href, index, input, literals, refpoints, refs, textstyles, verbatim,
 };
 
 /// The registered name of the [`CheckWorkflow`] feature, `check`. The feature
@@ -285,8 +288,8 @@ pub const VALIDATED: &str = "flm.validated";
 /// [module documentation](self#every-workflow-validates-the-collection-flmvalidated)).
 pub const CHECK_WORKFLOW: &str = "check";
 
-/// The configuration of the standard features: one field for each of the sixteen
-/// standard features that take a configuration. The other seventeen features take
+/// The configuration of the standard features: one field for each of the eighteen
+/// standard features that take a configuration. The other fifteen features take
 /// none.
 ///
 /// [`add_features`] constructs each of these features from its field. Each field's
@@ -325,7 +328,8 @@ pub struct StdlibConfig {
     pub userdefs: UserdefsConfig,
     /// The `headings` feature's heading kinds and heading commands, and which
     /// kinds are numbered. By default, the five standard kinds `section` to
-    /// `subparagraph`, none set as a run-in heading and none numbered.
+    /// `subparagraph` and the kind `backmatter`, which has no command, none set
+    /// as a run-in heading and none numbered.
     pub headings: HeadingsConfig,
     /// The `numbering` feature's style replacements: counter styles that each
     /// replace, by name, the counter style a feature declared. No replacement by
@@ -378,19 +382,29 @@ pub struct StdlibConfig {
     /// arabic numbers between `[` and `]`, the words `ref.~` and `refs.~`, and
     /// `; ` before a note.
     pub citations: CitationsConfig,
+    /// The `metadata` feature's configuration: the declared fields of the metadata, and the
+    /// pieces that show it. By default, `title`, `author`, `date` and `abstract`, and a piece
+    /// for each.
+    pub metadata: MetadataConfig,
+    /// The `toc` feature's configuration: the heading of the table of
+    /// contents. By default, the title `Contents`, of the heading kind
+    /// `backmatter`, written above the entries.
+    pub toc: TocConfig,
 }
 
 impl StdlibConfig {
-    /// The default configuration: every family of typographic substitutions
-    /// on, no user definitions, the five standard heading kinds and their
-    /// commands with none numbered, no counter style replaced, equations
-    /// numbered, the default texts that join a reference to several targets,
-    /// the three standard list environments, the one xnote kind `footnote`, the
-    /// lead-in `#{term}: `, the eight standard theorem kinds, the three standard
-    /// quote environments, no annotator, `\includegraphics` only in a float's
-    /// body, the float types `figure` and `table`, the `cells` environment only
-    /// in the body of a `table` float, and bracketed citation marks in the
-    /// default citation counter style.
+    /// The default configuration: every family of typographic substitutions on,
+    /// no user definitions, the five standard heading kinds and their commands
+    /// and the heading kind `backmatter` with none numbered, no counter style
+    /// replaced, equations numbered, the default texts that join a reference to
+    /// several targets, the three standard list environments, the one xnote
+    /// kind `footnote`, the lead-in `#{term}: `, the eight standard theorem
+    /// kinds, the three standard quote environments, no annotator,
+    /// `\includegraphics` only in a float's body, the float types `figure` and
+    /// `table`, the `cells` environment only in the body of a `table` float,
+    /// bracketed citation marks in the default citation counter style, the
+    /// metadata fields `title`, `author`, `date` and `abstract`, each with its piece,
+    /// and the title `Contents` above the entries of the table of contents.
     pub fn new() -> StdlibConfig {
         StdlibConfig::default()
     }
@@ -492,12 +506,24 @@ impl StdlibConfig {
         self.citations = citations;
         self
     }
+
+    /// Builder: sets the `metadata` feature's configuration.
+    pub fn metadata(mut self, metadata: MetadataConfig) -> StdlibConfig {
+        self.metadata = metadata;
+        self
+    }
+
+    /// Builder: sets the `toc` feature's configuration.
+    pub fn toc(mut self, toc: TocConfig) -> StdlibConfig {
+        self.toc = toc;
+        self
+    }
 }
 
 /// Returns `entry` with the thirty-three standard features added after the
 /// features it holds, each once, in the order the [module
 /// documentation](self#the-standard-features-and-where-each-is-documented)
-/// lists them, with the sixteen configurable features constructed from the
+/// lists them, with the eighteen configurable features constructed from the
 /// fields of `config`.
 ///
 /// A program declares its package, adds the standard features to it, and adds
@@ -513,7 +539,7 @@ pub fn add_features(mut entry: PackageEntry, config: StdlibConfig) -> PackageEnt
 /// holds, in the order of [`add_features`], each configured from the settings,
 /// and without the features the settings switch off.
 ///
-/// The function reads the configuration of each of the sixteen configurable
+/// The function reads the configuration of each of the eighteen configurable
 /// features from its settings, and takes the default where the settings give
 /// none. A program that chooses its packages by name and reads their settings
 /// as data calls it in the build function of its package's
@@ -556,7 +582,7 @@ pub fn add_features(mut entry: PackageEntry, config: StdlibConfig) -> PackageEnt
 pub fn add_features_from_settings(mut entry: PackageEntry, settings: &PackageSettings) -> PackageEntry {
     use crate::stdlib::features::{
         annotations, blocks, cells, citations, defterm, floats, graphics, headings, lists, math,
-        numbering, quote, theorems, userdefs, xnotes,
+        metadata, numbering, quote, theorems, toc, userdefs, xnotes,
     };
     fn take<C: Clone + 'static>(settings: &PackageSettings, feature: &str, into: &mut C) {
         if let Some(config) = settings.config::<C>(feature) {
@@ -580,6 +606,8 @@ pub fn add_features_from_settings(mut entry: PackageEntry, settings: &PackageSet
     take(settings, floats::FEATURE, &mut config.floats);
     take(settings, cells::FEATURE, &mut config.cells);
     take(settings, citations::FEATURE, &mut config.citations);
+    take(settings, metadata::FEATURE, &mut config.metadata);
+    take(settings, toc::FEATURE, &mut config.toc);
     entry.features.extend(
         standard_features(config).into_iter().filter(|feature| !settings.is_off(&feature.info().name)),
     );
@@ -618,8 +646,8 @@ fn standard_features(config: StdlibConfig) -> Vec<Arc<dyn FlmFeature>> {
         input::feature(),
         Arc::new(Userdefs::new(config.userdefs)),
         lowering::feature(),
-        metadata::feature(),
-        toc::feature(),
+        Arc::new(Metadata::new(config.metadata)),
+        Arc::new(Toc::new(config.toc)),
         // The owner of the pieces slot and option stands before the backends
         // that read them, so that the list is easy to follow, although the
         // order decides nothing here.

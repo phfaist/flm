@@ -3,10 +3,15 @@
 //
 // Mirrors `flm_core::stdlib::backends::html::construct`: the HTML backend's construct, which a
 // rule's body on the `html` backend stages as any presentation element, and declares with
-// `LoweringDecl::produces`. The module holds names only. What differs: the construct's payload and
-// body types are not mirrored; the payload crosses as data.
+// `LoweringDecl::produces`. It also mirrors the name of the table of the effective settings of the
+// `html` feature (`EFFECTIVE_SETTINGS`). The module holds names only. What differs: the construct's
+// payload and body types are not mirrored; the payload crosses as data.
 import { Handle, Traversal, Sequence, call, module, register_class, record_stage, registering_feature, lend_stage, lend_expand, record_lower, lend_lower } from "flm:_runtime";
 
 // Mirrors `TAG`: `flm.pres.html.tag`, the HTML construct, an element with a tag name, attributes
 // and children.
 export const TAG = "flm.pres.html.tag";
+
+// Mirrors `EFFECTIVE_SETTINGS`: the table of the effective settings of the `html` feature,
+// `flm.html.effective-settings`.
+export const EFFECTIVE_SETTINGS = "flm.html.effective-settings";

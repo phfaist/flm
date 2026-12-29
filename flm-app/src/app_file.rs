@@ -9,14 +9,14 @@
 //! - `skipped_release`: the release that the check at a start of the app no longer offers
 //!   ([`mod@crate::updates`]).
 //!
-//! [`write`] changes the value of one key and leaves the other keys unchanged.
+//! [`fn@write`] changes the value of one key and leaves the other keys unchanged.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 
-/// This lock serializes the calls of [`write`]. A call reads the file, changes one key and
+/// This lock serializes the calls of [`fn@write`]. A call reads the file, changes one key and
 /// writes the file again, so two calls running at once could lose the change of one of them.
 static WRITING: Mutex<()> = Mutex::new(());
 

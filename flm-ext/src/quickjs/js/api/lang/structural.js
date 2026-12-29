@@ -42,6 +42,10 @@ export const PLACEHOLDER = "flm.placeholder";
 // data.
 export const FIELD = "flm.field";
 
+// Mirrors `KEY_VALS_VALUE`: `flm.key-vals.value`, the element of the node of a value of a key-value
+// argument.
+export const KEY_VALS_VALUE = "flm.key-vals.value";
+
 // Mirrors `UNKNOWN_MACRO`: `flm.unknown.macro`, the element of a macro no feature defines.
 export const UNKNOWN_MACRO = "flm.unknown.macro";
 
@@ -50,4 +54,4 @@ export const UNKNOWN_MACRO = "flm.unknown.macro";
 export const UNKNOWN_ENVIRONMENT = "flm.unknown.environment";
 
 // Mirrors `NAMES`: every structural element name, in the fixed order of the set.
-export const NAMES = Object.freeze(["flm.text", "flm.comment", "flm.container", "flm.group", "flm.math", "flm.verbatim", "flm.opaque-wrapper", "flm.paragraph", "flm.parbreak", "flm.placeholder", "flm.field", "flm.unknown.macro", "flm.unknown.environment"]);
+export const NAMES = Object.freeze(["flm.text", "flm.comment", "flm.container", "flm.group", "flm.math", "flm.verbatim", "flm.opaque-wrapper", "flm.paragraph", "flm.parbreak", "flm.placeholder", "flm.field", "flm.key-vals.value", "flm.unknown.macro", "flm.unknown.environment"]);

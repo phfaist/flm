@@ -45,10 +45,14 @@ use serde_json::Value;
 
 use crate::runtime::ExtError;
 
-/// The payload of a presentation element an extension declared
-/// ([`FeatureBuilder::presentation_element`](crate::api::core::registry::FeatureBuilder::presentation_element)):
-/// the data value the rule staged, checked when it crossed (no
-/// floating-point number, no reserved key).
+/// The data payload of a node an extension built: of a presentation element
+/// it declared
+/// ([`FeatureBuilder::presentation_element`](crate::api::core::registry::FeatureBuilder::presentation_element)),
+/// the data value the rule staged; of a node of a value, the payload of a
+/// synthesized piece given to
+/// [`copy_pieces_into_value`](crate::api::lang::copy::copy_pieces_into_value).
+/// Either is checked when it crossed (no floating-point number, no reserved
+/// key).
 ///
 /// A Rust rule or emitter reads it with
 /// [`payload_of::<DataPayload>`](flm_core::stdlib::backends::pres::payload_of);

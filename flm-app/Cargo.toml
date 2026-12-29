@@ -15,7 +15,7 @@
 name = "flm-app"
 description = "The desktop application of FLM: the live preview of a document in a window"
 # The version of the workspace (its `Cargo.toml`, `[workspace.package]`).
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 # The floor of the plugin `tauri-plugin-dialog` (Tauri's own is 1.92).
 rust-version = "1.94"
@@ -33,12 +33,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # The preview of one document (`flm::preview`), as `flm watch` runs it, with the extensions
-# shipped with FLM.
-flm = { path = "../flm" }
-# The watch loop's handle and the port of a preview (the live preview, feature `watch`), the
-# stop of the programs that extensions started (feature `fs`), and the request of the check
-# for updates (feature `download`).
-flm-host = { path = "../flm-host", default-features = false, features = ["fs", "watch", "download"] }
+# shipped with FLM. Without the default features of `flm`, so that the app does not contain
+# the parts that only the command line uses.
+flm = { path = "../flm", default-features = false, features = ["js", "wasm", "bundled-extensions"] }
+# The host library for documents in files (feature `session`), with the watch loop's handle
+# and the port of a preview (the live preview, feature `watch`), the stop of the programs
+# that extensions started (feature `host-programs`), the author's settings file (feature
+# `author-settings`), and the request of the check for updates (feature `download-ureq`).
+flm-host = { path = "../flm-host", default-features = false, features = ["session", "fs", "watch", "host-programs", "author-settings", "download-ureq"] }
 # The windows and their web views.
 tauri = { version = "2", features = [] }
 # The system's dialogs: the choice of a document to open, the place of an export, and the

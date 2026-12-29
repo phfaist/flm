@@ -1,23 +1,23 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.ebabdb6b.sty
+% flm: latex-rendered; style file flmx.d4dbe4d0.sty
 \documentclass{article}
-\usepackage{flmx.ebabdb6b}
+\usepackage{flmx.d4dbe4d0}
 \begin{document}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-results, plain={Results}, alternate={Results}]{Results}
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-results, plain={Results}, alternate={\flmxSpan[role=flm.heading.title]{Results}}]{\flmxSpan[role=flm.heading.title]{Results}}
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-plot]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[display=block]{plot.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-\flmxSpan[role=flm.floats.float.number]{Figure 1}: A plot\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
-of \flmxLink[kind=ref, href={\#sec-results}, target=sec-results]{Results}.
+\flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A plot\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
+of \flmxLink[kind=ref, href={\#sec-results}, target=sec-results]{Results}.}
 \end{flmxBlock}
 \end{flmxBlock}
 
-See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1}.
+See \flmxLink[kind=ref, href={\#figure-plot}, target=figure-plot]{Fig. 1}.
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 Measured twice.
@@ -25,9 +25,9 @@ Measured twice.
 \end{flmxBlock}
 
 \end{document}
-% ===== latex-rendered:style flmx.ebabdb6b.sty =====
+% ===== latex-rendered:style flmx.d4dbe4d0.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.ebabdb6b}
+\ProvidesPackage{flmx.d4dbe4d0}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -445,21 +445,27 @@ Measured twice.
 
 \ExplSyntaxOff
 % flm.latex.def.flmx.headings.number
-% flm.latex.def.flmx.headings.number -- the number of a heading.
+% flm.latex.def.flmx.headings.number -- the number and the title of a heading.
 %
-% The headings feature writes a numbered heading's number inside its title,
-% in a span of role flm.heading.number, the title template supplying the
-% separator after it:
-%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. Results}
-% The headings feature's rule requires the style identifier
-% flm.headings.style at every heading it stages, and this piece delivers it,
-% so that it is in every style file that holds a heading.
+% The headings feature writes the number of a numbered heading in a span of
+% role flm.heading.number, and the title of every heading in a span of role
+% flm.heading.title. By default, the title template of the heading kind
+% supplies what stands between the two spans:
+%   \flmxHeading[...]{\flmxSpan[role=flm.heading.number]{2.1}. \flmxSpan[role=flm.heading.title]{Results}}
+% Under the lowering rule flm.heading.lower.parts, nothing stands between
+% them, and a template that prefers this rule joins them itself.
+% The two rules of the headings feature that write a heading with these spans
+% require the style identifier flm.headings.style at every heading they stage,
+% and this piece delivers it, so that it is in the style file of every
+% document that holds such a heading.
 %
-% Default: the number as it stands.
-% A template changes it with
+% Default: the number and the title as they stand.
+% A template changes them with
 %   \flmxDefineSpan{flm.heading.number}{<code over #1, the number>}
+%   \flmxDefineSpan{flm.heading.title}{<code over #1, the title>}
 
 \flmxDefineSpan{flm.heading.number}{#1}
+\flmxDefineSpan{flm.heading.title}{#1}
 % flm.latex.def.flmx.xnotes
 % flm.latex.def.flmx.xnotes -- notes: footnotes, endnotes and the other kinds.
 %
@@ -469,16 +475,16 @@ Measured twice.
 % note's mark in the running text, a superscript span of role
 % flm.xnotes.xnote.mark holding a link of kind xnote to the note; the notes
 % are a block of role flm.xnotes.<kind>.list, kind tokens xnotes and the
-% kind's name, holding the kind's title as an unnumbered heading and a
-% labeled list, each item's label a superscript span of role
-% flm.xnotes.entry.mark:
+% kind's name, holding the heading of the list (by default its title, an
+% unnumbered heading of the heading kind backmatter) and a labeled list,
+% each item's label a superscript span of role flm.xnotes.entry.mark:
 %   Text.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark,
 %     anchor=fnref-1]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1,
 %     doc-role=noteref, label={Footnote 1}]{1}}
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
@@ -598,13 +604,14 @@ Measured twice.
 % a block of role flm.floats.float.content and, where the float is numbered
 % or has a caption, the line under the content in a block of role
 % flm.floats.float.caption (same kind tokens), its number in a span of role
-% flm.floats.float.number:
-%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+% flm.floats.float.number and the caption's text in a span of role
+% flm.floats.float.text:
+%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-photo]
 %   \begin{flmxBlock}[role=flm.floats.float.content]
 %   \flmxImage[...]{...}
 %   \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: A photo
+%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A photo}
 %   \end{flmxBlock}
 %   \end{flmxBlock}
 %
@@ -614,7 +621,8 @@ Measured twice.
 %   the content    as it stands;
 %   the caption    a paragraph in \small, \abovecaptionskip below the
 %                  content;
-%   the number     in \bfseries.
+%   the number     in \bfseries;
+%   the text       as it stands.
 % A float of a type the document configures has no registration: it is
 % written with the block's default, where it stands. LaTeX's own \caption
 % is not used: FLM writes the number and the caption itself, and LaTeX's
@@ -627,6 +635,7 @@ Measured twice.
 %   \flmxDefineBlock{flm.floats.float.content}{<begin code>}{<end code>}
 %   \flmxDefineBlock{flm.floats.float.caption}{<begin code>}{<end code>}
 %   \flmxDefineSpan{flm.floats.float.number}{<code over #1>}
+%   \flmxDefineSpan{flm.floats.float.text}{<code over #1>}
 % for instance \flmxDefineBlock{video}{\begin{figure}[htbp]\centering}%
 % {\end{figure}} for a configured type video.
 
@@ -644,6 +653,7 @@ Measured twice.
   {\par}
 \flmxDefineSpan{flm.floats.float.number}%
   {\textbf{#1}}
+\flmxDefineSpan{flm.floats.float.text}{#1}
 % flm.latex.def.flmx.headings
 % flm.latex.def.flmx.headings -- headings.
 %
@@ -664,7 +674,8 @@ Measured twice.
 %   number    the heading's number as plain text, where the document numbered
 %             it (it also stands in the title);
 %   plain     the alternate title's characters as plain text, the number
-%             included;
+%             included, with one space between the number and the title where
+%             nothing stands between their two spans;
 %   alternate the alternate title: the title as it is shown away from the
 %             heading, composed as the title is, the number included, from
 %             the author's alt text where there is one, else from the title.

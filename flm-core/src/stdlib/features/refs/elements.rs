@@ -57,20 +57,21 @@
 //! `\ref[options]{type:label}` is the element [`REF`] (`flm.ref`), one shared
 //! element value ([`ref_element`]) whose per-value data is [`RefElement`],
 //! which implements the [`Referencing`] aspect. **A `\ref` may point at
-//! several targets**, written as one text with commas between them
-//! (`\ref{eq:a,eq:b}`): the text is split at the commas ([`split_targets`])
-//! and each part is a target of its own. The node declares one reference site
-//! per target that is spelled `type:label`, in the order they were written; a
-//! target that is not spelled that way declares no site, and the label scan
-//! reports it.
+//! several targets**, separated by commas (`\ref{eq:a,eq:b}`): the argument is
+//! a comma-separated list whose items are plain characters
+//! ([`ArgStdKind::CommaList`]), and each item is a target
+//! ([`ref_targets`]). The node declares one reference site per target that is
+//! spelled `type:label`, in the order they were written; a target that is not
+//! spelled that way declares no site, and the label scan reports it.
 //!
 //! The key-value options argument holds the display options, read with
 //! [`ref_display_options`]: a bare key requests a wording variant of the word
 //! before a number, and the key [`NO_PREFIX_KEY`] (`noprefix`) leaves that
 //! word out. The argument is declared with an opaque wrapper
-//! ([`ArgDef::with_opaque_wrapper`]), because its keys are read as data: the
-//! typographic substitutions of the document's text do not apply to them.
-//! They are recorded as the document wrote them: the key
+//! ([`ArgDef::with_opaque_wrapper`]), because the whole list is data, its
+//! values included: nothing in it is laid out as text, and no typographic
+//! substitution applies to it.
+//! The keys are recorded as the document wrote them: the key
 //! [`CAPITAL_KEY`] (`S`) is kept as written, and the `\ref` lowering rule
 //! turns it into a request for the variant [`CAPITAL_VARIANT`] where the
 //! counter style declares it, and for the usual wording otherwise. The
@@ -93,7 +94,7 @@
 //! author's text, and the command takes no display options.
 //!
 //! The brackets are an *optional* argument, parsed as FLM code rather than as
-//! the characters-only group a `\ref` target is written in, and declared with
+//! the plain characters of a `\ref` target, and declared with
 //! an opaque wrapper ([`ArgDef::with_opaque_wrapper`]), so that the label in
 //! them is kept as typed, as a `\ref` target is. [`hyperref_target`] reads it
 //! as characters: a target that holds anything but characters (a command, or
@@ -109,7 +110,7 @@
 use std::sync::{Arc, LazyLock};
 
 use techy::core::node::NodeRef;
-use techy::extract::parse_keyval_drop_annotations;
+use techy::extract::KeyValsArgument;
 
 use crate::model::aspects::{
     ApartFromText, BlockRole, BlockRoleAspect, ContentRef, FixedBlockRole, Label, MalformedLabel,
@@ -119,8 +120,8 @@ use crate::model::element::{ElementSpec, element_value};
 use crate::lang::text::{chars_text, is_space, read_chars};
 use crate::lang::{Flm, FlmSpan};
 use crate::lang::mint::{
-    ArgDef, ArgStdKind, ElementDef, ScopedPackageDef, SyntaxDef, TackOnField, field_element,
-    is_field_named,
+    ArgDef, ArgStdKind, ElementDef, KeyValsKey, ScopedPackageDef, SyntaxDef, TackOnField,
+    field_element, is_field_named, key_vals_argument,
 };
 use crate::model::names::{FeatureName, Name};
 
@@ -506,73 +507,61 @@ pub struct RefTargetText {
     pub label: Option<Label>,
 }
 
-/// The targets written in the text of a reference's target argument: the text
-/// split at the commas, each part trimmed and parsed as a label.
-///
-/// The empty text is one target, not none, so that `\ref{}` has one target,
-/// which points at nothing, rather than no target at all.
-///
-/// # Examples
-///
-/// ```
-/// use flm_core::model::aspects::Label;
-/// use flm_core::stdlib::features::refs::split_targets;
-///
-/// let targets = split_targets("sec:intro, eq:euler");
-/// assert_eq!(targets.len(), 2);
-/// assert_eq!(targets[0].label, Some(Label::new("sec", "intro")));
-/// assert_eq!(targets[1].text, "eq:euler");
-///
-/// // A part that is not spelled `type:label` has no label.
-/// assert_eq!(split_targets("nolabel")[0].label, None);
-/// ```
-pub fn split_targets(text: &str) -> Vec<RefTargetText> {
-    text.split(',')
-        .map(|piece| {
-            let text = piece.trim_matches(is_space).to_string();
-            let label = Label::parse(&text);
-            RefTargetText { text, label }
-        })
-        .collect()
+impl RefTargetText {
+    /// The target written as `text`.
+    fn new(text: &str) -> RefTargetText {
+        let text = text.trim_matches(is_space).to_string();
+        let label = Label::parse(&text);
+        RefTargetText { text, label }
+    }
 }
 
-/// The targets of a `\ref` node, in the order they were written: its target
-/// argument read as characters and split at the commas ([`split_targets`]).
+/// The targets of a `\ref` node, in the order they were written: each item of
+/// its target argument, a comma-separated list, read as characters. The
+/// parser leaves out an item with nothing in it: `\ref{eq:a,,eq:b}` has two
+/// targets. A comma inside a `{…}` group, or one that a user definition
+/// passes on through a placeholder, is a character of its target.
 ///
-/// `None` when the node is not a `\ref`, has no target argument, or holds
-/// something that is not characters: a command, or a placeholder of a user
-/// definition's template that was not expanded ([`chars_text`]). Such a
-/// target has no text to read, declares no site, and nothing is reported for
-/// it.
+/// An argument with no item is one empty target, so that `\ref{}` has one
+/// target, which points at nothing, rather than no target at all.
+///
+/// `None` when the node is not a `\ref`, has no target argument, or when an
+/// item holds something that is not characters: a command, or a placeholder
+/// of a user definition's template that was not expanded ([`chars_text`]).
+/// Such a node has no text to read, declares no site, and nothing is reported
+/// for it.
 pub fn ref_targets(node: &NodeRef<'_, Flm>) -> Option<Vec<RefTargetText>> {
     element_value::<RefElement>(node)?;
-    let content = node.argument_content_nodes_named(TARGET_ARG).ok()??;
-    let text = chars_text(content.iter())?;
-    Some(split_targets(&text))
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, TARGET_ARG) else {
+        return None;
+    };
+    if list.is_empty() {
+        return Some(vec![RefTargetText::new("")]);
+    }
+    list.iter().map(|item| chars_text(item.key_nodes().iter()).map(|text| RefTargetText::new(&text))).collect()
 }
 
 /// A `\ref` node's display options, read from its key-value options
 /// argument: a key other than [`NO_PREFIX_KEY`] requests the wording variant
 /// of its own name (the last such key wins), and [`NO_PREFIX_KEY`] leaves out
-/// the word before a number. An absent or unreadable argument gives the
-/// default options.
+/// the word before a number. An absent argument gives the default options,
+/// and a key that is not plain characters is passed over.
 pub fn ref_display_options(node: &NodeRef<'_, Flm>) -> RefDisplayOptions {
     let mut options = RefDisplayOptions::default();
-    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, OPTIONS_ARG) else {
         return options;
     };
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        return options;
-    };
-    for entry in keyvals.iter() {
-        let key = entry.key();
+    for entry in list.iter() {
+        let Ok(key) = entry.key() else {
+            continue;
+        };
         if key.is_empty() {
             continue;
         }
         if key == NO_PREFIX_KEY {
             options.with_prefix = false;
         } else {
-            options.variant = Some(key.to_string());
+            options.variant = Some(key.into_owned());
         }
     }
     options
@@ -598,13 +587,12 @@ pub fn hyperref_target(node: &NodeRef<'_, Flm>) -> Option<RefTargetText> {
     let text = match node.argument_content_nodes_named(TARGET_ARG) {
         Ok(Some(content)) => match read_chars(content.iter()) {
             Ok(read) if read.has_placeholder() => return None,
-            Ok(read) => read.text().unwrap_or_default().trim_matches(is_space).to_string(),
+            Ok(read) => read.text().unwrap_or_default(),
             Err(_) => String::new(),
         },
         _ => String::new(),
     };
-    let label = Label::parse(&text);
-    Some(RefTargetText { text, label })
+    Some(RefTargetText::new(&text))
 }
 
 /// The targets of `node` when it is a `\ref` or a `\hyperref`:
@@ -701,17 +689,28 @@ pub fn ref_element() -> Arc<ElementSpec> {
 }
 
 /// The arguments of `\ref`, in order: the key-value options, then the target
-/// label. A feature declaring a reference-like command of its own can reuse
-/// this list.
+/// label. The options accept additional keys, since any key can be the name of
+/// a wording variant of a counter style ([`ref_display_options`]). A feature
+/// declaring a reference-like command of its own can reuse this list.
 pub fn ref_args() -> Vec<ArgDef> {
     vec![
-        ArgDef::named(OPTIONS_ARG, ArgStdKind::KeyVals)
+        ArgDef::named(
+            OPTIONS_ARG,
+            ArgStdKind::KeyVals {
+                plain_form: false,
+                keys: vec![
+                    KeyValsKey::new(CAPITAL_KEY).docs("Shows the capitalized wording."),
+                    KeyValsKey::new(NO_PREFIX_KEY).docs("Leaves the word before a number out."),
+                ],
+                additional_keys: true,
+            },
+        )
             .docs(
                 "Display options: the name of a wording variant of the word before a number, \
                  `S` for the capitalized wording, or `noprefix` to leave the word out.",
             )
             .with_opaque_wrapper(),
-        ArgDef::named(TARGET_ARG, ArgStdKind::CharsGroup)
+        ArgDef::named(TARGET_ARG, ArgStdKind::CommaList { optional: false, chars: true })
             .docs("The target label, `type:label`, or several separated by commas.")
             .role(TARGET_ARG_ROLE),
     ]

@@ -17,7 +17,7 @@ use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
 use crate::lang::mint::parsers::code_span;
 use crate::lang::mint::{
-    ArgDef, ArgStdKind, BodyDef, ElementDef, ScopedPackageDef, SyntaxDef, field_element,
+    ArgDef, ArgStdKind, BodyDef, ElementDef, KeyValsKey, ScopedPackageDef, SyntaxDef, field_element,
 };
 use crate::model::aspects::{
     AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, FixedBlockRole, NumberSource,
@@ -34,7 +34,7 @@ use crate::stdlib::features::refs;
 use super::body::{float_fields, label_uses};
 use super::config::FloatType;
 use super::{
-    CAPTION_FIELD, CAPTION_OPTIONS_ARG, CAPTION_TEXT_ARG, FIELDS_PACKAGE, FLOAT,
+    ALT_KEY, CAPTION_FIELD, CAPTION_OPTIONS_ARG, CAPTION_TEXT_ARG, FIELDS_PACKAGE, FLOAT,
     NONUMBER_FIELD, TYPES_SLOT, counter_name, style_name,
 };
 
@@ -67,8 +67,9 @@ pub fn float_point(addr: NodeAddr) -> PointId {
 ///   alternative text, else the caption's full content where its argument is
 ///   one group or one token
 ///   ([`Caption::shown_content`](super::Caption::shown_content));
-/// - with the anchor `<type>-<number>` (`figure-1`), else the anchor of its
-///   first label (`figure-photo`), else none
+/// - with the anchor of its first label (`figure-photo` for
+///   `\label{figure:photo}`), else, for a numbered float without a label, the
+///   anchor `<type>-<number>` (`figure-1`), else none
 ///   ([`AnchorPolicy::FromValue`]).
 impl Referenceable for FloatElement {
     fn points(&self, node: &NodeRef<'_, Flm>) -> Vec<RefPoint> {
@@ -179,7 +180,14 @@ pub(super) fn fields_package(owner: &FeatureName) -> ScopedPackageDef {
         [CAPTION_FIELD],
         SyntaxDef::Macro {
             args: vec![
-                ArgDef::named(CAPTION_OPTIONS_ARG, ArgStdKind::KeyVals)
+                ArgDef::named(
+                    CAPTION_OPTIONS_ARG,
+                    ArgStdKind::KeyVals {
+                        plain_form: false,
+                        keys: vec![KeyValsKey::new(ALT_KEY).docs("The caption's alternative text.")],
+                        additional_keys: false,
+                    },
+                )
                     .docs(
                         "`alt=…`: the caption's alternative text, which a reference to an \
                          unnumbered float shows.",

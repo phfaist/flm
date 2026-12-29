@@ -45,6 +45,16 @@
 //! - The maintenance of the program's cache, which [`Preview::maintain_cache`] starts. A
 //!   program calls it once, when its first preview is served.
 //!
+//! # The viewer settings alone
+//!
+//! A program that shows the viewer settings in a window of their own, belonging to no
+//! document (a Preferences window, as FLM's desktop application has), starts the server of
+//! the viewer settings alone with [`serve_viewer_settings`], with the viewer settings it
+//! gives its previews. The server serves the Preferences page at [`ViewerServer::url`], which
+//! shows the viewer settings alone; a change made there reaches the pages of every preview,
+//! and a change made on the page of a preview reaches the Preferences page. It builds
+//! nothing, and runs until the program drops it.
+//!
 //! # Example
 //!
 //! A program that previews one document until the author presses a key:
@@ -75,7 +85,7 @@ use flm_host::output::{Naming, OutputFolder, disk_destination};
 use flm_host::session::{Input, Request};
 use flm_host::settings::CommandLineSetting;
 use flm_host::watch::editor::{EditorCommand, EditorName, Editors};
-use flm_host::watch::server::{Opener, Opening, Port, Server};
+use flm_host::watch::server::{Opener, Opening, Port, ServeError, Server, ViewerServer};
 use flm_host::watch::services::PlaceChooser;
 use flm_host::watch::settings::DocumentSettings;
 use flm_host::watch::viewer::{SharedViewer, ViewerError};
@@ -231,8 +241,7 @@ impl Preview {
             output,
         } = options;
         let request = watch_request(&build, carried, continue_with_errors)?;
-        let editors =
-            Editors::find(editor, std::env::var_os("PATH").as_deref(), &application_folders()).with_command(editor_command);
+        let editors = find_editors(editor).with_command(editor_command);
         let document = match &request.input {
             Input::File(path) => path.clone(),
             Input::Text(_) => String::new(),
@@ -331,6 +340,28 @@ impl Preview {
             drop(held);
         })
     }
+}
+
+/// Starts the server of the viewer settings alone ([`ViewerServer`]) for `viewer`, the viewer
+/// settings of the process, on a port of this machine's loopback address that the system
+/// chooses: see the [module documentation](self), "The viewer settings alone". The editors
+/// that its page offers are found as [`Preview::start`] finds them, in the folders of the
+/// environment variable `PATH` and, on macOS, in the folders of applications
+/// `/Applications` and `~/Applications`; no editor counts over the one of the viewer
+/// settings.
+///
+/// # Errors
+///
+/// Returns a [`ServeError`] when the server cannot listen at a port.
+pub fn serve_viewer_settings(viewer: &SharedViewer) -> Result<ViewerServer, ServeError> {
+    ViewerServer::start(Port::Exactly(0), find_editors(None), viewer)
+}
+
+/// The editors found on this machine ([`Editors::find`]), with `editor`, the one the program's
+/// command line asks for: in the folders of the environment variable `PATH` and in the
+/// folders of applications ([`application_folders`]).
+fn find_editors(editor: Option<EditorName>) -> Editors {
+    Editors::find(editor, std::env::var_os("PATH").as_deref(), &application_folders())
 }
 
 /// Returns the session request of the builds of `flm watch`, made from the build arguments

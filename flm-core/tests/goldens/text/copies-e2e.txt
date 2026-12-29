@@ -40,7 +40,7 @@ See Plot [image: bare.png], and again Plot [image: bare.png].
 A definition refers nowhere: (see sec:nowhere) and (see sec:nowhere).
 
 Footnotes
----------
+=========
 
 ¹ A note in the title.
 

@@ -118,6 +118,25 @@ fn the_html_output_writes_the_formulas_as_unicode_text_with_the_extension_s_styl
     assert_text_golden(golden("paper.html"), &page);
 }
 
+/// The text that a definition writes in a formula is shown literally, as a text command is.
+#[cfg(feature = "js")]
+#[test]
+fn the_text_output_shows_a_text_of_a_template_in_a_formula_literally() {
+    let paper = r##"---
+flm:
+  use: [jsuserdefs]
+  math: techxt
+  features:
+    jsuserdefs:
+      macros:
+        special: {function: '() => "a_b %c {d} \\e #f ^g ~h & i"'}
+---
+\(y + \special\)
+"##;
+    let text = rendered(&folder("template-text", paper), &["-p", "text", "-o", "-"]);
+    assert_eq!(text.trim_end(), r"𝑦 + a_b %c {d} \e #f ^g ~h & i");
+}
+
 /// `--math techxt` chooses the processor for a document whose front matter does not.
 #[test]
 fn the_option_math_chooses_techxt_as_the_front_matter_does() {

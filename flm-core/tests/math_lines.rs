@@ -600,7 +600,7 @@ fn every_equation_line_is_a_reference_point_carrying_its_own_labels() {
     let run = run_workflow(&std(), text::WORKFLOW, &[LABELED], &Overrides::none());
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let labels = run.table(&LABELS).expect("declared").expect("written");
-    let kinds: Vec<String> = labels.by_label.keys().map(|label| label.ref_type.clone()).collect();
+    let kinds: Vec<String> = labels.by_label.keys().map(|identity| identity.label().ref_type.clone()).collect();
     assert_eq!(kinds, ["eq", "eq", "sec"]);
     let points = run.table(&REFPOINTS).expect("declared").expect("written");
     assert_eq!(points.len(), 3, "the heading and the two equation lines");
@@ -661,7 +661,7 @@ fn a_reference_to_an_equation_line_resolves_to_that_line() {
     let run = run_workflow(&std(), text::WORKFLOW, &[THIRD_LINE_LABELED], &Overrides::none());
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    let target = targets.by_label.get(&Label::new("eq", "third")).expect("a target");
+    let target = targets.by_label.get(&Label::new("eq", "third").into()).expect("a target");
     assert_eq!(target.point.index, 2, "the third line of the environment");
     assert_eq!(target.href, "#eq-third");
     let number = target.display.number.as_ref().expect("a number source");

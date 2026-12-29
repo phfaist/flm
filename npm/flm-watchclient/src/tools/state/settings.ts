@@ -20,8 +20,9 @@ const DEFS = '#/$defs/';
  * The schema that `schema` refers to, when it is a reference into the top-level `$defs` of
  * `root`, with the reference's own keywords (its `description`, for one) beside the
  * target's; `schema` itself otherwise. The name after `#/$defs/` is a JSON Pointer's
- * segment, so `~1` stands for `/` and `~0` for `~`. A reference that leads nowhere gives
- * `null`; references are followed a few times at most, so that a loop ends.
+ * segment in a URI, so `%20` stands for a space, then `~1` for `/` and `~0` for `~`. A
+ * reference that leads nowhere gives `null`; references are followed a few times at most,
+ * so that a loop ends.
  */
 export function resolved(root: Schema | null, schema: unknown): Schema | null {
   let current: unknown = schema;
@@ -30,13 +31,22 @@ export function resolved(root: Schema | null, schema: unknown): Schema | null {
     const ref = current.$ref;
     if (typeof ref !== 'string') return current;
     if (!ref.startsWith(DEFS) || root === null || !isObject(root.$defs)) return null;
-    const name = ref.slice(DEFS.length).replace(/~1/g, '/').replace(/~0/g, '~');
-    const target = root.$defs[name];
+    const name = uriDecoded(ref.slice(DEFS.length))?.replace(/~1/g, '/').replace(/~0/g, '~');
+    const target = name === undefined ? undefined : root.$defs[name];
     if (!isObject(target)) return null;
     const { $ref: _, ...rest } = current;
     current = { ...target, ...rest };
   }
   return null;
+}
+
+/** `text`, a part of a URI, with its escapes (`%20`) read; `undefined` when they are malformed. */
+function uriDecoded(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
 }
 
 /** `value` as JSON text whose maps list their keys in order, so that equal values give equal texts. */
@@ -64,10 +74,12 @@ export interface Option {
  * The control of a key's row in the advanced list, from the shape of its schema: a switch
  * for a boolean, a choice for an enumeration, a number field for a number (whole for an
  * integer), a text field for a text, the chips of a list of texts; and *Edit as YAML* for
- * any other shape.
+ * any other shape. A description alone gives a switch for one entry of a list of names
+ * (`member`: on when the list holds `entry`).
  */
 export type Control =
   | { kind: 'switch' }
+  | { kind: 'member'; entry: string }
   | { kind: 'choice'; options: Option[] }
   | { kind: 'number'; integer: boolean }
   | { kind: 'text' }
@@ -269,7 +281,7 @@ export const MARKS_KEYWORD = 'x-flm-marks';
 
 /** The words of a mark on the value itself, by the mark's name. */
 const OWN_MARK_WORDS: Readonly<Record<string, string>> = {
-  'merge-object-key-values': 'Its keys are combined across sources, key by key.',
+  'merge-object-key-values': 'Where it is an object, its keys are combined across sources, key by key.',
   'remove-key-when-value-is-false': 'A key of it set to ‘false’ is removed.',
   'sort-object-keys': 'Its keys are taken in the order of their names, source by source.',
   'set-to-default-with-null': '‘null’ gives its default.',

@@ -20,6 +20,8 @@
 //! | `flm.numbering.parent-sets` | `ParentSetDecl` | `{ name, counters: [name] }` |
 //! | `flm.latex.preamble` | `LatexPreambleDef` | `{ name, content, docs?, requires?: [id] }` |
 //! | `flm.latex.packages` | `LatexPackageDef` | `{ id, package, options: [text], docs }` |
+//! | `flm.metadata.fields` | `FieldDecl` | `{ key, schema }` |
+//! | `flm.pieces` | `PieceDecl` | `{ name, place, default_on?, docs? }` |
 //!
 //! A field marked `?` may be left out or `null`. `CounterDecl`,
 //! `ParentSetDecl` and `LatexPreambleDef` are built through their
@@ -29,16 +31,29 @@
 //! form, every field required, then through its constructor and builder
 //! methods. `within`, `nesting` and the fields of a
 //! counter style are their `flm-core` types' serde forms.
+//!
+//! A field of the metadata is given to [`declare_field`], whichever method
+//! contributes it: `flm-core` makes a
+//! [`FieldDecl`](flm_core::stdlib::features::metadata::FieldDecl) only there, as a peer
+//! contribution on behalf of the calling feature. Its key is a root key of the
+//! metadata, which holds no `.`, so the stem rule does not apply to it. A
+//! piece declaration is built through [`PieceDecl::new`] and
+//! [`PieceDecl::default_on`]: its table is named after the piece, `place` is
+//! the serde form of [`PiecePlace`] (`before-content` or `after-content`),
+//! `default_on` is `true` when left out, and `docs` empty.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use flm_core::core::piece::{PieceDecl, PiecePlace};
 use flm_core::core::registry::{BuildError, FeatureBuilder as CoreFeatureBuilder};
 use flm_core::model::names::Name;
 use flm_core::stdlib::backends::latex::{packages, preamble, LatexPackageDef, LatexPreambleDef};
 use flm_core::stdlib::features::numbering::{
     CounterDecl, CounterStyleDecl, ParentSetDecl, Within, WithinJoinerSpec, COUNTERS_SLOT, PARENT_SETS_SLOT, STYLES_SLOT,
 };
+use flm_core::stdlib::backends::pieces::SLOT as PIECES_SLOT;
+use flm_core::stdlib::features::metadata::{declare_field, FIELDS_SLOT};
 use serde_json::Value;
 
 use crate::adapter::names::Owner;
@@ -56,6 +71,10 @@ pub(crate) const PARENT_SETS: &str = PARENT_SETS_SLOT;
 pub(crate) const PACKAGES: &str = packages::SLOT;
 /// `flm.latex.preamble`.
 pub(crate) const PREAMBLE: &str = preamble::SLOT;
+/// `flm.metadata.fields`.
+pub(crate) const FIELDS: &str = FIELDS_SLOT;
+/// `flm.pieces`.
+pub(crate) const PIECES: &str = PIECES_SLOT;
 
 /// A value read for one of the slots of [`SLOTS`].
 #[derive(Debug, Clone)]
@@ -70,39 +89,58 @@ pub(crate) enum SlotValue {
     Preamble(LatexPreambleDef),
     /// A package definition of the recomposed LaTeX (`flm.latex.packages`).
     Package(LatexPackageDef),
+    /// A field of the metadata (`flm.metadata.fields`): its key and the JSON
+    /// Schema of its value, which [`declare_field`] makes a [`FieldDecl`] of.
+    ///
+    /// [`FieldDecl`]: flm_core::stdlib::features::metadata::FieldDecl
+    Field {
+        /// The key.
+        key: String,
+        /// The JSON Schema of the key's value.
+        schema: Value,
+    },
+    /// A piece declaration (`flm.pieces`).
+    Piece(PieceDecl),
 }
 
 /// A reader: the value and its own name (the name the stem rule checks).
 type Reader = fn(&Value) -> Result<(String, SlotValue), ExtError>;
 
 /// One data-valued slot: its name, what its value's name is called in the
-/// stem rule's message, and its reader.
+/// stem rule's message (`None` for a value whose name the stem rule does not
+/// apply to), and its reader.
 struct SlotRow {
     slot: &'static str,
-    what: &'static str,
+    what: Option<&'static str>,
     read: Reader,
 }
 
 /// The table of the data-valued slots.
-const SLOTS: [SlotRow; 5] = [
-    SlotRow { slot: COUNTERS, what: "counter", read: counter_decl },
-    SlotRow { slot: STYLES, what: "counter style", read: counter_style_decl },
-    SlotRow { slot: PARENT_SETS, what: "parent set", read: parent_set_decl },
-    SlotRow { slot: PACKAGES, what: "package definition", read: package_def },
-    SlotRow { slot: PREAMBLE, what: "preamble piece", read: preamble_def },
+const SLOTS: [SlotRow; 7] = [
+    SlotRow { slot: COUNTERS, what: Some("counter"), read: counter_decl },
+    SlotRow { slot: STYLES, what: Some("counter style"), read: counter_style_decl },
+    SlotRow { slot: PARENT_SETS, what: Some("parent set"), read: parent_set_decl },
+    SlotRow { slot: PACKAGES, what: Some("package definition"), read: package_def },
+    SlotRow { slot: PREAMBLE, what: Some("preamble piece"), read: preamble_def },
+    SlotRow { slot: FIELDS, what: None, read: field_decl },
+    SlotRow { slot: PIECES, what: Some("piece"), read: piece_decl },
 ];
 
-/// The value given for `slot`, read from `value`, with the kind of name the
-/// stem rule names and the value's own name; `None` when `slot` is not a
-/// data-valued slot.
-pub(crate) fn read(slot: &str, value: &Value) -> Option<Result<(&'static str, String, SlotValue), ExtError>> {
+/// A value read for a slot: the kind of name the stem rule names (`None`
+/// when the rule does not apply), the value's own name, and the value.
+pub(crate) type ReadValue = (Option<&'static str>, String, SlotValue);
+
+/// The value given for `slot`, read from `value` ([`ReadValue`]); `None`
+/// when `slot` is not a data-valued slot.
+pub(crate) fn read(slot: &str, value: &Value) -> Option<Result<ReadValue, ExtError>> {
     let row = SLOTS.iter().find(|row| row.slot == slot)?;
     Some((row.read)(value).map(|(name, value)| (row.what, name, value)))
 }
 
 /// Contributes the data `value` to the data-valued slot `slot` for `owner`,
 /// as `how` says: read by the slot's reader, its own name checked under the
-/// extension's stem, then given to `flm-core` as the slot's type. The row of
+/// extension's stem where the rule applies, then given to `flm-core` as the
+/// slot's type (a field of the metadata through [`declare_field`]). The row of
 /// the route's table of standard data-valued slots
 /// ([`services`](crate::adapter::services)) for each slot of [`SLOTS`].
 ///
@@ -122,7 +160,9 @@ pub(crate) fn contribute(
         unreachable!("the route's table names only the slots of `SLOTS`")
     };
     let (what, name, value) = read?;
-    owner.check(what, &name)?;
+    if let Some(what) = what {
+        owner.check(what, &name)?;
+    }
     value.contribute(b, slot, how).map_err(|error| ExtError::Core {
         kind: "build".to_string(),
         detail: error.to_string(),
@@ -132,7 +172,9 @@ pub(crate) fn contribute(
 
 impl SlotValue {
     /// Contributes the value to `slot` through `b`, as `how` says
-    /// (`contribute_to`, `contribute_first_to` or `peer_slot`).
+    /// (`contribute_to`, `contribute_first_to` or `peer_slot`); a field of the
+    /// metadata through [`declare_field`], a peer contribution whatever `how`
+    /// says.
     pub(crate) fn contribute(self, b: &mut CoreFeatureBuilder<'_>, slot: &str, how: How) -> Result<(), BuildError> {
         fn give<S: std::any::Any + Send + Sync>(
             b: &mut CoreFeatureBuilder<'_>,
@@ -152,6 +194,8 @@ impl SlotValue {
             SlotValue::ParentSet(value) => give(b, slot, value, how),
             SlotValue::Preamble(value) => give(b, slot, value, how),
             SlotValue::Package(value) => give(b, slot, value, how),
+            SlotValue::Field { key, schema } => declare_field(b, key, schema),
+            SlotValue::Piece(value) => give(b, slot, value, how),
         }
     }
 }
@@ -308,6 +352,32 @@ fn package_def(value: &Value) -> Result<(String, SlotValue), ExtError> {
     Ok((def.id.to_string(), SlotValue::Package(def)))
 }
 
+/// `{ key, schema }`: the key, a text, and its JSON Schema, any data value.
+fn field_decl(value: &Value) -> Result<(String, SlotValue), ExtError> {
+    const WHAT: &str = "a metadata field declaration";
+    let map = fields(WHAT, value, &["key", "schema"])?;
+    let key = required_text(WHAT, &map, "key")?;
+    let schema = match field(&map, "schema") {
+        Value::Null => return Err(ExtError::Value { detail: format!("Missing field ‘schema’ in {WHAT}") }),
+        schema => schema.clone(),
+    };
+    Ok((key.clone(), SlotValue::Field { key, schema }))
+}
+
+/// `{ name, place, default_on?, docs? }`, through [`PieceDecl::new`] and
+/// [`PieceDecl::default_on`].
+fn piece_decl(value: &Value) -> Result<(String, SlotValue), ExtError> {
+    const WHAT: &str = "a piece declaration";
+    let map = fields(WHAT, value, &["name", "place", "default_on", "docs"])?;
+    let name = required_text(WHAT, &map, "name")?;
+    let Some(place) = optional_serde::<PiecePlace>(WHAT, &map, "place", "`before-content` or `after-content`")? else {
+        return Err(ExtError::Value { detail: format!("Missing field ‘place’ in {WHAT}") });
+    };
+    let default_on = optional_serde::<bool>(WHAT, &map, "default_on", "a boolean")?.unwrap_or(true);
+    let docs = optional_text(WHAT, &map, "docs")?.unwrap_or_default();
+    Ok((name.clone(), SlotValue::Piece(PieceDecl::new(name, place, docs).default_on(default_on))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,9 +391,41 @@ mod tests {
         )
         .expect("a data-valued slot")
         .expect("reads");
-        assert_eq!((what, name.as_str()), ("counter", "x.c"));
+        assert_eq!((what, name.as_str()), (Some("counter"), "x.c"));
         let SlotValue::Counter(decl) = value else { panic!("a counter") };
         assert_eq!(decl, CounterDecl::new("x.c", "x.s").docs("d").within(Within::parent("x.p")));
+    }
+
+    #[test]
+    fn a_field_reads_its_key_and_schema_outside_the_stem_rule() {
+        let (what, name, value) =
+            read(FIELDS_SLOT, &json!({ "key": "catalog", "schema": { "type": "string" } })).expect("a slot").expect("reads");
+        assert_eq!((what, name.as_str()), (None, "catalog"));
+        let SlotValue::Field { key, schema } = value else { panic!("a field") };
+        assert_eq!((key.as_str(), schema), ("catalog", json!({ "type": "string" })));
+        let error = read(FIELDS_SLOT, &json!({ "key": "catalog" })).expect("a slot").unwrap_err();
+        assert_eq!(error.kind(), "value", "{error}");
+    }
+
+    #[test]
+    fn a_piece_reads_through_its_constructor() {
+        let (what, name, value) =
+            read(PIECES_SLOT, &json!({ "name": "x.p", "place": "after-content", "default_on": false, "docs": "d" }))
+                .expect("a slot")
+                .expect("reads");
+        assert_eq!((what, name.as_str()), (Some("piece"), "x.p"));
+        let SlotValue::Piece(decl) = value else { panic!("a piece") };
+        assert_eq!(
+            (decl.name.as_str(), decl.table().map(|table| table.name().as_str()), decl.place, decl.default_on, decl.docs.as_str()),
+            ("x.p", Some("x.p"), PiecePlace::AfterContent, false, "d")
+        );
+        let (_, _, value) = read(PIECES_SLOT, &json!({ "name": "x.p", "place": "before-content" })).expect("a slot").expect("reads");
+        let SlotValue::Piece(decl) = value else { panic!("a piece") };
+        assert!(decl.default_on);
+        for bad in [json!({ "name": "x.p" }), json!({ "name": "x.p", "place": "middle" })] {
+            let error = read(PIECES_SLOT, &bad).expect("a slot").unwrap_err();
+            assert_eq!(error.kind(), "value", "{error}");
+        }
     }
 
     #[test]

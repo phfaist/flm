@@ -7,7 +7,6 @@ flm:
       template_config:
         html:
           lecturenotes:
-            top_heading_level: 0
             navigation_heading_level: 2
             css: |
               .flm-content .flm-pres-block--heading{{ css_selectors.headings.top }},

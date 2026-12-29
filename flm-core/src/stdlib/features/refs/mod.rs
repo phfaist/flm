@@ -99,6 +99,19 @@
 //! value alone, and is then lowered through the rules. A `\ref` written inside
 //! a heading's title therefore resolves exactly like one written in the body.
 //!
+//! # The identity of a label
+//!
+//! Two mentions of a label are the same label when their identities
+//! ([`LabelIdentity`]) are equal. One stage gives an identity to each label of
+//! each reference point, and a second stage gives one to the target of each
+//! reference site. The two standard stages use the label as written, so
+//! `\ref{sec:intro}` refers to `\label{sec:intro}`. Another feature can
+//! register two stages that apply another rule, for instance to make some
+//! labels local to a source. The submodule [`identities`] describes the
+//! tables, the standard rule, how to supply another rule, and which label a
+//! reference in content shown again refers to. Every other part of this
+//! documentation calls two labels the same when their identities are equal.
+//!
 //! # What the feature registers
 //!
 //! The `refs` feature ([`Refs`], a [`FlmFeature`])
@@ -128,28 +141,39 @@
 //!   [`DEFINED_LABEL_ARG_ROLE`] (`flm.refs.defined-label`) is the role of the
 //!   argument of `\label`, the label it attaches to a construct, in the
 //!   `\label` field and in the scoped package's `\label` command.
-//! - **Four tables.** [`LABELS`] (`flm.labels`): the first point that wrote
-//!   each label, the labels written more than once, and the labels refused for
-//!   their type.
-//!   [`ANCHORS`] (`flm.anchors`): each point's anchor, or none.
-//!   [`REF_TARGETS`] (`flm.refs.targets`): for each label, the point, its link
-//!   target and what a reference to it shows. [`REF_RESOLUTIONS`]
-//!   (`flm.refs.resolutions`): how each reference site resolved.
+//! - **Three tables of identities.** [`LABEL_IDENTITIES`]
+//!   (`flm.refs.label-identities`): the identity of each label of each
+//!   reference point. [`TARGET_IDENTITIES`] (`flm.refs.target-identities`):
+//!   the identity of the target of each reference site. [`TARGET_PLACES`]
+//!   (`flm.refs.target-places`): the identities of the targets of the document
+//!   by the place where each target is written.
+//! - **Four tables of labels and references.** [`LABELS`] (`flm.labels`): the
+//!   first point that wrote each label, the labels written more than once, and
+//!   the labels refused for their type. [`ANCHORS`] (`flm.anchors`): each
+//!   point's anchor, or none. [`REF_TARGETS`] (`flm.refs.targets`): for each
+//!   label, the point, its link target and what a reference to it shows.
+//!   [`REF_RESOLUTIONS`] (`flm.refs.resolutions`): how each reference site
+//!   resolved.
 //! - **An external table.** [`EXTERNAL_INDEX`] (`flm.refs.external-index`):
 //!   labels of other documents, with their link targets and the content a
 //!   reference to them shows. An external table is a table that no stage of
 //!   the run writes: the caller installs its value when the run is
 //!   constructed ([`Externals`](crate::core::run::Externals)). The resolve
 //!   stage reads it when the caller has installed it.
-//! - **Four stages.** [`SCAN`] records the first point that wrote each label;
-//!   [`ANCHORS_STAGE`] gives every point its anchor and writes the targets;
-//!   [`RESOLVE`] resolves every reference site; [`CHECK_LABELS`] reports the
-//!   duplicate labels and the labels of a type their point does not accept.
-//!   The check provides the capability of its own name, a member of the
-//!   [`flm.validated`](crate::stdlib::VALIDATED) collection of capabilities,
-//!   which every standard workflow demands (asks the plan to
-//!   provide; see [`PlanRequest`](crate::core::plan::PlanRequest)). The documentation of each
-//!   constant says what its stage reads and writes.
+//! - **Two stages of the standard rule.** [`IDENTIFY_LABELS`] and
+//!   [`IDENTIFY_TARGETS`] give each label and each target its identity.
+//! - **A stage of the places of the targets.** [`PLACE_TARGETS`] writes
+//!   [`TARGET_PLACES`], under every rule.
+//! - **Four stages of labels and references.** [`SCAN`] records the first
+//!   point that wrote each label; [`ANCHORS_STAGE`] gives every point its
+//!   anchor and writes the targets; [`RESOLVE`] resolves every reference site;
+//!   [`CHECK_LABELS`] reports the duplicate labels and the labels of a type
+//!   their point does not accept. The check provides the capability of its own
+//!   name, a member of the [`flm.validated`](crate::stdlib::VALIDATED)
+//!   collection of capabilities, which every standard workflow demands (asks
+//!   the plan to provide; see
+//!   [`PlanRequest`](crate::core::plan::PlanRequest)). The documentation of
+//!   each constant says what its stage reads and writes.
 //! - **Render options.** [`RefsRenderOptions`], set per render request:
 //!   whether an unresolved reference is an Error or a Warning.
 //! - **A configuration.** [`RefsConfig`], the texts that join the items of a
@@ -182,16 +206,16 @@
 //! stage computes it once:
 //!
 //! - `<type>-<label>` from the first label the point keeps: `sec-intro`
-//!   ([`label_anchor`]);
+//!   ([`identity_anchor`]), followed by `~~<scope>` where the identity of the
+//!   label has a scope;
 //! - `<prefix>--<title>` for an unlabeled heading: `sec--Introduction`
 //!   ([`title_anchor`]);
 //! - `<prefix>--<position><four letters>` for an unlabeled point whose element
 //!   asks for its position (an equation line, a list item, an xnote):
 //!   `eq--8otbc` for the eighth equation line ([`auto_anchor`]);
-//! - `<prefix>-<numbers>` from the number the document gave the point, for an
-//!   element that asks for it (a theorem, a float): `theorem-2-3`
-//!   ([`value_anchor`]); a point the document did not number takes its first
-//!   label instead;
+//! - `<prefix>-<numbers>` from the number the document gave an unlabeled
+//!   point whose element asks for its number (a theorem, a float, a numbered
+//!   xnote): `theorem-2-3` ([`value_anchor`]);
 //! - an identifier the element gives itself, used as given.
 //!
 //! The element states the prefix, so that the anchor of a point begins the
@@ -201,9 +225,9 @@
 //! `-` and single spaces is reproduced exactly, each space written `_`; any
 //! other text is stripped of accents, every run of other characters is
 //! replaced by `_` or `-`, and `~` and six hexadecimal digits of a hash of the
-//! text as written are appended. No counter
-//! takes part in a label's anchor, so one label always yields one anchor,
-//! regardless of what else the document contains.
+//! text as written are appended. No counter takes part in the anchor of a
+//! label, so one identity always yields one anchor, regardless of what else
+//! the document contains.
 //!
 //! An anchor made from a title is never refused: where another point already
 //! holds the anchor it would take (another heading with the same title, or a
@@ -211,6 +235,14 @@
 //! (`sec--Introduction-2`), and nothing is reported. Any other anchor that
 //! another point already holds is a collision: the Error [`AnchorCollision`]
 //! is reported, the first point keeps the anchor, and the second gets none.
+//!
+//! The anchors stage gives anchors to the points of the document's trees. A
+//! point inside a
+//! [synthesized value](crate::guide::concepts_overview#synthesized-values),
+//! such as a heading or a list in the title of a document, has no anchor, and
+//! nothing reports it: nothing can link to it. [`Anchors::id`] answers none
+//! for such a point, a lowering rule makes that read with [`own_anchor`], and
+//! the node is written without an anchor.
 //!
 //! # Label types
 //!
@@ -313,16 +345,17 @@
 //!   [`label_uses`], [`label_uses_in`], [`label_use`], [`point_labels`],
 //!   [`field_text`], [`label_package`].
 //! - Reading references: [`ref_targets`], [`hyperref_target`],
-//!   [`reference_targets`], [`split_targets`], [`ref_display_options`],
+//!   [`reference_targets`], [`ref_display_options`],
 //!   [`ref_args`], [`hyperref_args`].
 //! - Showing a reference from another command: [`lower_reference`]; what a
 //!   reference to a label shows, for a host: [`designation`], [`Designation`].
-//! - Anchors: [`encode_anchor`], [`label_anchor`], [`title_anchor`],
-//!   [`auto_anchor`], [`value_anchor`]; copying content into a synthesized
-//!   value: [`content_value`], [`value_of`].
+//! - Anchors: [`encode_anchor`], [`identity_anchor`], [`title_anchor`],
+//!   [`auto_anchor`], [`value_anchor`]; the anchor a lowering rule writes for
+//!   its own node: [`own_anchor`]; copying content into a synthesized value:
+//!   [`content_value`], [`value_of`].
 //! - Writing labels and references in the recomposed LaTeX: [`stage_label`],
 //!   [`stage_label_group`], [`stage_labels_with_display_text`],
-//!   [`target_spelling`], [`label_spelling`], [`stage_spelling`],
+//!   [`target_spelling`], [`stage_spelling`],
 //!   [`read_target_at_lowering`], [`reference_type_words`],
 //!   [`stage_reference_type_setup`], [`stage_reference`], [`stage_hyperref`].
 
@@ -345,6 +378,7 @@ mod list;
 mod rules;
 mod stages;
 mod tables;
+pub mod identities;
 pub mod latex;
 pub mod safe_labels;
 
@@ -360,7 +394,7 @@ use crate::stdlib::features::numbering::{COUNTERS, Counters};
 use list::{CompileList, ListTexts};
 
 pub use content::{
-    CopyError, auto_anchor, content_value, encode_anchor, label_anchor,
+    CopyError, auto_anchor, content_value, encode_anchor, identity_anchor,
     title_anchor, value_anchor, value_of,
 };
 pub use elements::{
@@ -368,7 +402,12 @@ pub use elements::{
     HyperrefElement, LABEL_FIELD, LABEL_PACKAGE, LOWERCASE_VARIANT, LabelUse, NO_PREFIX_KEY, OPTIONS_ARG, REF,
     RefElement, RefTargetText, TARGET_ARG, TARGET_ARG_ROLE, TEXT_ARG, field_text, hyperref_args, hyperref_element, hyperref_target,
     label_field, label_fields_arg, label_package, label_use, label_uses, label_uses_in, point_labels,
-    ref_args, ref_display_options, ref_element, ref_targets, reference_targets, split_targets,
+    ref_args, ref_display_options, ref_element, ref_targets, reference_targets,
+};
+pub use identities::{
+    IDENTIFY_LABELS, IDENTIFY_TARGETS, LABEL_IDENTITIES, LabelIdentities, LabelIdentity,
+    PLACE_TARGETS, TARGET_IDENTITIES, TARGET_PLACES, TargetIdentities, TargetIdentity, TargetPlaces,
+    target_identity,
 };
 pub use list::RefsConfig;
 pub use rules::{
@@ -382,20 +421,20 @@ pub use stages::{
 pub use tables::{
     ANCHORS, Anchors, DuplicateLabel, EXTERNAL_INDEX,
     ExternalIndex, ExternalTarget, LABELS, Labels, PointDisplay, REF_RESOLUTIONS, REF_TARGETS,
-    RefResolutions, RefTarget, RefTargets, RefusedLabel, Resolution, SiteId,
+    RefResolutions, RefTarget, RefTargets, RefusedLabel, Resolution, SiteId, own_anchor,
 };
 pub use latex::{
     DEFAULT_REF_NOHOOK_COMMAND, DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED, HYPERREF_LATEX_RULE,
-    HyperrefLatexRule, LABEL_COMMAND, LATEX_REF_COMMAND, LabelSpelling, REF_LATEX_RULE,
-    RefLatexRule, RefsRecomposeOptions, SafeLabelMode, label_spelling, read_target_at_lowering,
+    HyperrefLatexRule, LABEL_COMMAND, LATEX_REF_COMMAND, REF_LATEX_RULE,
+    RefLatexRule, RefsRecomposeOptions, SafeLabelMode, read_target_at_lowering,
     reference_type_words, stage_label, stage_label_group, stage_labels_with_display_text,
     stage_hyperref, stage_ref_options, stage_reference, stage_reference_type_setup,
     stage_spelling, target_spelling,
 };
 pub use safe_labels::{
-    REF_DOMAIN, SAFE_LABELS, STAGE as SAFE_LABELS_STAGE, SafeLabels, SafeLabelsStage,
-    VALUE_SAFE_LABELS, VALUE_STAGE as VALUE_SAFE_LABELS_STAGE, ValueSafeLabels,
-    ValueSafeLabelsStage, label_key, value_name,
+    LabelSpelling, REF_DOMAIN, SAFE_LABELS, STAGE as SAFE_LABELS_STAGE, SafeLabels,
+    SafeLabelsStage, TargetSpelling, VALUE_SAFE_LABELS, VALUE_STAGE as VALUE_SAFE_LABELS_STAGE,
+    ValueSafeLabels, ValueSafeLabelsStage, value_name,
 };
 
 /// The feature's registered name, `refs`.
@@ -426,9 +465,9 @@ fn settings() -> SettingsDecl {
 }
 
 /// The `refs` feature ([`FlmFeature`]): it registers the `\ref` and
-/// `\hyperref` elements, the scoped package of `\label`, six stages (four that
-/// check and resolve labels and references, and two that serve the recomposed
-/// LaTeX), the tables they write, the
+/// `\hyperref` elements, the scoped package of `\label`, nine stages (three that
+/// give labels their identities, four that check and resolve labels and
+/// references, and two that serve the recomposed LaTeX), the tables they write, the
 /// render options and the lowering rules. See the module documentation.
 ///
 /// Its configuration, [`RefsConfig`], holds the texts that join the items of
@@ -512,6 +551,23 @@ impl FlmFeature for Refs {
         )?;
         b.scoped_package(label_package(owner.clone()))?;
         b.table(
+            LABEL_IDENTITIES,
+            "For every reference point that has labels, the identity of each of its labels: two \
+             labels are the same label when their identities are equal. By the standard rule, the \
+             label as written.",
+        )?;
+        b.table(
+            TARGET_IDENTITIES,
+            "For every reference site, the identity of the label that it refers to, or the \
+             statement that the identity depends on where a user definition is used.",
+        )?;
+        b.table(
+            TARGET_PLACES,
+            "For every reference site of the document, the identity of the label that it refers \
+             to, by the place where the reference is written; read for a reference in content \
+             that is shown again at another place.",
+        )?;
+        b.table(
             LABELS,
             "For every label, the reference point that keeps it; the labels written more \
              than once; and the labels whose type their point does not accept.",
@@ -556,6 +612,9 @@ impl FlmFeature for Refs {
             "The counter values, read to show the number that the target of a reference \
              was given.",
         )?;
+        b.stage(Arc::new(identities::IdentifyLabels))?;
+        b.stage(Arc::new(identities::IdentifyTargets))?;
+        b.stage(Arc::new(identities::PlaceTargets))?;
         b.stage(Arc::new(stages::Scan))?;
         b.stage(Arc::new(stages::AnchorsStage))?;
         b.stage(Arc::new(stages::Resolve))?;
@@ -572,15 +631,19 @@ impl FlmFeature for Refs {
             SAFE_LABELS,
             "For the recomposed LaTeX: the safe label (`ref1`, `ref2`, …) written in place of \
              every label whose type is not written raw, numbered in the order the document \
-             first mentions the labels, and the reverse correspondence.",
+             first mentions the labels, and the reverse correspondence; and what is written \
+             for each label of each reference point and for the target of each reference \
+             site.",
         )?;
         b.stage(Arc::new(SafeLabelsStage))?;
         b.table(
             VALUE_SAFE_LABELS,
-            "For the recomposed LaTeX: for every reference node of a synthesized value, the \
-             name written for each target that has no safe label in the document \
-             (`ref-v1`, …); held in the value's catch-up store, and empty for a document \
-             tree.",
+            "For the recomposed LaTeX: for every reference site of a synthesized value, what is \
+             written for its target, which is the safe label of the document, a name of the \
+             value (`ref-v1`, …) where the document has none, or the text form of its identity \
+             for a label type written raw, or the statement that the identity depends on where \
+             a user definition is used; and the name of each target that is not of the form \
+             `type:label`. Held in the value's catch-up store, and empty for a document tree.",
         )?;
         b.stage(Arc::new(ValueSafeLabelsStage))?;
         latex::register(b)?;

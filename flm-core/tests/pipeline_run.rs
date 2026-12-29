@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use techy::error::{Diagnostic, Severity};
 
-use flm_core::model::addr::TreeId;
+use flm_core::model::addr::{NodeAddr, TreeId};
 use flm_core::model::doc::{Doc, DocContent};
 use flm_core::model::options::{Bind, OptionValues};
+use flm_core::core::assembly::make_doc;
 use flm_core::core::lowering::{DefaultMark, LoweringDecl};
 use flm_core::core::plan::{LoweringSelection, Overrides, Plan, PlanRequest, PlanWarning};
 use flm_core::core::registry::{CapabilityDef, FlmFeature, FlmRegistry, WorkflowDef};
@@ -165,6 +166,36 @@ fn an_earlier_rewrites_table_keeps_the_tree_a_later_one_dropped() {
     let two: Vec<u32> = texts(&run, TWO).into_iter().map(|(id, _)| id).collect();
     assert_eq!(one, [0, 1]);
     assert_eq!(two, [0]);
+}
+
+#[test]
+fn a_fragment_placed_twice_gives_two_frozen_trees_with_addresses_of_their_own() {
+    let registry = registry(vec![feature("t", |b| {
+        b.table(COUNT, "the trees that the stage asked about")?;
+        b.stage(stage(
+            StageDecl::new("t.addresses", Effect::Compute, Scope::Document).writes(COUNT),
+            Needs::new(),
+            |cx, out| {
+                let ids = [TreeId::tree(0), TreeId::tree(1)];
+                let trees = ids.map(|id| cx.tree(id).expect("a tree of the run"));
+                for (id, tree) in ids.into_iter().zip(&trees) {
+                    let root = tree.root();
+                    assert_eq!(cx.addr(&root), Some(NodeAddr::new(id, root.id())));
+                    out.table(COUNT).unwrap().0 += 1;
+                }
+                assert!(!Arc::ptr_eq(&trees[0], &trees[1]));
+            },
+        ))
+    })]);
+    let fragment = Arc::new(common::parse(registry.lang(), "shared"));
+    let mut content = DocContent::new();
+    content.place(Arc::clone(&fragment));
+    content.place(fragment);
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
+    let run = run(&doc, &plan(&registry, &["t.count"]), &RunOptions::sequential());
+    // No rewrite stage makes a tree of its own for either placement.
+    assert!(run.plan().rewrites().is_empty());
+    assert_eq!(run.table(COUNT).unwrap().unwrap().0, 2);
 }
 
 #[test]
@@ -767,7 +798,7 @@ fn a_fragment_placed_twice_has_one_set_of_parse_diagnostics() {
     let mut content = DocContent::new();
     content.place(Arc::clone(&fragment));
     content.place(fragment);
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
     let run = run(&doc, &plan(&registry, &["t.count"]), &RunOptions::new());
     assert_eq!(run.table(COUNT).unwrap().unwrap().0, 2, "two trees");
     assert_eq!(run.diagnostics().retained_len(), 1, "one fragment's diagnostics");

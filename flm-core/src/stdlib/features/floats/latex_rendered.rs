@@ -8,9 +8,10 @@
 //! content block of role `flm.floats.float.content` as it stands; the
 //! caption block of role `flm.floats.float.caption` as a paragraph in
 //! `\small` after `\abovecaptionskip`; the number span of role
-//! `flm.floats.float.number` in `\bfseries`. A float of a type the document
-//! configures is written with the block's default. Its comment block says
-//! what each role and kind token is and how a template registers another
+//! `flm.floats.float.number` in `\bfseries`; the span of the caption's text,
+//! of role `flm.floats.float.text`, as it stands. A float of a type the
+//! document configures is written with the block's default. Its comment block
+//! says what each role and kind token is and how a template registers another
 //! look.
 //!
 //! It delivers the feature's style identifier [`STYLE`](super::html::STYLE),

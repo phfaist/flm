@@ -10,6 +10,7 @@ import { chars_text } from "flm:lang/text";
 import { Definition, UserDefinition, Expansion } from "flm:lang/rewrites/userdefs";
 import { element_name_under, expand_in_tree_rule_for } from "flm:stdlib/features/userdefs";
 import { NodeKindName } from "flm:techy/node";
+import { TREES, own_trees } from "flm:stdlib/backends/pieces";
 import { count_words } from "./helpers.js";
 
 // The settings the feature declares.
@@ -73,16 +74,18 @@ function register(b, settings) {
       return Expansion.Emit([cx.stage_chars(text.toUpperCase() + suffix)]);
     },
   });
-  // The word count, per tree: the chars nodes of the stage's own tree. Its
-  // capability joins the collection `flm.validated`, so that the count runs
-  // with every standard workflow.
+  // The word count, per tree: the chars nodes of the stage's own tree, unless
+  // the tree is the own tree of a piece, which holds no text of the author's
+  // (`own_trees`). Its capability joins the collection `flm.validated`, so
+  // that the count runs with every standard workflow.
   b.table(WORDS, "the number of words of each tree");
   b.capability(COUNTED, "the words of each tree counted", null);
   b.collection_member("flm.validated", COUNTED);
   b.stage({
     decl: () => new StageDecl("wordcount.count", Effect.Compute, Scope.PerTree).writes(WORDS).provides(COUNTED).docs("counts the words of the tree"),
-    needs: () => new Needs().option("wordcount.counting").option("wordcount.reporting"),
+    needs: () => new Needs().reads(TREES).option("wordcount.counting").option("wordcount.reporting"),
     run(cx, out) {
+      for (const [id] of own_trees(cx, cx.get(TREES)?.projection ?? {})) if (id === cx.tree_id()) return;
       const min = cx.option("wordcount.counting").min_length ?? 1;
       let words = 0;
       for (const node of cx.my_tree().root().descendants().kinds([NodeKindName.Chars])) words += count_words(node.chars(), min);

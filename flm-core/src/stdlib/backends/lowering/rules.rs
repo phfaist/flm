@@ -15,7 +15,7 @@
 //! opaque wrapper has no delimiters, so a backend writes it through its
 //! children, and its text comes out as typed. The
 //! paragraph-break element is among them because it remains after block
-//! structuring inside opaque math content. The six rules of this module cover
+//! structuring inside opaque math content. The seven rules of this module cover
 //! the elements that do need a rule, and [`default_rules`] is the list the
 //! `lowering` feature registers:
 //!
@@ -27,6 +27,7 @@
 //! | `flm.unknown.macro` | `flm.pres.unknown` | [`UnknownMacroRule`] |
 //! | `flm.unknown.environment` | `flm.pres.unknown` | [`UnknownEnvironmentRule`] |
 //! | `flm.field` | nothing, and an Error | [`FieldRule`] |
+//! | `flm.key-vals.value` | nothing, and an Error | [`KeyValueRule`] |
 //!
 //! Each is registered as the default rule for its element on every backend
 //! ([`DefaultMark::Everywhere`]), except the rule of `flm.math`, which is never
@@ -120,7 +121,9 @@ use crate::core::lowering::{
 };
 use crate::model::names::{ElementName, Name};
 use crate::lang::mint::field_name;
-use crate::lang::structural::{FIELD, MATH, PARAGRAPH, UNKNOWN_ENVIRONMENT, UNKNOWN_MACRO, VERBATIM};
+use crate::lang::structural::{
+    FIELD, KEY_VALS_VALUE, MATH, PARAGRAPH, UNKNOWN_ENVIRONMENT, UNKNOWN_MACRO, VERBATIM,
+};
 use crate::lang::text::is_space;
 use crate::lang::{Flm, FlmGroupType};
 use crate::stdlib::backends::pres::{
@@ -129,7 +132,7 @@ use crate::stdlib::backends::pres::{
 };
 
 use super::driver::{lower_run, stage_verbatim_content};
-use super::error::{FieldNotRead, MathUnprocessed};
+use super::error::{FieldNotRead, KeyValueNotRead, MathUnprocessed};
 
 /// The registered name of the paragraph rule, [`ParagraphRule`].
 pub const PARAGRAPH_RULE: &str = "flm.paragraph.lower.default";
@@ -145,6 +148,8 @@ pub const UNKNOWN_MACRO_RULE: &str = "flm.unknown.macro.lower.default";
 pub const UNKNOWN_ENVIRONMENT_RULE: &str = "flm.unknown.environment.lower.default";
 /// The registered name of the field rule, [`FieldRule`].
 pub const FIELD_RULE: &str = "flm.field.lower.default";
+/// The registered name of the rule of the value of a key, [`KeyValueRule`].
+pub const KEY_VALUE_RULE: &str = "flm.key-vals.value.lower.default";
 
 /// The capability [`ParagraphRule`] requires: the table of trees the
 /// block-structure rewrite writes, declared by the `blocks` feature. Because
@@ -229,6 +234,38 @@ impl Lower for FieldRule {
     }
 }
 
+/// Lowers `flm.key-vals.value`, the node of the value of a key of a
+/// key-value argument, to nothing and reports [`KeyValueNotRead`]: the
+/// entries of a key-value argument are data that the command reads, and a
+/// value that reaches a backend on its own was not read.
+///
+/// The error names the key of the value: the key that stands before the
+/// value in its entry, as written.
+#[derive(Debug, Default)]
+pub struct KeyValueRule;
+
+impl Lower for KeyValueRule {
+    fn lower(
+        &self,
+        node: NodeRef<'_, Flm>,
+        _cx: &mut LowerCx<'_>,
+        lw: &mut dyn Lowerer,
+    ) -> Result<Lowering, LowerError> {
+        // In an entry, the key is the group before the value.
+        let key = node
+            .parent()
+            .zip(node.index_in_parent())
+            .and_then(|(entry, index)| {
+                (0..index).rev().filter_map(|i| entry.child(i)).find(NodeRef::is_group)
+            })
+            .map(|key| key.span_content().to_string())
+            .unwrap_or_default();
+        let condition = KeyValueNotRead { backend: lw.backend().to_string(), key };
+        lw.diagnose(Diagnostic::error(condition, node.span().clone()));
+        Ok(Lowering::Emit(Vec::new()))
+    }
+}
+
 /// Stages one `flm.pres.par` holding `leading`, then the inline content of
 /// the paragraph `node` lowered through the rules, then `trailing`, and
 /// returns it.
@@ -270,6 +307,30 @@ pub fn lower_paragraph(
     }
     body.extend(trailing);
     lw.pres_with(cx, &ElementName::from(pres::PAR), ParPayload::default(), body)
+}
+
+/// Stages one `flm.pres.span` of role `role` around `content`, the staged
+/// nodes of one part of a construct, such as the title of a heading or the
+/// text of a float's caption, and returns it. Returns nothing for a part that
+/// holds nothing.
+///
+/// The calling rule must declare that it produces `flm.pres.span`.
+///
+/// # Errors
+///
+/// [`LowerError`] when the calling rule did not declare that it produces
+/// `flm.pres.span`, or when the node could not be staged.
+pub(crate) fn part_span(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    role: &str,
+    content: Vec<BuildId>,
+) -> Result<Vec<BuildId>, LowerError> {
+    if content.is_empty() {
+        return Ok(Vec::new());
+    }
+    let payload = SpanPayload { role: Some(Name::from(role)), ..SpanPayload::default() };
+    Ok(vec![lw.pres_with(cx, &ElementName::from(pres::SPAN), payload, content)?])
 }
 
 /// Lowers `content` (a run of sibling nodes holding paragraphs and blocks,
@@ -679,7 +740,7 @@ impl Lower for UnknownEnvironmentRule {
     }
 }
 
-/// The six default rules of this module, one per structural element that
+/// The seven default rules of this module, one per structural element that
 /// needs a rule, as values a feature can register; the `lowering` feature
 /// registers them.
 ///
@@ -690,7 +751,7 @@ impl Lower for UnknownEnvironmentRule {
 ///
 /// let names: Vec<String> =
 ///     default_rules().iter().map(|rule| rule.name.to_string()).collect();
-/// assert_eq!(names.len(), 6);
+/// assert_eq!(names.len(), 7);
 /// assert!(names.contains(&PARAGRAPH_RULE.to_string()));
 /// ```
 pub fn default_rules() -> Vec<LoweringRule> {
@@ -705,6 +766,17 @@ pub fn default_rules() -> Vec<LoweringRule> {
         .docs(
             "a field that reaches a backend on its own is an error: the construct it was \
              written after did not read its data",
+        ),
+        LoweringRule::new(
+            KEY_VALUE_RULE,
+            KEY_VALS_VALUE,
+            LoweringDecl::new(),
+            Arc::new(KeyValueRule),
+            DefaultMark::Everywhere,
+        )
+        .docs(
+            "the value of a key of a key-value argument that reaches a backend on its own is \
+             an error: the command that declares the argument did not read it",
         ),
         LoweringRule::new(
             PARAGRAPH_RULE,

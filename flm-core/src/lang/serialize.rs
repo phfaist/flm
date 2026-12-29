@@ -27,7 +27,7 @@
 //!
 //! # Specifications and providers
 //!
-//! A specification a node records is stored in one of two ways.
+//! A specification a node records is stored in one of three ways.
 //!
 //! - **By identity**, for a specification a package holds: a package records
 //!   on every specification it hands out a *provenance stamp*
@@ -37,11 +37,27 @@
 //!   as that stamp, and read back as the same value that the reading language's
 //!   package of that name holds. The fallback provider
 //!   ([`FlmFallbackProvider`]) is written by its name and read back as the
-//!   reading language's own fallback provider in the same way.
+//!   reading language's own fallback provider in the same way. The node of an
+//!   element that no document writes and whose nodes take arguments
+//!   ([`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten)),
+//!   which a program builds, records an [`FlmCallable`] of the language's
+//!   unwritten package
+//!   ([`UNWRITTEN_PACKAGE_NAME`](crate::lang::mint::UNWRITTEN_PACKAGE_NAME)),
+//!   and is stored by identity in the same way, so that it reads back with
+//!   the exact element value it carried.
 //! - **Self-contained**, for the two specifications that belong to no package
 //!   and are never parsed: [`FlmSynthesizedSpec`] and [`FlmPresentationSpec`]
 //!   are written as their element's name, and rebuilt around the element of
 //!   that name when read.
+//! - **Through its owner**, for the specification of a value of a key-value
+//!   argument, which is techy's
+//!   [`StandaloneArgumentsSpec`](techy::core::specs::StandaloneArgumentsSpec):
+//!   it is written as a reference to its owner, the specification of the
+//!   construct that declares the argument, and a value by which the owner finds
+//!   the argument specification of the key. It is read back with the argument
+//!   specification that the reading language's owner holds, so that the
+//!   declaration of the key is found from the node
+//!   ([`arg_layout_of`](crate::lang::mint::arg_layout_of)).
 //!
 //! [`register`] installs the readers of these forms on a reading session.
 //!

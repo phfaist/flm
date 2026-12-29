@@ -4,7 +4,11 @@
 // accepts a message only from the other's window and the server's origin. `PROTOCOL.md`
 // specifies them.
 
+import type { HistoryStep } from './history';
+import type { PagePlace } from './page-links';
+import { readPagePlace } from './page-links';
 import { isObject } from './protocol';
+import type { ZoomAction } from './zoom';
 
 /** The field `channel` of every message, which sets the preview's apart from others. */
 export const CHANNEL = 'flm-preview';
@@ -26,11 +30,13 @@ export interface Rect {
 
 /** The messages of the tools page to the page script. */
 export type ToPage =
-  | { type: 'attach' }
+  | { type: 'attach'; zoom: number; app: boolean }
+  | { type: 'zoom'; zoom: number }
   | { type: 'show-place'; place: Part }
   | { type: 'show-element'; id: string }
   | { type: 'inspect'; on: boolean }
-  | { type: 'inspect-place'; place: Part };
+  | { type: 'inspect-place'; place: Part }
+  | { type: 'scroll-to'; place: PagePlace };
 
 /** The messages of the page script to the tools page. */
 export type ToTools =
@@ -38,7 +44,10 @@ export type ToTools =
   | { type: 'scrolled'; x: number; y: number }
   | { type: 'inspected'; place: Part | null; rect: Rect | null; label: string | null }
   | { type: 'open-failed'; text: string }
-  | { type: 'unopened'; place: string; reason: string; copied: boolean };
+  | { type: 'unopened'; place: string; reason: string; copied: boolean }
+  | { type: 'zoom-asked'; action: ZoomAction }
+  | { type: 'link-followed'; from: PagePlace; to: PagePlace }
+  | { type: 'history-asked'; step: HistoryStep };
 
 /** The data of a message posted to the other part. */
 export function envelope<M extends ToPage | ToTools>(message: M): M & { channel: typeof CHANNEL } {
@@ -55,6 +64,19 @@ export function isFrom(event: { source: unknown; origin: string }, from: unknown
 
 function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Whether `value` is a level of the zoom: a number above 0, 1 for 100%. */
+function isZoom(value: unknown): value is number {
+  return isNumber(value) && value > 0;
+}
+
+function isZoomAction(value: unknown): value is ZoomAction {
+  return value === 'in' || value === 'out' || value === 'reset';
+}
+
+function isHistoryStep(value: unknown): value is HistoryStep {
+  return value === 'back' || value === 'forward';
 }
 
 function readPart(value: unknown): Part | null {
@@ -74,7 +96,9 @@ export function readToPage(data: unknown): ToPage | null {
   if (!isObject(data) || data.channel !== CHANNEL) return null;
   switch (data.type) {
     case 'attach':
-      return { type: 'attach' };
+      return isZoom(data.zoom) && typeof data.app === 'boolean' ? { type: 'attach', zoom: data.zoom, app: data.app } : null;
+    case 'zoom':
+      return isZoom(data.zoom) ? { type: 'zoom', zoom: data.zoom } : null;
     case 'show-place': {
       const place = readPart(data.place);
       return place === null ? null : { type: 'show-place', place };
@@ -86,6 +110,10 @@ export function readToPage(data: unknown): ToPage | null {
     case 'inspect-place': {
       const place = readPart(data.place);
       return place === null ? null : { type: 'inspect-place', place };
+    }
+    case 'scroll-to': {
+      const place = readPagePlace(data.place);
+      return place === null ? null : { type: 'scroll-to', place };
     }
     default:
       return null;
@@ -114,6 +142,15 @@ export function readToTools(data: unknown): ToTools | null {
     case 'unopened':
       return typeof data.place === 'string' && typeof data.reason === 'string' && typeof data.copied === 'boolean'
         ? { type: 'unopened', place: data.place, reason: data.reason, copied: data.copied } : null;
+    case 'zoom-asked':
+      return isZoomAction(data.action) ? { type: 'zoom-asked', action: data.action } : null;
+    case 'link-followed': {
+      const from = readPagePlace(data.from);
+      const to = readPagePlace(data.to);
+      return from === null || to === null ? null : { type: 'link-followed', from, to };
+    }
+    case 'history-asked':
+      return isHistoryStep(data.step) ? { type: 'history-asked', step: data.step } : null;
     default:
       return null;
   }

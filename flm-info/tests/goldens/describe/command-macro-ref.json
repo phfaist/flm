@@ -11,16 +11,48 @@
     "arguments": [
       {
         "syntax": {
-          "syntax": "key-vals"
+          "syntax": "key-vals",
+          "keys": [
+            {
+              "name": "S"
+            },
+            {
+              "name": "noprefix"
+            }
+          ],
+          "additional_keys": true
         },
         "written": "[options]",
         "name": "options",
         "layout": "inline",
-        "opaque_wrapper": true
+        "opaque_wrapper": true,
+        "keys": [
+          {
+            "name": "S",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          },
+          {
+            "name": "noprefix",
+            "value": {
+              "syntax": {
+                "syntax": "key-value"
+              },
+              "written": "{…}",
+              "layout": "inline"
+            }
+          }
+        ]
       },
       {
         "syntax": {
-          "syntax": "chars-group"
+          "syntax": "comma-list",
+          "chars": true
         },
         "written": "{target}",
         "name": "target",
@@ -35,7 +67,7 @@
         "flm_core::model::aspects::ApartFromText",
         "flm_core::model::aspects::Referencing"
       ],
-      "number": 48
+      "number": 49
     }
   }
 ]

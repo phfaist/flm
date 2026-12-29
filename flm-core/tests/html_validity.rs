@@ -686,15 +686,17 @@ mod contract {
     /// The roles of the standard package that name a part of an element
     /// rather than an element: each is published by the feature that writes
     /// it, and this list is what a feature adds to when it writes one.
-    const PART_ROLES: [&str; 28] = [
+    const PART_ROLES: [&str; 32] = [
         annotations::HIGHLIGHT_ROLE,
         annotations::COMMENT_ROLE,
         annotations::INITIALS_ROLE,
         annotations::MARGIN_ROLE,
         headings::numbers::NUMBER_ROLE,
         headings::RUNIN_ROLE,
+        headings::TITLE_ROLE,
         xnotes::MARK_ROLE,
         xnotes::INPLACE_ROLE,
+        xnotes::CONTENT_ROLE,
         xnotes::ENTRY_MARK_ROLE,
         defterm::HEADING_ROLE,
         defterm::LEAD_IN_ROLE,
@@ -709,11 +711,13 @@ mod contract {
         floats::CONTENT_ROLE,
         floats::CAPTION_ROLE,
         floats::NUMBER_ROLE,
+        floats::TEXT_ROLE,
         citations::MARK_ROLE,
         citations::WORD_ROLE,
         citations::SPACE_ROLE,
         citations::ENTRY_NUMBER_ROLE,
         toc::NUMBER_ROLE,
+        toc::TITLE_ROLE,
         math::html::FORMULA_ROLE,
     ];
 

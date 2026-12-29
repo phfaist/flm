@@ -101,11 +101,12 @@ fn the_four_floats_are_figures_holding_their_content_then_the_line_under_it() {
     // A `figure` is numbered when it carries a label: the first two are not.
     let unnumbered = "<figure class=\"flm-pres-block flm-floats-float\" data-flm-kind=\"figure unnumbered\">";
     assert_eq!(html.matches(unnumbered).count(), 2, "{html}");
-    for number in 1..=2 {
+    // A labeled figure is identified by its label.
+    for label in ["c", "d"] {
         let figure = format!(
-            "<figure class=\"flm-pres-block flm-floats-float\" id=\"figure-{number}\" data-flm-kind=\"figure numbered\">"
+            "<figure class=\"flm-pres-block flm-floats-float\" id=\"figure-{label}\" data-flm-kind=\"figure numbered\">"
         );
-        assert!(html.contains(&figure), "{number}: {html}");
+        assert!(html.contains(&figure), "{label}: {html}");
     }
     assert_eq!(html.matches("<figure").count(), 4, "{html}");
     assert_eq!(html.matches("</figure>").count(), 4, "{html}");
@@ -115,11 +116,12 @@ fn the_four_floats_are_figures_holding_their_content_then_the_line_under_it() {
     let alone = "<figcaption class=\"flm-pres-block flm-floats-float-caption\" data-flm-kind=\"figure unnumbered\">";
     assert_eq!(html.matches(alone).count(), 1, "{html}");
     assert!(html.contains(
-        "<span class=\"flm-pres-span flm-floats-float-number\">Figure&#xA0;2</span>: Last"
+        "<span class=\"flm-pres-span flm-floats-float-number\">Figure&#xA0;2</span>: \
+         <span class=\"flm-pres-span flm-floats-float-text\">Last</span>"
     ), "{html}");
     // The content stands before the line under it whatever the source's
     // order: the fourth figure's caption was written first.
-    let fourth = html.find("id=\"figure-2\"").expect("the fourth figure");
+    let fourth = html.find("id=\"figure-d\"").expect("the fourth figure");
     let image = html[fourth..].find("src=\"d.png\"").expect("its image");
     let line = html[fourth..].find("<figcaption").expect("its caption");
     assert!(image < line, "{html}");
@@ -169,10 +171,10 @@ fn a_configured_type_is_a_figure_too_and_requires_the_stylesheet() {
     assert!(requires_style(&run));
     let html = common::html::fragment(&run);
     assert!(html.contains(
-        "<figure class=\"flm-pres-block flm-floats-float\" id=\"diagram-1\" data-flm-kind=\"diagram numbered\">"
+        "<figure class=\"flm-pres-block flm-floats-float\" id=\"diagram-x\" data-flm-kind=\"diagram numbered\">"
     ), "{html}");
     assert!(html.contains("<p class=\"flm-pres-par\">Boxes.</p>"), "{html}");
-    assert!(html.contains("Diagram&#xA0;1</span>: Arrows"), "{html}");
+    assert!(html.contains("Diagram&#xA0;1</span>: <span class=\"flm-pres-span flm-floats-float-text\">Arrows</span>"), "{html}");
 }
 
 #[test]
@@ -222,14 +224,14 @@ fn a_footnote_and_a_reference_inside_a_caption_are_written_in_the_line_under_the
     let html = common::html::fragment(&run);
     let caption_at = html.find("<figcaption").expect("the line under the content");
     let caption = &html[caption_at..html[caption_at..].find("</figcaption>").expect("closed") + caption_at];
-    assert!(caption.contains("Figure&#xA0;1</span>: A plot"), "{caption}");
+    assert!(caption.contains("Figure&#xA0;1</span>: <span class=\"flm-pres-span flm-floats-float-text\">A plot"), "{caption}");
     // The footnote's mark stands in the caption, a link to its entry.
     assert!(caption.contains("flm-xnotes-xnote-mark"), "{caption}");
     assert!(caption.contains("href=\"#fn-1\""), "{caption}");
     // The reference inside the caption links to the section.
     assert!(caption.contains("href=\"#sec-results\""), "{caption}");
     // The reference to the figure links to it.
-    assert!(html.contains("href=\"#figure-1\""), "{html}");
+    assert!(html.contains("href=\"#figure-plot\""), "{html}");
     // The note itself is listed on the page, once.
     let page = common::html::page(&run);
     assert_eq!(page.matches("Measured twice.").count(), 1, "{page}");

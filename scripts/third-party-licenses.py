@@ -62,7 +62,7 @@ TARGETS = {
 TITLES = {"flm": "the program flm", "flm-app": "the FLM desktop application"}
 
 CLIENT = "flm-host/src/watch/client"
-ARTICLE = "flm-host/src/stdpkg/compose_standard/templates/html/article/latin-modern"
+ARTICLE = "flm-host/src/compose_minijinja/templates/html/article/latin-modern"
 
 
 def text_file(path):

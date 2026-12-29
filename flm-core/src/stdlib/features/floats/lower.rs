@@ -6,12 +6,10 @@
 //! A lowering rule ([`LoweringRule`]) is a named registry entity written for
 //! one element, which stages the element's presentation for one backend: to
 //! stage a node is to build it into the tree that the rule is producing
-//! ([`Lowerer`]). The plain-text output uses this rule; the `html` backend
-//! uses a rule that lowers a float in the same way and requires the feature's
-//! stylesheet ([`html`](super::html)); the `latex-recomposed` backend has a
-//! rule of its own ([`latex`](super::latex)). [`float_decl`] gives what every
-//! rule lowering a float declares, and [`float_number`] writes a float's
-//! number.
+//! ([`Lowerer`]). The `html`, `text` and `latex-rendered` backends use this
+//! rule; the `latex-recomposed` backend has a rule of its own
+//! ([`latex`](super::latex)). [`float_decl`] gives what the general rule
+//! declares, and [`float_number`] writes a float's number.
 
 use std::sync::Arc;
 
@@ -20,12 +18,12 @@ use techy::core::node::{BuildId, NodeRef};
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
-use crate::lang::{Flm, FlmSpan};
+use crate::lang::Flm;
 use crate::model::names::{ElementName, Name};
-use crate::stdlib::backends::lowering::{lower_paragraph, lower_run};
+use crate::stdlib::backends::lowering::{lower_paragraph, lower_run, part_span};
 use crate::stdlib::backends::pres::{self, BlockPayload, SpanPayload};
-use crate::stdlib::features::numbering::{COUNTERS, FormatOptions, NumberSegment};
-use crate::stdlib::features::refs::ANCHORS;
+use crate::stdlib::features::numbering::{COUNTERS, FormatOptions, NumberSegment, own_number};
+use crate::stdlib::features::refs::{ANCHORS, own_anchor};
 
 use super::body::{FloatFields, is_float_field, is_paragraph, read_float};
 use super::content::Handlers;
@@ -33,7 +31,7 @@ use super::elements::float_point;
 use super::html::STYLE;
 use super::{
     CAPTION_ROLE, CAPTION_TEXT_ARG, CHECK_HANDLERS, CONTENT_ROLE, FLOAT, FLOAT_ROLE, NUMBERED_KIND,
-    NUMBER_ROLE, UNNUMBERED_KIND,
+    NUMBER_ROLE, TEXT_ROLE, UNNUMBERED_KIND,
 };
 
 /// The name of the float's general rule, `flm.floats.float.lower.default`,
@@ -62,8 +60,9 @@ pub const FLOAT_RULE: &str = "flm.floats.float.lower.default";
 ///   content**. For a numbered float, the paragraph holds a `flm.pres.span` of
 ///   role [`NUMBER_ROLE`] with the type's caption name, a no-break space and
 ///   the number, followed, where the float has a caption, by `: ` and the
-///   caption's full content (`Figure 1: A photo`). For an unnumbered float, it
-///   holds the caption alone.
+///   caption's full content (`Figure 1: A photo`) in a `flm.pres.span` of role
+///   [`TEXT_ROLE`]. For an unnumbered float, it holds the caption's span alone.
+///   A caption with no text has no span.
 ///
 /// The float is **numbered** where its type's numbering policy numbers it,
 /// given its `\label` and `\nonumber`, and the counter table holds its
@@ -93,14 +92,15 @@ impl FloatRule {
     }
 }
 
-/// Returns the number of the float whose reference point is `point` and
-/// whose node is written at `written_at`, written from the counter table
-/// ([`COUNTERS`]) in the type's counter style, without the words before it
-/// and without delimiters. Returns `None` where the table holds no number for
-/// the point, and where the numbering feature is not registered. A float of
-/// content copied to be shown again shows the number of the float it copies
-/// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
-/// The calling rule must declare a read of the counter table ([`float_decl`]
+/// Returns the number of the float `node`, whose reference point is
+/// `point`, written from the counter table ([`COUNTERS`]) in the type's
+/// counter style, without the words before it and without delimiters.
+/// Returns `None` where the table holds no number for the point, and where
+/// the numbering feature is not registered. A float of content copied to be
+/// shown again shows the number of the float it copies, and a numbered float
+/// inside a synthesized value that copies none is reported
+/// ([`own_number`](crate::stdlib::features::numbering::own_number)). The
+/// calling rule must declare a read of the counter table ([`float_decl`]
 /// declares an optional one).
 ///
 /// # Errors
@@ -110,13 +110,14 @@ impl FloatRule {
 /// the numbering stage refuses a record that its counter style cannot
 /// write.
 pub fn float_number(
-    lw: &dyn Lowerer,
+    lw: &mut dyn Lowerer,
+    node: &NodeRef<'_, Flm>,
     point: crate::model::aspects::PointId,
-    written_at: &FlmSpan,
 ) -> Result<Option<Vec<NumberSegment>>, LowerError> {
+    let Some(point) = own_number(lw, node, point)? else { return Ok(None) };
     let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
     let options = FormatOptions::new().without_word().without_delimiters();
-    match counters.format(counters.own_point(point, written_at), &options) {
+    match counters.format(point, &options) {
         None => Ok(None),
         Some(written) => written.map(Some).map_err(|error| LowerError::structure(error.to_string())),
     }
@@ -161,7 +162,8 @@ fn block(
 }
 
 /// Stages the paragraph of the line under the content: the number's span and
-/// the caption, or either alone. Returns `None` where the float has neither.
+/// the span of the caption's text, or either alone. Returns `None` where the
+/// float has neither.
 fn line(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
@@ -181,7 +183,8 @@ fn line(
         if number.is_some() {
             run.push(lw.text(cx, ": ")?);
         }
-        run.extend(lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG)?);
+        let text = lw.lower_arg_named(cx, &caption.node, CAPTION_TEXT_ARG)?;
+        run.extend(part_span(cx, lw, TEXT_ROLE, text)?);
     } else if number.is_none() {
         return Ok(None);
     }
@@ -199,10 +202,11 @@ impl Lower for FloatRule {
         let reading = read_float(&node, &self.handlers, lw)?;
         let fields = &reading.fields;
         let point = float_point(lw.addr());
-        // The anchors table is absent in a registry holding no references
-        // feature: the float is written with no anchor.
-        let anchor = lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from);
-        let number = if fields.numbered { float_number(lw, point, node.span())? } else { None };
+        // The float is written with no anchor where its point received none,
+        // where it is inside a synthesized value, and in a registry holding no
+        // references feature.
+        let anchor = own_anchor(lw, point)?;
+        let number = if fields.numbered { float_number(lw, &node, point)? } else { None };
         let numbered = if number.is_some() { NUMBERED_KIND } else { UNNUMBERED_KIND };
         let kinds = [Name::from(fields.float_type.name.as_str()), Name::from(numbered)];
         let content = lower_content(cx, lw, &fields.body.content)?;
@@ -215,12 +219,12 @@ impl Lower for FloatRule {
     }
 }
 
-/// Returns what a rule that lowers a float declares: optional reads of the
+/// Returns what the general rule of a float declares: optional reads of the
 /// anchors table ([`ANCHORS`]) and of the counter table ([`COUNTERS`]), which
 /// [`read_float`] needs, the requirement of the stage
 /// [`CHECK_HANDLERS`](super::CHECK_HANDLERS), and the production of blocks,
-/// paragraphs and spans. The general rule and the `html` backend's rule
-/// declare exactly this.
+/// paragraphs and spans. A rule that lowers a float in the same way declares
+/// this too.
 pub fn float_decl() -> LoweringDecl {
     LoweringDecl::new()
         .reads_opt(ANCHORS)

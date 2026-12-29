@@ -48,6 +48,15 @@
 //! - the `latex-recomposed` backend writes the command back as the LaTeX macro of
 //!   the same name, its argument recomposed as text ([`super::latex`]).
 //!
+//! # The command for the text of a template
+//!
+//! The declaration of `\text` ([`TEMPLATE_TEXT_COMMAND`]) states that the command
+//! holds, in a formula, a text that a template writes there
+//! ([`ElementDef::holds_template_text`]). The value of a placeholder that is a
+//! text or a truth value and stands in a formula is therefore written as
+//! `\text{…}` around its characters, and each output shows it literally, as it
+//! shows the argument of a `\text` that an author writes.
+//!
 //! # The element and its rules
 //!
 //! The twelve commands form one family, declared as one element type with one
@@ -134,6 +143,11 @@ pub const COMMANDS: [&str; 12] = [
     "mbox",
 ];
 
+/// The text command that holds, in a formula, a text that a template writes there
+/// ([`ElementDef::holds_template_text`]): `text`, which asks nothing of the
+/// output beyond the text itself.
+pub const TEMPLATE_TEXT_COMMAND: &str = "text";
+
 /// The data of one element value of `flm.math.text`: which text command was
 /// written.
 ///
@@ -160,9 +174,10 @@ fn text_element(command: &str) -> Arc<ElementSpec> {
 }
 
 /// The declaration of one text command: a macro, declared for math mode only,
-/// with one mandatory argument read in text mode.
+/// with one mandatory argument read in text mode. The one of
+/// [`TEMPLATE_TEXT_COMMAND`] states that it holds the text of a template.
 fn text_def(owner: &FeatureName, command: &str) -> ElementDef {
-    ElementDef::new(
+    let def = ElementDef::new(
         owner.clone(),
         [command],
         SyntaxDef::Macro {
@@ -178,7 +193,8 @@ fn text_def(owner: &FeatureName, command: &str) -> ElementDef {
     .docs(
         "Writes text inside a formula. The argument is read in text mode, so it holds \
          document content, not mathematical notation.",
-    )
+    );
+    if command == TEMPLATE_TEXT_COMMAND { def.holds_template_text() } else { def }
 }
 
 /// The body of [`RULE`]: it stages a

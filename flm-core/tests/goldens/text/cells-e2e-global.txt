@@ -113,7 +113,7 @@ x                               y [dropped: & out of place] z
 v [dropped: \\ out of place] w
 
 Footnotes
----------
+=========
 
 ¹ Its first paragraph.
 

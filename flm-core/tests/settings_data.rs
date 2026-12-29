@@ -16,7 +16,9 @@ use flm_core::core::lowering::{DefaultMark, Lowering};
 use flm_core::core::plan::{Overrides, Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{BuildError, BuildPhase, FeatureBuilder, FeatureInfo, FlmFeature};
 use flm_core::core::run::RunOptions;
-use flm_core::core::settings::{Mark, ReadError, SettingsDecl, SettingsError, SettingsErrorKind};
+use flm_core::core::settings::{
+    KeyMark, Mark, MarkupLayout, MarkupReading, ReadError, SettingsDecl, SettingsError, SettingsErrorKind, ValueType,
+};
 use flm_core::core::stage::{Effect, Needs, RewriteDecl, Scope, StageDecl};
 use flm_core::model::addr::TreeId;
 use flm_core::model::options::{Bind, DataValue, OptionError, OptionKey, OptionValues};
@@ -204,6 +206,47 @@ fn a_data_declaration_that_contradicts_itself_is_an_error() {
 // --- the schema -----------------------------------------------------------------------------------
 
 #[test]
+fn a_reference_that_leads_to_no_definition_is_refused() {
+    let schema = |key: &str, reference: &str| {
+        json!({ "type": "object", "properties": { key: { "items": { "$ref": reference } } } })
+    };
+    let refused = |result: Result<SettingsDecl, SettingsError>, path: &str, reference: &str| {
+        let error = invalid(result);
+        assert_eq!((error.path.as_str(), error.kind), (path, SettingsErrorKind::InvalidDeclaration));
+        assert!(error.detail.contains(reference), "{}", error.detail);
+    };
+    let new = || SettingsDecl::new("wc");
+    // A definition that the schema does not hold, and references of another form.
+    for reference in ["#/$defs/missing", "#/properties/a", "#"] {
+        refused(new().config_data(schema("a", reference), ""), "wc", reference);
+        refused(new().options_data("wc.show", Bind::Document, schema("a", reference), ""), "wc", reference);
+        refused(new().entry_data("other", "map.one", "map ‘one’", schema("a", reference)), "other.map.one", reference);
+    }
+
+    // The name of a definition may be written with escapes, and its marks are read.
+    let reference = "#/$defs/length%20in%20words~1lines";
+    let mut whole = schema("a", reference);
+    whole["$defs"] = json!({ "length in words/lines": { "type": "string", "x-flm-marks": ["markup"] } });
+    whole["default"] = json!({ "$ref": "#/$defs/missing" });
+    let decl = new().config_data(whole.clone(), "").expect("the definition is in the schema");
+    assert_eq!(decl.marks()[0].path, "a.*");
+    // The definition of one part does not serve another.
+    refused(decl.options_data("wc.show", Bind::Document, schema("b", reference), ""), "wc", reference);
+    // In an entry in force, each reference leads to the definition under its name there, that
+    // of a key named as a keyword of JSON Schema too.
+    whole["properties"]["default"] = json!({ "items": { "$ref": reference } });
+    let maps = json!({ "type": "object", "properties": { "map": { "additionalProperties": { "type": "object" } } } });
+    let maps = SettingsDecl::new("other").config_data(maps, "").unwrap().open_entries("map.*");
+    let entry = new().entry_data("other", "map.one", "map ‘one’", whole).expect("the definition is in the schema");
+    let printed = maps.with_entries(entry.entries()).json_schema();
+    for key in ["a", "default"] {
+        let node = &printed["properties"]["map"]["properties"]["one"]["properties"][key]["items"];
+        assert_eq!(node["$ref"], "#/$defs/map.one.length%20in%20words~1lines", "{key}");
+    }
+    assert_eq!(printed["$defs"]["map.one.length in words/lines"]["type"], "string");
+}
+
+#[test]
 fn the_schema_of_a_data_part_is_the_schema_given_with_its_binding_marks_and_defaults() {
     let merged = json!(["merge-object-key-values", "remove-key-when-value-is-false"]);
     let schema = json!({
@@ -286,6 +329,202 @@ fn each_mark_written_on_a_node_is_in_the_declaration_at_the_node_s_path_and_on_t
         assert_eq!(printed["properties"]["entries"]["additionalProperties"], json!({ "$ref": "#/$defs/Entry" }));
         assert!(printed.get("x-flm-marks").is_none(), "{mark}");
     }
+}
+
+#[test]
+fn the_schema_of_one_source_lets_an_entry_be_false_and_requires_no_key_where_the_sources_combine() {
+    // A collection of records, `kinds`: its entries name the definition `Kind`, whose field
+    // `mark` names the definition `Mark`. The definition `Size` is outside every place.
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "kinds": {
+                "type": "object",
+                "additionalProperties": { "$ref": "#/$defs/Kind", "x-flm-marks": ["merge-object-key-values"] },
+                "x-flm-marks": ["merge-object-key-values", "remove-key-when-value-is-false"],
+            },
+            "size": { "$ref": "#/$defs/Size" },
+        },
+        "$defs": {
+            "Kind": {
+                "type": "object",
+                "properties": { "title": { "type": "string" }, "mark": { "$ref": "#/$defs/Mark" } },
+                "required": ["title"],
+            },
+            "Mark": { "type": "object", "properties": { "formats": { "type": "string" } }, "required": ["formats"] },
+            "Size": { "type": "object", "properties": { "width": { "type": "integer" } }, "required": ["width"] },
+        },
+    });
+    let decl = SettingsDecl::new("wc").config_data(schema, "").expect("a sound declaration");
+    let combined = decl.json_schema();
+    let source = decl.source_json_schema();
+    // The value combined from every source: an entry is a record, which requires its title.
+    assert_eq!(combined["properties"]["kinds"]["additionalProperties"]["$ref"], "#/$defs/Kind");
+    assert_eq!(combined["$defs"]["Kind"]["required"], json!(["title"]));
+    // One source: an entry may be `false`, and its record requires no field; the values
+    // below it, replaced whole, and the definitions outside a place keep their `required`.
+    let entry = &source["properties"]["kinds"]["additionalProperties"]["anyOf"];
+    assert_eq!(entry[0]["const"], false);
+    assert_eq!(entry[1]["$ref"], "#/$defs/Kind");
+    assert_eq!(entry[1]["x-flm-marks"], json!(["merge-object-key-values"]));
+    assert!(source["$defs"]["Kind"].get("required").is_none());
+    assert_eq!(source["$defs"]["Mark"]["required"], json!(["formats"]));
+    assert_eq!(source["$defs"]["Size"]["required"], json!(["width"]));
+}
+
+#[test]
+fn the_schema_of_one_source_admits_null_where_null_gives_a_setting_its_default() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "width": { "type": "integer", "minimum": 1, "default": 80, "x-flm-marks": ["set-to-default-with-null"] },
+            "height": { "type": "integer" },
+        },
+    });
+    let decl = SettingsDecl::new("wc").config_data(schema, "").expect("a sound declaration");
+    // The value combined from every source: a `null` there has become the default.
+    assert_eq!(decl.json_schema()["properties"]["width"]["type"], "integer");
+    // One source: the setting may be `null`; what constrained its value is the other
+    // alternative, and its default and its marks stay on its node.
+    let source = decl.source_json_schema();
+    let width = &source["properties"]["width"];
+    assert_eq!(width["anyOf"][0]["type"], "null");
+    assert_eq!(width["anyOf"][1], json!({ "type": "integer", "minimum": 1 }));
+    assert!(width.get("type").is_none());
+    assert_eq!(width["default"], 80);
+    assert_eq!(width["x-flm-marks"], json!(["set-to-default-with-null"]));
+    // A setting without the mark is as in the combined schema.
+    assert_eq!(source["properties"]["height"], decl.json_schema()["properties"]["height"]);
+}
+
+// --- marks by type, and how a text in markup is read ----------------------------------------------
+
+/// The schema of a configuration whose key `author` is a text in markup, or a
+/// map whose `name` is one and whose `email` is not; `abstract` is a text laid
+/// out as blocks.
+fn author_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "author": {
+                "anyOf": [
+                    { "type": "string", "x-flm-marks": ["markup"] },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string", "x-flm-marks": ["markup"] },
+                            "email": { "type": "string" },
+                        },
+                    },
+                ],
+            },
+            "abstract": { "type": ["string", "null"], "x-flm-marks": ["markup"], "x-flm-markup": { "layout": "blocks" } },
+        },
+    })
+}
+
+#[test]
+fn a_mark_applies_to_the_values_of_the_types_its_node_states() {
+    let decl = SettingsDecl::new("meta").config_data(author_schema(), "").expect("a sound declaration");
+    let author: Vec<&KeyMark> = decl.marks_at("author").collect();
+    let [author] = author.as_slice() else { panic!("one mark on ‘author’: {author:?}") };
+    assert_eq!(author.types, Some(vec![ValueType::String]));
+    assert_eq!(author.markup, Some(MarkupReading::default()));
+    assert!(author.applies_to(&json!("Ada")));
+    // The text alternative's mark does not reach the map, nor the texts inside it.
+    assert!(!author.applies_to(&json!({ "name": "Ada", "email": "ada@example.org" })));
+    assert!(decl.has_mark("author.name", Mark::Markup));
+    assert!(!decl.has_mark("author.email", Mark::Markup));
+    let abstract_ = decl.marks_at("abstract").next().expect("a mark on ‘abstract’");
+    assert_eq!(abstract_.types, Some(vec![ValueType::Null, ValueType::String]));
+    assert_eq!(abstract_.markup.map(|reading| reading.layout), Some(MarkupLayout::Blocks));
+    // The printed schema writes each mark on its own alternative, and reads back as written.
+    let printed = decl.json_schema();
+    let alternatives = &printed["properties"]["author"]["anyOf"];
+    assert_eq!(alternatives[0]["x-flm-marks"], json!(["markup"]));
+    assert!(alternatives[1].get("x-flm-marks").is_none());
+    assert!(printed["properties"]["author"].get("x-flm-marks").is_none());
+    assert_eq!(printed["properties"]["abstract"]["x-flm-markup"], json!({ "layout": "blocks" }));
+    let reread = SettingsDecl::new("meta").config_data(printed, "").expect("the printed schema reads back");
+    assert_eq!(reread.marks(), decl.marks());
+}
+
+#[test]
+fn a_mark_set_in_rust_and_a_node_without_type_apply_to_every_value() {
+    let schema = json!({ "type": "object", "properties": { "note": { "x-flm-marks": ["markup"] } } });
+    let decl = SettingsDecl::new("meta").config_data(schema, "").expect("a sound declaration");
+    let note = decl.marks_at("note").next().expect("a mark on ‘note’");
+    assert_eq!(note.types, None);
+    assert!(note.applies_to(&json!("text")) && note.applies_to(&json!(["a", "b"])) && note.applies_to(&json!(3)));
+    // A mark set in Rust applies to every value, whatever `type` its node states.
+    let schema = json!({ "type": "object", "properties": { "title": { "type": "string" } } });
+    let decl = SettingsDecl::new("meta").config_data(schema, "").expect("a sound declaration").markup("title");
+    let title = decl.marks_at("title").next().expect("a mark on ‘title’");
+    assert_eq!((title.types.as_deref(), title.marks.as_slice()), (None, [Mark::Markup].as_slice()));
+    assert!(title.applies_to(&json!("text")) && title.applies_to(&json!(["a", "b"])));
+}
+
+#[test]
+fn two_nodes_at_one_path_that_apply_to_a_common_type_with_different_marks_are_refused() {
+    let at = |alternatives: Value| {
+        let schema = json!({ "type": "object", "properties": { "source": { "anyOf": alternatives } } });
+        SettingsDecl::new("meta").config_data(schema, "")
+    };
+    let refused = |result: Result<SettingsDecl, SettingsError>| {
+        let error = invalid(result);
+        assert_eq!((error.kind, error.path.as_str()), (SettingsErrorKind::InvalidDeclaration, "meta.source"), "{error}");
+    };
+    refused(at(json!([
+        { "type": "string", "x-flm-marks": ["markup"] },
+        { "type": ["string", "array"], "x-flm-marks": ["path"] },
+    ])));
+    // `integer` is a kind of `number`; a node without `type` applies to every value.
+    refused(at(json!([{ "type": "number", "x-flm-marks": ["markup"] }, { "type": "integer", "x-flm-marks": ["path"] }])));
+    refused(at(json!([{ "x-flm-marks": ["markup"] }, { "type": "string", "x-flm-marks": ["path"] }])));
+    // The same marks read differently.
+    refused(at(json!([
+        { "type": "string", "x-flm-marks": ["markup"] },
+        { "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": { "layout": "blocks" } },
+    ])));
+    // Different types, or the same marks: sound.
+    at(json!([{ "type": "string", "x-flm-marks": ["markup"] }, { "type": "array", "x-flm-marks": ["path"] }]))
+        .expect("different types");
+    at(json!([{ "type": "string", "x-flm-marks": ["markup"] }, { "x-flm-marks": ["markup"] }])).expect("the same marks");
+}
+
+#[test]
+fn a_mark_markup_set_in_rust_over_a_node_that_reads_the_text_otherwise_is_refused() {
+    let declaration = |layout: &str| {
+        let node = json!({ "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": { "layout": layout } });
+        let schema = json!({ "type": "object", "properties": { "text": node } });
+        SettingsDecl::new("meta").config_data(schema, "").expect("a sound declaration")
+    };
+    // The mark set in Rust reads the text as inline content, as the node does.
+    declaration("inline").markup("text");
+    let refused = std::panic::catch_unwind(|| declaration("blocks").markup("text"));
+    assert!(refused.is_err(), "two readings of the text at ‘text’");
+}
+
+#[test]
+fn the_keyword_x_flm_markup_is_refused_without_the_mark_markup_and_with_a_key_or_value_it_does_not_have() {
+    let refused = |node: Value| {
+        let schema = json!({ "type": "object", "properties": { "text": node } });
+        let error = invalid(SettingsDecl::new("meta").config_data(schema, ""));
+        assert_eq!((error.kind, error.path.as_str()), (SettingsErrorKind::InvalidDeclaration, "meta.text"), "{error}");
+    };
+    refused(json!({ "type": "string", "x-flm-markup": { "layout": "blocks" } }));
+    refused(json!({ "type": "string", "x-flm-marks": ["path"], "x-flm-markup": { "layout": "blocks" } }));
+    refused(json!({ "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": { "parsing": {} } }));
+    refused(json!({ "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": { "layout": "auto" } }));
+    refused(json!({ "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": "blocks" }));
+    refused(json!({ "type": "text", "x-flm-marks": ["markup"] }));
+    let schema = json!({
+        "type": "object",
+        "properties": { "text": { "type": "string", "x-flm-marks": ["markup"], "x-flm-markup": { "layout": "inline" } } },
+    });
+    let decl = SettingsDecl::new("meta").config_data(schema, "").expect("a sound declaration");
+    let text = decl.marks_at("text").next().expect("a mark on ‘text’");
+    assert_eq!(text.markup.map(|reading| reading.layout), Some(MarkupLayout::Inline));
 }
 
 // --- reads by name through a run ------------------------------------------------------------------

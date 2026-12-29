@@ -40,7 +40,8 @@
 //! An argument of several nodes or of several staged nodes is read by
 //! [`nodes_from_value`] or [`staged_list_from_table`]: the handle of a
 //! sequence, or a joined list, a JSON list whose parts are item handles and
-//! sequence handles, read in order. Any other list that a method returns
+//! sequence handles, read in order; a sequence of nodes that a script joined is
+//! such a list under the key `@content`. Any other list that a method returns
 //! crosses item by item, as a JSON list of its values, only when its item
 //! type is marked `ByItem`: a type that holds no handle, or the item of a
 //! list bounded by one construct of the document (the lines of one
@@ -57,7 +58,8 @@ use serde_json::{json, Value};
 
 use flm_core::lang::mint::{
     ArgData, ArgDataFields, ArgDef, ArgLayout, ArgListData, ArgListError, ArgStdKind, BodyDef, BodyLayout, CallableKind,
-    ElementDef as CoreElementDef, FallbackDef as CoreFallbackDef, FallbackKind, FlmBodyParser, SyntaxDef as CoreSyntaxDef,
+    ElementDef as CoreElementDef, FallbackDef as CoreFallbackDef, FallbackKind, FlmBodyParser, KeyValsError,
+    SyntaxDef as CoreSyntaxDef,
 };
 use flm_core::lang::origin::{FlmDiagnostic, FlmSpan};
 use flm_core::lang::FlmEvent;
@@ -76,11 +78,12 @@ use flm_core::core::registry::DefContent;
 use flm_core::model::names::{CapName, FeatureName, Name};
 use flm_core::techy::error::DiagnosticValue;
 
-use crate::adapter::aspects::{ExtReferenceable, ExtSectioning};
+use crate::adapter::aspects::{number_source_to_value, ref_point_to_value, ExtReferenceable, ExtSectioning};
 use crate::adapter::diag::ExtCondition;
 use crate::adapter::durable::{DurableTable, DurableTemplateFacade, DurableToken};
 use crate::adapter::expand::ExtExpand;
 use crate::adapter::handles::{CallTable, Entry, Handle, HandleKind, SequenceEntry, TableEntry, TraversalEntry};
+use crate::api::stdlib::backends::pieces::PieceTrees;
 use crate::api::stdlib::backends::latex::{
     LatexArgShape, LatexDefinitionKind, LatexDefinitionPayload, LatexEnvironmentPayload, LatexMacroPayload, LatexPackageDef,
     LatexPreambleDef, LatexRawPayload,
@@ -114,21 +117,32 @@ use crate::api::core::lowering::{DefaultMark, Lower, LoweringDecl, Lowering, Pre
 use crate::api::core::run::{Trees, Walk, WalkEntry};
 use crate::api::core::settings::ReadError;
 use crate::api::stdlib::features::math::{equation_lines, EquationLine, LineFrame, LineShows, LineTex, NormalizedLine, TexPart};
+use crate::api::core::assembly::{AssemblyDecl, AssemblyStage, Position, Site, Sites};
 use crate::api::core::stage::{Effect, Needs, RewriteDecl, RewriteStage, Scope, Stage, StageDecl};
+use crate::api::model::doc::{Fragment, FragmentLayout};
+use crate::api::core::piece::{BuildPieceNode, PieceDecl, PiecePlace};
+use crate::api::stdlib::backends::pieces::{PieceCommand, ShowsPieces};
+use crate::api::stdlib::features::userdefs::DefinitionData;
+use crate::api::stdlib::placing::PlacingCommand;
 use crate::api::techy::transform::{Restage, RestagedArgument, RestagedSlot};
-use crate::api::lang::copy::WrittenPiece;
+use crate::api::stdlib::features::headings::{HeadingKind, HeadingKinds};
+use crate::api::lang::copy::{
+    ArgumentPieces, CommandPiece, FieldPiece, SynthesizedPiece, UnwrittenPiece, ValueContent, ValuePiece, WrittenPiece,
+};
+use crate::api::lang::FlmOrigin;
 use crate::api::lang::movable::{TiedNode, TiedReason};
 use crate::api::lang::mint::{ElementDef, ElementDefForm, FallbackDef, Mode, ScopedPackageDef, SyntaxDef};
 use crate::api::core::lowering::LoweringRule;
 use crate::api::lang::rewrites::userdefs::{
-    CompiledTemplate, Expand, Expansion, ExtraValues, ModeVariant, PlaceholderBindings, PlaceholderRef, PlaceholderTarget,
-    PlaceholderVocabulary, TemplateLanguage, TemplateSpec, UserDefinition, ValueBindings,
+    ArgumentValue, ArgumentValues, CompiledTemplate, Expand, Expansion, ExtraPlaceholder, ExtraValues, ModeVariant, PlaceholderBindings, PlaceholderFunction, PlaceholderRef,
+    PlaceholderTarget, PlaceholderVocabulary, Shape, TemplateLanguage, TemplateSpec, TemplateValue, UserDefinition, ValueBindings,
 };
-use crate::api::techy::extract::{KeyValEntry, KeyVals};
+use crate::api::techy::extract::{KeyValEntry, KeyVals, KeyValsArgument, ParsedKeyValEntry, ParsedKeyValValue, ParsedKeyVals};
 use crate::api::lang::text::{CharsContent, NotCharacters};
 use crate::api::model::aspects::{AcceptedRefTypes, FixedBlockRole, Label, MalformedLabel, Referenceable, Sectioning};
-use crate::api::core::registry::{Finalizer, LateInit};
-use crate::api::stdlib::features::refs::LabelUse;
+use crate::api::core::registry::{Finalizer, FlmRegistry, LateInit};
+use crate::api::stdlib::features::refpoints::{RefPointRecord, RefPointRecords};
+use crate::api::stdlib::features::refs::{LabelIdentity, LabelUse, PointDisplay, Resolution, SiteId, SiteResolutions, TargetIdentity};
 use crate::api::model::element::{Aspect, ElementSpec};
 use crate::api::techy::error::{Diagnostic, Severity};
 use crate::api::techy::node::{Descendants, Node, NodeKindName, Span, Tree};
@@ -316,6 +330,7 @@ serde_form!(
     PluralWords => "plural words (`PluralWords`)",
     NumberDelimiters => "delimiters (`Delimiters`)",
     NumberTemplate => "a number template (`NumberTemplate`)",
+    PieceTrees => "the table of the trees of the pieces (`PieceTrees`)",
 );
 
 /// A unit enum written as one string per variant.
@@ -379,9 +394,21 @@ string_form!(StandardTable, "a standard table type", {
     StandardTable::LoweredPieces => "lowered-pieces",
     StandardTable::Regions => "regions",
     StandardTable::ArtifactSet => "artifact-set",
+    StandardTable::Piece => "piece",
 });
 string_form!(Arity, "an arity", { Arity::Single => "single", Arity::OrderedMany => "ordered-many" });
 string_form!(Unit, "a unit of a count", { Unit::Items => "items", Unit::Bytes => "bytes" });
+string_form!(ValueContent, "the purpose of a copy", { ValueContent::Shown => "shown", ValueContent::Own => "own" });
+string_form!(Position, "a position", { Position::Before => "before", Position::After => "after" });
+string_form!(PiecePlace, "the place of a piece", {
+    PiecePlace::BeforeContent => "before-content",
+    PiecePlace::AfterContent => "after-content",
+});
+string_form!(FragmentLayout, "a fragment's layout", {
+    FragmentLayout::Blocks => "blocks",
+    FragmentLayout::Inline => "inline",
+    FragmentLayout::InlineOrBlocks => "inline-or-blocks",
+});
 string_form!(TiedReason, "a reason a node is tied to its place", {
     TiedReason::Replaced => "replaced",
     TiedReason::Numbered => "numbered",
@@ -559,6 +586,27 @@ impl JsonForm for RewriteDecl {
             default: form.default,
             docs: form.docs,
         })
+    }
+}
+
+/// `{ name, docs?, placing_commands?: [command, …] }`.
+impl JsonForm for AssemblyDecl {
+    fn to_value(&self) -> Value {
+        json!({ "name": self.name, "docs": self.docs, "placing_commands": self.placing_commands })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Form {
+            name: String,
+            #[serde(default)]
+            docs: String,
+            #[serde(default)]
+            placing_commands: Vec<String>,
+        }
+        let form: Form = read("an assembly stage's declaration", value)?;
+        Ok(AssemblyDecl { name: form.name, docs: form.docs, placing_commands: form.placing_commands })
     }
 }
 
@@ -826,6 +874,18 @@ pub(crate) fn arg_code_error(error: impl std::fmt::Display) -> ExtError {
     ExtError::Core { kind: "arg-code".to_string(), detail: error.to_string(), data: Value::Null }
 }
 
+/// The error of an argument that cannot be read as a list: [`ExtError::Core`],
+/// whose kind says which case of `error` it is, with `error`'s text.
+pub(crate) fn key_vals_error(error: &KeyValsError) -> ExtError {
+    let kind = match error {
+        KeyValsError::Argument(_) => "access",
+        KeyValsError::Structure(_) => "extract",
+        // The enum may gain cases: each is an argument that holds no list.
+        KeyValsError::NotAList { .. } | _ => "not-a-list",
+    };
+    ExtError::Core { kind: kind.to_string(), detail: error.to_string(), data: Value::Null }
+}
+
 /// A body `{"layout": "from-role", "opaque_wrapper": false, "verbatim":
 /// false, "mode": null, "scoped": [], "events": []}`, every field optional;
 /// `opaque_wrapper` is whether minting places the body's content under an
@@ -901,7 +961,8 @@ impl JsonForm for BodyDef {
 }
 
 /// A syntax: `{"macro": {"args"}}`, `{"environment": {"args", "body"}}`,
-/// `{"specials": {"trigger", "args"}}` or `"synthesized"`.
+/// `{"specials": {"trigger", "args"}}`, `"synthesized"` or `{"unwritten":
+/// {"key", "args"}}`.
 ///
 /// # Errors
 ///
@@ -913,7 +974,7 @@ pub fn syntax_def_from_value(value: &Value) -> Result<SyntaxDef, ExtError> {
     }
     let shape = || ExtError::Value {
         detail: format!(
-            "{WHAT} must be `\"synthesized\"` or a map of one of the keys `macro`, `environment`, `specials`, not `{value}`"
+            "Invalid value ‘{value}’ for {WHAT} (accepted forms: ‘\"synthesized\"’, ‘{{\"macro\": …}}’, ‘{{\"environment\": …}}’, ‘{{\"specials\": …}}’, ‘{{\"unwritten\": …}}’)"
         ),
     };
     let Value::Object(map) = value else { return Err(shape()) };
@@ -939,16 +1000,41 @@ pub fn syntax_def_from_value(value: &Value) -> Result<SyntaxDef, ExtError> {
                 args: arg_defs_from_value(field(&inner, "args"))?,
             })
         }
+        "unwritten" => {
+            const INNER: &str = "an unwritten element's syntax";
+            let inner = fields(INNER, inner, &["key", "args"])?;
+            Ok(SyntaxDef::Unwritten {
+                key: required_text(INNER, &inner, "key")?,
+                args: arg_defs_from_value(field(&inner, "args"))?,
+            })
+        }
         _ => Err(shape()),
     }
+}
+
+/// A placing command: `{"element", "command", "args", "docs"}`, `args` read
+/// as [`arg_defs_from_value`] reads them, `docs` optional.
+///
+/// # Errors
+///
+/// As [`arg_defs_from_value`]; a missing name ([`ExtError::Value`]).
+pub fn placing_command_from_value(value: &Value) -> Result<PlacingCommand, ExtError> {
+    const WHAT: &str = "a placing command";
+    let map = fields(WHAT, value, &["element", "command", "args", "docs"])?;
+    Ok(PlacingCommand {
+        element: required_text(WHAT, &map, "element")?,
+        command: required_text(WHAT, &map, "command")?,
+        args: arg_defs_from_value(field(&map, "args"))?,
+        docs: text_field(WHAT, &map, "docs", "")?,
+    })
 }
 
 /// A user definition: `{"kind", "name", "args", "content", "modes",
 /// "defaults", "argument_number_offset", "block_role", "expand", "overrides",
 /// "docs", "extra_placeholders"}`; `kind` and `name` are required, every
 /// other field optional, with [`Definition::new`]'s defaults. Each extra
-/// placeholder is `{"name", "substitution"}`, applied through
-/// [`Definition::extra_placeholder`]. The arguments are read as
+/// placeholder is `{"name", "substitution"?, "shape"?}`, the data form of an
+/// [`ExtraPlaceholder`], applied through [`Definition::extra_placeholder_with_shape`]. The arguments are read as
 /// [`arg_defs_from_value`] reads them.
 ///
 /// # Errors
@@ -1045,18 +1131,8 @@ pub fn definition_from_value(value: &Value) -> Result<Definition, ExtError> {
         }
     };
     for extra in extras {
-        const EXTRA: &str = "an extra placeholder";
-        let extra = fields(EXTRA, extra, &["name", "substitution"])?;
-        let substitution = match field(&extra, "substitution") {
-            Value::Null => false,
-            Value::Bool(flag) => *flag,
-            other => {
-                return Err(ExtError::Value {
-                    detail: format!("the field `substitution` of {EXTRA} must be a boolean, not `{other}`"),
-                })
-            }
-        };
-        definition = definition.extra_placeholder(required_text(EXTRA, &extra, "name")?, substitution);
+        let ExtraPlaceholder { name, substitution, shape } = ExtraPlaceholder::from_value(extra)?;
+        definition = definition.extra_placeholder_with_shape(name, substitution, shape.into());
     }
     Ok(definition)
 }
@@ -1157,10 +1233,14 @@ pub fn scoped_package_def_from_table(table: &mut CallTable<'_>, value: &Value) -
 }
 
 /// An element declaration in its data form: `{"owner", "names", "syntax",
-/// "element", "docs", "modes", "weak"}`; `syntax` and `element` are required.
+/// "element", "docs", "modes", "weak", "holds_template_text"}`; `syntax` and
+/// `element` are required.
 /// An absent or `null` `modes` leaves the declaration at its default, text
 /// mode ([`ElementDef::new`]); `weak`, a boolean, marks the declaration weak
-/// ([`ElementDef::weak`]) when true, and is off when absent or `null`. A
+/// ([`ElementDef::weak`]) when true, and is off when absent or `null`;
+/// `holds_template_text`, a boolean read in the same way, states that the
+/// command holds the text of a template in a formula
+/// ([`ElementDef::holds_template_text`]). A
 /// declaration a helper made crosses as a handle, which the dispatcher
 /// resolves itself before it reaches this reader.
 ///
@@ -1169,7 +1249,8 @@ pub fn scoped_package_def_from_table(table: &mut CallTable<'_>, value: &Value) -
 /// As [`syntax_def_from_value`] and [`element_spec_from_value`].
 pub fn element_def_from_value(value: &Value, resolve: &mut Resolver<'_>) -> Result<ElementDef, ExtError> {
     const WHAT: &str = "an element declaration";
-    let map = fields(WHAT, value, &["owner", "names", "syntax", "element", "docs", "modes", "weak"])?;
+    let known = ["owner", "names", "syntax", "element", "docs", "modes", "weak", "holds_template_text"];
+    let map = fields(WHAT, value, &known)?;
     let names: Vec<String> = match field(&map, "names") {
         Value::Null => Vec::new(),
         Value::Array(items) => items
@@ -1197,10 +1278,16 @@ pub fn element_def_from_value(value: &Value, resolve: &mut Resolver<'_>) -> Resu
     if let Some(modes) = modes_field(WHAT, &map, "modes")? {
         def = def.modes(modes);
     }
-    match field(&map, "weak") {
-        Value::Null | Value::Bool(false) => {}
-        Value::Bool(true) => def = def.weak(),
-        other => return Err(ExtError::Value { detail: format!("the field ‘weak’ of {WHAT} must be a boolean, not ‘{other}’") }),
+    let is_set = |name: &str| match field(&map, name) {
+        Value::Null | Value::Bool(false) => Ok(false),
+        Value::Bool(true) => Ok(true),
+        other => Err(ExtError::Value { detail: format!("the field ‘{name}’ of {WHAT} must be a boolean, not ‘{other}’") }),
+    };
+    if is_set("weak")? {
+        def = def.weak();
+    }
+    if is_set("holds_template_text")? {
+        def = def.holds_template_text();
     }
     Ok(def)
 }
@@ -1274,6 +1361,7 @@ pub(crate) fn syntax_def_to_core(syntax: &SyntaxDef) -> CoreSyntaxDef {
         SyntaxDef::Environment { args, body } => CoreSyntaxDef::Environment { args: args.clone(), body: body.clone() },
         SyntaxDef::Specials { trigger, args } => CoreSyntaxDef::Specials { trigger: trigger.clone(), args: args.clone() },
         SyntaxDef::Synthesized => CoreSyntaxDef::Synthesized,
+        SyntaxDef::Unwritten { key, args } => CoreSyntaxDef::Unwritten { key: key.as_str().into(), args: args.clone() },
     }
 }
 
@@ -1289,8 +1377,9 @@ pub(crate) fn element_name_of(def: &ElementDef) -> &str {
 /// when a helper made it: a data declaration converted field by
 /// field; a helper-made one built now by the definition's own `element_def`,
 /// or its `element_def_with` with the hook wrapped as an [`ExtExpand`] for
-/// `declarer`, then given the docs and modes the value carries, and the mark
-/// of a weak declaration when it is set.
+/// `declarer`, then given the docs and modes the value carries, the mark of a
+/// weak declaration and the statement that its command holds the text of a
+/// template in a formula, each when it is set.
 ///
 /// # Errors
 ///
@@ -1300,16 +1389,19 @@ pub(crate) fn element_def_to_core(
     declarer: &Owner,
 ) -> Result<(CoreElementDef, Option<Arc<CoreUserDefinition>>), ExtError> {
     match def.form {
-        ElementDefForm::Data { owner, names, syntax, element, docs, modes, weak } => {
+        ElementDefForm::Data { owner, names, syntax, element, docs, modes, weak, holds_template_text } => {
             let spec = element_spec_to_core(&element, declarer)?;
             let mut core =
                 CoreElementDef::new(owner, names, syntax_def_to_core(&syntax), Arc::new(spec)).docs(docs).modes(modes);
             if weak {
                 core = core.weak();
             }
+            if holds_template_text {
+                core = core.holds_template_text();
+            }
             Ok((core, None))
         }
-        ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes, weak } => {
+        ElementDefForm::Helper { definition, owner, element_name, hook, docs, modes, weak, holds_template_text } => {
             let mut core = match hook {
                 None => definition.element_def(owner, element_name),
                 Some(hook) => {
@@ -1329,6 +1421,9 @@ pub(crate) fn element_def_to_core(
             }
             if weak {
                 core = core.weak();
+            }
+            if holds_template_text {
+                core = core.holds_template_text();
             }
             Ok((core, Some(definition)))
         }
@@ -1428,9 +1523,11 @@ pub fn durable_from_value(value: &Value) -> Result<DurableToken, ExtError> {
     }
 }
 
-/// Checks that `value` can cross the boundary as the arguments of a call: as
+/// Checks that `value` can cross the boundary as an argument of a call: as
 /// [`check_data`], except that a map written as a handle
-/// (`{"@handle": …}`, its one key) is a handle, not data.
+/// (`{"@handle": …}`, its one key) is a handle, not data. The dispatcher checks every argument
+/// so but one that holds [values of a template](template_value_from_value), which can be any
+/// data of a document.
 ///
 /// # Errors
 ///
@@ -1529,20 +1626,28 @@ pub fn trees_from_value(table: &mut CallTable<'_>, value: &Value) -> Result<Vec<
 /// The nodes that an argument of several nodes stands for in `table`, each
 /// an owned copy, as the readers of a node list take them: the handle of a
 /// sequence of nodes, its nodes; or a joined list, a JSON list whose parts
-/// are node handles and handles of sequences of nodes, their nodes joined in
-/// order.
+/// are node handles and sequences of nodes, their nodes joined in order. A
+/// sequence that a script joined is written as its joined list under the key
+/// `@content` (`{"@content": [part, …]}`), alone and as a part.
 ///
 /// # Errors
 ///
-/// `value` is neither, a handle is stale, the handle given alone stands for
+/// `value` is none of these, a handle is stale, the handle given alone stands for
 /// no sequence of nodes, or a part stands for neither a node nor a sequence
 /// of nodes.
 pub fn nodes_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<Vec<Box<dyn Node<'c> + 'c>>, ExtError> {
+    if let Some(parts) = joined_content(value) {
+        return nodes_from_value(table, parts);
+    }
     let mut nodes = Vec::new();
     match value {
         Value::Array(parts) => {
             for part in parts {
-                push_nodes(table, handle_from_value(part)?, &mut nodes)?;
+                if joined_content(part).is_some() {
+                    nodes.extend(nodes_from_value(table, part)?);
+                } else {
+                    push_nodes(table, handle_from_value(part)?, &mut nodes)?;
+                }
             }
         }
         _ if is_handle(value) => match table.entry(handle_from_value(value)?)? {
@@ -1711,7 +1816,9 @@ pub fn walk_entry_to_value<'c>(table: &mut CallTable<'c>, entry: WalkEntry<'c>) 
 }
 
 /// A table read by name: `{"ext": <handle>}`, `{"trees": <handle>}`,
-/// `{"lowered": <handle>}` or `{"projection": <value>}`, a table lent into
+/// `{"lowered": <handle>}`, `{"projection": <value>}`, `{"counters":
+/// <handle>}`, `{"refpoints": <handle>}`, `{"anchors": <handle>}`,
+/// `{"resolutions": <handle>}` or `{"metadata": <handle>}`, a table lent into
 /// `table`.
 pub fn table_value_to_value<'c>(table: &mut CallTable<'c>, value: TableValue<'c>) -> Value {
     match value {
@@ -1722,9 +1829,16 @@ pub fn table_value_to_value<'c>(table: &mut CallTable<'c>, value: TableValue<'c>
         TableValue::Counters(counters) => {
             json!({ "counters": handle_to_value(table.lend(Entry::Counters(TableEntry::Lent(counters)))) })
         }
+        TableValue::RefPoints(points) => {
+            json!({ "refpoints": handle_to_value(table.lend(Entry::RefPoints(TableEntry::Lent(points)))) })
+        }
         TableValue::Anchors(anchors) => {
             json!({ "anchors": handle_to_value(table.lend(Entry::Anchors(TableEntry::Lent(anchors)))) })
         }
+        TableValue::Resolutions(resolutions) => {
+            json!({ "resolutions": handle_to_value(table.lend(Entry::RefResolutions(TableEntry::Lent(resolutions)))) })
+        }
+        TableValue::Metadata(metadata) => json!({ "metadata": handle_to_value(table.lend(Entry::ParsedMetadata(metadata))) }),
     }
 }
 
@@ -2117,20 +2231,23 @@ impl JsonForm for NormalizedLine {
 }
 
 /// A node's address: `{"tree": "<the tree id's display text>", "node": <the
-/// node's index>}`. Opaque: a handler may store and compare it; nothing takes
-/// it back yet.
+/// node's index>}`, the index in the frozen tree of that id. A table that is
+/// asked by an address reads it back
+/// ([`PointsCore`](crate::adapter::tables::PointsCore)).
 pub fn node_addr_to_value(addr: &NodeAddr) -> Value {
     json!({ "tree": addr.tree.to_string(), "node": addr.node.index() })
 }
 
 /// A [`NotCharacters`] as the error that crosses: [`ExtError::Core`] of kind
-/// `not-characters`, its message, and the index of the node that is not
-/// characters as `{"node": <index>}` in its data.
-pub fn not_characters(error: NotCharacters) -> ExtError {
+/// `not-characters`, its message, and the address of the node that is not
+/// characters as `{"addr": {"tree", "node"}}` in its data, `null` in a call
+/// whose nodes have no address ([`CallTable::addr_of`]).
+pub(crate) fn not_characters(error: NotCharacters, table: &CallTable<'_>) -> ExtError {
+    let addr = table.addr_of(error.node);
     ExtError::Core {
         kind: "not-characters".to_string(),
         detail: error.to_string(),
-        data: json!({ "node": error.node.index() }),
+        data: json!({ "addr": addr.as_ref().map(node_addr_to_value) }),
     }
 }
 
@@ -2161,14 +2278,16 @@ pub fn arg_def_to_value(arg: &ArgDef) -> Value {
 /// [`definition_from_value`] reads: each argument as [`arg_def_to_value`]
 /// writes it, with its code where it was read from one and otherwise with
 /// its structured syntax where its parser is a standard kind, and the extra
-/// placeholders as `[{"name", "substitution"}]`. A definition reads back as
-/// written unless one of its arguments has a parser of a feature's own.
+/// placeholders as `[{"name", "substitution", "shape"}]`. A
+/// definition reads back as written unless one of its arguments has a parser of
+/// a feature's own, or one of its extra placeholders a shape of a type of `flm-core` code's
+/// own, which is written as `"unknown"`.
 pub fn definition_to_value(definition: &Definition) -> Value {
     let args: Vec<Value> = definition.args.iter().map(arg_def_to_value).collect();
     let extras: Vec<Value> = definition
         .extra_placeholders
         .iter()
-        .map(|extra| json!({ "name": extra.name, "substitution": extra.substitution }))
+        .map(|extra| ExtraPlaceholder::from_core(extra).to_value())
         .collect();
     json!({
         "kind": definition.kind.to_value(),
@@ -2190,6 +2309,45 @@ pub fn definition_to_value(definition: &Definition) -> Value {
 /// address as [`node_addr_to_value`] writes it.
 pub fn point_id_to_value(point: &PointId) -> Value {
     json!({ "addr": node_addr_to_value(&point.addr), "index": point.index })
+}
+
+/// A record of the table of the reference points as data: `{"id", "point",
+/// "span": {"start", "end"}, "construct"}`, the identifier as
+/// [`point_id_to_value`] writes it, the point as [`ref_point_to_value`] writes
+/// it, the construct a text or `null`.
+pub fn ref_point_record_to_value<'c>(table: &mut CallTable<'c>, record: RefPointRecord<'c>) -> Value {
+    json!({
+        "id": point_id_to_value(&record.id),
+        "point": ref_point_to_value(table, record.point),
+        "span": record.span.to_value(),
+        "construct": record.construct,
+    })
+}
+
+/// A reference site's identifier as data, in the form of a point's:
+/// `{"addr": {"tree", "node"}, "index"}`.
+pub fn site_id_to_value(site: &SiteId) -> Value {
+    json!({ "addr": node_addr_to_value(&site.addr), "index": site.index })
+}
+
+/// The resolution of a reference as data: `{"resolved": {"point", "href",
+/// "display": {"number", "content"}}}`, the point as [`point_id_to_value`]
+/// writes it or `null`, the number source as [`number_source_to_value`] writes
+/// it or `null`, the content lent as a tree or `null`; or `{"unresolved":
+/// {"target": label}}`.
+pub fn resolution_to_value<'c>(table: &mut CallTable<'c>, resolution: Resolution<'c>) -> Value {
+    match resolution {
+        Resolution::Resolved { point, href, display: PointDisplay { number, content } } => {
+            let number = number.map(|source| number_source_to_value(table, source));
+            let content = content.map(|tree| handle_to_value(table.lend(Entry::Tree(tree))));
+            json!({ "resolved": {
+                "point": point.as_ref().map(point_id_to_value),
+                "href": href,
+                "display": { "number": number, "content": content },
+            } })
+        }
+        Resolution::Unresolved { target } => json!({ "unresolved": { "target": label_to_value(&target) } }),
+    }
 }
 
 // --- lowering rules ----------------------------------------------------------------------------
@@ -2682,12 +2840,263 @@ pub(crate) fn line_frame_of<'c>(
     LineFrame { environment, index, line, anchor, shows }
 }
 
-/// A piece of the value of a key-value entry as data: `{"node": node}`, the
-/// node lent into `table`, or `{"text": text}`.
+/// A written piece as data: `{"node": node}`, the node lent into `table`, or
+/// `{"text": text}`.
 pub fn written_piece_to_value<'c>(table: &mut CallTable<'c>, piece: WrittenPiece<'c>) -> Value {
     match piece {
         WrittenPiece::Node(node) => json!({ "node": lend_node(table, Some(node)) }),
         WrittenPiece::Text(text) => json!({ "text": text }),
+    }
+}
+
+/// A written piece read from data: `{"node": node}`, the node copied out of
+/// `table`, or `{"text": text}`.
+///
+/// # Errors
+///
+/// The value is not of one of these shapes ([`ExtError::Value`]); a node is
+/// not a handle the running call lent ([`ExtError::StaleHandle`],
+/// [`ExtError::Argument`]).
+pub fn written_piece_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<WrittenPiece<'c>, ExtError> {
+    const WHAT: &str = "a written piece";
+    match value {
+        Value::Object(map) if map.len() == 1 => match map.iter().next() {
+            Some((key, node)) if key == "node" => return Ok(WrittenPiece::Node(node_from_table(table, handle_from_value(node)?)?)),
+            Some((key, Value::String(text))) if key == "text" => return Ok(WrittenPiece::Text(text.clone())),
+            _ => {}
+        },
+        _ => {}
+    }
+    Err(ExtError::Value {
+        detail: format!("Invalid value ‘{value}’ for {WHAT} (accepted forms: ‘{{\"node\": node}}’, ‘{{\"text\": text}}’)"),
+    })
+}
+
+/// A value piece as data, the form [`value_piece_from_value`] reads, each
+/// node lent into `table`.
+pub fn value_piece_to_value<'c>(table: &mut CallTable<'c>, piece: ValuePiece<'c>) -> Value {
+    match piece {
+        ValuePiece::Node(node) => json!({ "node": lend_node(table, Some(node)) }),
+        ValuePiece::Text(text) => json!({ "text": text }),
+        ValuePiece::Synthesized(piece) => json!({ "synthesized": {
+            "element": piece.element,
+            "slot": piece.slot,
+            "at": lend_node(table, piece.at),
+            "body": value_pieces_to_value(table, piece.body),
+            "payload": piece.payload,
+        } }),
+        ValuePiece::Command(piece) => {
+            let arguments: Vec<Value> = piece
+                .arguments
+                .into_iter()
+                .map(|argument| argument.map_or(Value::Null, |pieces| value_pieces_to_value(table, pieces)))
+                .collect();
+            json!({ "command": { "name": piece.name, "at": lend_node(table, piece.at), "arguments": arguments } })
+        }
+        ValuePiece::Unwritten(piece) => json!({ "unwritten": unwritten_piece_to_value(table, piece) }),
+    }
+}
+
+/// A list of value pieces as data, each as [`value_piece_to_value`] writes
+/// it.
+fn value_pieces_to_value<'c>(table: &mut CallTable<'c>, pieces: Vec<ValuePiece<'c>>) -> Value {
+    Value::Array(pieces.into_iter().map(|piece| value_piece_to_value(table, piece)).collect())
+}
+
+/// An unwritten piece as data: `{"owner", "element", "key", "at",
+/// "arguments"}`, each argument `{"content": pieces}`, `{"fields": [{"name",
+/// "arguments"}]}` or `null`, each node lent into `table`; the form that
+/// [`value_piece_from_value`] reads inside `{"unwritten": …}`.
+pub fn unwritten_piece_to_value<'c>(table: &mut CallTable<'c>, piece: UnwrittenPiece<'c>) -> Value {
+    let arguments: Vec<Value> = piece
+        .arguments
+        .into_iter()
+        .map(|argument| match argument {
+            None => Value::Null,
+            Some(ArgumentPieces::Content(pieces)) => json!({ "content": value_pieces_to_value(table, pieces) }),
+            Some(ArgumentPieces::Fields(fields)) => {
+                let fields: Vec<Value> = fields
+                    .into_iter()
+                    .map(|field| {
+                        let arguments: Vec<Value> = field
+                            .arguments
+                            .into_iter()
+                            .map(|argument| {
+                                argument.map_or(Value::Null, |pieces| {
+                                    Value::Array(pieces.into_iter().map(|piece| written_piece_to_value(table, piece)).collect())
+                                })
+                            })
+                            .collect();
+                        json!({ "name": field.name, "arguments": arguments })
+                    })
+                    .collect();
+                json!({ "fields": fields })
+            }
+        })
+        .collect();
+    json!({
+        "owner": piece.owner,
+        "element": piece.element,
+        "key": piece.key,
+        "at": lend_node(table, piece.at),
+        "arguments": arguments,
+    })
+}
+
+/// A value piece read from data: `{"node": node}`, the node copied out of
+/// `table`; `{"text": text}`; `{"synthesized": {"element", "slot", "at"?,
+/// "body"?, "payload"?}}`, `at` a node, `body` a list of pieces, `payload`
+/// any data; `{"command": {"name", "at"?, "arguments"?}}`, each argument
+/// a list of pieces or `null`; or `{"unwritten": {"owner", "element", "key",
+/// "at"?, "arguments"?}}`, each argument `{"content": pieces}`, `{"fields":
+/// fields}` or `null`, each field `{"name", "arguments"?}`, each of its
+/// arguments a list of written pieces ([`written_piece_from_value`]) or
+/// `null`.
+///
+/// # Errors
+///
+/// The value is not of one of these shapes ([`ExtError::Value`]); a node is
+/// not a handle the running call lent ([`ExtError::StaleHandle`],
+/// [`ExtError::Argument`]).
+pub fn value_piece_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<ValuePiece<'c>, ExtError> {
+    const WHAT: &str = "a value piece";
+    let single = match value {
+        Value::Object(map) if map.len() == 1 => map.iter().next(),
+        _ => None,
+    };
+    match single {
+        Some((key, node)) if key == "node" => Ok(ValuePiece::Node(node_from_table(table, handle_from_value(node)?)?)),
+        Some((key, Value::String(text))) if key == "text" => Ok(ValuePiece::Text(text.clone())),
+        Some((key, piece)) if key == "synthesized" => {
+            const WHAT: &str = "a synthesized piece";
+            let map = fields(WHAT, piece, &["element", "slot", "at", "body", "payload"])?;
+            Ok(ValuePiece::Synthesized(SynthesizedPiece {
+                element: required_text(WHAT, &map, "element")?,
+                slot: required_text(WHAT, &map, "slot")?,
+                at: at_from_value(table, field(&map, "at"))?,
+                body: value_pieces_from_value(table, WHAT, "body", field(&map, "body"))?,
+                payload: match field(&map, "payload") {
+                    Value::Null => None,
+                    other => Some(other.clone()),
+                },
+            }))
+        }
+        Some((key, piece)) if key == "command" => {
+            const WHAT: &str = "a command piece";
+            let map = fields(WHAT, piece, &["name", "at", "arguments"])?;
+            let arguments = match field(&map, "arguments") {
+                Value::Null => Vec::new(),
+                Value::Array(items) => items
+                    .iter()
+                    .map(|item| match item {
+                        Value::Null => Ok(None),
+                        other => value_pieces_from_value(table, WHAT, "arguments", other).map(Some),
+                    })
+                    .collect::<Result<_, _>>()?,
+                other => {
+                    return Err(ExtError::Value { detail: format!("Invalid value ‘{other}’ for the field ‘arguments’ of {WHAT} (the arguments must be given as a list)") })
+                }
+            };
+            Ok(ValuePiece::Command(CommandPiece {
+                name: required_text(WHAT, &map, "name")?,
+                at: at_from_value(table, field(&map, "at"))?,
+                arguments,
+            }))
+        }
+        Some((key, piece)) if key == "unwritten" => {
+            const WHAT: &str = "an unwritten piece";
+            let map = fields(WHAT, piece, &["owner", "element", "key", "at", "arguments"])?;
+            let arguments = list_from_value(WHAT, "arguments", field(&map, "arguments"), |item| match item {
+                Value::Null => Ok(None),
+                other => argument_pieces_from_value(table, other).map(Some),
+            })?;
+            Ok(ValuePiece::Unwritten(UnwrittenPiece {
+                owner: required_text(WHAT, &map, "owner")?,
+                element: required_text(WHAT, &map, "element")?,
+                key: required_text(WHAT, &map, "key")?,
+                at: at_from_value(table, field(&map, "at"))?,
+                arguments,
+            }))
+        }
+        _ => Err(ExtError::Value {
+            detail: format!(
+                "Invalid value ‘{value}’ for {WHAT} (accepted forms: ‘{{\"node\": node}}’, ‘{{\"text\": text}}’, ‘{{\"synthesized\": …}}’, ‘{{\"command\": …}}’, ‘{{\"unwritten\": …}}’)"
+            ),
+        }),
+    }
+}
+
+/// The items of the list `value`, the field `key` of `what`, each read by
+/// `item`; none for `null`.
+pub(crate) fn list_from_value<T>(
+    what: &str,
+    key: &str,
+    value: &Value,
+    item: impl FnMut(&Value) -> Result<T, ExtError>,
+) -> Result<Vec<T>, ExtError> {
+    match value {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(items) => items.iter().map(item).collect(),
+        other => Err(ExtError::Value { detail: format!("Invalid value ‘{other}’ for the field ‘{key}’ of {what} (a list is expected)") }),
+    }
+}
+
+/// The content of an argument of an unwritten piece read from data:
+/// `{"content": pieces}` or `{"fields": fields}`, each field `{"name",
+/// "arguments"?}`, each of its arguments a list of written pieces or `null`.
+fn argument_pieces_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<ArgumentPieces<'c>, ExtError> {
+    const WHAT: &str = "the content of an argument of an unwritten piece";
+    match value {
+        Value::Object(map) if map.len() == 1 => match map.iter().next() {
+            Some((key, pieces)) if key == "content" => {
+                return Ok(ArgumentPieces::Content(value_pieces_from_value(table, WHAT, "content", pieces)?));
+            }
+            Some((key, fields)) if key == "fields" => {
+                let fields = list_from_value(WHAT, "fields", fields, |field| field_piece_from_value(table, field))?;
+                return Ok(ArgumentPieces::Fields(fields));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    Err(ExtError::Value {
+        detail: format!("Invalid value ‘{value}’ for {WHAT} (accepted forms: ‘{{\"content\": pieces}}’, ‘{{\"fields\": fields}}’)"),
+    })
+}
+
+/// A field piece read from data: `{"name", "arguments"?}`, each argument a
+/// list of written pieces ([`written_piece_from_value`]) or `null`.
+fn field_piece_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<FieldPiece<'c>, ExtError> {
+    const WHAT: &str = "a field piece";
+    let map = fields(WHAT, value, &["name", "arguments"])?;
+    let arguments = list_from_value(WHAT, "arguments", field(&map, "arguments"), |argument| match argument {
+        Value::Null => Ok(None),
+        pieces => list_from_value(WHAT, "arguments", pieces, |piece| written_piece_from_value(table, piece)).map(Some),
+    })?;
+    Ok(FieldPiece { name: required_text(WHAT, &map, "name")?, arguments })
+}
+
+/// The node of the field `at` of a synthesized or command piece: `None` for
+/// `null`, else the node copied out of `table`.
+fn at_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<Option<Box<dyn Node<'c> + 'c>>, ExtError> {
+    match value {
+        Value::Null => Ok(None),
+        other => Ok(Some(node_from_table(table, handle_from_value(other)?)?)),
+    }
+}
+
+/// The list of pieces of the field `key` of `what` ([`value_piece_from_value`]);
+/// none for `null`.
+fn value_pieces_from_value<'c>(
+    table: &mut CallTable<'c>,
+    what: &str,
+    key: &str,
+    value: &Value,
+) -> Result<Vec<ValuePiece<'c>>, ExtError> {
+    match value {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(items) => items.iter().map(|item| value_piece_from_value(table, item)).collect(),
+        other => Err(ExtError::Value { detail: format!("Invalid value ‘{other}’ for the field ‘{key}’ of {what} (the pieces must be given as a list)") }),
     }
 }
 
@@ -2922,9 +3331,11 @@ pub(crate) trait ByItem {}
 
 impl ByItem for bool {}
 impl ByItem for String {}
+impl ByItem for Option<String> {}
 impl ByItem for (String, String) {}
 impl ByItem for Value {}
 impl ByItem for ArgDef {}
+impl ByItem for Definition {}
 impl ByItem for crate::api::model::aspects::Label {}
 impl ByItem for crate::api::model::aspects::MalformedLabel {}
 impl ByItem for crate::api::stdlib::features::refs::LabelUse {}
@@ -2942,9 +3353,9 @@ impl ByItem for crate::api::stdlib::features::math::LineFrame<'_> {}
 /// commands.
 impl ByItem for crate::api::stdlib::features::math::TexPart<'_> {}
 /// The entries of one key-value argument.
-impl<'t> ByItem for Box<dyn crate::api::techy::extract::KeyValEntry<'t> + 't> {}
-/// The pieces of the value of one entry of a key-value argument.
-impl ByItem for crate::api::lang::copy::WrittenPiece<'_> {}
+impl<'t> ByItem for Box<dyn ParsedKeyValEntry<'t> + 't> {}
+/// The entries of the content that an extension split itself.
+impl<'t> ByItem for Box<dyn KeyValEntry<'t> + 't> {}
 /// The nodes tied to their place in the content given to the check of
 /// movable content, none inside another.
 impl ByItem for TiedNode<'_> {}
@@ -3000,7 +3411,7 @@ impl<'c, T: IntoReply<'c>> IntoReply<'c> for Result<T, ExtError> {
 
 impl<'c, T: IntoReply<'c>> IntoReply<'c> for Result<T, NotCharacters> {
     fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
-        self.map_err(not_characters)?.into_reply(table)
+        self.map_err(|error| not_characters(error, table))?.into_reply(table)
     }
 }
 
@@ -3124,6 +3535,9 @@ crosses_as_its_form!(
     StandardTable,
     Arity,
     Unit,
+    Position,
+    PiecePlace,
+    FragmentLayout,
 );
 
 /// The types read as their [`JsonForm`] and never answered.
@@ -3139,7 +3553,7 @@ macro_rules! read_as_its_form {
     };
 }
 
-read_as_its_form!(StageDecl, Needs, LoweringDecl, DefaultMark, OutputDef, RewriteDecl);
+read_as_its_form!(StageDecl, Needs, LoweringDecl, DefaultMark, OutputDef, RewriteDecl, ValueContent, PieceTrees);
 
 /// The types answered as their [`JsonForm`] and never read.
 macro_rules! answered_as_its_form {
@@ -3161,6 +3575,14 @@ impl<'c> FromArg<'c> for Vec<Mode> {
     fn from_arg(_: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
         let Value::Array(list) = args.get(i) else { return Err(args.bad(i, "a list of modes")) };
         list.iter().map(Mode::from_value).collect()
+    }
+}
+
+/// A list of arguments, as a declaration writes it ([`arg_defs_from_value`]):
+/// a list of codes or maps, or one string of codes.
+impl<'c> FromArg<'c> for Vec<ArgDef> {
+    fn from_arg(_: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        arg_defs_from_value(args.get(i))
     }
 }
 
@@ -3236,6 +3658,13 @@ impl<'c> FromArg<'c> for Definition {
 impl<'c> IntoReply<'c> for &Definition {
     fn into_reply(self, _: &mut CallTable<'c>) -> Result<Value, ExtError> {
         Ok(definition_to_value(self))
+    }
+}
+
+/// As a borrowed definition.
+impl<'c> IntoReply<'c> for Definition {
+    fn into_reply(self, _: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(definition_to_value(&self))
     }
 }
 
@@ -3376,10 +3805,29 @@ impl<'c> IntoReply<'c> for LineFrame<'c> {
     }
 }
 
-/// [`written_piece_to_value`].
-impl<'c> IntoReply<'c> for WrittenPiece<'c> {
+/// `{"plain": nodes}`, the nodes lent as a sequence, or `{"list": list}`, the
+/// list lent.
+impl<'c> IntoReply<'c> for KeyValsArgument<'c> {
     fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
-        Ok(written_piece_to_value(table, self))
+        Ok(match self {
+            KeyValsArgument::Plain(nodes) => json!({ "plain": nodes.into_reply(table)? }),
+            KeyValsArgument::List(list) => json!({ "list": list.into_reply(table)? }),
+        })
+    }
+}
+
+/// [`unwritten_piece_to_value`].
+impl<'c> IntoReply<'c> for UnwrittenPiece<'c> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(unwritten_piece_to_value(table, self))
+    }
+}
+
+/// A list of value pieces, each read by [`value_piece_from_value`].
+impl<'c> FromArg<'c> for Vec<ValuePiece<'c>> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        let Value::Array(items) = args.get(i) else { return Err(args.bad(i, "a list of value pieces")) };
+        items.iter().map(|item| value_piece_from_value(table, item)).collect()
     }
 }
 
@@ -3481,6 +3929,13 @@ impl<'c> IntoReply<'c> for UserDefinition {
     }
 }
 
+/// An entry of a map of definitions, read from data: lent as its entry.
+impl<'c> IntoReply<'c> for DefinitionData {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        lent(table, Entry::DefinitionData(self))
+    }
+}
+
 /// A lowering rule: the entry of its handle, cloned.
 impl<'c> FromArg<'c> for LoweringRule {
     fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
@@ -3546,6 +4001,161 @@ impl<'c> IntoReply<'c> for Restage {
     }
 }
 
+/// An assembly stage the binding lent in: the entry's `Arc`, cloned.
+impl<'c> FromArg<'c> for Arc<dyn AssemblyStage> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        match table.entry(args.handle(i)?)? {
+            Entry::AssemblyStage(stage) => Ok(Arc::clone(stage)),
+            other => Err(mismatch(HandleKind::AssemblyStage, other.kind())),
+        }
+    }
+}
+
+/// A site: an owned copy out of the table, as a node is; lent when
+/// answered.
+impl<'c> FromArg<'c> for Box<dyn Site> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        match table.entry(args.handle(i)?)? {
+            Entry::Site(site) => Ok(site.clone_box(Token::new())),
+            other => Err(mismatch(HandleKind::Site, other.kind())),
+        }
+    }
+}
+
+impl<'c> IntoReply<'c> for Box<dyn Site> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        lent(table, Entry::Site(self))
+    }
+}
+
+/// The sites of an assembly stage, lent as one handle of a sequence.
+impl<'c> IntoReply<'c> for Sites {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        let len = self.len();
+        Ok(sequence_to_value(table.lend(Entry::Sites(self)), len))
+    }
+}
+
+/// The records of a table of the reference points, lent as one handle of a
+/// sequence.
+impl<'c> IntoReply<'c> for RefPointRecords {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        let len = self.len();
+        Ok(sequence_to_value(table.lend(Entry::RefPointRecords(self)), len))
+    }
+}
+
+/// [`ref_point_record_to_value`].
+impl<'c> IntoReply<'c> for RefPointRecord<'c> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(ref_point_record_to_value(table, self))
+    }
+}
+
+/// The reference sites with their resolutions, lent as one handle of a
+/// sequence.
+impl<'c> IntoReply<'c> for SiteResolutions {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        let len = self.len();
+        Ok(sequence_to_value(table.lend(Entry::SiteResolutions(self)), len))
+    }
+}
+
+/// [`site_id_to_value`].
+impl<'c> IntoReply<'c> for SiteId {
+    fn into_reply(self, _: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(site_id_to_value(&self))
+    }
+}
+
+/// [`resolution_to_value`].
+impl<'c> IntoReply<'c> for Resolution<'c> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(resolution_to_value(table, self))
+    }
+}
+
+/// A fragment: the entry of its handle, cloned (it shares the parsed
+/// fragment).
+impl<'c> FromArg<'c> for Fragment {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        cloned_entry!(table, args.handle(i)?, Fragment)
+    }
+}
+
+impl<'c> IntoReply<'c> for Fragment {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        lent(table, Entry::Fragment(self))
+    }
+}
+
+/// The fragment that a text binding's handler answers, its handle in
+/// `value`: the entry of the handle, cloned, as the dispatcher reads a fragment.
+///
+/// # Errors
+///
+/// `value` is not a handle ([`ExtError::Value`]), names no entry of the table,
+/// or an entry of another kind.
+pub fn fragment_from_value(table: &mut CallTable<'_>, value: &Value) -> Result<Fragment, ExtError> {
+    cloned_entry!(table, handle_from_value(value)?, Fragment)
+}
+
+/// The declaration of a piece: the entry of its handle, cloned.
+impl<'c> FromArg<'c> for PieceDecl {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        cloned_entry!(table, args.handle(i)?, PieceDecl)
+    }
+}
+
+impl<'c> IntoReply<'c> for PieceDecl {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        lent(table, Entry::PieceDecl(self))
+    }
+}
+
+/// The object that builds a piece's node, which the binding lent in: the
+/// entry's `Arc`, cloned.
+impl<'c> FromArg<'c> for Arc<dyn BuildPieceNode> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        match table.entry(args.handle(i)?)? {
+            Entry::BuildPieceNode(node) => Ok(Arc::clone(node)),
+            other => Err(mismatch(HandleKind::BuildPieceNode, other.kind())),
+        }
+    }
+}
+
+/// The declaration of a command that places pieces: the entry of its handle,
+/// cloned.
+impl<'c> FromArg<'c> for PieceCommand {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        cloned_entry!(table, args.handle(i)?, PieceCommand)
+    }
+}
+
+impl<'c> IntoReply<'c> for PieceCommand {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        lent(table, Entry::PieceCommand(self))
+    }
+}
+
+/// The object of a command that places pieces, which the binding lent in:
+/// the entry's `Arc`, cloned.
+impl<'c> FromArg<'c> for Arc<dyn ShowsPieces> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        match table.entry(args.handle(i)?)? {
+            Entry::ShowsPieces(shows) => Ok(Arc::clone(shows)),
+            other => Err(mismatch(HandleKind::ShowsPieces, other.kind())),
+        }
+    }
+}
+
+/// [`placing_command_from_value`].
+impl<'c> FromArg<'c> for PlacingCommand {
+    fn from_arg(_: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        placing_command_from_value(args.get(i))
+    }
+}
+
 /// A rewrite stage's handler the binding lent in: the entry's `Arc`, cloned.
 impl<'c> FromArg<'c> for Arc<dyn RewriteStage> {
     fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
@@ -3600,8 +4210,12 @@ macro_rules! answered_lent {
 }
 
 answered_lent!(
+    FlmRegistry: Box<dyn FlmRegistry + 'c>,
     KeyVals: Box<dyn KeyVals<'c> + 'c>,
     KeyValEntry: Box<dyn KeyValEntry<'c> + 'c>,
+    ParsedKeyVals: Box<dyn ParsedKeyVals<'c> + 'c>,
+    ParsedKeyValEntry: Box<dyn ParsedKeyValEntry<'c> + 'c>,
+    ParsedKeyValValue: Box<dyn ParsedKeyValValue<'c> + 'c>,
     ProgressScope: Box<dyn ProgressScope>,
     Pending: Box<dyn Pending>,
     Task: Box<dyn Task>,
@@ -3639,8 +4253,8 @@ impl<'c> IntoReply<'c> for Rows {
 // The service slots and the host services.
 
 /// A contribution to a service slot: a handle of kind `citation_provider`
-/// or `template_module` (a handler object the binding lent in), or data, as
-/// it is.
+/// or `template_module` (a handler object the binding lent in), or
+/// `piece_decl` (a declaration that holds one), or data, as it is.
 impl<'c> FromArg<'c> for Contributed {
     fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
         let value = args.get(i);
@@ -3650,11 +4264,12 @@ impl<'c> FromArg<'c> for Contributed {
         match table.entry(handle_from_value(value)?)? {
             Entry::CitationProvider(provider) => Ok(Contributed::CitationProvider(Arc::clone(provider))),
             Entry::TemplateModule(module) => Ok(Contributed::TemplateModule(Arc::clone(module))),
+            Entry::PieceDecl(decl) => Ok(Contributed::Piece(decl.clone())),
             other => Err(ExtError::Argument {
                 method: String::new(),
                 detail: format!(
-                    "the value contributed to a service slot must be data, a citation provider or a template module, \
-                     not an object of the kind `{}`",
+                    "the value contributed to a service slot must be data, a citation provider, a template module or \
+                     a piece declaration, not an object of the kind `{}`",
                     other.kind().name()
                 ),
             }),
@@ -3758,10 +4373,10 @@ impl JsonForm for CitationProviderError {
 }
 
 /// The words that name a handler object in a message: "the citation
-/// provider `bib.file` of the feature `bib` of the package `_` of the
-/// extension `bib`", for `what` "citation provider".
+/// provider ‘bib.file’ of the feature ‘bib’ of the package ‘_’ of the
+/// extension ‘bib’", for `what` "citation provider".
 pub fn handler_named(what: &str, name: &str, feature: &str, package: &str, stem: &str) -> String {
-    format!("the {what} `{name}` of the feature `{feature}` of the package `{package}` of the extension `{stem}`")
+    format!("the {what} ‘{name}’ of the feature ‘{feature}’ of the package ‘{package}’ of the extension ‘{stem}’")
 }
 
 /// The requests of a call of a citation provider as data: a list of `{
@@ -3848,14 +4463,16 @@ pub(crate) fn citation_entry_at(table: &mut CallTable<'_>, handle: Handle) -> Re
 
 /// What a template module's `files` and `render` receive as `data`: `{
 /// "html", "regions": [[name, text], …], "pieces": [{ "name", "place",
-/// "text", "words" }, …], "metadata", "config", "artifacts": [[name, path], …]
-/// }` (a pair is a list of its two items).
+/// "text", "words" }, …], "tables": { NAME: data, … }, "metadata", "config",
+/// "artifacts": [[name, path], …] }` (a pair is a list of its two items).
 ///
 /// # Errors
 ///
-/// The document's metadata or the template's settings hold a value that
-/// cannot cross ([`ExtError::Value`]: a number that is not an integer, named
-/// by its key path inside the data, `metadata.version`; a reserved key).
+/// The document's metadata, the template's settings or a table that the
+/// template reads hold a value that cannot cross ([`ExtError::Value`]: a
+/// number that is not an integer, named by its key path inside the data,
+/// `metadata.version`; a reserved key, among them `$bytes`, which the data
+/// form of a table has where the table holds bytes).
 pub fn template_context_to_value(context: &TemplateContext) -> Result<Value, ExtError> {
     let value = context.to_value();
     if let Some((path, number)) = number_not_crossing(&value, "") {
@@ -3875,6 +4492,7 @@ impl JsonForm for TemplateContext {
             "html": self.html,
             "regions": self.regions.to_value(),
             "pieces": self.pieces.to_value(),
+            "tables": Value::Object(self.tables.clone()),
             "metadata": self.metadata,
             "config": Value::Object(self.config.clone()),
             "artifacts": self.artifacts.to_value(),
@@ -3883,17 +4501,18 @@ impl JsonForm for TemplateContext {
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
         const WHAT: &str = "the data of a compose template";
-        let map = fields(WHAT, value, &["html", "regions", "pieces", "metadata", "config", "artifacts"])?;
-        let config = match field(&map, "config") {
-            Value::Object(config) => config.clone(),
-            other => return Err(ExtError::Value { detail: format!("the field `config` of {WHAT} must be a map, not `{other}`") }),
+        let map = fields(WHAT, value, &["html", "regions", "pieces", "tables", "metadata", "config", "artifacts"])?;
+        let object = |name: &str| match field(&map, name) {
+            Value::Object(object) => Ok(object.clone()),
+            other => Err(ExtError::Value { detail: format!("the field `{name}` of {WHAT} must be a map, not `{other}`") }),
         };
         Ok(TemplateContext {
             html: required_form(WHAT, &map, "html")?,
             regions: required_form(WHAT, &map, "regions")?,
             pieces: required_form(WHAT, &map, "pieces")?,
+            tables: object("tables")?,
             metadata: field(&map, "metadata").clone(),
-            config,
+            config: object("config")?,
             artifacts: required_form(WHAT, &map, "artifacts")?,
         })
     }
@@ -3943,6 +4562,10 @@ struct DescriptionData {
     #[serde(default)]
     requires: Vec<String>,
     #[serde(default)]
+    lowering: Vec<String>,
+    #[serde(default)]
+    reads: Vec<String>,
+    #[serde(default)]
     config: serde_json::Map<String, Value>,
 }
 
@@ -3972,46 +4595,56 @@ impl JsonForm for Accepts {
     }
 }
 
-/// `{"accepts", "requires", "config"}`, `accepts` as [`Accepts`]
-/// writes it; [`template_description_from_value`] reads it, naming the
-/// module in its error.
+/// `{"accepts", "requires", "lowering", "reads", "config"}`, `accepts` as
+/// [`Accepts`] writes it; [`template_description_from_value`] reads it,
+/// naming the module in its error.
 impl JsonForm for TemplateDescription {
     fn to_value(&self) -> Value {
         json!({
             "accepts": self.accepts.to_value(),
             "requires": self.requires,
+            "lowering": self.lowering,
+            "reads": self.reads,
             "config": Value::Object(self.config.clone()),
         })
     }
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
-        let data: DescriptionData = serde_json::from_value(value.clone()).map_err(|_| ExtError::Value {
-            detail: "a template module's description must be `{ accepts, requires, config }`".to_string(),
-        })?;
+        let data: DescriptionData =
+            serde_json::from_value(value.clone()).map_err(|_| description_refused(value, "a template module"))?;
         Ok(TemplateDescription {
             accepts: Accepts::from_value(&data.accepts)?,
             requires: data.requires,
+            lowering: data.lowering,
+            reads: data.reads,
             config: data.config,
         })
     }
 }
 
 /// A template module's description read from data: `{ "accepts",
-/// "requires", "config" }`, `accepts` `"all"` or a list of piece names,
-/// `requires` (a list of piece names) and `config` (a map) optional, no
-/// other key. `who` names the module ([`handler_named`]).
+/// "requires", "lowering", "reads", "config" }`, `accepts` `"all"` or a list of
+/// piece names, `requires` (a list of piece names), `lowering` (a list of names
+/// of lowering rules), `reads` (a list of names of tables) and `config` (a map)
+/// optional, no other key. `who` names the module ([`handler_named`]).
 ///
 /// # Errors
 ///
 /// A description of another shape ([`ExtError::Value`], naming `who`).
 pub fn template_description_from_value(value: &Value, who: &str) -> Result<TemplateDescription, ExtError> {
-    let shape = || ExtError::Value {
+    TemplateDescription::from_value(value).map_err(|_| description_refused(value, who))
+}
+
+/// The refusal of the description `value` that `who`, a template module,
+/// gives.
+fn description_refused(value: &Value, who: &str) -> ExtError {
+    ExtError::Value {
         detail: format!(
-            "the description {who} answers must be `{{ accepts, requires, config }}`, with `accepts` `all` or \
-             a list of piece names"
+            "Invalid description ‘{value}’ given by {who} (expected form: ‘{{ accepts, requires, lowering, reads, \
+             config }}’; ‘accepts’ is ‘all’ or a list of piece names, ‘requires’ a list of piece names, ‘lowering’ a \
+             list of names of lowering rules, ‘reads’ a list of names of tables, ‘config’ a map)"
         ),
-    };
-    TemplateDescription::from_value(value).map_err(|_| shape())
+    }
 }
 
 /// One file a template module ships, as written.
@@ -4144,6 +4777,16 @@ impl<'c> FromArg<'c> for Arc<dyn LateInit> {
     }
 }
 
+/// The entry's `Arc`, cloned (`Entry::PlaceholderFunction`).
+impl<'c> FromArg<'c> for Arc<dyn PlaceholderFunction> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        match table.entry(args.handle(i)?)? {
+            Entry::PlaceholderFunction(function) => Ok(Arc::clone(function)),
+            other => Err(mismatch(HandleKind::PlaceholderFunction, other.kind())),
+        }
+    }
+}
+
 /// The entry's `Arc`, cloned (`Entry::Finalizer`).
 impl<'c> FromArg<'c> for Arc<dyn Finalizer> {
     fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
@@ -4188,13 +4831,11 @@ impl<'c> FromArg<'c> for Label {
     }
 }
 
-/// A label `{"ref_type", "ref_label"}`, or `null` for none.
-impl<'c> FromArg<'c> for Option<Label> {
+/// A list of labels, each `{"ref_type", "ref_label"}`.
+impl<'c> FromArg<'c> for Vec<Label> {
     fn from_arg(_: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
-        match args.get(i) {
-            Value::Null => Ok(None),
-            value => label_from_value(value).map(Some),
-        }
+        let Value::Array(items) = args.get(i) else { return Err(args.bad(i, "a list of labels")) };
+        items.iter().map(label_from_value).collect()
     }
 }
 
@@ -4206,6 +4847,121 @@ impl JsonForm for Label {
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
         label_from_value(value)
+    }
+}
+
+/// `{"scope", "label": {"ref_type", "ref_label"}}`, the scope a text, or
+/// `null` or absent for an identity without a scope.
+impl JsonForm for LabelIdentity {
+    fn to_value(&self) -> Value {
+        json!({ "scope": self.scope(), "label": label_to_value(self.label()) })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the identity of a label";
+        let map = fields(WHAT, value, &["scope", "label"])?;
+        let label: Label = required_form(WHAT, &map, "label")?;
+        Ok(match field(&map, "scope") {
+            Value::Null => LabelIdentity::from(label),
+            _ => LabelIdentity::scoped(required_text(WHAT, &map, "scope")?, label),
+        })
+    }
+}
+
+/// `{"identity": {"scope", "label"}}`, or `"at_use"`.
+impl JsonForm for TargetIdentity {
+    fn to_value(&self) -> Value {
+        match self {
+            TargetIdentity::Identity(identity) => json!({ "identity": identity.to_value() }),
+            TargetIdentity::AtUse => Value::String("at_use".to_string()),
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the identity of a target";
+        match value {
+            Value::String(text) if text == "at_use" => Ok(TargetIdentity::AtUse),
+            Value::Object(_) => {
+                let map = fields(WHAT, value, &["identity"])?;
+                Ok(TargetIdentity::Identity(required_form(WHAT, &map, "identity")?))
+            }
+            other => Err(ExtError::Value {
+                detail: format!("Invalid value ‘{other}’ for {WHAT} (‘at_use’ or a map with the field ‘identity’ is expected)"),
+            }),
+        }
+    }
+}
+
+/// `{"canonical_path", "is_definition"}`, the path a text or `null`.
+impl JsonForm for FlmOrigin {
+    fn to_value(&self) -> Value {
+        json!({ "canonical_path": self.canonical_path, "is_definition": self.is_definition })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the origin of a source";
+        let map = fields(WHAT, value, &["canonical_path", "is_definition"])?;
+        let canonical_path = match field(&map, "canonical_path") {
+            Value::Null => None,
+            _ => Some(required_text(WHAT, &map, "canonical_path")?),
+        };
+        match field(&map, "is_definition") {
+            Value::Bool(is_definition) => Ok(FlmOrigin { canonical_path, is_definition: *is_definition }),
+            other => Err(ExtError::Value {
+                detail: format!("Invalid value ‘{other}’ for the field ‘is_definition’ of {WHAT} (a boolean is expected)"),
+            }),
+        }
+    }
+}
+
+/// [`FlmOrigin`]'s form.
+impl<'c> IntoReply<'c> for FlmOrigin {
+    fn into_reply(self, _: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(self.to_value())
+    }
+}
+
+/// `{"name", "level", "label_types"}`.
+impl JsonForm for HeadingKind {
+    fn to_value(&self) -> Value {
+        json!({ "name": self.name.as_str(), "level": self.level, "label_types": self.label_types })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "a heading kind";
+        let map = fields(WHAT, value, &["name", "level", "label_types"])?;
+        let level = match field(&map, "level") {
+            Value::Number(level) => level.as_u64().and_then(|level| u8::try_from(level).ok()),
+            _ => None,
+        };
+        let Some(level) = level else {
+            return Err(ExtError::Value { detail: format!("Invalid value ‘{}’ for the field ‘level’ of {WHAT} (a number from 0 to 255 is expected)", field(&map, "level")) });
+        };
+        let label_types = list_from_value(WHAT, "label_types", field(&map, "label_types"), |item| match item {
+            Value::String(text) => Ok(text.clone()),
+            other => Err(ExtError::Value { detail: format!("Invalid value ‘{other}’ for a label type of {WHAT} (a string is expected)") }),
+        })?;
+        Ok(HeadingKind { name: Name::from(required_text(WHAT, &map, "name")?.as_str()), level, label_types })
+    }
+}
+
+/// `{"kinds": [{"name", "level", "label_types"}, …]}`.
+impl JsonForm for HeadingKinds {
+    fn to_value(&self) -> Value {
+        json!({ "kinds": self.kinds.iter().map(JsonForm::to_value).collect::<Vec<_>>() })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the heading kinds";
+        let map = fields(WHAT, value, &["kinds"])?;
+        Ok(HeadingKinds { kinds: list_from_value(WHAT, "kinds", field(&map, "kinds"), HeadingKind::from_value)? })
+    }
+}
+
+/// [`JsonForm`] for [`HeadingKinds`].
+impl<'c> IntoReply<'c> for HeadingKinds {
+    fn into_reply(self, _: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        Ok(self.to_value())
     }
 }
 
@@ -5004,7 +5760,7 @@ mod tests {
         let failed = ExtError::Argument { method: String::new(), detail: "d".to_string() };
         assert_eq!(Err::<usize, ExtError>(failed.clone()).into_reply(&mut table), Err(failed));
         let not_chars = crate::api::lang::text::read_chars(&[root()]).expect_err("a paragraph is not characters");
-        let expected = not_characters(not_chars);
+        let expected = not_characters(not_chars, &table);
         assert_eq!(Err::<CharsContent, NotCharacters>(not_chars).into_reply(&mut table), Err(expected));
     }
 }
@@ -5255,14 +6011,21 @@ impl JsonForm for TemplateSpec {
     }
 }
 
-/// `{"arity", "names": [text | null, …], "body", "extras": [{"name",
-/// "substitution"}, …]}`; read as [`template_spec_from_value`] reads a
-/// specification's vocabulary.
+/// `{"arity", "names": [text | null, …], "shapes": [shape, …], "body", "extras":
+/// [{"name", "substitution", "shape"}, …], "accepted"}`; read as
+/// [`template_spec_from_value`] reads a specification's vocabulary.
 impl JsonForm for PlaceholderVocabulary {
     fn to_value(&self) -> Value {
-        let extras: Vec<Value> =
-            self.extras.iter().map(|extra| json!({ "name": extra.name, "substitution": extra.substitution })).collect();
-        json!({ "arity": self.arity, "names": self.names, "body": self.body, "extras": extras })
+        let shapes: Vec<Value> = self.shapes.iter().map(JsonForm::to_value).collect();
+        let extras: Vec<Value> = self.extras.iter().map(JsonForm::to_value).collect();
+        json!({
+            "arity": self.arity,
+            "names": self.names,
+            "shapes": shapes,
+            "body": self.body,
+            "extras": extras,
+            "accepted": self.accepted,
+        })
     }
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
@@ -5270,11 +6033,85 @@ impl JsonForm for PlaceholderVocabulary {
     }
 }
 
+/// `{"name", "substitution", "shape"}`; read with `substitution` `false` and
+/// `shape` `"content"` where they are left out.
+impl JsonForm for ExtraPlaceholder {
+    fn to_value(&self) -> Value {
+        json!({ "name": self.name, "substitution": self.substitution, "shape": self.shape.to_value() })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "an extra placeholder";
+        let map = fields(WHAT, value, &["name", "substitution", "shape"])?;
+        let substitution = match field(&map, "substitution") {
+            Value::Null => false,
+            Value::Bool(flag) => *flag,
+            other => {
+                return Err(ExtError::Value {
+                    detail: format!("the field `substitution` of {WHAT} must be a boolean, not `{other}`"),
+                });
+            }
+        };
+        Ok(ExtraPlaceholder {
+            name: required_text(WHAT, &map, "name")?,
+            substitution,
+            shape: form_field(&map, "shape")?.unwrap_or_default(),
+        })
+    }
+}
+
+/// The shape of a name of a template: `"content"`, `"scalar"`, `"unknown"`,
+/// `{"list": shape}`, `{"map": {key: shape}}` or `{"one_of": [shape, …]}`.
+impl JsonForm for Shape {
+    fn to_value(&self) -> Value {
+        match self {
+            Shape::Content => json!("content"),
+            Shape::Scalar => json!("scalar"),
+            Shape::Unknown => json!("unknown"),
+            Shape::List(item) => json!({ "list": item.to_value() }),
+            Shape::Map(entries) => {
+                let entries: serde_json::Map<String, Value> = entries.iter().map(|(key, shape)| (key.clone(), shape.to_value())).collect();
+                json!({ "map": entries })
+            }
+            Shape::OneOf(shapes) => json!({ "one_of": shapes.iter().map(JsonForm::to_value).collect::<Vec<_>>() }),
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        let not_a_shape = || {
+            not_a(
+                "a shape (`\"content\"`, `\"scalar\"`, `\"unknown\"`, `{\"list\": shape}`, `{\"map\": {key: shape}}` or `{\"one_of\": [shape, …]}`)",
+                value,
+            )
+        };
+        match value {
+            Value::String(word) => match word.as_str() {
+                "content" => Ok(Shape::Content),
+                "scalar" => Ok(Shape::Scalar),
+                "unknown" => Ok(Shape::Unknown),
+                _ => Err(not_a_shape()),
+            },
+            Value::Object(form) if form.len() == 1 => match form.iter().next() {
+                Some((key, item)) if key == "list" => Ok(Shape::List(Box::new(Shape::from_value(item)?))),
+                Some((key, Value::Object(entries))) if key == "map" => {
+                    let entries = entries.iter().map(|(key, shape)| Ok((key.clone(), Shape::from_value(shape)?)));
+                    Ok(Shape::Map(entries.collect::<Result<_, ExtError>>()?))
+                }
+                Some((key, Value::Array(shapes))) if key == "one_of" => {
+                    Ok(Shape::OneOf(shapes.iter().map(Shape::from_value).collect::<Result<_, _>>()?))
+                }
+                _ => Err(not_a_shape()),
+            },
+            _ => Err(not_a_shape()),
+        }
+    }
+}
+
 /// A template specification in its data form ([`TemplateSpec`]): `{"text",
 /// "mode", "vocabulary", "definition", "label", "origin_label",
 /// "user_definition"?, "offset"?}`, the vocabulary `{"arity", "names"?,
-/// "body"?, "extras"?: [{"name", "substitution"}]}` read through
-/// [`PlaceholderVocabulary::new`] and its builder methods.
+/// "shapes"?: [shape], "body"?, "extras"?: [{"name", "substitution"?, "shape"?}],
+/// "accepted"?}` read through [`PlaceholderVocabulary::new`] and its builder methods.
 ///
 /// # Errors
 ///
@@ -5323,7 +6160,7 @@ pub fn template_spec_from_value(value: &Value) -> Result<TemplateSpec, ExtError>
 /// reads it.
 fn placeholder_vocabulary_from_value(value: &Value) -> Result<PlaceholderVocabulary, ExtError> {
     const WHAT: &str = "a placeholder vocabulary";
-    let map = fields(WHAT, value, &["arity", "names", "body", "extras"])?;
+    let map = fields(WHAT, value, &["arity", "names", "shapes", "body", "extras", "accepted"])?;
     let arity = field(&map, "arity").as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ExtError::Value {
         detail: format!("the field `arity` of {WHAT} must be a number from 0 up, not `{}`", field(&map, "arity")),
     })?;
@@ -5347,6 +6184,15 @@ fn placeholder_vocabulary_from_value(value: &Value) -> Result<PlaceholderVocabul
             return Err(ExtError::Value { detail: format!("the field `names` of {WHAT} must be a list, not `{other}`") });
         }
     }
+    match field(&map, "shapes") {
+        Value::Null => {}
+        Value::Array(items) => {
+            vocabulary = vocabulary.shapes(items.iter().map(Shape::from_value).collect::<Result<_, _>>()?);
+        }
+        other => {
+            return Err(ExtError::Value { detail: format!("the field `shapes` of {WHAT} must be a list, not `{other}`") });
+        }
+    }
     match field(&map, "body") {
         Value::Null | Value::Bool(false) => {}
         Value::Bool(true) => vocabulary = vocabulary.with_body(),
@@ -5357,23 +6203,17 @@ fn placeholder_vocabulary_from_value(value: &Value) -> Result<PlaceholderVocabul
     match field(&map, "extras") {
         Value::Null => {}
         Value::Array(items) => {
-            for item in items {
-                const EXTRA: &str = "an extra placeholder";
-                let extra = fields(EXTRA, item, &["name", "substitution"])?;
-                let substitution = match field(&extra, "substitution") {
-                    Value::Null => false,
-                    Value::Bool(flag) => *flag,
-                    other => {
-                        return Err(ExtError::Value {
-                            detail: format!("the field `substitution` of {EXTRA} must be a boolean, not `{other}`"),
-                        });
-                    }
-                };
-                vocabulary = vocabulary.extra(required_text(EXTRA, &extra, "name")?, substitution);
-            }
+            vocabulary.extras = items.iter().map(ExtraPlaceholder::from_value).collect::<Result<_, _>>()?;
         }
         other => {
             return Err(ExtError::Value { detail: format!("the field `extras` of {WHAT} must be a list, not `{other}`") });
+        }
+    }
+    match field(&map, "accepted") {
+        Value::Null => {}
+        Value::String(accepted) => vocabulary = vocabulary.accepting(accepted),
+        other => {
+            return Err(ExtError::Value { detail: format!("the field `accepted` of {WHAT} must be a string, not `{other}`") });
         }
     }
     Ok(vocabulary)
@@ -5391,6 +6231,133 @@ impl<'c> FromArg<'c> for TemplateSpec {
 impl<'c> FromArg<'c> for TemplateLanguage {
     fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
         cloned_entry!(table, args.handle(i)?, TemplateLanguage)
+    }
+}
+
+/// The key of the map that states that a list of nodes and of sequences of nodes is
+/// one sequence: `{"@content": [part, …]}`. A script writes a `Nodes` that it joined so
+/// wherever the interface takes several nodes, and the guest client the joined content of
+/// a value of a template, in which a list is a list of values
+/// ([`template_value_from_value`]).
+pub(crate) const CONTENT_KEY: &str = "@content";
+
+/// The joined list of the sequence of nodes that `value` writes under [`CONTENT_KEY`],
+/// or `None` when it is no such map.
+fn joined_content(value: &Value) -> Option<&Value> {
+    value.as_object().filter(|map| map.len() == 1)?.get(CONTENT_KEY)
+}
+
+/// The key under which the data form of a template's value writes a map that holds one
+/// of the keys of the form itself (`@handle`, `@durable`, `@content`, `@map`):
+/// `{"@map": [[key, value], …]}`. A map of a document may hold any key, and is then not
+/// read as an object of the interface or as content.
+pub(crate) const MAP_KEY: &str = "@map";
+
+/// The map of `entries`, each value in the data form of a template's value: an object,
+/// or its entries under [`MAP_KEY`] when one of the keys is one of the form itself.
+pub(crate) fn template_map_to_value(entries: Vec<(String, Value)>) -> Value {
+    let of_the_form = |key: &str| [HANDLE_KEY, DURABLE_KEY, CONTENT_KEY, MAP_KEY].contains(&key);
+    if entries.iter().any(|(key, _)| of_the_form(key)) {
+        json!({ MAP_KEY: entries })
+    } else {
+        Value::Object(entries.into_iter().collect())
+    }
+}
+
+/// The entries of the map that `map` writes ([`template_map_to_value`]), each value
+/// still in its data form.
+///
+/// # Errors
+///
+/// What stands under [`MAP_KEY`] is not a list of pairs ([`ExtError::Value`]).
+pub(crate) fn template_map_entries(map: &serde_json::Map<String, Value>) -> Result<Vec<(&str, &Value)>, ExtError> {
+    fn entry(pair: &Value) -> Option<(&str, &Value)> {
+        match pair.as_array().map(Vec::as_slice) {
+            Some([Value::String(key), item]) => Some((key, item)),
+            _ => None,
+        }
+    }
+    let pairs = match map.get(MAP_KEY) {
+        Some(pairs) if map.len() == 1 => pairs,
+        _ => return Ok(map.iter().map(|(key, item)| (key.as_str(), item)).collect()),
+    };
+    pairs
+        .as_array()
+        .and_then(|pairs| pairs.iter().map(entry).collect())
+        .ok_or_else(|| not_a("a list of pairs of a key and a value", pairs))
+}
+
+/// A value of a template in its data form ([`TemplateValue`]): `null` for the
+/// absent value, a truth value, a number, a text, a list, a map; and content, also
+/// inside a list or a map: the handle of a node, the handle of a sequence of nodes, or a
+/// joined list under the key `@content`, each node copied out of `table`
+/// ([`nodes_from_value`]). A list is always a list of values, also a list of nodes, each
+/// of which is the content of one item. A map that holds a key of this form is written as
+/// its pairs of a key and a value under the key `@map`.
+///
+/// # Errors
+///
+/// A stale handle, or a handle of another kind than a node or a sequence of nodes; under
+/// the key `@content`, a part that is neither; a durable token ([`ExtError::Value`]).
+pub fn template_value_from_value<'c>(table: &mut CallTable<'c>, value: &Value) -> Result<TemplateValue<'c>, ExtError> {
+    Ok(match value {
+        Value::Array(items) => {
+            TemplateValue::List(items.iter().map(|item| template_value_from_value(table, item)).collect::<Result<_, _>>()?)
+        }
+        Value::Object(_) if is_handle(value) => {
+            let handle = handle_from_value(value)?;
+            TemplateValue::Content(match handle.kind {
+                HandleKind::Node => vec![node_from_table(table, handle)?],
+                _ => nodes_from_value(table, value)?,
+            })
+        }
+        Value::Object(_) if is_durable(value) => return Err(not_a("data or content", value)),
+        Value::Object(_) if joined_content(value).is_some() => TemplateValue::Content(nodes_from_value(table, value)?),
+        Value::Object(map) => {
+            let entries = template_map_entries(map)?.into_iter();
+            let entries = entries.map(|(key, item)| Ok((key.to_string(), template_value_from_value(table, item)?)));
+            TemplateValue::Map(entries.collect::<Result<_, ExtError>>()?)
+        }
+        scalar => TemplateValue::from(scalar.clone()),
+    })
+}
+
+/// The value `value` in the data form [`template_value_from_value`] reads, its content
+/// lent into `table` as sequences ([`lend_nodes`]).
+pub(crate) fn template_value_to_value<'c>(table: &mut CallTable<'c>, value: TemplateValue<'c>) -> Value {
+    match value {
+        TemplateValue::Absent => Value::Null,
+        TemplateValue::Content(nodes) => lend_nodes(table, nodes),
+        TemplateValue::Bool(value) => Value::Bool(value),
+        TemplateValue::Number(number) => Value::Number(number),
+        TemplateValue::Text(text) => Value::String(text),
+        TemplateValue::List(items) => {
+            Value::Array(items.into_iter().map(|item| template_value_to_value(table, item)).collect())
+        }
+        TemplateValue::Map(entries) => {
+            template_map_to_value(entries.into_iter().map(|(key, item)| (key, template_value_to_value(table, item))).collect())
+        }
+    }
+}
+
+/// [`template_value_from_value`].
+impl<'c> FromArg<'c> for TemplateValue<'c> {
+    fn from_arg(table: &mut CallTable<'c>, args: &Args<'_>, i: usize) -> Result<Self, ExtError> {
+        template_value_from_value(table, args.get(i))
+    }
+}
+
+/// `{"arguments": [{"name", "number", "value"}, …], "body"}`, the name and the number each
+/// `null` where there is none, each value and the body in the data form of a template's value
+/// ([`template_value_from_value`]).
+impl<'c> IntoReply<'c> for ArgumentValues<'c> {
+    fn into_reply(self, table: &mut CallTable<'c>) -> Result<Value, ExtError> {
+        let arguments: Vec<Value> = (self.arguments.into_iter())
+            .map(|ArgumentValue { name, number, value }| {
+                json!({ "name": name, "number": number, "value": template_value_to_value(table, value) })
+            })
+            .collect();
+        Ok(json!({ "arguments": arguments, "body": template_value_to_value(table, self.body) }))
     }
 }
 
@@ -5439,14 +6406,15 @@ pub(crate) fn durable_table_for(table: &CallTable<'_>, token: DurableToken) -> R
     })
 }
 
-/// A placeholder's target: `{"argument": index}`, `"body"` or `{"extra":
-/// name}`.
+/// A placeholder's target: `{"argument": index}`, `"body"`, `{"extra": name}`
+/// or `{"loop_variable": name}`.
 impl JsonForm for PlaceholderTarget {
     fn to_value(&self) -> Value {
         match self {
             PlaceholderTarget::Argument(index) => json!({ "argument": index }),
             PlaceholderTarget::Body => Value::String("body".to_string()),
             PlaceholderTarget::Extra(name) => json!({ "extra": name }),
+            PlaceholderTarget::LoopVariable(name) => json!({ "loop_variable": name }),
         }
     }
 
@@ -5456,32 +6424,44 @@ impl JsonForm for PlaceholderTarget {
             Value::Object(map) if map.len() == 1 => match map.iter().next() {
                 Some((key, index)) if key == "argument" => usize::from_value(index).ok().map(PlaceholderTarget::Argument),
                 Some((key, Value::String(name))) if key == "extra" => Some(PlaceholderTarget::Extra(name.clone())),
+                Some((key, Value::String(name))) if key == "loop_variable" => {
+                    Some(PlaceholderTarget::LoopVariable(name.clone()))
+                }
                 _ => None,
             },
             _ => None,
         };
         target.ok_or_else(|| ExtError::Value {
             detail: format!(
-                "a placeholder's target must be `\"body\"`, `{{\"argument\": index}}` or `{{\"extra\": name}}`, not `{value}`"
+                "a placeholder's target must be `\"body\"`, `{{\"argument\": index}}`, `{{\"extra\": name}}` or `{{\"loop_variable\": name}}`, not `{value}`"
             ),
         })
     }
 }
 
-/// `{"written", "target", "substitution"}`, the target in its own form, the
-/// substitution a text or `null`.
+/// `{"written", "target", "path", "substitution", "function"}`, the target in its own
+/// form, the path a list of texts, the substitution and the function each a text or
+/// `null`.
 impl JsonForm for PlaceholderRef {
     fn to_value(&self) -> Value {
-        json!({ "written": self.written, "target": self.target.to_value(), "substitution": self.substitution })
+        json!({
+            "written": self.written,
+            "target": self.target.to_value(),
+            "path": self.path,
+            "substitution": self.substitution,
+            "function": self.function,
+        })
     }
 
     fn from_value(value: &Value) -> Result<Self, ExtError> {
         const WHAT: &str = "a placeholder";
-        let map = fields(WHAT, value, &["written", "target", "substitution"])?;
+        let map = fields(WHAT, value, &["written", "target", "path", "substitution", "function"])?;
         Ok(PlaceholderRef {
             written: required_text(WHAT, &map, "written")?,
             target: required_form(WHAT, &map, "target")?,
+            path: required_form(WHAT, &map, "path")?,
             substitution: required_form(WHAT, &map, "substitution")?,
+            function: required_form(WHAT, &map, "function")?,
         })
     }
 }
@@ -5494,7 +6474,8 @@ answered_as_its_form!(PlaceholderRef);
 /// `{"template": <handle or durable token>}` (a template the call lent, a
 /// definition's template or default value, found in `table`; a durable
 /// template, resolved against the call's durable table), `{"tree": <tree>}`
-/// (a tree the call lent, copied out of `table`) or `"no-value"`.
+/// (a tree the call lent, copied out of `table`), `{"value": value}` (the data form of a
+/// template's value, [`template_value_from_value`]) or `"no-value"`.
 ///
 /// # Errors
 ///
@@ -5502,7 +6483,8 @@ answered_as_its_form!(PlaceholderRef);
 /// call's durable table does not hold ([`ExtError::StaleDurable`]), or one
 /// given in a call that holds no durable table ([`ExtError::Argument`]); a
 /// stale handle, or a handle of another kind than a compiled template for a
-/// template or a tree for a tree.
+/// template or a tree for a tree; content in a value that cannot be copied
+/// ([`ExtraValues::value`]).
 pub fn extra_values_from_value(table: &mut CallTable<'_>, value: &Value) -> Result<ExtraValues, ExtError> {
     const WHAT: &str = "the value of an extra placeholder";
     let Value::Array(items) = value else { return Err(not_a("a list of the values of extra placeholders", value)) };
@@ -5531,10 +6513,14 @@ pub fn extra_values_from_value(table: &mut CallTable<'_>, value: &Value) -> Resu
                 let tree = tree_from_table(table, handle_from_value(&form["tree"])?)?;
                 values.tree(&name, substitution, &*tree)
             }
+            Value::Object(form) if form.len() == 1 && form.contains_key("value") => {
+                let value = template_value_from_value(table, &form["value"])?;
+                values.value(&name, substitution, value)?
+            }
             other => {
                 return Err(ExtError::Value {
                     detail: format!(
-                        "the field `value` of {WHAT} must be `{{\"template\": template}}`, `{{\"tree\": tree}}` or `\"no-value\"`, not `{other}`"
+                        "the field `value` of {WHAT} must be `{{\"template\": template}}`, `{{\"tree\": tree}}`, `{{\"value\": value}}` or `\"no-value\"`, not `{other}`"
                     ),
                 })
             }

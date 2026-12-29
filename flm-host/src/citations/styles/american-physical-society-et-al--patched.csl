@@ -3,11 +3,12 @@
   The default style of the program flm for the entries of a list of references: a copy of
   the style "American Physical Society - et al. (if more than 3 authors)" of the Zotero
   style repository, as patched by Philippe Faist in February 2023 (the volume in bold, the
-  year last in brackets). This copy differs from the patched file in two places, each
+  year last in brackets). This copy differs from the patched file in three places. Two are
   brought to the form the CSL schema requires: in the information block, the second name
   under <author> is written as a <contributor>; and in the macro "year-date", an <else>
-  that held only a comment is made a comment, which changes no entry. Its formatting rules
-  are untouched.
+  that held only a comment is made a comment, which changes no entry. The third is a rule
+  added to the bibliography: software shows its title, in italics and capitalized as
+  written.
 
   License: Creative Commons Attribution-ShareAlike 3.0
   (http://creativecommons.org/licenses/by-sa/3.0/), as the <rights> element states; this
@@ -148,6 +149,12 @@
           <group delimiter=" ">
             <text variable="number"/>
             <text macro="day-date" prefix="(" suffix=")"/>
+          </group>
+        </else-if>
+        <else-if type="software"><!-- added -->
+          <group delimiter=" ">
+            <text variable="title" font-style="italic"/>
+            <text macro="year-date" prefix="(" suffix=")"/>
           </group>
         </else-if>
         <else-if type="thesis">

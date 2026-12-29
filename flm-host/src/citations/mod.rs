@@ -1,6 +1,6 @@
 //! The host's citation provider: it obtains the bibliographic details of each work a
-//! document cites, fetched from the arXiv or doi.org or read from bibliography files, and
-//! makes each work's citation entry, the content shown for the work in the list of cited
+//! document cites, fetched from the arXiv, doi.org, Hexagon or GitHub or read from
+//! bibliography files, and makes each work's citation entry, the content shown for the work in the list of cited
 //! works, or in its citation marks when the library shows the citation entries in place.
 //! The module exists when the cargo feature `citations` of flm-host is enabled.
 //!
@@ -13,7 +13,7 @@
 //! the provider that the `flm` program uses, [`StandardProvider`], and two outputs that
 //! write the details of the cited works into a file (see "The exports" below). The feature
 //! `citations-standard` of the host's package `std`
-//! ([`crate::stdpkg::citations_standard`]) registers both; its settings are
+//! ([`citations_standard`]) registers both; its settings are
 //! [`ProviderConfig`].
 //!
 //! # Citation keys, prefixes and record sources
@@ -25,12 +25,18 @@
 //! lowercased, is the *prefix*, which chooses the record source registered under it; the
 //! rest is handed to that record source as written. The setting `sources`
 //! ([`ProviderConfig::sources`], [`SourceSettings`]) maps each prefix to a record source.
-//! By default there are four, each registered under the prefix of its kind's name:
+//! By default there are six, each registered under the prefix of its kind's name:
 //!
 //! - `arxiv`: the record of a preprint on the arXiv. When the arXiv gives the DOI (digital
 //!   object identifier) of the work's published version, the record is the published
 //!   version's, fetched from doi.org and kept under the arXiv citation key;
 //! - `doi`: the record that doi.org gives for a DOI;
+//! - `hexagon`: the record of a preprint on Hexagon (<https://hexagonmath.org/>), or of one of
+//!   its versions. When Hexagon gives a DOI for a work cited without a version, the record is
+//!   the one that doi.org gives for that DOI, kept under the Hexagon citation key;
+//! - `github`: the record of a GitHub repository, `OWNER/REPO`, or of one of its branches,
+//!   tags or commits, `OWNER/REPO#REF`, made from the repository's file `CITATION.cff`. For a
+//!   repository without this file, the record holds the repository's name and its address only;
 //! - `manual`: the rest of the citation key is the citation entry itself, written in FLM:
 //!   `\cite{manual:{A. Author, Some title (2024)}}`. A comma inside braces belongs to the
 //!   citation key, and the citation key may hold FLM commands,
@@ -46,12 +52,13 @@
 //!
 //! # Fetching and the cache file
 //!
-//! The crate [`autocitefetch`] fetches the records: it sends the HTTP requests to the arXiv
-//! and to doi.org (many citation keys in one request where the server accepts it), waits
+//! The crate [`autocitefetch`] fetches the records: it sends the HTTP requests to the arXiv,
+//! doi.org, Hexagon and GitHub (many citation keys in one request where the server accepts it), waits
 //! between two requests as each server asks, tries a failed request again, follows a
 //! preprint to its published version, and keeps a *cache file*. The cache file holds the
 //! fetched records from one build to the next, each for a lifetime that its record source
-//! sets: ten days for the arXiv, 360 days for doi.org. The cache file is
+//! sets: ten days for the arXiv and Hexagon, 360 days for doi.org, 30 days for GitHub (360
+//! days for a commit given by its full identifier). The cache file is
 //! `.flm-citations.jsonl` ([`CACHE_BASE`]), in the folder that the program embedding the
 //! host gives in [`CitationsHost::cache_folder`]; while the provider works, the crate also
 //! writes files whose names begin with `._.flm-citations` in that folder, and removes them.
@@ -61,8 +68,7 @@
 //!
 //! # The central cache of the records of all documents
 //!
-//! Beside the cache file, the provider keeps the records that the arXiv and doi.org answer
-//! in one cache shared by every document, [`StandardProvider::CACHE`], which it opens
+//! Beside the cache file, the provider keeps the records fetched over the network in one cache shared by every document, [`StandardProvider::CACHE`], which it opens
 //! through the handle of the caches ([`crate::cache`]) of the manager that the program
 //! embedding the host gives. A record fetched for one document is stored in both; the cache
 //! file receives the expiry times of the central copy, so that the two copies of one fetch
@@ -85,21 +91,26 @@
 //!
 //! The provider reads the bibliography files, a citation style file, and the file of DOIs
 //! that a record source of the kind `arxiv` may be given to replace the DOIs the arXiv
-//! gives (its field `override_dois_file`, [`SourceSettings::Arxiv`]) through
-//! [`crate::files`], during the build that needs them, so each one is on that build's list
-//! of files read ([`ServiceFiles`](crate::files::ServiceFiles)). The host's rule is that
-//! every file is read through [`crate::files`] and written through [`crate::output`]. The
-//! provider makes three exceptions to it:
+//! gives (its field `override_dois_file`, [`SourceSettings::Arxiv`]) through the reader of
+//! qualified paths that the host gives
+//! ([`QualifiedPathReader`](crate::path_reader::QualifiedPathReader)), during the build that
+//! needs them. The reader of this crate, [`Roots`](crate::roots::Roots), puts each file of
+//! the document's folder on that build's list of files read
+//! ([`ServiceFiles`](crate::files::ServiceFiles)). Three things are read or written without
+//! the reader:
 //!
 //! - The network: the crate `autocitefetch` opens the connections, through the [`Fetcher`]
 //!   that the program embedding the host gives ([`CitationsHost::fetcher`];
-//!   [`network_fetcher`] connects to the internet).
+//!   [`network_fetcher`], under the cargo feature `citations-ureq`, connects to the internet).
+//!   In offline mode ([`Request::offline`](crate::session::Request::offline)), no connection
+//!   is opened: the kept records are used, and a record that would have to be fetched from
+//!   the network is missing.
 //! - The cache file: the crate reads and writes it itself.
 //! - The root of the caches, which holds the central cache: the manager that the program
 //!   embedding the host gives ([`CacheHost::manager`](crate::cache::CacheHost::manager))
 //!   reads and writes it itself.
 //!
-//! The network fetcher and the folder of the cache file come from
+//! The network fetcher, the folder of the cache file and the GitHub token come from
 //! [`CitationsHost`], which the program embedding the host fills; no setting of a document
 //! can set them.
 //!
@@ -111,8 +122,9 @@
 //! ([`CitationAnswer::with_identity`](flm_core::stdlib::features::citations::CitationAnswer::with_identity)).
 //! The provider's identity of a citation key is the record's `id` as the crate writes it:
 //! the prefix as the settings write it, a colon, and the rest of the citation key brought to
-//! the spelling its record source uses (a DOI trimmed and lowercased, an arXiv identifier
-//! or a bibliography record's name trimmed, a `manual` citation key as written).
+//! the spelling its record source uses (a DOI or a Hexagon identifier trimmed and lowercased,
+//! a GitHub repository trimmed with its part `OWNER/REPO` lowercased, an arXiv identifier or a
+//! bibliography record's name trimmed, a `manual` citation key as written).
 //!
 //! A preprint and its published version are two works, even when the crate followed the
 //! preprint to its published version, because an author may mean to cite both; the
@@ -130,8 +142,8 @@
 //! under the scope of the call it is made from
 //! ([`ProviderCx::progress`](flm_core::stdlib::features::citations::ProviderCx::progress)):
 //! for each pass of the fetch that has citation keys to fetch, one row [`FETCH_KIND`],
-//! counted in those keys; and, for each HTTP request and each wait, an `Info` log line that
-//! gives its address or its expected duration. A source answers its keys in groups (one
+//! counted in those keys; and, for each HTTP request that is sent and each wait, an `Info`
+//! log line that gives its address or its expected duration. A source answers its keys in groups (one
 //! request for many arXiv identifiers, one request for each DOI): the row advances by the
 //! number of keys of a group when the source has answered that group, whether a record was
 //! found for a key or not. The wait for the cache to be written gets a line only when the
@@ -194,7 +206,7 @@
 //! - The provider and its settings: [`StandardProvider`], [`ProviderConfig`],
 //!   [`SourceSettings`], [`CitationStyle`], [`UrlLink`].
 //! - What the program embedding the host gives: [`CitationsHost`], [`network_fetcher`],
-//!   and the constants [`CACHE_BASE`] and [`DEFAULT_USER_AGENT`].
+//!   [`GithubAccess`] and [`GithubToken`], and the constants [`CACHE_BASE`] and [`DEFAULT_USER_AGENT`].
 //! - The central cache: [`StandardProvider::CACHE`].
 //! - The row of a fetch on the progress sheet: [`FETCH_KIND`].
 //! - The exports: the outputs [`BIBTEX`] and [`CSL_JSON`], their media types
@@ -202,22 +214,30 @@
 //!   ([`CitedRecords`]), [`BIBTEX_DOCUMENT`] and [`CSL_JSON_DOCUMENT`], the stages
 //!   [`RECORDS_STAGE`], [`BIBTEX_STAGE`] and [`CSL_JSON_STAGE`], and the diagnostics
 //!   [`NoRecord`] and [`ExportFailed`].
+//! - [`citations_standard`]: the feature `citations-standard`, which contributes the provider
+//!   and registers the exports.
 //! - The fetching crate, re-exported: [`autocitefetch`], [`Fetcher`].
 
+pub mod citations_standard;
 mod export;
 mod fetch;
 mod format;
 mod provider;
 mod store;
 
-pub use fetch::{FETCH_KIND, network_fetcher};
+pub use fetch::FETCH_KIND;
+#[cfg(feature = "citations-ureq")]
+pub use fetch::network_fetcher;
 pub use export::{
     BIBTEX, BIBTEX_DOCUMENT, BIBTEX_MEDIA_TYPE, BIBTEX_STAGE, CSL_JSON, CSL_JSON_DOCUMENT, CSL_JSON_MEDIA_TYPE,
     CSL_JSON_STAGE, CitedRecords, ExportFailed, NoRecord, RECORDS, RECORDS_STAGE,
 };
 pub(crate) use export::{Export, ExportStage, RecordsStage};
 pub use format::{CitationStyle, UrlLink};
-pub use provider::{CACHE_BASE, CitationsHost, DEFAULT_USER_AGENT, ProviderConfig, SourceSettings, StandardProvider};
+pub use provider::{
+    CACHE_BASE, CitationsHost, DEFAULT_USER_AGENT, GithubAccess, GithubToken, ProviderConfig, SourceSettings,
+    StandardProvider,
+};
 
 /// The crate that fetches the records, re-exported so that a program embedding the host
 /// can use its types, such as a [`Fetcher`] of its own, without depending on the crate

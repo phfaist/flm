@@ -553,7 +553,7 @@ fn without_the_latex_features_the_feature_builds_and_renders_text() {
         refpoints::feature(),
         numbering::feature(),
         refs::feature(),
-        Arc::new(XnotesFeature::new(two_kinds())),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(two_kinds()))),
         lowering::feature(),
         pieces::feature(),
         text::feature(),
@@ -574,7 +574,9 @@ fn without_the_latex_features_the_feature_builds_and_renders_text() {
         set_aside,
         [
             "flm.xnotes.footnote.list.lower.latex-recomposed",
+            "flm.xnotes.footnote.list-marker.lower.latex-recomposed",
             "flm.xnotes.endnote.list.lower.latex-recomposed",
+            "flm.xnotes.endnote.list-marker.lower.latex-recomposed",
             "flm.xnotes.content-pointer.lower.latex-recomposed",
             "flm.xnotes.mark-of.lower.latex-recomposed",
             "flm.xnotes.xnote.lower.latex-recomposed",
@@ -590,7 +592,7 @@ fn without_the_latex_features_the_feature_builds_and_renders_text() {
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
     assert_eq!(
         common::lowering::text(&run),
-        "A foot.¹ An end.¹\n\nFootnotes\n---------\n\n¹ F.\n\nEndnotes\n--------\n\n¹ E.\n"
+        "A foot.¹ An end.¹\n\n¹ F.\n\n¹ E.\n"
     );
 }
 
@@ -606,18 +608,18 @@ fn a_contributing_feature_builds_without_the_latex_features_and_declares_nothing
         refpoints::feature(),
         numbering::feature(),
         refs::feature(),
-        Arc::new(XnotesFeature::new(XnotesConfig::new())),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(XnotesConfig::new()))),
         common::pipeline::feature("t.contributor", |b| {
             xnotes::contribute_kind(
                 b,
                 Arc::new(
-                    XnoteKind::numbered("addendum", PrefixWords::new("A~", "As~")).label_type("a"),
+                    XnoteKind::numbered("addendum", PrefixWords::new("A~", "As~")).label_type("a").without_heading(),
                 ),
             )?;
             xnotes::contribute_kind(
                 b,
                 Arc::new(
-                    XnoteKind::numbered("remark", PrefixWords::new("R~", "Rs~")).label_type("r"),
+                    XnoteKind::numbered("remark", PrefixWords::new("R~", "Rs~")).label_type("r").without_heading(),
                 ),
             )
         }),
@@ -651,7 +653,7 @@ fn a_kind_whose_latex_command_is_not_letters_fails_the_build() {
         let mut builder = RegistryBuilder::new();
         builder.use_package(add_features(
             PackageEntry::new("std"),
-            StdlibConfig::new().xnotes(XnotesConfig { kinds: vec![kind] }),
+            StdlibConfig::new().xnotes(XnotesConfig { kinds: vec![kind], ..XnotesConfig::empty() }),
         ));
         builder.use_package(flm_core::math_passthrough::package());
         assert!(builder.build(&RegistryInputs::new()).is_err(), "{command:?}");

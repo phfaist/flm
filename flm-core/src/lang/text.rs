@@ -22,12 +22,13 @@
 //! # Reading an argument as characters
 //!
 //! A label, a reference target and an address are written in arguments whose
-//! content is characters: the characters-only group of `\label{…}` and
-//! `\ref{…}`, verbatim content, or an ordinary argument that a command reads as
-//! characters. [`read_chars`] is the function that reads such content. Where
-//! [`plain_text_of`] skips everything that is not text, [`read_chars`] refuses it:
-//! content holding a command (`\ref{\emph{x}}`, after a user definition put
-//! `\emph{x}` into the target) or mathematics has no characters to read, and
+//! content is characters: the characters-only group of `\label{…}`, the list of
+//! plain characters of `\ref{…}`, verbatim content, or an ordinary argument
+//! that a command reads as characters. [`read_chars`] is the function that
+//! reads such content. Where [`plain_text_of`] skips everything that is not
+//! text, [`read_chars`] refuses it: content holding a command
+//! (`\ref{\emph{x}}`, after a user definition put `\emph{x}` into the target)
+//! or mathematics has no characters to read, and
 //! [`read_chars`] returns [`NotCharacters`].
 //!
 //! One kind of node is neither characters nor refused: the **placeholder** of a
@@ -49,7 +50,7 @@
 //! - A lowering rule, which needs the characters to write them, reads them
 //!   through [`chars_at_lowering`](crate::core::lowering::chars_at_lowering).
 //!   For a placeholder, that function returns an error
-//!   ([`LowerError::PlaceholderCharacters`](crate::core::lowering::LowerError::PlaceholderCharacters))
+//!   ([`LowerError::NeedsUseSite`](crate::core::lowering::LowerError::NeedsUseSite))
 //!   that the rule passes on to the rule that inserted the template: the
 //!   user-definitions feature then expands the use sites of the definition
 //!   whose template it was lowering, and the lists feature reports a number
@@ -74,13 +75,15 @@
 //! `\ `. Every other character is a character of the text, the no-break space
 //! U+00A0 typed directly in the text among them.
 //!
-//! The one exception is the key of a `key=value` entry. techy's key-value
-//! reader ([`parse_keyval`](techy::extract::parse_keyval)), through which the
-//! features read such entries, trims each key with [`str::trim`], which removes
-//! every Unicode whitespace character. A no-break space U+00A0 typed at either
-//! end of a key is therefore removed, and the key is read without it; the
-//! entry's value is trimmed by the rule above
-//! ([`key_value_pieces`](crate::lang::copy::key_value_pieces)).
+//! The one exception is an entry of a key-value argument or of a
+//! comma-separated argument. techy's list parser
+//! ([`KeyValsArgumentParser`](techy::core::constructs::KeyValsArgumentParser)),
+//! which reads these arguments, leaves the whitespace around a key and around
+//! a value written without braces out of them, and its whitespace is every
+//! Unicode whitespace character ([`char::is_whitespace`]). A no-break space
+//! U+00A0 typed at either end of a key or of such a value is therefore not
+//! part of it. A feature's reader then trims the content of a value by the
+//! rule above, which also removes a whitespace node such as `~`.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -188,6 +191,16 @@ pub(crate) fn is_blank(node: &NodeRef<'_, Flm>) -> bool {
 /// [`Label::parse`](crate::model::aspects::Label::parse) each part of a label.
 pub(crate) fn collapse_whitespace(text: &str) -> String {
     text.split(is_space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The truth value that `text` states: `true` or `false`, written exactly so. `None` for
+/// any other text. The caller removes the whitespace around the text.
+pub(crate) fn truth_value(text: &str) -> Option<bool> {
+    match text {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 // --- reading an argument as characters ------------------------------------------------

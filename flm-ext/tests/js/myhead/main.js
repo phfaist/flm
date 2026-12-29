@@ -124,7 +124,7 @@ function register(b, settings) {
         const shapes = numbered(node) ? [latex.LatexArgShape.Mandatory] : [latex.LatexArgShape.Star, latex.LatexArgShape.Mandatory];
         const heading = lw.pres_slots(cx, latex.MACRO, new latex.LatexMacroPayload("section", shapes),
           [[latex.ARG_SLOT, lw.lower_arg_named(cx, node, "title")]]);
-        const labels = refs.label_uses(node).map(use => refs.stage_label(cx, lw, use.text, use.label));
+        const labels = refs.label_uses(node).map((use, i) => refs.stage_label(cx, lw, { addr: lw.addr(), index: 0 }, i, use.text));
         return Lowering.Emit([heading, ...refs.stage_label_group(cx, lw, labels, false)]);
     } },
     DefaultMark.OnBackends([latex.RECOMPOSED_BACKEND]),

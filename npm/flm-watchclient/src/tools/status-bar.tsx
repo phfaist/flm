@@ -1,7 +1,7 @@
 // The status bar, across the bottom of the window, always shown. At its left: the
 // document's name, the selector of the build type, Build again, and the build state. At
-// its right: Edit, Export, Inspect, the problems, the shorthands of the tabs (but at phone
-// width), and the panel button.
+// its right: the level of the zoom, Edit, Export, Inspect, the problems, the shorthands of
+// the tabs (but at phone width), and the panel button.
 
 import { Icon } from './controls/icon';
 import { DEFAULT_MARK, ProfileOptions } from './controls/profiles';
@@ -11,6 +11,7 @@ import { offeredTabs } from './panel';
 import { chooseProfile, rebuild } from './requests';
 import { buildLine, counts, countsText, shortName } from './state/build';
 import { focusTab, panel, preview } from './state/store';
+import { ZoomLevel } from './zoom';
 
 /** `count` and the word for it, `word` or its plural; the word shown in a wide window alone. */
 function Count({ count, word }: { count: number; word: string }) {
@@ -184,6 +185,7 @@ export function StatusBar() {
         {line?.text ?? ''}
       </span>
       <div class="flm-status-end">
+        <ZoomLevel />
         <EditButton />
         <ExportButton />
         <InspectButton />

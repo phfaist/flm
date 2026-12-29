@@ -1,17 +1,17 @@
 // What the Settings tab makes of the settings state and of the description of the common
 // and curated settings (`description.ts`): the rows that the document's environment has,
 // the value each row shows and where it comes from, the control that its schema gives, the
-// words of its marks, the writes of the template rows, of the switch of a feature and of a
-// group of checkboxes, the settings of the compose template in use, and the order of the
-// advanced list.
+// words of its marks, the writes of the template rows, of the switch of a feature, of a
+// group of checkboxes and of the switch of one entry of a list, the settings of the compose
+// template in use, and the order of the advanced list.
 //
 // After a preparation that failed, what the front matter writes is shown from the front
 // matter, current and enabled as always: a key's value, a feature's switch, and the
 // features and keys it writes, which the lists hold even when the schema lacks them. What
 // comes from the last successful preparation (a value the front matter does not write, with
-// its source) is marked as outdated; a list of texts, whose write would copy such a value
-// into the front matter, is disabled. The server refuses any other change for which it would
-// copy such values.
+// its source) is marked as outdated; a list of texts and the switch of one entry of a list,
+// whose writes would copy such a value into the front matter, are disabled. The server
+// refuses any other change for which it would copy such values.
 //
 // Nothing here names a feature or a key, and nothing touches the page, so that the tests
 // can run each case.
@@ -513,29 +513,36 @@ function templateIn(choice: unknown, output: string): unknown {
 }
 
 /**
+ * The template's name in effect for `output`, over the key at `path`, and its origin: that
+ * of the output's entry in a map, whose entries several sources can give, or that of the one
+ * name for all outputs; `null` when the value in effect gives the output no name.
+ */
+function templateInEffect(state: SettingsState, path: Path, output: string): ValueInEffect | null {
+  const choice = inEffectAt(state, path);
+  return typeof choice?.value === 'string' ? choice : inEffectAt(state, [...path, output]);
+}
+
+/**
  * The value of the template row of `output`, over the key at `path`: the name that the
- * front matter gives the output, else the one in effect, else the default. A map in effect
- * that does not list the output leaves it the default.
+ * front matter gives the output, else the one in effect, else the library's default, which
+ * the server gives among the choices (`default_template`).
  */
 export function templateValue(state: SettingsState, path: Path, output: string): unknown {
   const written = templateIn(valueAt(state.frontMatter, path), output);
   if (isWritten(written)) return written;
-  const inEffect = inEffectAt(state, path);
-  const given = inEffect === null ? undefined : templateIn(inEffect.value, output);
-  return isWritten(given) ? given : templateIn(defaultAt(state.schema, path), output);
+  return templateInEffect(state, path, output)?.value ?? state.choices?.default_template;
 }
 
 /** Where the value of the template row of `output` comes from. */
 export function templateSource(state: SettingsState, path: Path, output: string): Source {
   const written = isWritten(templateIn(valueAt(state.frontMatter, path), output));
-  const inEffect = inEffectAt(state, path);
-  const given = inEffect !== null && isWritten(templateIn(inEffect.value, output));
-  return sourceOf(written, given ? inEffect.origin : null, !preparationFailed(state));
+  return sourceOf(written, templateInEffect(state, path, output)?.origin ?? null, !preparationFailed(state));
 }
 
 /**
  * The write of a choice of the template row of `output`: the name for that output alone,
- * as the author chose it. The server writes out the names that the other outputs keep.
+ * as the author chose it. Where a single name counts for every output, the server writes
+ * it out for the others.
  */
 export function templateEdit(path: Path, output: string, chosen: unknown): Edit {
   return changed([...path, output], chosen);
@@ -657,6 +664,37 @@ export function boxesSource(state: SettingsState, path: Path, entries: readonly 
 export function boxEditOutdated(state: SettingsState, path: Path, entry: string): boolean {
   const entryAt = [...path, entry];
   return !state.schemaCurrent && valueAt(state.frontMatter, entryAt) !== false && boxEdit(state, path, entry, true) !== null;
+}
+
+// --- a switch for one entry of a list -----------------------------------------------------
+
+/** The entries of the list `value`: its items; a value that is not a list is one entry, and no value none. */
+function entriesOf(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  return isWritten(value) ? [value] : [];
+}
+
+/** The entries of the list that the row at `path` shows (`shownValue`). */
+function shownEntries(state: SettingsState, path: Path): unknown[] {
+  return entriesOf(shownValue(state, path, nullableAt(state, path)));
+}
+
+/** Whether the switch of `entry` over the list at `path` is on: the list that the row shows holds the entry. */
+export function memberOn(state: SettingsState, path: Path, entry: string): boolean {
+  return shownEntries(state, path).includes(entry);
+}
+
+/**
+ * The write of the switch of `entry` over the list at `path`, to `on`: the whole list that
+ * the row shows, with the entry added at its end, or without it. Off with no other entry
+ * left writes an empty list rather than removing the key, which would bring back the list
+ * of a lower source. The
+ * write copies the list shown: the switch is disabled while that list is of the last
+ * successful build (`outdatedAt`).
+ */
+export function memberEdit(state: SettingsState, path: Path, entry: string, on: boolean): Edit {
+  const others = shownEntries(state, path).filter((each) => each !== entry);
+  return changed(path, on ? [...others, entry] : others);
 }
 
 // --- the advanced list --------------------------------------------------------------------

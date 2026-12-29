@@ -177,6 +177,15 @@ impl Stage for LoweringStage {
     /// table. A tree that fails to lower gets no entry in the table and one
     /// Error diagnostic ([`super::error`]); it never causes a panic.
     ///
+    /// The stage lowers the trees of the document only. A synthesized value is
+    /// lowered where it is shown, by the rule or the stage that brings it up
+    /// to date ([`Lowerer::splice`](crate::core::lowering::Lowerer::splice),
+    /// [`lower_value`](super::lower_value)): when a stage that reads the
+    /// lowered trees brings a value up to date, the [value
+    /// catch-up](crate::guide::concepts_overview#value-catch-up) runs this
+    /// stage over the value, and the stage then does nothing, so that the
+    /// value is not lowered, nor its diagnostics reported, twice.
+    ///
     /// # Panics
     ///
     /// Panics under the same precondition as [`needs`](Self::needs): a rule
@@ -184,6 +193,9 @@ impl Stage for LoweringStage {
     /// holds.
     fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
         let Some(tree_id) = cx.tree_id() else { return };
+        if tree_id.is_value() {
+            return;
+        }
         let Some(tree) = cx.my_tree() else { return };
         let registry = cx.registry();
         let Some(setting) = BackendLowering::of(cx, &self.backend) else { return };

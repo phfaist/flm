@@ -67,7 +67,9 @@
 //! content: the **verbatim argument** read here (`\verbcode{…}`, and the body of
 //! a verbatim environment), and the **characters-only group** read by
 //! [`FlmCharsGroupArgumentParser`](crate::lang::chars_group::FlmCharsGroupArgumentParser)
-//! (`\label{…}`, `\ref{…}`).
+//! (`\label{…}`). A comma-separated argument of plain characters (`\ref{…}`) is
+//! read as a characters-only group is, except for its nested groups
+//! ([`crate::lang::chars_group`]).
 //!
 //! What the two shapes share:
 //!
@@ -81,7 +83,7 @@
 //! - Both follow the same policy of the parsing state
 //!   ([`RestrictedInterior`](crate::lang::RestrictedInterior)). In the parse of
 //!   a user definition's template, the placeholder syntax stays enabled inside
-//!   them: `\ref{#1}` and `\verbcode{<#1>}` hold a placeholder node, and `##`
+//!   them: `\label{#1}` and `\verbcode{<#1>}` hold a placeholder node, and `##`
 //!   is a literal `#`. In a document parse, `#` is an ordinary character.
 //!
 //! How they differ:

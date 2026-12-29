@@ -1,5 +1,5 @@
 //! The guest's entries: the builders an extension declares its packages
-//! with ([`Extension`], [`Package`], [`Feature`]) and the 19 entries the
+//! with ([`Extension`], [`Package`], [`Feature`]) and the 23 entries the
 //! engine calls, the twin of the JavaScript prelude's `flm:_entry`.
 //!
 //! **Two readers, one routing.** An entry's request is an [`EntryRequest`],
@@ -61,14 +61,17 @@ use crate::adapter::handles::Handle;
 use crate::adapter::values::{not_a, JsonForm};
 #[cfg(feature = "native")]
 use crate::binding::EntryArg;
+use crate::guest::core::assembly::{AssemblyCx, AssemblyOut};
+use crate::guest::stdlib::backends::pieces::PieceUse;
 use crate::guest::core::data::store::StageOut;
 use crate::guest::core::lowering::{LowerCx, Lowerer, Lowering};
-use crate::guest::core::registry::FeatureBuilder;
+use crate::guest::core::registry::{FeatureBuilder, FlmRegistry};
 use crate::guest::core::run::{RewriteCx, StageCx};
 use crate::guest::core::settings::ReadError;
-use crate::guest::lang::rewrites::userdefs::{ExpandCx, Expander, Expansion};
+use crate::guest::lang::rewrites::userdefs::{ExpandCx, Expander, Expansion, TemplateValue};
 use crate::guest::lang::{BuiltLang, FlmDiagnostics};
 use crate::guest::model::aspects::{ContentRef, RefPoint, Sectioning};
+use crate::guest::model::doc::Fragment;
 use crate::guest::registry::{self, Record, Shared};
 use crate::guest::state;
 use crate::guest::NamedExtension;
@@ -366,7 +369,7 @@ fn stem() -> String {
 }
 
 /// The names of the entries, in the order of the prelude's.
-const ENTRIES: [&str; 19] = [
+const ENTRIES: [&str; 23] = [
     "define",
     "packages",
     "register",
@@ -376,6 +379,9 @@ const ENTRIES: [&str; 19] = [
     "expand",
     "lower",
     "restage",
+    "assemble",
+    "build_piece_node",
+    "shows_pieces",
     "answer_all",
     "template_describe",
     "template_files",
@@ -384,6 +390,7 @@ const ENTRIES: [&str; 19] = [
     "level",
     "in_toc",
     "toc_title",
+    "placeholder_function",
     "late_init",
     "finalize",
 ];
@@ -482,6 +489,33 @@ pub(crate) enum FeatureEntry<'a> {
         /// The restage façade.
         rs: Restager,
     },
+    /// `assemble(name, cx, out)`.
+    Assemble {
+        /// The assembly stage's name.
+        name: &'a str,
+        /// The stage's context.
+        cx: AssemblyCx,
+        /// The stage's output.
+        out: AssemblyOut,
+    },
+    /// `build_piece_node(piece, registry)`.
+    BuildPieceNode {
+        /// The piece's name.
+        piece: &'a str,
+        /// The registry with which the document is made.
+        registry: FlmRegistry,
+    },
+    /// `shows_pieces(command, record, registry, use)`.
+    ShowsPieces {
+        /// The command's name, without the backslash.
+        command: &'a str,
+        /// The plain text of each argument of the use.
+        record: Vec<Option<String>>,
+        /// The registry with which the document is made.
+        registry: FlmRegistry,
+        /// The use.
+        piece_use: PieceUse,
+    },
     /// `answer_all(name, requests, cx)`.
     AnswerAll {
         /// The citation provider's name.
@@ -544,6 +578,13 @@ pub(crate) enum FeatureEntry<'a> {
         /// The occurrence.
         node: Node,
     },
+    /// `placeholder_function(name, values)`.
+    PlaceholderFunction {
+        /// The function's name.
+        name: &'a str,
+        /// The values of the references, in the order written.
+        values: Vec<TemplateValue>,
+    },
     /// `late_init(index, lang, diags)`.
     LateInit {
         /// The hook's position among the feature's late-initialization
@@ -568,8 +609,8 @@ pub(crate) enum FeatureEntry<'a> {
 /// answers as it is.
 #[derive(Debug)]
 pub(crate) enum EntryReply {
-    /// No value: `define`, `register`, `rehearse`, `run_stage`, `late_init`
-    /// and `finalize`.
+    /// No value: `define`, `register`, `rehearse`, `run_stage`, `assemble`,
+    /// `shows_pieces`, `late_init` and `finalize`.
     Nothing,
     /// The configuration kept, or the value at fault: `read_settings`.
     Read(Result<Value, ReadError>),
@@ -599,6 +640,10 @@ pub(crate) enum EntryReply {
     /// A section's title in the table of contents, if it has one of its
     /// own: `toc_title`.
     Title(Option<ContentRef>),
+    /// The node of a piece, a fragment: `build_piece_node`.
+    Fragment(Fragment),
+    /// What a placeholder function returns: `placeholder_function`.
+    TemplateValue(TemplateValue),
 }
 
 impl EntryReply {
@@ -621,6 +666,8 @@ impl EntryReply {
             EntryReply::Level(level) => level.to_value(),
             EntryReply::Listed(listed) => Value::Bool(listed),
             EntryReply::Title(title) => title.to_value(),
+            EntryReply::Fragment(fragment) => fragment.to_value(),
+            EntryReply::TemplateValue(value) => value.to_value(),
         }
     }
 }
@@ -712,7 +759,8 @@ trait Reader<'a> {
     /// The argument at `index`, a name.
     fn text(&self, index: usize) -> Result<&'a str, ExtError>;
 
-    /// The argument at `index`, the settings.
+    /// The argument at `index`, data: the settings, the record of a use, or the values
+    /// of a placeholder function.
     fn settings(&self, index: usize) -> &'a Value;
 
     /// The argument at `index`, a position.
@@ -759,6 +807,14 @@ trait Reader<'a> {
             "restage" => {
                 FeatureEntry::Restage { name: self.text(2)?, node: self.object(3)?, cx: self.object(4)?, rs: self.object(5)? }
             }
+            "assemble" => FeatureEntry::Assemble { name: self.text(2)?, cx: self.object(3)?, out: self.object(4)? },
+            "build_piece_node" => FeatureEntry::BuildPieceNode { piece: self.text(2)?, registry: self.object(3)? },
+            "shows_pieces" => FeatureEntry::ShowsPieces {
+                command: self.text(2)?,
+                record: JsonForm::from_value(self.settings(3))?,
+                registry: self.object(4)?,
+                piece_use: self.object(5)?,
+            },
             "answer_all" => FeatureEntry::AnswerAll { name: self.text(2)?, requests: self.requests(3)?, cx: self.object(4)? },
             "template_describe" => FeatureEntry::TemplateDescribe { name: self.text(2)?, settings: self.settings(3) },
             "template_files" => FeatureEntry::TemplateFiles { name: self.text(2)?, data: self.data(3)?, cx: self.object(4)? },
@@ -767,6 +823,9 @@ trait Reader<'a> {
             "level" => FeatureEntry::Level { element: self.text(2)?, node: self.object(3)? },
             "in_toc" => FeatureEntry::InToc { element: self.text(2)?, node: self.object(3)? },
             "toc_title" => FeatureEntry::TocTitle { element: self.text(2)?, node: self.object(3)? },
+            "placeholder_function" => {
+                FeatureEntry::PlaceholderFunction { name: self.text(2)?, values: JsonForm::from_value(self.settings(3))? }
+            }
             "late_init" => FeatureEntry::LateInit { index: self.index(2)?, lang: self.object(3)?, diags: self.object(4)? },
             "finalize" => FeatureEntry::Finalize { index: self.index(2)?, builder: self.object(3)? },
             other => return Err(unknown(other)),
@@ -798,7 +857,23 @@ macro_rules! lent_structs {
 }
 
 lent_structs!(
-    StageCx, StageOut, Node, ExpandCx, Expander, LowerCx, Lowerer, RewriteCx, Restager, ProviderCx, TemplateCx, BuiltLang, FlmDiagnostics
+    StageCx,
+    StageOut,
+    Node,
+    ExpandCx,
+    Expander,
+    LowerCx,
+    Lowerer,
+    RewriteCx,
+    Restager,
+    AssemblyCx,
+    AssemblyOut,
+    FlmRegistry,
+    PieceUse,
+    ProviderCx,
+    TemplateCx,
+    BuiltLang,
+    FlmDiagnostics
 );
 
 impl Lent for FeatureBuilder {
@@ -1152,6 +1227,23 @@ fn feature_entry(pkg: &str, feature: &str, entry: FeatureEntry<'_>) -> Result<En
             })?;
             stage.restage(&node, &cx, &mut rs).map(EntryReply::Restage)
         }
+        FeatureEntry::Assemble { name, cx, mut out } => {
+            let stage = find(pkg, feature, |done| done.assemblies.get(name).cloned()).ok_or_else(|| {
+                refusal(format!("the assembly stage `{name}` must be declared by {}", owner(pkg, feature)))
+            })?;
+            stage.assemble(&cx, &mut out).map(|()| EntryReply::Nothing)
+        }
+        FeatureEntry::BuildPieceNode { piece, registry } => {
+            let node = find(pkg, feature, |done| done.piece_nodes.get(piece).cloned())
+                .ok_or_else(|| refusal(format!("the piece `{piece}` must be declared by {}", owner(pkg, feature))))?;
+            node.build(&registry).map(EntryReply::Fragment)
+        }
+        FeatureEntry::ShowsPieces { command, record, registry, mut piece_use } => {
+            let shows = find(pkg, feature, |done| done.shows.get(command).cloned()).ok_or_else(|| {
+                refusal(format!("the command `{command}` that places pieces must be declared by {}", owner(pkg, feature)))
+            })?;
+            shows.shows(record, &registry, &mut piece_use).map(|()| EntryReply::Nothing)
+        }
         FeatureEntry::AnswerAll { name, requests, cx } => {
             let what = format!("the citation provider `{name}`");
             let provider = contributed(pkg, feature, &what, |done| done.providers.get(name).cloned())?;
@@ -1169,6 +1261,12 @@ fn feature_entry(pkg: &str, feature: &str, entry: FeatureEntry<'_>) -> Result<En
         FeatureEntry::Level { element, node } => sectioning(pkg, feature, element)?.level(&node).map(EntryReply::Level),
         FeatureEntry::InToc { element, node } => sectioning(pkg, feature, element)?.in_toc(&node).map(EntryReply::Listed),
         FeatureEntry::TocTitle { element, node } => sectioning(pkg, feature, element)?.toc_title(&node).map(EntryReply::Title),
+        FeatureEntry::PlaceholderFunction { name, values } => {
+            let function = find(pkg, feature, |done| done.placeholder_functions.get(name).cloned()).ok_or_else(|| {
+                refusal(format!("the placeholder function ‘{name}’ must be registered by {}", owner(pkg, feature)))
+            })?;
+            function.call(&values).map(EntryReply::TemplateValue)
+        }
         FeatureEntry::LateInit { index, lang, mut diags } => {
             late_init(pkg, feature, index, &lang, &mut diags).map(|()| EntryReply::Nothing)
         }
@@ -1656,7 +1754,7 @@ pub(crate) mod tests {
         assert_eq!(ok("answer_all", json!(["_", "wordcount", "wc.cites", [{ "key": "a" }, { "key": "b" }], at(HandleKind::ProviderCx)])), json!([null, null]));
         let described = ok("template_describe", json!(["_", "wordcount", "wc.page", {}]));
         assert_eq!(described["accepts"], "all");
-        let data = TemplateContext::from_value(&json!({ "html": true, "regions": [], "pieces": [], "metadata": {}, "config": {}, "artifacts": [] })).map(|data| data.to_value()).expect("template data");
+        let data = TemplateContext::from_value(&json!({ "html": true, "regions": [], "pieces": [], "tables": {}, "metadata": {}, "config": {}, "artifacts": [] })).map(|data| data.to_value()).expect("template data");
         assert_eq!(ok("template_files", json!(["_", "wordcount", "wc.page", data, at(HandleKind::TemplateCx)])), json!(Vec::<TemplateFile>::new().to_value()));
         assert_eq!(ok("template_render", json!(["_", "wordcount", "wc.page", data, at(HandleKind::TemplateCx)])), json!("rendered"));
         assert_eq!(ok("points", json!(["_", "wordcount", "wc.ref", node])), json!([]));
@@ -1678,7 +1776,7 @@ pub(crate) mod tests {
         registered();
         let node = handle(HandleKind::Node, 1);
         let at = |kind| handle(kind, 2);
-        let data = json!({ "html": true, "regions": [], "pieces": [], "metadata": {}, "config": {}, "artifacts": [] });
+        let data = json!({ "html": true, "regions": [], "pieces": [], "tables": {}, "metadata": {}, "config": {}, "artifacts": [] });
         let cases = [
             ("run_stage", json!(["_", "wordcount", "wc.none", at(HandleKind::StageCx), at(HandleKind::StageOut)])),
             ("expand", json!(["_", "wordcount", "wc.none", node, at(HandleKind::ExpandCx), at(HandleKind::Expander)])),

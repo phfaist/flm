@@ -21,7 +21,7 @@ pub const SVG2PDF_CONVERTER: &str = "svg2pdf";
 /// into pixels. The page has the size that the inspector reads from the drawing
 /// ([`FileInspector`](super::FileInspector)), where it reads one, both reading it with the
 /// same number of SVG pixels in an inch
-/// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)),
+/// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)),
 /// so that the LaTeX outputs, which write the size read, show the page unstretched.
 ///
 /// **How it reads the drawing.** A text is laid out with the machine's fonts, loaded at the
@@ -69,7 +69,7 @@ impl Svg2PdfConverter {
     /// Returns the converter that reads an SVG drawing with `svg_pixels_per_inch` SVG pixels
     /// in an inch: the size of the unit `px`, of a number written with no unit and of the
     /// numbers of a `viewBox`
-    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
+    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
     pub fn new(svg_pixels_per_inch: NonZeroU32) -> Svg2PdfConverter {
         Svg2PdfConverter { svg: SvgReader::new(svg_pixels_per_inch) }
     }

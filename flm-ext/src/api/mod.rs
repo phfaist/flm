@@ -26,6 +26,9 @@
 //! | a list of staged nodes (`Vec<BuildId>`) | `Vec<Staged>` | a sequence of staged nodes; taken as a sequence of staged nodes or as a joined list of staged nodes and sequences of staged nodes |
 //! | an iterator over a document's nodes or trees (`StageCx::walk`, `NodeRef::descendants`, `StageCx::trees`) | a struct that implements `Iterator` ([`Walk`](crate::api::core::run::Walk), [`Descendants`](crate::api::techy::node::Descendants), [`Trees`](crate::api::core::run::Trees)) | a traversal (below) |
 //! | the rows of an extension's own table ([`ExtTableRead::items`](crate::api::core::data::table::ExtTableRead::items), no `flm-core` counterpart) | [`Rows`](crate::api::core::data::table::Rows) | a sequence of rows; a row is data, copied when it is read |
+//! | the sites of an assembly stage (`AssemblyCx::sites`, a slice) | [`Sites`](crate::api::core::assembly::Sites) | a sequence of sites; each site is a handle, lent when it is read |
+//! | the records of the reference points of a document (`RefPoints::records`, `in_document_order`, `of_tree`) | [`RefPointRecords`](crate::api::stdlib::features::refpoints::RefPointRecords) | a sequence of records; a record is data, whose nodes and trees are handles, lent when it is read |
+//! | the reference sites of a document, each with its resolution (`RefResolutions::sites`, a map) | [`SiteResolutions`](crate::api::stdlib::features::refs::SiteResolutions) | a sequence of pairs of a site and its resolution; a pair is data, whose nodes and trees are handles, lent when it is read |
 //! | a `&'static str` name constant (`TableName`) | `&str` | a string |
 //!
 //! A *traversal* is one handle of the running handler call. A binding pulls

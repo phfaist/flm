@@ -1,26 +1,19 @@
-//! The synthesized elements of the metadata's pieces, and their default lowering
-//! rules. Every backend uses these rules, except that the `latex-recomposed` backend
-//! has rules of its own for each of them ([`latex`](super::latex)), and the `text`
-//! backend has rules of its own for the title and for one author
-//! ([`text`](super::text)).
+//! The synthesized elements of an author and of its parts, and their default lowering rules;
+//! and the block that the rule of every piece of the metadata stages. Every backend uses
+//! these rules, except that the `latex-recomposed` backend has rules of its own for each of
+//! them ([`latex`](super::latex)), and the `text` backend has a rule of its own for one
+//! author ([`text`](super::text)).
 //!
-//! The elements are [`TITLE`], [`AUTHOR`], [`AUTHOR_ENTRY`], [`AUTHOR_NAME`],
-//! [`AUTHOR_AFFILIATION`], [`AUTHOR_EMAIL`], [`AUTHOR_NOTE`] and [`DATE`]. They are
-//! synthesized: no document can write them, and the stage
-//! [`BuildMetadata`](super::BuildMetadata) builds them from the metadata. The rules
-//! of the three pieces stage a [`flm.pres.block`](crate::stdlib::backends::pres::BLOCK)
-//! per piece, whose role is the element's name and whose kind token is
-//! [`KIND_METADATA`], so that a stylesheet or a program's lowering rule can select
-//! on them:
+//! The elements are [`AUTHOR_ENTRY`], [`AUTHOR_NAME`], [`AUTHOR_AFFILIATION`],
+//! [`AUTHOR_EMAIL`] and [`AUTHOR_NOTE`]. They are synthesized: no document can write them, and
+//! the command `\authorbylines` builds them from the metadata ([`bylines`](super::bylines)).
+//! An author is a unit of lines ([`EntryRule`]): the name, each affiliation, the email
+//! address and each note on a line of its own, each in a
+//! [`flm.pres.span`](crate::stdlib::backends::pres::SPAN) whose role is the element's name
+//! ([`PartRule`], [`EmailRule`]). The email address is a link to `mailto:` followed by the
+//! address.
 //!
-//! - the title and the date ([`MetaTextRule`]): the block holds the text as one
-//!   paragraph;
-//! - the authors ([`AuthorRule`]): the block holds each author, one after the other,
-//!   each a unit of lines ([`EntryRule`]): the name, each affiliation, the email
-//!   address and each note on a line of its own, each in a
-//!   [`flm.pres.span`](crate::stdlib::backends::pres::SPAN) whose role is the
-//!   element's name ([`PartRule`], [`EmailRule`]). The email address is a link to
-//!   `mailto:` followed by the address.
+//! The authors piece, whose content is `\authorbylines{#{author}}` by default, is therefore
 //!
 //! ```text
 //! flm.pres.block { role: flm.metadata.author, kinds: [metadata] }
@@ -37,17 +30,17 @@
 //!   └ flm.pres.lines                                      the next author, …
 //! ```
 //!
+//! The block is the one of the piece ([`TemplatePieceRule`](super::TemplatePieceRule)): its
+//! role is the piece's name and its kind token is [`KIND_METADATA`], so that a stylesheet or a
+//! program's lowering rule can select on them.
+//!
 //! The rules write no affiliation's number ([`AffiliationPayload`](super::AffiliationPayload)).
 //! How the authors are laid out beyond this (the size of each part, the authors
 //! side by side) is the business of the feature's stylesheet ([`stylesheet`](super::stylesheet))
 //! and LaTeX definitions ([`latex_rendered`](super::latex_rendered)), or of a
 //! compose template's.
-//!
-//! The rules of the three pieces require the feature's style identifier [`STYLE`]
-//! at every piece they stage: the `html` backend resolves it to the feature's
-//! stylesheet, the `latex-rendered` backend to the feature's definition piece
-//! ([`latex_rendered`](super::latex_rendered)).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use techy::core::node::{BuildId, NodeRef, NodeSlice};
@@ -56,18 +49,17 @@ use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
-use crate::lang::mint::{ElementDef, SyntaxDef};
+use crate::lang::mint::{ElementDef, FlmSynthesizedSpec, SyntaxDef};
 use crate::lang::Flm;
 use crate::model::aspects::{BlockRole, BlockRoleAspect, FixedBlockRole};
 use crate::model::element::ElementSpec;
 use crate::model::names::{ElementName, Name};
-use crate::stdlib::backends::lowering::lower_blocks_with_edges;
 use crate::stdlib::backends::pres::{self, BlockPayload, Length, LinePayload, LinesPayload, LinkPayload, SpanPayload};
 use crate::stdlib::features::href::LINK_KIND;
 
+use super::bylines::AuthorElements;
 use super::{
-    EmailPayload, AUTHOR, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_ENTRY, AUTHOR_NAME, AUTHOR_NOTE, DATE,
-    KIND_METADATA, STYLE, TITLE,
+    EmailPayload, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_ENTRY, AUTHOR_NAME, AUTHOR_NOTE, KIND_METADATA,
 };
 
 /// The scheme written before an author's email address in the address of its
@@ -80,8 +72,8 @@ pub fn rule_name(element: &str) -> String {
     format!("{element}.lower.default")
 }
 
-/// Returns the payload of the block the rules of the three pieces stage: the
-/// element's name as its role, and the kind token [`KIND_METADATA`].
+/// Returns the payload of the block that the rule of a piece stages: the piece's name as its
+/// role, and the kind token [`KIND_METADATA`].
 pub(super) fn block(role: &str) -> BlockPayload {
     BlockPayload { role: Some(Name::from(role)), kinds: vec![Name::from(KIND_METADATA)], anchor: None, doc_role: None }
 }
@@ -124,54 +116,6 @@ pub(super) fn inline_content(
         }
     }
     Ok(content)
-}
-
-/// The default lowering rule of the title and of the date, the elements
-/// [`TITLE`] and [`DATE`], on every backend except `latex-recomposed` (and, for
-/// the title, `text`, [`TitleTextRule`](super::TitleTextRule)). It stages
-///
-/// ```text
-/// flm.pres.block { role: <the element's name>, kinds: [metadata] }
-///   └ flm.pres.par
-///       └ the text, lowered through the rules
-/// ```
-#[derive(Debug)]
-pub struct MetaTextRule {
-    role: &'static str,
-}
-
-impl Lower for MetaTextRule {
-    fn lower(
-        &self,
-        node: NodeRef<'_, Flm>,
-        cx: &mut LowerCx<'_>,
-        lw: &mut dyn Lowerer,
-    ) -> Result<Lowering, LowerError> {
-        lw.require(&Name::from(STYLE));
-        let content: Vec<NodeRef<'_, Flm>> = node.children().iter().collect();
-        let body = lower_blocks_with_edges(cx, lw, &content, Vec::new(), Vec::new())?;
-        Ok(Lowering::Emit(vec![lw.pres_with(cx, &ElementName::from(pres::BLOCK), block(self.role), body)?]))
-    }
-}
-
-/// The default lowering rule of the authors, the element [`AUTHOR`], on every
-/// backend except `latex-recomposed`. It stages a `flm.pres.block` of role
-/// `flm.metadata.author` and kind token `metadata` holding each author, lowered
-/// through its rule ([`EntryRule`]), in order.
-#[derive(Debug, Default)]
-pub struct AuthorRule;
-
-impl Lower for AuthorRule {
-    fn lower(
-        &self,
-        node: NodeRef<'_, Flm>,
-        cx: &mut LowerCx<'_>,
-        lw: &mut dyn Lowerer,
-    ) -> Result<Lowering, LowerError> {
-        lw.require(&Name::from(STYLE));
-        let body = lw.lower_children(cx, &node)?;
-        Ok(Lowering::Emit(vec![lw.pres_with(cx, &ElementName::from(pres::BLOCK), block(AUTHOR), body)?]))
-    }
 }
 
 /// The default lowering rule of one author, the element [`AUTHOR_ENTRY`], on every
@@ -281,16 +225,10 @@ pub(super) fn email_of<'n>(node: &'n NodeRef<'_, Flm>) -> Result<&'n str, LowerE
 }
 
 /// Declares, for the feature `b` registers, the synthesized elements and their
-/// default lowering rules.
-pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+/// default lowering rules, and returns the elements of an author's entry and of its parts.
+pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<AuthorElements, BuildError> {
     let owner = b.feature().clone();
     let elements = [
-        (TITLE, "The document's title.", "The title of the document, built from its metadata."),
-        (
-            AUTHOR,
-            "The document's authors, one author per child.",
-            "The list of the document's authors, built from its metadata.",
-        ),
         (
             AUTHOR_ENTRY,
             "One author of the document: the name, then each affiliation, the email address and each note.",
@@ -308,43 +246,18 @@ pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
             "The email address of one author of the document.",
         ),
         (AUTHOR_NOTE, "One note about an author.", "One note about one author of the document."),
-        (DATE, "The document's date.", "The date of the document, built from its metadata."),
     ];
+    let mut specs: BTreeMap<&str, Arc<FlmSynthesizedSpec>> = BTreeMap::new();
     for (name, docs, type_docs) in elements {
         b.element_type_text(name, type_docs)?;
         let role = Arc::new(FixedBlockRole(BlockRole::Block)) as Arc<dyn BlockRoleAspect>;
+        let element = Arc::new(ElementSpec::new(name).docs(docs).with(role));
+        specs.insert(name, Arc::new(FlmSynthesizedSpec::new(Arc::clone(&element))));
         b.element(
-            ElementDef::new(
-                owner.clone(),
-                Vec::<&str>::new(),
-                SyntaxDef::Synthesized,
-                Arc::new(ElementSpec::new(name).docs(docs).with(role)),
-            )
-            .docs(format!("{docs} No document can write it: a stage builds it from the metadata.")),
+            ElementDef::new(owner.clone(), Vec::<&str>::new(), SyntaxDef::Synthesized, element)
+                .docs(format!("{docs} No document can write it: it is built from the metadata.")),
         )?;
     }
-    for element in [TITLE, DATE] {
-        b.lowering_rule(
-            LoweringRule::new(
-                rule_name(element),
-                element,
-                LoweringDecl::new().produces(pres::BLOCK).produces(pres::PAR),
-                Arc::new(MetaTextRule { role: element }),
-                DefaultMark::Everywhere,
-            )
-            .docs(format!("`{element}` lowers to a `flm.pres.block` holding the text as one paragraph")),
-        )?;
-    }
-    b.lowering_rule(
-        LoweringRule::new(
-            rule_name(AUTHOR),
-            AUTHOR,
-            LoweringDecl::new().produces(pres::BLOCK),
-            Arc::new(AuthorRule),
-            DefaultMark::Everywhere,
-        )
-        .docs("the authors lower to a `flm.pres.block` holding each author in order"),
-    )?;
     b.lowering_rule(
         LoweringRule::new(
             rule_name(AUTHOR_ENTRY),
@@ -380,5 +293,5 @@ pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
              `flm.pres.link` of kind `url` to `mailto:` followed by the address, showing the address",
         ),
     )?;
-    Ok(())
+    Ok(AuthorElements::new(|name| Arc::clone(specs.get(name).expect("the element is declared above"))))
 }

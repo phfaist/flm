@@ -1,0 +1,22 @@
+macro \section
+
+Starts a section.
+
+Arguments
+
+a b: Text (laid out as blocks; read under the state events one (written by x,
+y), two (may be absent); read as a=b, c). It may be written more than once.
+
+c: No facts
+
+Declared by: the feature headings [features/headings], in the scoped package a,
+b
+
+Available in: text mode
+
+Values, listed
+--------------
+
+An introduction
+
+• name (last, of all), which does not exist: A summary

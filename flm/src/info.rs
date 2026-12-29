@@ -34,7 +34,10 @@
 //!   the pages are painted for a terminal and `NO_COLOR` is set and not empty, whatever its
 //!   value (the convention of no-color.org), they are painted without colors
 //!   (`tty.colors=none`), keeping bold, italics, underlining and hyperlinks. No build
-//!   option reaches this rendering;
+//!   option reaches this rendering. A reference to another page shows that page's path in
+//!   brackets, as in `headings [features/headings]`, and after the last page one closing line
+//!   gives the command that shows a page, with the options of the invocation that shape the
+//!   environment ([`InfoArgs::page_command`]);
 //! - as an FLM document with `--write-flm FILE`: the source in FLM of the one page chosen,
 //!   the source that the text output renders, written to FILE (or on standard output for
 //!   `-`), so that `flm render FILE` renders the page ([`write_flm`]).
@@ -69,15 +72,15 @@ use flm_info::pages::{
     ProgramInfo, ProgramOption, ProgramPaths, SourceOptions, TextHolder, TextSource, Tree, source, texts,
 };
 use flm_info::{Environment, summary_of};
-use flm_host::extensions::ExtensionFinder;
+use flm_host::extensions::{ExtensionFinder, ExtensionFolder};
 use flm_host::files::{BuildFiles, DiskFiles, Files, ServiceFiles};
 use flm_host::output::{MemorySink, Naming, write_file};
-use flm_host::packages::ExtensionFolder;
-use flm_host::report::{self, ContentOffsets};
+use flm_host::place::ContentOffsets;
+use flm_host::report;
 use flm_host::session::{Input, Prepared, Request, build, prepare};
 use flm_host::settings::CommandLineSetting;
 
-use crate::args::{FolderOrigin, InfoArgs, MAGICK_VARIABLE, cache_folder, environment_search_path_with_origins, flm_path};
+use crate::args::{FolderOrigin, InfoArgs, MAGICK_VARIABLE, cache_folder, environment_search_path_with_origins, flm_path, shell_line};
 use crate::{
     BROWSER_VARIABLE, CANNOT_START, Carried, Cli, DOCUMENT_ERRORS, DONE, PROGRAM_FAILURE, cannot_start, reporter, stopped,
 };
@@ -158,7 +161,7 @@ pub(crate) fn run(args: &InfoArgs, carried: &Carried) -> u8 {
     match (&args.write_flm, args.json) {
         (Some(path), _) => write_flm(&pages, path, carried),
         (None, true) => print_json(&pages, args.recursive),
-        (None, false) => print_text(&tree, &pages, args.recursive, carried),
+        (None, false) => print_text(&tree, &pages, args, carried),
     }
 }
 
@@ -288,39 +291,47 @@ fn write_flm(pages: &[Page], path: &Path, carried: &Carried) -> u8 {
     DONE
 }
 
-/// Prints `pages` on standard output as text, each rendered by [`render`], separated by one
-/// blank line; under `-r` (`recursive`), each page is followed by every page below it, in
-/// tree order. Each page is printed once rendered. Returns the exit status: 0, or 3 when a
-/// page does not render (the pages before it are printed) or standard output cannot be
-/// written.
-fn print_text(tree: &Tree, pages: &[Page], recursive: bool, carried: &Carried) -> u8 {
+/// Prints `pages`, the pages that `args` ask for, on standard output as text, each rendered
+/// by [`render`], separated by one blank line; under `-r` (`args.recursive`), each page is
+/// followed by every page below it, in tree order. Each page is printed once rendered.
+///
+/// After the last page come one blank line and the closing line, which says what a path in
+/// brackets is and gives the command that shows a page ([`InfoArgs::page_command`]), each
+/// word written as a POSIX shell reads it back ([`shell_line`]). The closing line is plain
+/// text, on a terminal too.
+///
+/// Returns the exit status: 0, or 3 when a page does not render (the pages before it are
+/// printed, without the closing line) or standard output cannot be written.
+fn print_text(tree: &Tree, pages: &[Page], args: &InfoArgs, carried: &Carried) -> u8 {
     let terminal = std::io::stdout().is_terminal();
     let profile = page_profile(terminal, carried.bundled.stems().contains(&"profile-tty"));
     let width = if terminal { terminal_width() } else { None };
     let no_color = std::env::var_os(NO_COLOR_VARIABLE).is_some_and(|value| !value.is_empty());
     let settings = page_settings(profile, width, no_color);
     let mut stdout = std::io::stdout().lock();
+    let mut print = |text: &str| -> Result<(), u8> {
+        stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()).map_err(|error| {
+            reporter().error(&format!("standard output cannot be written: {error}"));
+            PROGRAM_FAILURE
+        })
+    };
     let mut first = true;
     let mut show = |page: &Page| -> Result<(), u8> {
         let text = render(page, profile, &settings, carried)?;
-        let separator: &[u8] = if first { b"" } else { b"\n" };
+        let separator = if first { "" } else { "\n" };
         first = false;
-        stdout
-            .write_all(separator)
-            .and_then(|()| stdout.write_all(text.as_bytes()))
-            .and_then(|()| stdout.write_all(b"\n"))
-            .and_then(|()| stdout.flush())
-            .map_err(|error| {
-                reporter().error(&format!("standard output cannot be written: {error}"));
-                PROGRAM_FAILURE
-            })
+        print(&format!("{separator}{text}\n"))
     };
     for page in pages {
-        if let Err(status) = visit(tree, page, recursive, &mut show) {
+        if let Err(status) = visit(tree, page, args.recursive, &mut show) {
             return status;
         }
     }
-    DONE
+    let command = shell_line(&args.page_command());
+    match print(&format!("\nPaths in brackets are info pages; show them with ‘{command}’\n")) {
+        Ok(()) => DONE,
+        Err(status) => status,
+    }
 }
 
 /// Hands `page` to `show`, then, when `recursive`, every page below it, in tree order (a
@@ -654,7 +665,7 @@ fn origin_text(origin: FolderOrigin) -> &'static str {
 /// since each folder is relative to the file in which an image is written. `None` when no
 /// package in use has the feature `graphics-files`, or when it is switched off.
 fn image_folders(env: &Environment) -> Option<ImageFolders> {
-    let settings = env.settings(flm_host::stdpkg::graphics_files::FEATURE)?;
+    let settings = env.settings(flm_host::graphics::graphics_files::FEATURE)?;
     if settings.switched_off.is_some() {
         return None;
     }
@@ -839,7 +850,19 @@ mod tests {
     fn every_command_of_the_parser_is_listed_with_its_options() {
         let commands = commands();
         let names: Vec<&str> = commands.iter().map(|command| command.name.as_str()).collect();
-        assert_eq!(names, ["watch", "render", "check", "app", "schema", "info", "cache list", "cache clean"]);
+        let expected = [
+            "watch",
+            "render",
+            "check",
+            "app",
+            #[cfg(feature = "lsp")]
+            "lsp",
+            "schema",
+            "info",
+            "cache list",
+            "cache clean",
+        ];
+        assert_eq!(names, expected);
         let info = commands.iter().find(|command| command.name == "info").unwrap();
         let recursive = info.options.iter().find(|option| option.names == ["-r", "--recursive"]).unwrap();
         assert_eq!(recursive.value_name, None);

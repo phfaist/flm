@@ -6,10 +6,10 @@
 //! points and records them in the table of xnotes. The lowering rules of the
 //! xnotes and the stages that build the lists read this table.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use techy::core::node::NodeTree;
+use techy::core::node::{NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
 use techy::serialize::SerialValue;
 
@@ -21,21 +21,22 @@ use crate::core::run::StageCx;
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
 use crate::lang::copy::{SynthesizedPiece, ValueContent, ValuePiece, copy_pieces_into_value};
 use crate::lang::mint::FlmSynthesizedSpec;
-use crate::lang::{Flm, FlmOrigin, FlmSpan, nowhere};
-use crate::model::addr::NodeAddr;
+use crate::lang::{Flm, FlmDiagnostic, FlmOrigin, FlmSpan, nowhere};
+use crate::model::addr::{NodeAddr, TreeId};
 use crate::model::aspects::PointId;
 use crate::model::names::{Name, RefKind};
 use crate::core::lowering::NodeRegion;
 use crate::stdlib::backends::lowering::ContentPointer;
+use crate::stdlib::backends::pieces::{self, TREES};
 use crate::stdlib::features::numbering::{self, COUNTERS};
 use crate::stdlib::features::refpoints::{REFPOINTS, point_key};
 
 use super::config::{XnoteKind, XnotePlacement};
-use super::diagnostics::{NoNumbering, Unpaired};
+use super::diagnostics::{ListInsideNote, NoNumbering, Unpaired};
 use super::marks::{Compiled, FixedMarks};
 use super::{
-    builder_name, contents_of_kind, list_element_name, piece_table, COLLECT, CONTENT_POINTER, ENTRY,
-    FEATURE, KINDS_SLOT, mark_point_kind,
+    builder_name, contents_of_kind, list_element_name, piece_name, piece_table, COLLECT,
+    CONTENT_POINTER, ENTRY, FEATURE, KINDS_SLOT, PRINT_COMMAND, mark_point_kind,
 };
 
 /// The name of the content slot, `body`, of the synthesized nodes that
@@ -283,17 +284,22 @@ impl SingletonTable for Xnotes {
 /// xnote kind ([`ListBuilder`]) reports it when it cannot read the table of
 /// xnotes or write the table of the list, when one of the elements of which
 /// the list is made is not registered, when the node of a recorded xnote is
-/// missing in the document, or when the list cannot be assembled.
+/// missing in the document, or when the list cannot be assembled. The stage
+/// [`EFFECTIVE_SETTINGS_STAGE`](super::EFFECTIVE_SETTINGS_STAGE) reports it when
+/// it cannot write its table.
 ///
 /// Reported at no position in the document. If the collect stage fails, the
 /// table of xnotes contains no record: each xnote then expands to nothing,
 /// with the error `flm.run.missing-entry`, and no list of xnotes has content.
 /// If the stage that builds the list of an xnote kind fails, the list of this
-/// kind has no content, so the list does not appear in the output.
+/// kind has no content, so the list does not appear in the output. If the stage
+/// [`EFFECTIVE_SETTINGS_STAGE`](super::EFFECTIVE_SETTINGS_STAGE) fails, its table
+/// contains no xnote kind.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(id = "flm.xnotes.stage-failed", message = "{detail} [in stage ‘{stage}’]")]
 pub struct StageFailed {
-    /// The name of the stage: `flm.xnotes.collect`, or
+    /// The name of the stage: `flm.xnotes.collect`,
+    /// `flm.xnotes.write-effective-settings`, or
     /// `flm.xnotes.build-list.<kind>` for the stage that builds the list of
     /// the xnote kind `<kind>`.
     pub stage: String,
@@ -302,7 +308,7 @@ pub struct StageFailed {
 }
 
 /// Reports [`StageFailed`] for the stage `stage`.
-fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToString) {
+pub(super) fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToString) {
     out.diags.push(Diagnostic::error(
         StageFailed { stage: stage.to_string(), detail: detail.to_string() },
         nowhere(FlmOrigin::none()),
@@ -444,9 +450,12 @@ impl Stage for Collect {
 /// The stage `flm.xnotes.build-list.<kind>` ([`builder_name`]) builds the
 /// list of the xnotes of one xnote kind. The stage runs once for the whole
 /// document. It reads the table of xnotes [`XNOTES`], and writes the list as a
-/// [piece](crate::guide::concepts_overview#pieces) to the table
-/// `flm.xnotes.list.<kind>` ([`piece_table`]). This piece is placed after the
-/// content of the document.
+/// [`Piece`] to the table `flm.xnotes.list.<kind>` ([`piece_table`]). The rule
+/// of the kind's list marker ([`marker_rule_name`](super::marker_rule_name)) writes the
+/// list where the marker stands: after the content of the document, or at the
+/// use of `\printxnotes` that shows it ([`PRINT_COMMAND`]). The rule reads the
+/// table, so the stage is scheduled wherever the marker is lowered, also when
+/// a render leaves the list out.
 ///
 /// [`contribute_kind`](super::contribute_kind) registers one such stage for
 /// each xnote kind, including the xnote kinds that other features contribute.
@@ -455,7 +464,7 @@ impl Stage for Collect {
 /// as described in [`piece_table`]. The lists of the other xnote kinds are not
 /// affected.
 ///
-/// The piece has no content, and no list appears in the output, in the
+/// The table has no content, and no list appears in the output, in the
 /// following cases:
 ///
 /// - the xnotes of the kind are shown in place
@@ -463,9 +472,22 @@ impl Stage for Collect {
 /// - the document contains no xnote of the kind;
 /// - the registry does not contain the `xnotes` feature, which can happen
 ///   when another feature contributes the xnote kind. The table of xnotes is
-///   then not declared, and the stage does not read it.
+///   then not declared, and the stage does not read it;
+/// - the use of `\printxnotes` that shows the list stands in content that the
+///   list holds, so that the list would hold itself: in the content of an
+///   xnote of the kind, or in the content of an xnote of another kind whose
+///   list the content of an xnote of the kind shows, and so on through any
+///   number of lists. The content of an xnote of a listed kind written inside
+///   another xnote is held by the list of its own kind alone. The stage
+///   reports [`ListInsideNote`] at the use, with the kinds on the way from
+///   the list to the use. It looks for the use in
+///   the document's trees after the rewrites, so a use that a definition
+///   writes is found too: a node that places a tree holding the kind's list,
+///   as the table of the trees of the pieces says ([`TREES`]). Where the
+///   lists of several kinds hold one another, the stage of each kind reports
+///   the use that shows its list, and none of these kinds has a list.
 ///
-/// Otherwise, the content of the piece is a synthesized value. This value
+/// Otherwise, the content of the table is a synthesized value. This value
 /// contains one node of the list element of the kind, `flm.xnotes.<kind>.list`
 /// ([`list_element_name`]). The children of the list node are the entry nodes
 /// ([`ENTRY`]), one for each xnote of the kind, in document order. Each entry
@@ -490,7 +512,7 @@ impl Stage for Collect {
 /// mark of the xnote in the text.
 ///
 /// If the list cannot be built, the stage reports [`StageFailed`], and the
-/// piece has no content.
+/// table has no content.
 #[derive(Debug)]
 pub struct ListBuilder {
     kind: Arc<XnoteKind>,
@@ -539,6 +561,10 @@ impl ListBuilder {
                 return None;
             };
             nodes.push(node);
+        }
+        if let Some(diagnostic) = self.list_inside_a_note(cx, xnotes) {
+            out.diags.push(diagnostic);
+            return None;
         }
         // One pointer per record, naming the region the record pairs it
         // with; nothing of the content is copied, so the content is lowered at
@@ -590,6 +616,111 @@ impl ListBuilder {
         }
     }
 
+    /// Returns the Error [`ListInsideNote`] at the node that places a tree
+    /// holding the kind's list, as the table of the trees of the pieces says
+    /// ([`TREES`]), when that node stands in content that the list holds: a
+    /// use of `\printxnotes` that shows the list inside itself. `None` when
+    /// no such node exists, and when the table is absent: without the
+    /// `pieces` feature, no tree holds a list.
+    ///
+    /// The list holds the content of the kind's xnotes. Where that content
+    /// places a tree holding the list of another kind, the list holds the
+    /// content of that kind's xnotes too, and so on through any number of
+    /// lists. The content of an xnote of a listed kind written inside another
+    /// xnote is held by the list of its own kind alone: the search does not
+    /// descend into it from the content around it, and reads it only as the
+    /// content of an xnote of its kind, when it reaches that kind. The
+    /// content of an xnote shown in place stays part of the content around
+    /// it. The search reads the content of the kind's xnotes first, then
+    /// that of each kind reached in this way, each kind once, the kinds
+    /// reached through fewer lists first; it enters the trees that the
+    /// content's nodes place, such as an included file, and every tree once.
+    /// The Error names the kinds on the way from the kind's list to the
+    /// node.
+    fn list_inside_a_note(&self, cx: &StageCx<'_>, xnotes: &Xnotes) -> Option<FlmDiagnostic> {
+        // The read is declared where the `pieces` feature declares the table.
+        let Ok(Some(trees)) = cx.get(TREES) else { return None };
+        let own = self.kind.name.as_str();
+        let piece = piece_name(own);
+        let lists: BTreeMap<Name, &str> =
+            xnotes.by_kind.keys().map(|kind| (piece_name(kind.as_str()), kind.as_str())).collect();
+        // The content regions of the xnotes of the listed kinds, by the node
+        // that carries them: the list of its own kind holds such content, and
+        // the content in which the xnote is written holds only its mark.
+        let listed: BTreeSet<&str> = cx
+            .registry()
+            .services()
+            .services_named::<XnoteKind>(KINDS_SLOT)
+            .filter(|kind| kind.placement == XnotePlacement::List)
+            .map(|kind| kind.name.as_str())
+            .collect();
+        let mut apart: BTreeMap<NodeAddr, Vec<NodeRegion>> = BTreeMap::new();
+        for (kind, records) in &xnotes.by_kind {
+            if !listed.contains(kind.as_str()) {
+                continue;
+            }
+            for record in records {
+                if let Some(region) = record.content {
+                    apart.entry(record.point.addr).or_default().push(region);
+                }
+            }
+        }
+        // Each kind whose xnotes the list holds, as the way to it: the kinds
+        // from this kind to that one, the xnotes of each showing the list of
+        // the next; this kind alone for its own xnotes.
+        let mut held: Vec<Vec<&str>> = vec![vec![own]];
+        let mut reached: BTreeSet<&str> = BTreeSet::from([own]);
+        let mut entered: BTreeSet<TreeId> = BTreeSet::new();
+        // The content nodes of the listed xnotes met in the content read: the
+        // walk does not descend into them.
+        let mut skipped: BTreeSet<NodeAddr> = BTreeSet::new();
+        let mut next_kind = 0;
+        while let Some(way) = held.get(next_kind).cloned() {
+            next_kind += 1;
+            let Some(&kind) = way.last() else { continue };
+            for record in xnotes.of_kind(kind) {
+                let addr = record.point.addr;
+                let Some(node) = cx.frozen_tree(addr.tree).and_then(|tree| tree.get(addr.node)) else { continue };
+                let Some(content) = record.content.and_then(|region| region.content_nodes(&node)) else { continue };
+                let mut pending: Vec<NodeRef<'_, Flm>> = content.into_iter().rev().collect();
+                while let Some(found) = pending.pop() {
+                    let addr = cx.addr(&found);
+                    if let Some(regions) = addr.and_then(|addr| apart.get(&addr)) {
+                        let nodes = regions.iter().filter_map(|region| region.content_nodes(&found)).flatten();
+                        skipped.extend(nodes.filter_map(|node| cx.addr(&node)));
+                    }
+                    if let Some(tree) = addr.and_then(|addr| cx.placement_of(addr)) {
+                        let pieces = trees.pieces_of(tree);
+                        if pieces.contains(&piece) {
+                            let between = way.get(1..way.len() - 1).unwrap_or(&[]);
+                            let condition = ListInsideNote {
+                                command: found.name().unwrap_or(PRINT_COMMAND).to_string(),
+                                kind: own.to_string(),
+                                note_kind: kind.to_string(),
+                                between: between.iter().map(|kind| kind.to_string()).collect(),
+                            };
+                            return Some(Diagnostic::error(condition, found.span().clone()));
+                        }
+                        for &other in pieces.iter().filter_map(|piece| lists.get(piece)) {
+                            if reached.insert(other) {
+                                held.push(way.iter().copied().chain(std::iter::once(other)).collect());
+                            }
+                        }
+                        // The placed tree is read after the node's children.
+                        if let Some(placed) = cx.frozen_tree(tree) {
+                            if entered.insert(tree) {
+                                pending.extend(placed.root().children().iter().rev());
+                            }
+                        }
+                    }
+                    let kept = |child: &NodeRef<'_, Flm>| cx.addr(child).is_none_or(|addr| !skipped.contains(&addr));
+                    pending.extend(found.children().iter().rev().filter(kept));
+                }
+            }
+        }
+        None
+    }
+
     /// Returns the specifications of the three synthesized elements of which
     /// the list is made: the list element of the xnote kind, the entry element
     /// [`ENTRY`] and the content pointer [`CONTENT_POINTER`]. Returns the
@@ -616,8 +747,8 @@ impl Stage for ListBuilder {
             .writes(piece_table(name))
             .docs(format!(
                 "Builds the list of the xnotes of kind `{name}` in the document, with one entry \
-                 for each xnote, and writes the list to the piece `flm.xnotes.list.{name}`. The \
-                 piece has no content if the xnotes of this kind are shown in place."
+                 for each xnote, and writes the list to the table `flm.xnotes.list.{name}`. The \
+                 table has no content if the xnotes of this kind are shown in place."
             ))
     }
 
@@ -627,8 +758,17 @@ impl Stage for ListBuilder {
     /// table of xnotes is then not declared in the registry, and the
     /// construction of a plan fails for a stage that reads a table that is not
     /// declared.
+    ///
+    /// For a kind that has a list, declares likewise a read of the table of
+    /// the trees of the pieces ([`TREES`]) when the registry contains the
+    /// `pieces` feature, which declares that table.
     fn needs(&self, cx: &PlanCx<'_>) -> Needs {
-        if cx.has_feature(FEATURE) { Needs::new().reads(XNOTES) } else { Needs::new() }
+        let needs = if cx.has_feature(FEATURE) { Needs::new().reads(XNOTES) } else { Needs::new() };
+        if self.kind.placement == XnotePlacement::List && cx.has_feature(pieces::FEATURE) {
+            needs.reads(TREES)
+        } else {
+            needs
+        }
     }
 
     fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {

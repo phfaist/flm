@@ -19,17 +19,20 @@
 //!    ([`flm_core::stdlib::add_features`]) under their default configuration and the package
 //!    `math-passthrough` ([`flm_core::math_passthrough::package`]), which processes the
 //!    mathematics;
-//! 2. parses the text into a [`Fragment`], its origin naming the file, and places that one
-//!    fragment in a [`Doc`];
-//! 3. unless only the parsed tree is asked for, builds a [`Plan`] for the request's
-//!    workflow and executes one [`Run`] of it;
+//! 2. parses the text into a [`Fragment`], its origin naming the file;
+//! 3. unless only the parsed tree is asked for, makes a document of that one fragment
+//!    ([`make_doc`]), builds a [`Plan`] for the request's workflow and executes one [`Run`]
+//!    of it;
 //! 4. gives one view of what that run holds ([`Subject`], [`View`]).
 //!
 //! Everything it gives goes through the caller's function, in order, as a [`Printed`]
-//! value: the diagnostics of the registry build, of the parse and of the run, each time as
-//! one text ([`Printed::Diagnostics`]), and the view once, as one text of JSON
-//! ([`Printed::View`]). Diagnostics do not decide the outcome: a document that reports
-//! errors still gives its view.
+//! value: the diagnostics of the registry build, then those of the parse when no workflow
+//! runs or every diagnostic of the run when one runs (the parse's, the document's
+//! assembly's and the stages'), each time as one text ([`Printed::Diagnostics`]), and the
+//! view once, as one text of JSON ([`Printed::View`]). When no plan or no run can be made
+//! for the document, its diagnostics are the parse's and the assembly's; a run that fails
+//! gives those of its stages as well. Diagnostics do not decide the outcome: a document
+//! that reports errors still gives its view.
 //!
 //! # Outcome
 //!
@@ -44,6 +47,7 @@
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
@@ -151,8 +155,9 @@ fn failure(message: impl Into<String>) -> Error {
 /// One text that [`dump`] gives its caller to print.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Printed<'a> {
-    /// The rendered diagnostics of one step (the registry build, the parse, the run), for
-    /// the standard error stream.
+    /// The rendered diagnostics of one step (the registry build; the parse when no
+    /// workflow runs; the run, or the document when no run can be made, when one runs),
+    /// for the standard error stream.
     Diagnostics(&'a str),
     /// The view asked for, as JSON, for the standard output stream.
     View(&'a str),
@@ -210,33 +215,28 @@ fn build_registry(print: &mut (dyn FnMut(Printed<'_>) + Send)) -> Result<Arc<Flm
 }
 
 /// Parses `text` into a [`Fragment`], recording `origin` (the file's path) as the
-/// fragment's origin so that diagnostics give it. The parse's own diagnostics go to
-/// `print`; a document that reports errors still yields a fragment.
+/// fragment's origin so that diagnostics give it. A document that reports errors still
+/// yields a fragment, which keeps the parse's diagnostics ([`Fragment::diags`]).
 ///
 /// # Errors
 ///
 /// An [`Error`] with status 2 when the parse yields no tree at all, for instance for
 /// content nested more deeply than the recursion guard allows.
-fn parse_file(
-    registry: &FlmRegistry,
-    text: String,
-    origin: &str,
-    print: &mut (dyn FnMut(Printed<'_>) + Send),
-) -> Result<Arc<Fragment>, Error> {
+fn parse_file(registry: &FlmRegistry, text: String, origin: &str) -> Result<Arc<Fragment>, Error> {
     let source = Arc::new(Source::new(text).with_origin(FlmOrigin::new(origin)));
     let fragment =
         parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
             .map_err(|error| Error { message: error.diagnostic().render(), status: 2 })?;
-    if !fragment.diags().is_empty() {
-        print(Printed::Diagnostics(&fragment.diags().render_all()));
-    }
     Ok(Arc::new(fragment))
 }
 
 /// Builds the plan for `workflow` and executes one [`Run`] of it over a document whose
 /// only content is `fragment`. A `width`, when given, is set as the text backend's render
-/// option ([`TextRenderOptions`]) through the plan's [`Overrides`]. The run's diagnostics
-/// go to `print`.
+/// option ([`TextRenderOptions`]) through the plan's [`Overrides`]. Every diagnostic of
+/// the run goes to `print`, as one text ([`Run::diagnostics`]): the parse's, those of the
+/// document's assembly, and those of the stages, also when the run fails. When no plan or
+/// no run can be made, the document's own diagnostics go to `print`
+/// ([`print_document_diagnostics`]).
 ///
 /// # Errors
 ///
@@ -252,21 +252,47 @@ fn run_workflow(
 ) -> Result<Run, Error> {
     let mut content = DocContent::new();
     content.place(fragment);
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), registry));
     let mut overrides = Overrides::none();
     if let Some(width) = width {
         overrides.render_options =
             OptionValues::new().with(TextRenderOptions { width: Some(width), ..TextRenderOptions::default() });
     }
-    let plan = Plan::for_workflow(registry, workflow, &overrides)
-        .map_err(|error| failure(format!("the workflow `{workflow}` cannot be run: {error}")))?;
-    let mut run = Run::new(doc, Arc::new(plan), Externals::none())
-        .map_err(|error| failure(format!("the run of the workflow `{workflow}` could not be made: {error}")))?;
-    run.execute(&RunOptions::new()).map_err(|error| failure(format!("the run of the workflow `{workflow}` failed: {error}")))?;
-    if !run.pipeline_diagnostics().is_empty() {
-        print(Printed::Diagnostics(&run.pipeline_diagnostics().render_all()));
+    let made = Plan::for_workflow(registry, workflow, &overrides)
+        .map_err(|error| failure(format!("the workflow `{workflow}` cannot be run: {error}")))
+        .and_then(|plan| {
+            Run::new(Arc::clone(&doc), Arc::new(plan), Externals::none()).map_err(|error| {
+                failure(format!("the run of the workflow `{workflow}` could not be made: {error}"))
+            })
+        });
+    let mut run = match made {
+        Ok(run) => run,
+        Err(error) => {
+            print_document_diagnostics(&doc, print);
+            return Err(error);
+        }
+    };
+    let executed = run.execute(&RunOptions::new());
+    let diagnostics = run.diagnostics();
+    if diagnostics.any_recorded() {
+        print(Printed::Diagnostics(&diagnostics.render_all()));
     }
+    executed
+        .map_err(|error| failure(format!("the run of the workflow `{workflow}` failed: {error}")))?;
     Ok(run)
+}
+
+/// Gives `print` the diagnostics that `doc` holds before any run
+/// ([`Doc::held_diagnostics`]), as one text, in the order of [`Run::diagnostics`].
+fn print_document_diagnostics(doc: &Doc, print: &mut (dyn FnMut(Printed<'_>) + Send)) {
+    let rendered: Vec<String> = doc
+        .held_diagnostics()
+        .flat_map(|diags| diags.iter())
+        .map(|diagnostic| diagnostic.render())
+        .collect();
+    if !rendered.is_empty() {
+        print(Printed::Diagnostics(&rendered.join("\n")));
+    }
 }
 
 /// Gives `tree` to `print` in the requested view.
@@ -322,6 +348,12 @@ fn print_parsed(
     }
 }
 
+/// Returns `names` as a message lists them: each between ‘ and ’, separated by commas, or
+/// `none` when there is no name.
+fn quoted<S: std::borrow::Borrow<str>>(names: &[S]) -> String {
+    if names.is_empty() { String::from("none") } else { format!("‘{}’", names.join("’, ‘")) }
+}
+
 /// Gives the run's table `name`, under that name, as a projection. Each table type
 /// projects itself, so tables are given in shapes of their own: an artifact set as its
 /// artifacts and its violations, a table keyed by node as node references, and so on.
@@ -336,7 +368,7 @@ fn print_table(run: &Run, workflow: &str, name: &str, print: &mut (dyn FnMut(Pri
     let registry = run.plan().registry();
     let id = registry.table_id(name).ok_or_else(|| {
         let known: Vec<&str> = registry.tables().iter().map(|t| t.def.name.as_str()).collect();
-        failure(format!("the table `{name}` must be one of the tables: `{}`", known.join("`, `")))
+        failure(format!("Unknown table ‘{name}’ (tables: {})", quoted(&known)))
     })?;
     let value = run.computed().get_erased(id).ok_or_else(|| {
         failure(format!(
@@ -368,10 +400,15 @@ fn dump_on_worker_thread(
     print: &mut (dyn FnMut(Printed<'_>) + Send),
 ) -> Result<(), Error> {
     let registry = build_registry(print)?;
-    let fragment = parse_file(&registry, text, origin, print)?;
+    let fragment = parse_file(&registry, text, origin)?;
     let first = TreeId::tree(0);
     match &request.subject {
-        Subject::Tree(At::Parsed) => print_parsed(&registry, &fragment, request.view, print),
+        Subject::Tree(At::Parsed) => {
+            if !fragment.diags().is_empty() {
+                print(Printed::Diagnostics(&fragment.diags().render_all()));
+            }
+            print_parsed(&registry, &fragment, request.view, print)
+        }
         Subject::Tree(At::Frozen) => {
             let run = run_workflow(&registry, fragment, &request.workflow, request.width, print)?;
             let tree = run.frozen_tree(first).ok_or_else(|| Error {
@@ -394,9 +431,9 @@ fn dump_on_worker_thread(
             let Ok(trees) = run.table(table) else {
                 let active: Vec<String> = run.plan().active_backends().iter().map(|b| b.to_string()).collect();
                 return Err(failure(format!(
-                    "the backend `{backend}` of `--at lowered:{backend}` must be one of the backends that the workflow `{}` uses: `{}`",
+                    "Unknown backend ‘{backend}’ for workflow ‘{}’ (backends: {})",
                     request.workflow,
-                    active.join("`, `")
+                    quoted(&active)
                 )));
             };
             let lowered = trees.and_then(|trees| trees.get(first)).ok_or_else(|| Error {
@@ -417,7 +454,7 @@ fn dump_on_worker_thread(
         Subject::Output(name) => {
             let entry = registry.output(name).ok_or_else(|| {
                 let known: Vec<String> = registry.outputs().map(|o| o.def.name.to_string()).collect();
-                failure(format!("the output `{name}` must be one of the outputs: `{}`", known.join("`, `")))
+                failure(format!("Unknown output ‘{name}’ (outputs: {})", quoted(&known)))
             })?;
             let table = registry.table(entry.table).def.name.to_string();
             let run = run_workflow(&registry, fragment, &request.workflow, request.width, print)?;

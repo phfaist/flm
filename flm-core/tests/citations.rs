@@ -58,7 +58,7 @@ fn render(document: &str) -> Run {
 /// and the list is `citations_entries.rs`'s.
 fn text_of(run: &Run) -> String {
     let text = printed(run);
-    let content = text.split("\n\nReferences\n----------\n").next().unwrap_or_default();
+    let content = text.split("\n\nReferences\n==========\n").next().unwrap_or_default();
     content.trim_end().to_string()
 }
 
@@ -211,9 +211,10 @@ fn a_key_synthesized_by_a_user_definition_is_recomposed_from_its_nodes() {
         .definition(Definition::macro_("man", vec![ArgDef::mandatory("x")]).content("\\cite{manual:\\emph{#1}}"))
         .definition(Definition::macro_("arxiv", vec![ArgDef::mandatory("key")]).content("\\cite{arxiv:#1}"));
     let registry = common::citations::registry_with(StdlibConfig::new().userdefs(userdefs), vec![Arc::new(counting)]);
-    let run = render_on(&registry, &["A\\man{Title} and B\\arxiv{1234}."]);
+    // A list passed on through the placeholder is one key.
+    let run = render_on(&registry, &["A\\man{Title}, B\\arxiv{1234} and C\\arxiv{1,2}."]);
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
-    assert_eq!(asked.keys(), ["manual:\\emph{Title}", "arxiv:1234"]);
+    assert_eq!(asked.keys(), ["manual:\\emph{Title}", "arxiv:1234", "arxiv:1,2"]);
 }
 
 #[test]
@@ -696,7 +697,7 @@ fn the_digest_changes_with_the_form_the_style_and_the_separator() {
     assert_eq!(plain, digest(CitationsConfig::new()));
     assert_ne!(plain, digest(CitationsConfig::new().mark(MarkForm::Superscript)));
     assert_ne!(plain, digest(CitationsConfig::new().note_separator(", ")));
-    assert_ne!(plain, digest(CitationsConfig::new().heading_level(3)));
+    assert_ne!(plain, digest(CitationsConfig::new().heading_kind("subsection")));
     let mut config = CitationsConfig::new();
     config.style.prefix_words = PrefixWords::new("r.~", "rr.~");
     assert_ne!(plain, digest(config));

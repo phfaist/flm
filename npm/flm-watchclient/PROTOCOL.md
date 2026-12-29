@@ -91,7 +91,9 @@ modules served as `text/javascript`, and the fonts `pdfjs/standard_fonts/FoxitSy
 and `pdfjs/standard_fonts/FoxitDingbats.pfb`, beside their licenses
 `pdfjs/standard_fonts/LICENSES.txt`. The tools page itself is also at
 `/.flm-preview/assets/index.html`, and at `/.flm-preview/help`, where it shows the help
-browser alone ([below](#the-help-browser-alone)). An address under
+browser alone ([below](#the-help-browser-alone)); a server of the viewer settings alone
+serves it at `/.flm-preview/preferences`, where it shows the viewer settings alone
+([the Preferences page](#the-preferences-page)). An address under
 `/.flm-preview/assets/` that is not the address of one of these files is answered with the
 status 404. The `flm` program opens the tools page in the browser, and prints its address.
 The page at `/` alone shows the document without the tools.
@@ -188,6 +190,9 @@ defaults, and a setting is written at the path `flm`, `features`, `compose`,
 `template_config`, the output's name, the template's name, the setting's key, where the
 `schema` declares it. A row of these shows the value that `front_matter` writes, else the
 value of `in_effect`, else the default of the `schema`, else the default of `config`.
+The row of an output's template shows the name that the `compose.template` of
+`front_matter` gives the output, else the one that the value in effect gives it, else the
+choice `default_template`; a single name counts for every output.
 Each change sends the changes that the author made, and nothing else: a choice of a
 template sends the name at its output's path alone. The values that the server answers
 it copied (`copied`) are named in the status bar.
@@ -222,7 +227,8 @@ its name.
 Its status bar's *Edit*, with an `editor` in the viewer settings, sends [`POST
 open`](#opening-a-position-in-an-editor) with the `document` of `hello` as the `file`, at
 `line` 1 and `column` 1, and the outcome is reported as that of *Open in editor*; with
-`editor` `null`, it opens the *Viewer* tab, where the editor is chosen, and says in the
+`editor` `null`, it opens the *Viewer* tab, where the editor is chosen (in the window of a
+program, the Preferences page: [below](#in-the-window-of-a-program)), and says in the
 status bar that no editor is set. Its title names the editor by its `label`, but for the
 editor command (`custom`).
 
@@ -275,21 +281,57 @@ a refusal for errors shows in the box. A cancelled choice of a place (the answer
 exported is the one the tab exports, which follows the preview's until the author chooses
 one; a choice of another build type in the tab clears the result.
 
-Its *Viewer* tab shows the [viewer settings](#the-viewer-settings) but `panel_side`,
-`panel_width` and `panel_height`, and each of its controls sends [`POST
-/.flm-preview/viewer`](#changing-the-viewer-settings) with the setting at the change; a
-control shows the setting as the last `hello` or `viewer` gives it. While `unreadable` is
-not `null`, the tab shows that line and its controls are disabled. The tools page also
-sends `POST /.flm-preview/viewer` when the author docks its panel at the other edge
-(`panel_side`) and at the end of a drag that resizes it (`panel_width` or
+Its *Viewer* tab, offered outside the [window of a program](#in-the-window-of-a-program),
+shows the [viewer settings](#the-viewer-settings) but `panel_side`, `panel_width`,
+`panel_height`, `html_zoom` and `pdf_zoom`, and each of its controls sends
+[`POST /.flm-preview/viewer`](#changing-the-viewer-settings) with the setting at the
+change; a control shows the setting as the last `hello` or `viewer` gives it. While
+`unreadable` is not `null`, the tab shows that line and its controls are disabled. The
+tools page also sends `POST /.flm-preview/viewer` when the author docks its panel at the
+other edge (`panel_side`) and at the end of a drag that resizes it (`panel_width` or
 `panel_height`), unless the settings are unreadable or the connection is lost; it then
 keeps the panel's place in memory until the next `hello` or `viewer`. It takes its
-theme, the wrapping of a text output and whether it opens *Problems* from the same
-settings.
+theme, the wrapping of a text output, whether it opens *Problems* and the size of its
+controls from the same settings.
+
+The tools page takes the level of the zoom of an HTML or a text output from `html_zoom`,
+and that of a PDF output from `pdf_zoom` ([the zoom](#the-zoom)). It shows a change of a
+level at once, and sends `POST /.flm-preview/viewer` with the level 0.3 s after the last
+change, one request at a time, under the same conditions as for the panel's place. Its
+reset sends `100` for `html_zoom` and `null` for `pdf_zoom`. From a change until the
+answer to the request that sends it, a `viewer` message leaves that level as it is;
+otherwise, the level of a `viewer` message replaces it.
 
 Each time its frame has loaded a page, the tools page sends that page the message
 [`attach`](#the-messages-between-the-tools-page-and-the-page-script). It reads the page in
 its frame only through the messages of the page script.
+
+#### Printing
+
+The *print key* is Ctrl or Cmd with P, without Shift or Alt. Outside the [window of a
+program](#in-the-window-of-a-program), the tools page takes it, prevents the browser's
+printing of the tools page, and prints the output shown:
+
+- for `text/html`, it calls `print()` on its frame's window, which prints the page in the
+  frame whole. The call from the tools page keeps the author's gesture, and prints a page
+  that lacks the page script too;
+- for `application/pdf`, it opens `/` in a new tab, where the browser shows the PDF file
+  and prints it;
+- for any other output, and with no output, it prints itself (`window.print()`).
+
+The tools page's stylesheet leaves out in print its status bar, its panel and the bar that
+resizes it, the Inspect card and the line above the pages of a PDF file, and takes its
+light colors. A text runs over as many pages as it takes, at the level 1 of the zoom; the
+frame and the PDF view take one page each. The browser's own command to print, from its
+menu, prints the tools page in the same way: for `text/html`, the part of the page that the
+frame shows.
+
+Once it has received `attach` with `app` `false`, the page script takes the print key when
+it is pressed in the page: it prevents the browser's printing of the tools page, and prints
+the page (`window.print()`). After an `attach` with `app` `true`, it does not take the key.
+The stylesheet of the page script prints the page at the level 1 of the zoom ([the
+zoom](#the-zoom)), without the outlines of the elements of problems and of the element that
+Inspect selected.
 
 #### The help browser alone
 
@@ -302,12 +344,79 @@ shows its page. It reads the stream as the tools page does, for `environment`, a
 for the index whatever `help` says: when the program gives no help pages, it shows the
 line of text of the server's answer.
 
+#### The Preferences page
+
+At `/.flm-preview/preferences`, the tools page shows the viewer settings alone: the rows of
+its *Viewer* tab, without the tab's heading, at the size of the controls, in a page of its
+own. It is the page of a program's Preferences window, which belongs to no document, and
+it reads the stream as the tools page does, for the viewer settings and the editors.
+
+A *server of the viewer settings alone* serves it: a server that serves no document,
+builds nothing, and shares the viewer settings of the servers of the documents of the same
+program. In the `flm` program, it is `flm_host::watch::server::ViewerServer`, which FLM's
+desktop application starts for its Preferences window. It serves the files of the tools
+page at `/.flm-preview/preferences` and under `/.flm-preview/assets/`, as the server of a
+document does, and answers two requests besides, under the same rules: the [stream of
+messages](#the-stream-of-messages) at `/.flm-preview/events`, and
+[`POST /.flm-preview/viewer`](#changing-the-viewer-settings), which it carries out only
+when its `Origin` is the server's own origin or absent ([requests to the
+server](#requests-to-the-server)). It answers every other address with the status 404. Its
+stream sends [`hello`](#hello) first, with four fields: `server`, `editors` and `viewer`,
+as a server of a document gives them, and `build`, always `null`; then the message
+`viewer` after each change of the viewer settings, as the stream of a server of a document
+does. A change made on the Preferences page reaches the clients of every server of a
+document of the program, and a change made through a server of a document reaches the
+Preferences page. A server of a document does not serve `/.flm-preview/preferences`: it
+answers it with the status 404.
+
+#### In the window of a program
+
+A program that shows the tools page in a window of its own loads it with the query `?app`
+(`/.flm-preview/?app`), as FLM's desktop application does. This marker means that the
+page is shown in a window of a program whose own menu carries the tools page's commands
+and their keys, and which has a Preferences window. The tools page reads the query once,
+when it loads. With the marker, it takes no key itself, so that each command has one path,
+the menu's; and it sends [`attach`](#messages-to-the-page-script) with `app` `true`, so
+that the page script takes no key either. It does not offer the *Viewer* tab: the viewer
+settings are in the program's Preferences window ([the Preferences
+page](#the-preferences-page)). *Edit*, with no editor set, opens
+`/.flm-preview/preferences` with `window.open`, which the program turns into showing its
+Preferences window; a server of a document does not serve that address.
+
+The program sends a command to the tools page by dispatching the DOM event
+`flm-preview-command` on the tools page's window: a `CustomEvent` whose `detail` names the
+command.
+
+| `detail` | Command |
+|---|---|
+| `zoom-in` | One step in, on the level of the zoom of the output shown ([the zoom](#the-zoom)). |
+| `zoom-out` | One step out, on the same level. |
+| `zoom-reset` | The same level back to its default, as the reset of the tools page. |
+| `back` | Back, in the history of the places that the links of the output view shown left: the PDF view's, or the page's in the frame ([Back and Forward](#back-and-forward)). |
+| `forward` | Forward, in the same history. |
+| `show-export` | Open the *Export* tab, with the focus in it. |
+
+Each command runs as the key or the button of the same command in the tools page; with no
+output shown, the zoom commands do nothing, and while neither the PDF view nor the frame is
+shown, `back` and `forward` do nothing. The tools page takes the event whether its address carries the marker
+or not, and ignores a `detail` that names no command.
+
+The [help browser alone](#the-help-browser-alone) takes the same event, for a program that
+shows it in a window of its own: `back` and `forward` step the history of the help pages
+shown, as its *Back* and *Forward* do; the other commands do nothing there.
+
 ## The page
 
 ### The script and the stylesheet
 
 The page must contain the page script and its stylesheet, either inline or by address. The
-`flm` server writes both inline into the page.
+`flm` server writes both inline into the page. A page whose compose template writes no
+scripts, such as the template `none`, holds neither as built: the `flm` server then serves
+the page followed by a `<style>` holding the stylesheet and a `<script>` holding the page
+script, which the browser places at the end of the page's `body`. It does so when the
+page's text does not hold `data-flm-def="flm.preview.script"`, the attribute with which
+FLM's HTML backend marks the page script it writes. The other files of the output are
+served as built.
 
 The page script starts only in a page served over HTTP or HTTPS. In a page opened in
 another way, such as a file that `flm watch -o` wrote, opened from disk, there is no
@@ -322,9 +431,9 @@ which its stylesheet styles:
 
 | Attribute | On | Style |
 |---|---|---|
-| `data-flm-preview-problem` | an element in which an error or a warning lies ([the problems](#the-problems)); its value is `"error"` or `"warning"`, the worse of the problems that lie in it | a dashed outline when the value is `"error"`; none when it is `"warning"` |
+| `data-flm-preview-problem` | an element in which an error or a warning lies ([the problems](#the-problems)); its value is `"error"` or `"warning"`, the worse of the problems that lie in it | a dashed outline when the value is `"error"`, except in print; none when it is `"warning"` |
 | `data-flm-preview-flash` | an element that the page script shows to the reader, while it flashes once | an animation of the background, at the end of which the page script removes the attribute |
-| `data-flm-preview-inspected` | the element that Inspect selected ([Inspect](#inspect)) | a solid outline |
+| `data-flm-preview-inspected` | the element that Inspect selected ([Inspect](#inspect)) | a solid outline, except in print |
 
 Each color, size and duration of the stylesheet is a custom property declared on `:root`,
 such as `--flm-preview-error`, so a page changes it by setting the property.
@@ -593,17 +702,20 @@ again, since a change reads the file again and its editor command can have chang
 | `wrap_lines` | `true` when the tools page wraps the long lines of a text output |
 | `panel_side` | the edge of the tools page at which its panel is docked: `"right"` or `"bottom"` |
 | `panel_width`, `panel_height` | the panel's width at the right and its height at the bottom, in whole pixels, or `null` for the tools page's own |
+| `html_zoom` | the level of the zoom of an HTML or a text output, in percent: a whole number from 25 to 500 |
+| `pdf_zoom` | the level of the zoom of a PDF output, in percent: a whole number from 25 to 500, or `null` for the level that fits the width of the PDF's first page in a narrower view, else 100 |
+| `controls_size` | the size of the tools page's controls: `"small"`, `"normal"` or `"large"`, for 90%, 100% and 120% of their size |
 | `unreadable` | one line that says why the file of the viewer settings cannot be read, or `null`. While it is not `null`, the other fields are the defaults and every change is refused |
 
 The defaults are: the editor that the server chooses, `"system"`, `true`, `false`, `true`,
-`"right"`, `null` and `null`. The editor is the one the author chose for the run on the
-`flm watch` command line (`--editor`), until a client chooses another; else the one of the
-file; else the editor command, when the author gave one; else the first editor found. The
-editor command (the key `editor_command` of the file, or `flm watch --editor-command`) is
-never sent and never given by a request: a client can only choose `"custom"`. When it does
-and the file has no editor command (the key is absent or its value empty), the server writes
-the placeholder `"echo {file}:{line}:{column}"` as the editor command, which opens nothing,
-for the author to replace.
+`"right"`, `null`, `null`, `100`, `null` and `"normal"`. The editor is the one the author
+chose for the run on the `flm watch` command line (`--editor`), until a client chooses
+another; else the one of the file; else the editor command, when the author gave one; else
+the first editor found. The editor command (the key `editor_command` of the file, or
+`flm watch --editor-command`) is never sent and never given by a request: a client can
+only choose `"custom"`. When it does and the file has no editor command (the key is absent or
+its value empty), the server writes the placeholder `"echo {file}:{line}:{column}"` as the
+editor command, which opens nothing, for the author to replace.
 
 ### `building`
 
@@ -865,11 +977,11 @@ file of the viewer settings as it is at that moment, keeping every other key of 
 answers `204`, and sends the message `viewer`, with all the settings and the editors, to
 every client, including the clients of the other servers of the same program. A body that
 names `editor_command`, a field that is not a viewer setting, a value of the wrong kind or
-an editor that is not one of the available `editors`, a body that is not a JSON object, or
-a body longer than 4 KiB gets the status `400`; while the file cannot be read
-(`unreadable`), a change gets `409` with the reason, and the file is left as it is; a file
-that cannot be written gets `500`; each with one line of plain text. Nothing is changed in
-any of these cases.
+out of its range or an editor that is not one of the available `editors`, a body that is
+not a JSON object, or a body longer than 4 KiB gets the status `400`; while the file
+cannot be read (`unreadable`), a change gets `409` with the reason, and the file is left
+as it is; a file that cannot be written gets `500`; each with one line of plain text.
+Nothing is changed in any of these cases.
 
 ### The constructs at a place
 
@@ -1022,8 +1134,8 @@ server looks for the document's packages from the keys of `flm` that decide them
 `initial_use`, `math`, `default_profile`), as `flm schema --of front-matter` does. When it
 finds them, `schema`, and the choices `packages`, `packages_in_use` and
 `math_processors`, are those of these packages, and `schema_current` is `true`. The values
-in effect, and the choices `templates`, `outputs` and `profiles`, stay those of the last
-successful preparation (before the first, the values in effect are `null`, and the choices
+in effect, and the choices `templates`, `default_template`, `outputs` and `profiles`, stay
+those of the last successful preparation (before the first, the values in effect are `null`, and the choices
 hold `packages`, `packages_in_use` and `math_processors` only). When the packages cannot be found either (a package listed under
 `use` does not exist, for instance), the schema and every choice stay those of the last
 successful preparation, and `schema_current` is `false`. Either way the stream's counter of the settings state
@@ -1059,9 +1171,11 @@ change the value in effect.
   object `{"switched_off": ORIGIN, "keys": KEYS}`. `switched_off` is the origin of the
   source that switches the feature off, or `null` when the feature is on. `KEYS` maps each
   key that a source writes to `{"value": VALUE, "origin": ORIGIN}`, and, for a key whose
-  value is combined key by key (a key marked `merge-object-key-values`, such as
-  `floats.types` or `compose.template_config`), a field `entries` that gives the origin of
-  each value below it (below). A key that no source writes is absent: the default of its
+  value is combined key by key (a key marked `merge-object-key-values` whose value is a
+  map, such as `floats.types` or `compose.template_config`), a field `entries` that gives
+  the origin of each value below it (below). A key so marked can admit a value of another
+  type, such as the single name of `compose.template`; that value is decided whole, and has
+  no field `entries`. A key that no source writes is absent: the default of its
   schema applies. A feature switched off has no keys in effect.
 - `flm`: the keys of `flm` itself, each `{"value": VALUE, "origin": ORIGIN}`:
   `initial_use` (a list of names), `use` (an array of such objects, one per package: the
@@ -1093,6 +1207,7 @@ at one path.
 | Field | Value |
 |---|---|
 | `templates` | an object that maps the name of an output to the compose templates registered for it, each `{"name": NAME, "package": PACKAGE, "config": CONFIG}`, `CONFIG` being the template's own settings with their defaults |
+| `default_template` | the name of the compose template of an output to which `compose.template` gives none (`none`, a template that the library registers for each of its outputs) |
 | `outputs` | the outputs of the build type of the last successful preparation, then the outputs that they are made from, each `{"name": NAME, "made_from": [NAME, …], "composed_as": NAME}`: `composed_as` is the output whose compose templates assemble it (the key of `compose.template` that chooses its template), or `null` for an output that no compose template assembles |
 | `packages` | the packages found, in the order in which a name is looked up: the packages compiled into the program, the extensions on the search path, the extensions compiled into the program; each `{"name": NAME}`, with a field `description`, the description of the extension's manifest, for an extension that the document uses |
 | `packages_in_use` | the packages that the document uses, each after the packages it uses, each name once: those of `initial_use`, the math processor's, those of `use`, those of the command line's `--use`, the build type's package, and every package that one of these uses. A package compiled into the program is named by its name; a package of an extension by each name through which the extension was found (`notes`, `@acme/notes`, a path), as an entry of `use` names it |
@@ -1130,9 +1245,9 @@ Pointer, as for [a value as YAML](#reading-a-value-as-yaml), such as
 
 | Field | Value |
 |---|---|
-| `sources` | the values that the sources write at the path, lowest rank first and, within a rank, in the order written (a package after the packages it uses), each `{"value": VALUE, "origin": ORIGIN, "in_effect": BOOLEAN}`: `VALUE` the value as the source writes it (a path to a file as written, without the root that it receives), `ORIGIN` an [origin](#reading-the-settings-state), and `in_effect` whether this write decides the value at the path. A write decides it also when it leaves the key out (`false` in an object marked `remove-key-when-value-is-false`) or gives it its default (`null` under `set-to-default-with-null`); `value` and `default` below say which. No write is in effect at a place combined key by key, whose value is made of several writes, nor under a feature switched off. `null` for a path that does not lie under a feature's key (`/flm/use`, `/flm/parsing/…`, the metadata), and before the first successful preparation |
+| `sources` | the values that the sources write at the path, lowest rank first and, within a rank, in the order written (a package after the packages it uses), each `{"value": VALUE, "origin": ORIGIN, "in_effect": BOOLEAN}`: `VALUE` the value as the source writes it (a path to a file as written, without the root that it receives), `ORIGIN` an [origin](#reading-the-settings-state), and `in_effect` whether this write decides the value at the path. A write decides it also when it leaves the key out (`false` in an object marked `remove-key-when-value-is-false`) or gives it its default (`null` under `set-to-default-with-null`); `value` and `default` below say which. No write is in effect at a place whose value is combined key by key from several writes, nor under a feature switched off. A value of another type than a map that is in effect at such a place, such as the single name of `compose.template`, is decided whole, and its write is in effect. `null` for a path that does not lie under a feature's key (`/flm/use`, `/flm/parsing/…`, the metadata), and before the first successful preparation |
 | `value`, `origin` | the value in effect at the path, as [the values in effect](#reading-the-settings-state) give it (a path to a file with its root), and its origin; both left out when no value is in effect there. `origin` alone is left out for a value of the feature's own default, which no source writes, and for a value that several keys make (`/flm/use`, `/flm/parsing`, a feature's entry `/flm/features/FEATURE`) |
-| `default` | when no value is in effect at the path: the default that applies there. At a setting of a compose template, the compose template's default, as the choice `templates` gives it (a default that a template module computes included); elsewhere, the default of the schema. Left out when there is none, under a feature switched off, and when the write in effect leaves the key out without a default (a `false` that removes the key, a key that a compose template does not declare): no value is in effect then |
+| `default` | when no value is in effect at the path: the default that applies there. At an output's name below `compose.template`, the choice `default_template` (left out when a single name is in effect for every output); at a setting of a compose template, the compose template's default, as the choice `templates` gives it (a default that a template module computes included); elsewhere, the default of the schema. Left out when there is none, under a feature switched off, and when the write in effect leaves the key out without a default (a `false` that removes the key, a key that a compose template does not declare): no value is in effect then |
 | `write_copies` | the values that a write of a value at the path copies into the front matter, each `{"path": [KEY, …], "value": VALUE}`, in the order written; empty when it copies none (see [Changing the front matter](#changing-the-front-matter)). A write that copies any is refused unless the last preparation succeeded. Below `compose.template`, a single name, the front matter's or a lower source's, gives a copy of that name for each other output that has a compose template |
 
 The response is `400` for a parameter `path` that is missing, given twice, or not a JSON
@@ -1187,25 +1302,34 @@ For example, `{"revision": "0123456789abcdef", "changes": [{"path": ["flm", "fea
 - A feature is switched off and on again by the write and the removal of the key `enabled`
   of its entry (`["flm", "features", FEATURE, "enabled"]`), as any other value.
 - **A write keeps every other value.** The settings decide some values whole: a key that is
-  not combined key by key, such as `compose.template`, is given whole by the highest source
-  that writes it, and an entry of a value combined key by key, such as a float type of
-  `floats.types`, is given whole by the highest source that writes that entry, else by the
-  feature's own default. A value set at a path inside such a value makes the front matter
-  write that value, which then replaces the whole value that a lower source (the feature's
-  own default, the program's defaults, a package) gives. When the front matter writes
-  nothing there yet, the server copies into the front matter, in the same write, the other
-  values of the value in effect along the path, each beside the value set, in the order of
-  the keys: setting `["flm", "features", "compose", "template", "html"]` when a package
-  writes `template: {html: simple, text: none}` also writes `text: none` into the front
-  matter. A copied value is the value in effect, a path to a file with its root (such as
+  not combined key by key, such as `html.heading_tags`, is given whole by the highest source
+  that writes it, and a value that is not combined key by key but lies in one that is, such
+  as a user definition of `userdefs.macros` (a collection whose entries are replaced whole)
+  or the field `words` of the float type `figure` (`floats.types` is a collection of
+  records, combined field by field), is given whole by the highest source that writes that
+  value, else by the feature's own default. A value set at a path inside such a value makes
+  the front matter write that value, which then replaces the whole value that a lower
+  source (the feature's own default, the program's defaults, a package) gives. When the
+  front matter writes nothing there yet, the server copies into the front matter, in the
+  same write, the other values of the value in effect along the path, each beside the value
+  set, in the order of the keys: setting
+  `["flm", "features", "graphics", "magnification", "html", "raster"]` when a package writes
+  `magnification: {html: {raster: 2, vector: 3}}` also writes `vector: 3` into the front
+  matter, since an entry of `graphics.magnification` is replaced whole. A
+  copied value is the value in effect, a path to a file with its root (such as
   `ext+mytemplate:logo.svg`), so that it names the same file from the front matter; from
   then on it is the front matter's, and does not follow the package. A copy is left to a
   change of the request when the copy's path is the path that the change sets or removes,
-  lies inside that path, or holds it. A value set at a place combined key by key (a setting of a compose template, an
-  entry of `floats.types` as a whole) copies nothing: the other values stay those of their
-  sources.
+  lies inside that path, or holds it. A value set at a key of a value combined key by key
+  (a setting of a compose template, the name of one output below `compose.template` where
+  the lower sources give maps, an entry of `floats.types` as a whole, a field of such an
+  entry such as `caption_name` of the float type `figure`) copies nothing: the other
+  values stay those of their sources.
 - **A single name of `compose.template`.** `compose.template` holds either one name for
-  every output or a map of a name per output. A value set at one output's name, when a
+  every output or a map of a name per output. Maps of several sources are combined output by
+  output. A single name replaces all that the lower sources give, and a map over a single
+  name replaces it whole: an output that the map lacks then has the choice
+  `default_template`. A value set at one output's name, when a
   lower source gives the single name in effect and the front matter writes nothing there,
   writes that name out for every other output that has a compose template (the outputs of
   the choice `templates`), as copies. When the front matter itself writes the single name,
@@ -1213,8 +1337,8 @@ For example, `{"revision": "0123456789abcdef", "changes": [{"path": ["flm", "fea
   server replaces the single name with the map in the
   same write, each other output keeping the name, and the output changed taking the value
   set, or no entry for a removal (no entry left removes the key). The names written are the
-  front matter's from then on. An output that gains a compose template later has no entry
-  in the map, and takes the default template. A change of `compose.template` itself is
+  front matter's from then on. An output with no entry in the front matter's map takes the
+  entry of a lower map, and `none` where there is none. A change of `compose.template` itself is
   made as it is given, with no copy.
 - **Only after a successful build.** The server adds copies, or the names written out, to
   a request's changes only from the state of a last preparation that succeeded. After a
@@ -1363,18 +1487,20 @@ part's window and from the server's origin: the page script, only from the windo
 its own (the frame's parent); the tools page, only from its frame's window. A part
 ignores any other message, and any message whose fields it does not understand.
 
-The page script sends nothing until it has received `attach`. A page that is not in the
-tools page's frame therefore sends no message.
+The page script sends nothing, and takes no key, until it has received `attach`. A page
+that is not in the tools page's frame therefore sends no message.
 
 ### Messages to the page script
 
 | `type` | Other fields | Meaning |
 |---|---|---|
-| `attach` | none | The tools page shows this page in its frame. The tools page sends it each time its frame has loaded a page, and the page script answers `loaded`. |
+| `attach` | `zoom`: the level of the zoom, a number above 0, 1 for 100%; `app`: `true` when the tools page's address carries the marker `app` ([in the window of a program](#in-the-window-of-a-program)), else `false` | The tools page shows this page in its frame. The tools page sends it each time its frame has loaded a page. The page script sets the level ([the zoom](#the-zoom)) and answers `loaded`. |
+| `zoom` | `zoom`: the level of the zoom, as in `attach` | Set the level, keeping the reader's place in the page ([the zoom](#the-zoom)). |
 | `show-place` | `place`: `{"file": NAME, "start": START, "end": END}`, a part of a source file, counted as in `data-flm-source-span` | Scroll to the [elements of the part](#the-markup-that-the-client-reads) and flash each once. |
 | `show-element` | `id`: the `id` of an element of the page | Scroll to the element and flash it once. |
 | `inspect` | `on`: `true` or `false` | Turn [Inspect](#inspect) on or off. Either way, no element stays selected. |
 | `inspect-place` | `place`: a part of a source file, as in `show-place` | While Inspect is on, select the element of the part ([Inspect](#inspect)), and report it with `inspected`. |
+| `scroll-to` | `place`: a [place in the page](#back-and-forward), `{"id": ID, "fraction": F}` | Scroll the window at once so that its top is at the place ([Back and Forward](#back-and-forward)). |
 
 To show elements, the page script scrolls the first of them in the order of the page to
 the middle of the window. A part or an `id` that designates no element of the page shows
@@ -1389,6 +1515,9 @@ nothing.
 | `inspected` | `place`: the part of a source of the selected element, as in `show-place`; `rect`: `{"x", "y", "width", "height"}`, the element's rectangle in the frame's window, in CSS pixels; `label`: the label that refers to the element, or `null` | A click while Inspect is on, or the answer to `inspect-place` ([Inspect](#inspect)). When the click selected no element, `place` and `rect` are `null` too. For `inspect-place`, `place` is the part asked for, and `rect` and `label` are `null` when no element was selected. |
 | `open-failed` | `text`: one line that says what failed | A request to open a position in an editor failed ([opening a position in an editor](#opening-a-position-in-an-editor)). |
 | `unopened` | `place`, `reason`: the fields of the answer `200` of `POST open`; `copied`: whether the page script copied `place` to the clipboard | The server answered the place instead of opening an editor; the page script copied `place` to the clipboard, or could not, and the tools page says so with `reason` in its status bar, as a notice when copied and as a failure when not ([opening a position in an editor](#opening-a-position-in-an-editor)). |
+| `zoom-asked` | `action`: `"in"`, `"out"` or `"reset"` | A zoom key was pressed in the page ([the zoom](#the-zoom)). The tools page runs the command on the level of the zoom: one step in or out, or back to 100%. |
+| `link-followed` | `from`, `to`: [places in the page](#back-and-forward) | The page script followed a link within the page, from the place `from` to the place `to` ([Back and Forward](#back-and-forward)). The tools page records the jump in its history. |
+| `history-asked` | `step`: `"back"` or `"forward"` | A key or a mouse's button of the history was pressed in the page ([Back and Forward](#back-and-forward)). The tools page takes the step in the history of the output view shown. |
 
 ### Inspect
 
@@ -1413,3 +1542,106 @@ as `null`.
 
 Turning Inspect on or off, and an update of the page's output regions, leave no element
 selected.
+
+### The zoom
+
+The tools page owns the level of the zoom of the page in its frame: a number above 0, 1
+for 100%, which it keeps in the viewer setting `html_zoom` ([the tools
+page](#the-tools-page)). It sends the level with each `attach`, and with `zoom` at each
+change. The page script sets the level as the CSS property `zoom` in the `style` attribute
+of the page's root element (`html`), and removes the property at the level 1. The page is
+then laid out again at the width of the frame, with its lengths and its text scaled. A
+page that is not in the tools page's frame is never zoomed: the browser's own zoom applies
+to it.
+
+On `zoom`, the page script keeps the reader's place. First, it finds the innermost element
+at the middle of the window that moves with the page's scroll: neither the element nor an
+element around it has the `position` `fixed` or `sticky`. It records where the middle of
+the window lies in that element, as fractions of the element's width and height. Then it
+sets the level, and scrolls the window at once (with the scroll behavior `instant`, also on
+a page whose style asks for smooth scrolling) so that this place of the element is again at
+the middle of the window. Both steps run in one task, so that the browser does not draw the
+page in between. A window scrolled to the page's top (a vertical scroll of 0) stays at the
+top, and keeps only the horizontal place. On `attach`, the page script sets the level
+without scrolling.
+
+The page script keeps the last level it set in the window's session storage, under the key
+`flm-preview-zoom`. A page in the tools page's frame sets that level as soon as the page
+script runs, before the page's `load` event. A page that loads anew in the frame, after a
+build, is therefore not drawn at 100% before `attach` arrives. The page script tells that
+the page is in the tools page's frame from the window around the page's: it has the page's
+origin, and its address is under `/.flm-preview/`. A page in a frame of another page, such
+as a page of the output that shows another one in a frame, sets no level.
+
+At any level, the rectangles that `inspected` gives are in CSS pixels of the frame's window.
+The stylesheet of the page script sets the zoom of the root element to 1 for print
+(`@media print`), so that a page prints at its own size.
+
+The zoom keys are Ctrl or Cmd, without Alt, with `=` or `+` (in), `-` or `_` (out), or `0`
+(back to 100%). Once it has received `attach` with `app` `false`, the page script takes
+these keys when they are pressed in the page: it prevents the browser's own zoom and sends
+`zoom-asked`. After an `attach` with `app` `true`, it takes no key ([in the window of a
+program](#in-the-window-of-a-program)).
+
+### Back and Forward
+
+Once it has received `attach`, the page script follows the links within the page itself,
+so that the tools page can keep a history of the places that these links left, with Back
+and Forward, as for the links of its PDF view. The page script follows a click of the main
+button, without Ctrl, Cmd, Shift or Alt, on an `a` element whose `href`, resolved, is the
+page's address but for its fragment, whose `target` is absent, empty or `_self`, which has
+no `download` attribute, and whose fragment names an element of the page: the fragment
+percent-decoded, as the HTML standard looks it up, is the element's `id` (a fragment that
+is not valid percent-encoded UTF-8 is left to the browser). It follows no click that a
+handler of the page has prevented (`preventDefault`), and no click while Inspect is on. It
+prevents the browser's following of the link, so that neither the page's address nor the
+browser's history changes; it scrolls the element into view at once (`scrollIntoView`,
+with the block `start` and the scroll behavior `instant`, also on a page whose style asks
+for smooth scrolling); and it sends `link-followed` with the place of the window's top
+before the click and after the scroll.
+
+Once it has received `attach`, the page script also keeps the frame on the page when a link
+leads to another page. On such a click (of the main button, without a modifier, neither
+prevented by a handler of the page nor taken by Inspect), a link whose `target` is absent,
+empty or `_self`, which has no `download` attribute, and whose address, resolved, has the
+scheme `http` or `https` and differs from the page's address in its origin, its path or its
+query, opens in a new tab: the page script prevents the browser's following of the link, and
+calls `window.open` with the address, the target `_blank` and the feature `noopener`. A click
+with a modifier, and a click on any other link, are left to the browser.
+
+A *place in the page* is a place of the window's top, the JSON object
+`{"id": ID, "fraction": F}`. The page script counts places from the elements of the page
+that have an `id`, are laid out (their rectangle is not empty) and move with the page as it
+scrolls (neither they nor an element around them has the `position` `fixed` or `sticky`),
+each at the top of its rectangle in the page. `ID` is the `id` of the element whose top is
+the nearest at or above the window's top, the last in the order of the page of those whose
+tops are the same; `F`, a number from 0 to 1, is how far down the window's top lies in the
+span from that element's top to the top of the next element below it, or to the bottom of
+the page's root element (`html`) after the last. `ID` is `null` when no element is at or
+above the window's top: the span is then from the page's top to the top of the first
+element. A place stays right through a build that leaves the text around it unchanged, and
+through a change of the zoom.
+
+On `scroll-to`, the page script scrolls the window at once (with the scroll behavior
+`instant`) so that its top is the fraction `F` of the way down the span of the first
+element whose `id` is `ID`, the span counted as above. When the page has no such element,
+the window does not scroll.
+
+The tools page keeps the history of these places for each document, through builds, and
+in the window's session storage, so that it stays when the tools page is loaded again in
+the same tab; it does not use the browser's history. On `link-followed`, the place `from`
+takes the place of the place shown in the history, the places after it are dropped, and
+the place `to` follows it. Back and Forward send `scroll-to` with the place before or
+after the place shown: Alt+Left and Alt+Right pressed in the tools page outside a field of
+text, the mouse's back and forward buttons, `history-asked`, and the commands `back` and
+`forward` of a program's menu ([in the window of a program](#in-the-window-of-a-program)).
+
+The page script forwards the keys and the mouse's buttons of the history pressed in the
+page. Once it has received `attach` with `app` `false`, it takes Alt with the left or the
+right arrow, without Ctrl, Cmd or Shift, pressed outside a field of text (an editable
+element, a `textarea`, or an `input` whose text can be selected): it prevents the
+browser's own step in its history and sends `history-asked` with the `step` `"back"` or
+`"forward"`. After an `attach` with `app` `true`, it takes no key. After any `attach`, it
+takes the mouse's back and forward buttons (the `button` 3 and 4 of a mouse event): it
+prevents the browser's action on the press and on the release of either, and sends
+`history-asked` on the release.

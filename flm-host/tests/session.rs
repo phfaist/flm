@@ -11,17 +11,18 @@ use flm_core::core::registry::{
     BuildError, FeatureBuilder, FeatureInfo, FlmFeature, OutputDef, PackageEntry, PackageFactory, WorkflowDef,
 };
 use flm_core::techy::error::DiagnosticInfo;
-use flm_host::seed::{MathChoice, Place};
+use flm_host::place::{Place, Problem};
+use flm_host::seed::MathChoice;
 use flm_host::session::{
     Built, GivenList, GivenMath, Input, PACKAGES_KIND, PARSE_KIND, PLAN_KIND, PREPARE_KIND, PrepareErrorKind, REGISTRY_KIND,
     RUN_KIND, Request, build, document_packages, prepare,
 };
-use flm_host::packages::ExtensionFolder;
+use flm_host::extensions::ExtensionFolder;
 use flm_host::settings::{CommandLineSetting, Source, UnknownFeature};
 use flm_core::model::doc::FragmentLayout;
 use flm_core::stdlib::features::compose;
 use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig};
-use flm_core::stdlib::features::metadata::DocMeta;
+use flm_core::stdlib::features::metadata::{template_value, DocMeta, MetaPath};
 
 /// The command-line setting `text`, labeled as `-O` writes it.
 fn option(text: &str) -> CommandLineSetting {
@@ -91,7 +92,7 @@ fn packages_beside_two(text: &str, mut request: Request) -> Vec<String> {
 }
 
 /// The problems that stop `request` for the document `text` at finding its packages.
-fn package_problems(text: &str, request: Request) -> Vec<flm_host::session::Problem> {
+fn package_problems(text: &str, request: Request) -> Vec<Problem> {
     let error = prepare(request, Arc::new(one_file(text)), &[], &Scope::none()).expect_err("a problem");
     assert_eq!(error.kind, PrepareErrorKind::Packages, "{error:?}");
     error.problems
@@ -178,7 +179,7 @@ fn an_unknown_package_of_initial_use_is_reported_at_its_entry() {
     let problems = package_problems("---\nflm:\n  initial_use: [std, nosuch]\n---\nHello.\n", request(Some("text")));
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].file.as_deref(), Some("doc/paper.flm"));
-    assert_eq!(problems[0].place, Some(flm_host::seed::Place { line: 3, column: 22 }));
+    assert_eq!(problems[0].place, Some(Place { line: 3, column: 22 }));
 }
 
 // --- the math processor ----------------------------------------------------------------------
@@ -320,6 +321,51 @@ fn the_metadata_of_the_front_matter_is_shown_before_the_content() {
 }
 
 #[test]
+fn an_author_written_as_a_name_alone_is_shown() {
+    let written = |author: &str| {
+        let (built, output) = rendered(
+            one_file(&format!("---\ntitle: A paper\nauthor: {author}\n---\nThe content.\n")),
+            request(Some("text")),
+        );
+        assert!(!built.has_errors(), "{author}: {:?}", built.diagnostics);
+        output
+    };
+    let output = written("Ada Lovelace");
+    assert!(output.contains("\nAda Lovelace\n\nThe content."), "{output}");
+    assert_eq!(output, written("[Ada Lovelace]"));
+    assert_eq!(output, written("{name: Ada Lovelace}"));
+}
+
+#[test]
+fn a_document_whose_author_has_a_form_of_its_own_declares_the_field_and_removes_the_piece() {
+    let document = "---\ntitle: A paper\nauthor: {first: Ada, last: Lovelace}\nflm:\n  features:\n    metadata:\n      \
+                    fields: {author: {type: object}}\n      pieces: {author: false}\n---\nThe content.\n";
+    let (built, output) = rendered(one_file(document), request(Some("text")));
+    assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    assert!(output.contains("A paper") && !output.contains("Lovelace"), "{output}");
+    // A compose template reads the value as written.
+    let prepared = prepare(request(Some("text")), Arc::new(one_file(document)), &[], &Scope::none()).expect("prepared");
+    let meta = prepared.document_options().get::<DocMeta>().expect("the metadata").clone();
+    assert_eq!(
+        template_value(&meta),
+        serde_json::json!({"title": "A paper", "author": {"first": "Ada", "last": "Lovelace"}}),
+    );
+}
+
+#[test]
+fn a_piece_that_the_front_matter_adds_follows_the_default_ones() {
+    let front = "flm:\n  features:\n    metadata:\n      fields: {venue: {type: string}}\n      \
+                 pieces: {venue: {content: 'At #{venue}.'}, title: {content: 'Title: #{title}'}}";
+    let document =
+        format!("---\nvenue: The Workshop\nabstract: The summary.\ndate: Today\ntitle: A paper\n{front}\n---\nThe content.\n");
+    let (built, output) = rendered(one_file(&document), request(Some("text")));
+    assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    let at = |needle: &str| output.find(needle).unwrap_or_else(|| panic!("`{needle}` in:\n{output}"));
+    let places = ["Title: A paper", "Today", "The summary.", "At The Workshop.", "The content."].map(at);
+    assert!(places.windows(2).all(|two| two[0] < two[1]), "{output}");
+}
+
+#[test]
 fn a_problem_in_the_title_is_printed_at_its_line_in_the_file() {
     let built = run(one_file("---\ntitle: A \\nosuchmacro title\n---\nThe content.\n"), request(Some("text")));
     let error = built.diagnostics.iter().find(|d| d.severity() == flm_core::techy::error::Severity::Error).unwrap();
@@ -363,19 +409,19 @@ const NOTE: &str = "Text\\footnote{A note.} more.\n";
 #[test]
 fn the_program_s_defaults_then_the_front_matter_then_the_command_line() {
     // The program's defaults mark a footnote with a letter.
+    let lettered = |text: &str| text.contains("[a]") || text.contains("a]") || text.contains("ᵃ");
     let defaults = text(one_file(NOTE), request(Some("text")));
-    assert!(defaults.contains("[a]") || defaults.contains("a]") || defaults.contains("ᵃ"), "{defaults}");
-    // The front matter replaces the kinds whole.
-    let front = "---\nflm:\n  features:\n    xnotes:\n      kinds:\n        footnote:\n          words: {base: {one: \"Note~\", other: \"Notes~\"}}\n          commands: [footnote]\n          title: Remarks\n---\n";
+    assert!(lettered(&defaults), "{defaults}");
+    // The front matter writes one field of the footnote kind; the kind keeps the others, the
+    // program's letter among them.
+    let front = "---\nflm:\n  features:\n    xnotes:\n      kinds:\n        footnote: {heading_title: Remarks}\n---\n";
     let written = text(one_file(&format!("{front}{NOTE}")), request(Some("text")));
-    assert!(written.contains("Remarks"), "{written}");
-    // The command line outranks the front matter.
+    assert!(written.contains("Remarks") && lettered(&written), "{written}");
+    // The command line outranks the front matter, for the field it writes.
     let mut command = request(Some("text"));
-    command.options.push(option(
-        "xnotes.kinds={footnote: {words: {base: {one: N~, other: Ns~}}, commands: [footnote], title: Asides}}",
-    ));
+    command.options.push(option("xnotes.kinds.footnote.heading_title=Asides"));
     let over = text(one_file(&format!("{front}{NOTE}")), command);
-    assert!(over.contains("Asides") && !over.contains("Remarks"), "{over}");
+    assert!(over.contains("Asides") && !over.contains("Remarks") && lettered(&over), "{over}");
 }
 
 #[test]
@@ -384,7 +430,7 @@ fn a_key_of_each_binding_is_set_from_the_command_line() {
     command.options.push(option("text.width=20"));
     command.options.push(option("numbering.counters={flm.headings.section: {initial: 4}}"));
     command.options.push(option(
-        "xnotes.kinds={footnote: {words: {base: {one: N~, other: Ns~}}, commands: [footnote], title: Asides}}",
+        "xnotes.kinds={footnote: {words: {base: {one: N~, other: Ns~}}, commands: [footnote], heading_title: Asides}}",
     ));
     let document = "\\section{A long heading}\n\nOne two three four five six seven eight.\\footnote{A.}\n";
     let (built, output) = rendered(one_file(document), command);
@@ -775,6 +821,19 @@ fn continuing_with_errors_writes() {
 }
 
 #[test]
+fn one_preparation_builds_with_and_without_continuing_with_errors() {
+    let sink = Arc::new(MemorySink::new());
+    let files = Arc::new(one_file("Hello \\nosuchmacro."));
+    let mut prepared = prepare(writing("html", &sink), files, &[], &Scope::none()).expect("prepared");
+    for (continue_with_errors, written) in [(false, 0), (true, 1)] {
+        prepared.set_continue_with_errors(continue_with_errors);
+        let built = build(&prepared, &Scope::none()).expect("built");
+        assert!(built.has_errors());
+        assert_eq!(sink.files().len(), written, "continue_with_errors: {continue_with_errors}");
+    }
+}
+
+#[test]
 fn warnings_alone_write() {
     let sink = Arc::new(MemorySink::new());
     let mut request = writing("html", &sink);
@@ -982,7 +1041,7 @@ fn prepare_exposes_the_front_matter_the_layout_the_search_path_and_the_document_
     assert_eq!(prepared.layout(), FragmentLayout::Inline);
     assert_eq!(prepared.search_path(), [folder]);
     let meta = prepared.document_options().get::<DocMeta>().expect("the metadata");
-    assert_eq!(meta.title.as_ref().map(|title| title.text.as_str()), Some("A paper"));
+    assert_eq!(meta.text_at(&MetaPath::of("title")).map(|title| title.text), Some(String::from("A paper")));
     // Every package in use has the settings it was built from, and a setting written in the
     // front matter reaches the configuration of the package that holds its feature.
     assert!(prepared.packages().iter().all(|name| prepared.package_settings().contains_key(name.as_str())));
@@ -1171,7 +1230,7 @@ fn prepare_keeps_the_manifest_of_a_bundled_extension_in_use() {
 /// one the loader read: its engine is `native`, the engine that runs it, although the file
 /// specifies `wasm`. The extension's package declares the host service `programs`, which the
 /// request offers (nothing is run).
-#[cfg(all(feature = "native", feature = "fs"))]
+#[cfg(all(feature = "native", feature = "host-programs"))]
 #[test]
 fn prepare_keeps_the_engine_native_for_an_extension_compiled_in_rust() {
     let mut command = request(Some("pdf-latex"));

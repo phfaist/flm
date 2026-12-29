@@ -1,5 +1,5 @@
 //! The program's cache: the folder in which the commands that build a document (`watch`,
-//! `render` and `check`) keep the results of costly work from one run to the next, the
+//! `render`, `check` and `lsp`) keep the results of costly work from one run to the next, the
 //! manager that keeps it ([`Manager`]), its events written as log lines, and its
 //! maintenance.
 //!
@@ -177,8 +177,8 @@ pub(crate) fn maintain(manager: &Manager, log: &dyn LogSink) {
     }
 }
 
-/// Carries out the maintenance of [`maintain`] on a thread of its own, for `flm watch`,
-/// which goes on serving the preview meanwhile.
+/// Carries out the maintenance of [`maintain`] on a thread of its own, for `flm watch`
+/// and `flm lsp`, which go on serving meanwhile.
 pub(crate) fn maintain_in_background(manager: Manager, log: Arc<dyn LogSink>) {
     std::thread::spawn(move || maintain(&manager, &*log));
 }

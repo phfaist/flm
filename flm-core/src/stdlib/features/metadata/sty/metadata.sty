@@ -1,13 +1,14 @@
 % flm.latex.def.flmx.metadata -- the document's title, authors and date.
 %
-% The metadata feature places three blocks before the content, each of kind
-% token metadata and of the role of what it shows:
+% By default, the metadata feature places four blocks before the content, each of
+% kind token metadata and of the role of what it shows:
 %   \begin{flmxBlock}[role=flm.metadata.title, kinds=metadata] <the title> \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.metadata.author, kinds=metadata]
 %     \begin{flmxLines} <one line per part of the first author> \end{flmxLines}
 %     \begin{flmxLines} <the next author> \end{flmxLines}
 %   \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.metadata.date, kinds=metadata] <the date> \end{flmxBlock}
+%   \begin{flmxBlock}[role=flm.metadata.abstract, kinds=metadata] <the abstract> \end{flmxBlock}
 % Each author is a group of lines: the name, each affiliation, the email
 % address and each note, each on a line of its own, in a span of its role:
 %   \flmxLine[...]{\flmxSpan[role=flm.metadata.author.name]{<the name>}}
@@ -21,10 +22,12 @@
 % the date in \normalsize, then 1.5em. Inside the authors block, the lines of
 % an author are centered as the block's other lines. An author's name as it
 % stands; the affiliations, the email address and the notes in \normalsize.
+% The abstract has no registration here: its paragraphs are set as those of
+% the content.
 % A template changes the look with
 %   \flmxDefineBlock{flm.metadata.title}{<begin code>}{<end code>}
-% (likewise flm.metadata.author and flm.metadata.date; the kind token
-% metadata is reached only where a role has no registration) and
+% (likewise flm.metadata.author, flm.metadata.date and flm.metadata.abstract;
+% the kind token metadata is reached only where a role has no registration) and
 %   \flmxDefineSpan{flm.metadata.author.name}{<code over #1, the name>}
 % (likewise flm.metadata.author.affiliation, flm.metadata.author.email and
 % flm.metadata.author.note). The begin code of flm.metadata.author sets the

@@ -86,7 +86,7 @@ use crate::stdlib::backends::latex_recomposed::BACKEND as LATEX_BACKEND;
 use crate::stdlib::backends::pres;
 use crate::stdlib::features::numbering::COUNTERS;
 use crate::stdlib::features::refs::{
-    LabelSpelling, REF_RESOLUTIONS, RefResolutions, RefTargetText, SAFE_LABELS, TARGET_ARG,
+    LabelSpelling, REF_RESOLUTIONS, RefResolutions, RefTargetText, SAFE_LABELS, SiteId, TARGET_ARG,
     TARGET_ARG_ROLE, VALUE_SAFE_LABELS, ValueSafeLabels, lower_reference, read_target_at_lowering,
     stage_spelling, target_spelling,
 };
@@ -131,8 +131,9 @@ pub struct EqrefElement;
 /// [`TARGET_ARG`] without the whitespace around them, and the parsed
 /// [`Label`] if these characters have the form `type:label`. If the argument
 /// is missing or does not consist of characters, the text is empty and there
-/// is no label. The text is not split at commas, unlike the targets of a
-/// `\ref`: an `\eqref` takes one label, and a comma is part of this label.
+/// is no label. The argument is one group of characters and not a list, unlike
+/// that of a `\ref`: an `\eqref` takes one label, and a comma is part of this
+/// label.
 ///
 /// Returns `None` if `node` is not an `\eqref` node. Also returns `None` if
 /// the argument contains a placeholder of a user definition's template, whose
@@ -329,13 +330,15 @@ impl Lower for EqrefRule {
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`] when the label contains a
-/// placeholder of a user definition's template. The user-definitions feature
-/// then expands the uses of this definition instead of writing calls of it
-/// ([a target that holds a template
-/// placeholder](crate::stdlib::features::refs::latex#a-target-that-holds-a-template-placeholder)).
-/// Returns another [`LowerError`] when a table cannot be read, or when a node
-/// cannot be staged.
+/// Returns [`LowerError::NeedsUseSite`] when the label contains a
+/// placeholder of a user definition's template ([a target that holds a template
+/// placeholder](crate::stdlib::features::refs::latex#a-target-that-holds-a-template-placeholder)),
+/// or when the identity of the target depends on where the definition is used
+/// ([a target whose identity depends on the
+/// use](crate::stdlib::features::refs::latex#a-target-whose-identity-depends-on-the-use)).
+/// The user-definitions feature then expands the uses of this definition
+/// instead of writing calls of it. Returns another [`LowerError`] when a table
+/// cannot be read, or when a node cannot be staged.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EqrefLatexRule;
 
@@ -353,7 +356,8 @@ impl Lower for EqrefLatexRule {
             label: None,
         });
         let spelling = if names_an_equation(&target) {
-            target_spelling(lw, &target.text, target.label.as_ref())?
+            // An `\eqref` that refers to an equation declares one site.
+            target_spelling(lw, SiteId { addr: lw.addr(), index: 0 }, &target.text)?
         } else {
             // The same condition as on every other backend, at the same node,
             // so that the one backend whose output a LaTeX compiler reads is
@@ -393,9 +397,10 @@ fn eqref_command(
 ///   of the references feature ([`REF_RESOLUTIONS`]) and the counter table of
 ///   the numbering feature ([`COUNTERS`]).
 /// - [`LATEX_RULE`], the default on the `latex-recomposed` backend, where it
-///   takes precedence over [`RULE`]. It reads the safe labels
-///   ([`SAFE_LABELS`]) and the value names ([`VALUE_SAFE_LABELS`]) of the
-///   references feature.
+///   takes precedence over [`RULE`]. It reads two tables of the references
+///   feature: what is written for the references of the document
+///   ([`SAFE_LABELS`]) and for those of a synthesized value
+///   ([`VALUE_SAFE_LABELS`]).
 ///
 /// Both rules read these tables optionally. If the registry contains the
 /// feature that writes a table, the stage that writes the table runs before
@@ -469,14 +474,14 @@ pub fn register(b: &mut FeatureBuilder<'_>, owner: &FeatureName) -> Result<(), B
         "the references feature's resolutions table, which the `\\eqref` rule reads for the \
          reference point its label refers to",
     )?;
-    // The value names belong to the references feature too, and are read the
-    // same way by the recomposition rule: a target an `\eqref` spliced at
-    // lowering names is written under the name its value gives it.
+    // This table belongs to the references feature too, and is read the same
+    // way by the recomposition rule: the target of an `\eqref` spliced at
+    // lowering is written as the table of its value records.
     b.peer_table::<ValueSafeLabels>(
         VALUE_SAFE_LABELS.name(),
-        "the references feature's value names table (`flm.labels.safe.value`), which the \
-         `\\eqref` recomposition rule reads for the value name of a label that is mentioned \
-         only inside a synthesized value",
+        "the references feature's table of what is written for the references of a synthesized \
+         value (`flm.labels.safe.value`), which the `\\eqref` recomposition rule reads for the \
+         label of an `\\eqref` inside such a value",
     )?;
     // The label an `\eqref` holds is a reference's target, the role the
     // references feature declares; declared as a peer, so that a registry

@@ -33,8 +33,8 @@
 //!
 //! - [`project`] — the projection: [`Projector`], [`ProjectOptions`], the
 //!   free functions [`project_tree`], [`project_node`], [`project_diagnostics`]
-//!   and the others, and [`TableProjection`], through which every table
-//!   projects itself.
+//!   and the others, and [`TableProjection`] and [`StageProjection`], through
+//!   which every table projects itself.
 //! - [`golden`] — golden files: a test's expected output kept in a file,
 //!   compared with [`assert_text_golden`] or [`assert_json_golden`] and
 //!   rewritten when the environment variable [`UPDATE_GOLDEN`] is `1`.
@@ -74,9 +74,9 @@ pub use json::{
 };
 pub use meta::Meta;
 pub use project::{
-    ProjectOptions, Projector, TableProjection, TreeSource, node_ref_value, project_diagnostic,
-    project_diagnostics, project_node, project_nodes, project_payload, project_table,
-    project_tree, tree_ref_value,
+    ProjectOptions, Projector, StageProjection, TableProjection, TreeSource, node_ref_value,
+    project_diagnostic, project_diagnostics, project_node, project_nodes, project_payload,
+    project_table, project_tree, tree_ref_value,
 };
 pub use session::{
     AmbiguousElement, ElementResolver, ElementTable, FALLBACK_GATE_IDENTIFIER, FRAGMENT_IDENTIFIER,

@@ -53,12 +53,10 @@ fn demanding_kept_and_structured_schedules_the_marker_and_structure() {
 }
 
 #[test]
-fn demanding_raw_and_kept_schedules_no_rewrite() {
+fn demanding_raw_and_kept_schedules_the_raw_stage_and_the_marker() {
     let plan = plan(&registry(foo()), &["flm.blocks.raw", "flm.userdefs.kept"]);
-    assert!(plan.rewrites().is_empty());
-    let mut markers = names(&plan.stage_names());
-    markers.sort();
-    assert_eq!(markers, ["flm.blocks.raw", "flm.userdefs.keep"]);
+    assert_eq!(names(&plan.rewrite_names()), ["flm.blocks.raw"]);
+    assert_eq!(names(&plan.stage_names()), ["flm.userdefs.keep"]);
 }
 
 #[test]
@@ -171,7 +169,7 @@ fn raw_refines_blocks_without_being_its_default() {
     let raw = registry.capability_named("flm.blocks.raw").expect("declared");
     assert_eq!(raw.refines, registry.cap_id("flm.blocks"));
     assert!(!raw.default);
-    assert!(raw.table.is_none());
+    assert!(raw.table.is_some());
 }
 
 #[test]

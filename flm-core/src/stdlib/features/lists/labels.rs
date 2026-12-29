@@ -69,6 +69,15 @@ impl CompiledLabel {
         self.names_number
     }
 
+    /// The first placeholder of the template that applies a [placeholder
+    /// function](crate::lang::rewrites::userdefs::PlaceholderFunction), as written
+    /// (`#[f]{arabic}`); `None` for a template without one.
+    pub(super) fn function_placeholder(&self) -> Option<String> {
+        let mut nodes = self.template.tree().root().descendants();
+        let call = nodes.find_map(|node| self.template.function_call(node.id()))?;
+        Some(format!("#{}", call.written))
+    }
+
     /// The compiled template: its tree, its text and its placeholders.
     pub(super) fn template(&self) -> &CompiledTemplate {
         &self.template
@@ -81,7 +90,10 @@ impl CompiledLabel {
     ///
     /// # Errors
     ///
-    /// The instantiation's failure, as text: the content nests too deeply.
+    /// The instantiation's failure, as text: a [placeholder
+    /// function](crate::lang::rewrites::userdefs::PlaceholderFunction) of the
+    /// template (`#[f]{}`) returned an error, or a value that cannot be written, or
+    /// the content nests too deeply.
     pub(super) fn fixed(&self) -> Result<Option<Arc<NodeTree<Flm>>>, String> {
         self.fixed.clone()
     }
@@ -109,7 +121,7 @@ fn at_depth(templates: &[Arc<CompiledLabel>], depth: usize) -> Option<&Arc<Compi
 /// the template language every other `#` begins a placeholder. The rule that
 /// lowers an unnumbered list refuses every template holding one (a number
 /// format as [`LabelNamesNumber`](super::diagnostics::LabelNamesNumber), any
-/// other placeholder as a template that does not compile,
+/// other placeholder, one with a placeholder function included, as
 /// [`BadLabel`](super::diagnostics::BadLabel)) and shows the depth's label
 /// instead. An item's reference point has no language to compile the
 /// template against, and uses this test to decide whether the label beside

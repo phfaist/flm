@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::model::names::Name;
 use crate::model::options::Bind;
 use crate::core::registry::{
@@ -67,8 +67,7 @@ fn settings() -> SettingsDecl {
             on a render request; the values set there are used in place of those of the \
             document for that render.",
         )
-        .merge_entries("styles", || crate::core::settings::named::to_data(&NumberingConfig::default().styles, "name"))
-        .remove_false("styles")
+        .collection("styles", Entries::Records, || crate::core::settings::named::to_data(&NumberingConfig::default().styles, "name"))
         .markup("styles.*.prefix_words")
         .markup("styles.*.delimiters")
         .markup("styles.*.join")

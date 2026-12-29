@@ -6,7 +6,7 @@ use techy::core::node::{NodeRef, NodeTree};
 use techy::error::Diagnostic;
 
 use crate::lang::flm::Flm;
-use crate::lang::mint::arg_is_movable;
+use crate::lang::mint::{arg_is_movable, is_key_vals_value};
 use crate::lang::movable::{CommandPart, tied_nodes};
 use crate::lang::origin::FlmDiagnostics;
 
@@ -15,7 +15,9 @@ use crate::lang::origin::FlmDiagnostics;
 /// tied to its place ([`tied_nodes`]), as the Error
 /// [`TiedToPlace`](crate::lang::movable::TiedToPlace) at that node. The
 /// error names the node that holds the argument as written and the argument,
-/// by its name, or by its position counted from one where it has none.
+/// by its name, or by its position counted from one where it has none. For the
+/// value of a key of a key-value argument, it names the command or environment
+/// that holds the list, and the key.
 ///
 /// Every node of the tree is reached, whatever region it stands in
 /// (mathematics, an opaque wrapper, the argument of another command), and
@@ -31,21 +33,32 @@ pub(super) fn report_tied_in_movable_arguments(tree: &NodeTree<Flm>, diags: &mut
             let Some(content) = node.argument_content_nodes(index) else {
                 continue;
             };
-            let part = argument_part(&node, index);
+            let (holder, part) = place_of(&node, index);
             for tied in tied_nodes(content.iter()) {
-                let condition = tied.condition(&node, part.clone());
+                let condition = tied.condition(&holder, part.clone());
                 diags.push(Diagnostic::error(condition, tied.node.span().clone()));
             }
         }
     }
 }
 
-/// The argument of `node` at position `index`, as an error names it: by its
-/// declared name, or by its position counted from one.
-fn argument_part(node: &NodeRef<'_, Flm>, index: usize) -> CommandPart {
+/// The argument of `node` at position `index`, as an error names it: the
+/// command or environment that holds it, and the part of it that the argument
+/// is, by its declared name, or by its position counted from one.
+///
+/// The node of a value of a key-value argument has no written name, and its
+/// argument is named as the key: the holder is the nearest command or
+/// environment above the list, and the part is the key.
+fn place_of<'t>(node: &NodeRef<'t, Flm>, index: usize) -> (NodeRef<'t, Flm>, CommandPart) {
     let name = node.arguments().and_then(|arguments| arguments.get(index)?.name().map(str::to_string));
-    match name {
+    let is_value = is_key_vals_value(node);
+    let holder = std::iter::successors(Some(*node), |node| node.parent())
+        .find(|node| node.is_callable() && !is_key_vals_value(node))
+        .unwrap_or(*node);
+    let part = match name {
+        Some(key) if is_value => CommandPart::Key(key),
         Some(name) => CommandPart::Argument(name),
         None => CommandPart::Position(index + 1),
-    }
+    };
+    (holder, part)
 }

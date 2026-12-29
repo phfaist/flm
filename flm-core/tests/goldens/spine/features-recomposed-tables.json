@@ -10,6 +10,19 @@
         "ref1": "sec:intro",
         "ref2": "sec:fmt",
         "ref3": "sec:missing"
+      },
+      "points": {
+        "flm.heading@1:1 tree#0/1#0": [
+          "ref1"
+        ],
+        "flm.heading@7:1 tree#0/7#0": [
+          "ref2"
+        ]
+      },
+      "sites": {
+        "flm.ref@45:5 tree#0/56#0": "ref1",
+        "flm.ref@45:22 tree#0/58#0": "ref2",
+        "flm.ref@45:50 tree#0/60#0": "ref3"
       }
     }
   },

@@ -19,7 +19,7 @@
 //!   documentation text or summary, a value that does not apply (an argument's name for an
 //!   argument read by position, the structured syntax of an argument whose parser is a
 //!   feature's own, the trigger of a macro), and the lists and maps that only
-//!   some instances have (an argument's tack-on fields, the scoped packages available in an
+//!   some instances have (an argument's tack-on fields or keys, the scoped packages available in an
 //!   argument and the state events it is read under, the places that make a scoped
 //!   package's command available, the places where the entries of a setting merged entry
 //!   by entry were written).

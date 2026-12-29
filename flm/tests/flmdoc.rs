@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use flm_core::dump::golden::assert_text_golden;
+use serde_json::json;
 
 /// A fresh folder of the test's own, `NAME` under the cargo target's folder for tests,
 /// holding a copy of the document `document` of `tests/documents/flmdoc/`.
@@ -129,7 +130,7 @@ fn a_documentation_item_renders_its_signature_summary_parameters_and_facts() {
         "Its second paragraph, with code.\n\n(read under the state events standard-state, exit-math-context)",
         "{body}\n\nThe first paragraph",
         "Fields\n\n\\label{…} label (flm.refs.defined-label): The label",
-        "Declared by: the feature headings <flm info features/headings>",
+        "Declared by: the feature headings [features/headings]",
     ] {
         assert!(text.contains(expected), "{expected:?} in {text}");
     }
@@ -148,6 +149,61 @@ fn a_documentation_item_renders_its_signature_summary_parameters_and_facts() {
     assert_text_golden(golden("item.html"), &html);
 }
 
+/// The facts of each construct: a value in braces that holds a comma and an `=`, a value
+/// that is an inline list whose items have facts of their own, a value written without
+/// braces, a key given twice (its last value is in effect), a flag, a comma after the last
+/// entry, and a bracket with no entry.
+#[test]
+fn facts_are_written_in_words() {
+    let dir = folder("facts", "facts.flm");
+    let (text, html) = text_and_html(&dir, "facts.flm", &[]);
+    for expected in [
+        "a b: Text (laid out as blocks; read under the state events one (written by x,\ny), two (may be absent); \
+         read as a=b, c). It may be written more than once.",
+        "c: No facts\n",
+        "headings [features/headings], in the scoped package a,\nb\n",
+        "Values, listed\n--------------\n\nAn introduction\n",
+        "name (last, of all), which does not exist: A summary",
+    ] {
+        assert!(text.contains(expected), "{expected:?} in {text}");
+    }
+    assert_text_golden(golden("facts.txt"), &text);
+    assert_text_golden(golden("facts.html"), &html);
+}
+
+/// Every problem of a construct's key–values is an Error, one for each key concerned: the ones
+/// that FLM reports for a key that the construct does not declare, then those of the construct.
+#[test]
+fn the_problems_of_facts_are_errors_at_the_construct() {
+    let dir = folder("facts-invalid", "facts-invalid.flm");
+    let output = flm(&dir, &["-p", "text", "--json-messages", "facts-invalid.flm"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let records = common::records(&output);
+    let reported: Vec<(u64, &str, serde_json::Value)> = records
+        .iter()
+        .filter(|record| record["kind"] == "diagnostic")
+        .map(|record| (common::place(record).1, record["id"].as_str().unwrap(), record["data"].clone()))
+        .collect();
+    let unknown: Vec<(u64, &str, &str)> = reported
+        .iter()
+        .take_while(|(_, id, _)| *id == "flm.key-vals.unknown-key")
+        .map(|(line, _, data)| (*line, data["command"].as_str().unwrap(), data["key"].as_str().unwrap()))
+        .collect();
+    assert_eq!(unknown, [(6, "docitem", "nokey"), (6, "docitem", ""), (9, "\\docparam", "\\emph{k}")]);
+    let expected = [
+        (6, "flmdoc.key-value", json!({ "construct": "docitem", "key": "anchor", "value": "a b" })),
+        (6, "flmdoc.key-value", json!({ "construct": "docitem", "key": "plan", "value": "{\\emph{x}}" })),
+        (6, "flmdoc.key-value", json!({ "construct": "docitem", "key": "modes" })),
+        (6, "flmdoc.key-value", json!({ "construct": "docitem", "key": "places" })),
+        (6, "flmdoc.key-value", json!({ "construct": "docitem", "key": "workflow" })),
+        (6, "flmdoc.key-dependency", json!({ "construct": "docitem", "key": "by", "with": "plan" })),
+        (9, "flmdoc.key-value", json!({ "construct": "\\docparam", "key": "kept" })),
+        (12, "flmdoc.key-value", json!({ "construct": "docentries", "key": "level", "value": "300" })),
+        (13, "flmdoc.key-dependency", json!({ "construct": "\\docentry", "keys": ["owner", "data"] })),
+    ];
+    assert_eq!(reported[unknown.len()..], expected);
+}
+
 /// The arguments read as raw text take any pair of delimiters, so that one holding a brace
 /// alone is written between others: the name and the signature of `\{` between `|…|`, a
 /// parameter's form between `+…+`, a page's path between `(…)`; braces still pair up.
@@ -159,7 +215,7 @@ fn raw_text_between_other_delimiters_may_hold_a_brace_alone() {
         "macro \\{\n\n\\{\n\nWrites an opening brace.",
         "Forms\n\n{: A brace alone",
         "{text} text: A form",
-        "See also: the closing brace <flm info macros/close-brace>",
+        "See also: the closing brace [macros/close-brace]",
     ] {
         assert!(text.contains(expected), "{expected:?} in {text}");
     }
@@ -167,7 +223,7 @@ fn raw_text_between_other_delimiters_may_hold_a_brace_alone() {
         "<div class=\"flm-pres-block flmdoc-item\" id=\"macro-open-brace\" data-flm-kind=\"macro\">",
         "data-flm-display=\"inline\">\\{</code>",
         "data-flm-display=\"block\"><code>\\{</code></pre>",
-        "href=\"flm info macros/close-brace\" data-flm-kind=\"flmdoc.page\"",
+        "data-flm-display=\"inline\">macros/close-brace</code>]</span></span>",
     ] {
         assert!(html.contains(expected), "{expected:?} in {html}");
     }
@@ -175,25 +231,43 @@ fn raw_text_between_other_delimiters_may_hold_a_brace_alone() {
     assert_text_golden(golden("delimiters.html"), &html);
 }
 
-/// `\docref` writes the command that shows the page by default, and the page's path followed
-/// by `.html` under `-O flmdoc.link_style=path`; `command` given explicitly is the default.
+/// `\docref` writes its text and the page's path in brackets by default, with no link, and a
+/// link to the page's path followed by `.html` under `-O flmdoc.link_style=path`; `none` given
+/// explicitly is the default. A reference with an empty text is its path alone.
 #[test]
-fn a_page_link_writes_its_address_as_the_link_style_says() {
+fn a_page_reference_is_written_as_the_link_style_says() {
     let dir = folder("links", "links.flm");
     let (text, html) = text_and_html(&dir, "links.flm", &[]);
-    assert!(text.contains("headings <flm info features/headings>"), "{text}");
-    assert!(html.contains("href=\"flm info features/headings\" data-flm-kind=\"flmdoc.page\""), "{html}");
+    assert!(text.contains("headings [features/headings]"), "{text}");
+    for role in ["flmdoc-ref", "flmdoc-ref-path"] {
+        assert!(html.contains(&format!("<span class=\"flm-pres-span {role}\">")), "{role} in {html}");
+    }
+    assert!(!html.contains("href="), "{html}");
     assert_text_golden(golden("links.txt"), &text);
     assert_text_golden(golden("links.html"), &html);
-    assert_eq!(text_and_html(&dir, "links.flm", &["-O", "flmdoc.link_style=command"]), (text, html));
+    assert_eq!(text_and_html(&dir, "links.flm", &["-O", "flmdoc.link_style=none"]), (text, html));
     let (text, html) = text_and_html(&dir, "links.flm", &["-O", "flmdoc.link_style=path"]);
     assert!(text.contains("headings <features/headings.html>"), "{text}");
     assert!(html.contains("href=\"features/headings.html\" data-flm-kind=\"flmdoc.page\""), "{html}");
     assert_text_golden(golden("links-path.txt"), &text);
     assert_text_golden(golden("links-path.html"), &html);
+    let dir = folder("links-empty-text", "empty-link-text.flm");
+    let text = rendered(&dir, &["-p", "text", "empty-link-text.flm"]);
+    assert_eq!(text.trim_end(), "See [features/headings].");
 }
 
-/// A value of `link_style` that is neither `command` nor `path` is an Error at each
+/// The path of `\docref` is taken as written: a space at its end is a part of the path, in
+/// the brackets and in the address of the link alike.
+#[test]
+fn the_path_of_a_page_reference_is_taken_as_written() {
+    let dir = folder("links-path-space", "path-with-space.flm");
+    let text = rendered(&dir, &["-p", "text", "path-with-space.flm"]);
+    assert_eq!(text.trim_end(), "See the macro [features/literals/macros/ ].");
+    let text = rendered(&dir, &["-p", "text", "-O", "flmdoc.link_style=path", "path-with-space.flm"]);
+    assert_eq!(text.trim_end(), "See the macro <features/literals/macros/ .html>.");
+}
+
+/// A value of `link_style` that is neither `none` nor `path` is an Error at each
 /// `\docref`.
 #[test]
 fn a_link_style_of_another_value_is_an_error_at_each_link() {
@@ -232,7 +306,7 @@ fn the_latex_rendered_backend_writes_the_constructs_and_latex_recomposed_refuses
     assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     let tex = std::fs::read_to_string(dir.join("item.tex")).unwrap();
     assert!(tex.contains("\\begin{flmxBlock}[role=flmdoc.item, kinds={macro}, anchor=macro-section]"), "{tex}");
-    assert!(tex.contains("\\flmxLink[kind=flmdoc.page, href={flm info features/headings}]{headings}"), "{tex}");
+    assert!(tex.contains("\\flmxSpan[role=flmdoc.ref]{headings \\flmxSpan[role=flmdoc.ref.path]{["), "{tex}");
     let output = flm(&dir, &["-p", "latex-recomposed", "-o", "recomposed.tex", "item.flm"]);
     let reported = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(2), "{reported}");

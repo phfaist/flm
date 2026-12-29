@@ -24,9 +24,8 @@ use flm_host::session::{Input, Prepared, Request};
 use flm_host::watch::editor::{CUSTOM, EDITORS, EditorName, Editors};
 use flate2::read::GzDecoder;
 use flm_host::watch::server::{
-    ASSETS, AT, EVENTS, FRONT_MATTER, HELP, HELP_INDEX, HELP_PAGE, OPEN, Port, REBUILD, SETTINGS, SETTINGS_SOURCES, SETTINGS_YAML, ServeError,
-    Server,
-    TOOLS, VIEWER,
+    ASSETS, AT, EVENTS, FRONT_MATTER, HELP, HELP_INDEX, HELP_PAGE, OPEN, PREFERENCES, Port, REBUILD, SETTINGS, SETTINGS_SOURCES,
+    SETTINGS_YAML, ServeError, Server, TOOLS, VIEWER, ViewerServer,
 };
 use flm_host::watch::services::{Help, HelpEntry, HelpError, HelpPage, HelpSegment, NoServices, Services};
 use flm_host::watch::snapshot::Construct;
@@ -183,7 +182,7 @@ fn schema() -> Value {
 fn prepared_schema(files: &Shared) -> Value {
     let prepared = flm_host::session::prepare(request(), Arc::new(files.clone()), &[], &Scope::none())
         .expect("prepared");
-    flm_host::seed::front_matter_schema(&prepared.factories().iter().collect::<Vec<_>>(), prepared.suggestions())
+    prepared.front_matter_schema()
 }
 
 /// The request for `doc/paper.flm`, its output named in a folder (`index.html`, …).
@@ -399,7 +398,7 @@ fn before_a_build_gives_an_output_the_root_is_the_waiting_page_with_the_page_scr
     assert_eq!(answer.header("cache-control"), Some("no-store"));
     let page = String::from_utf8(answer.body).unwrap();
     assert!(page.contains("data-flm-preview-waiting"), "{page}");
-    assert!(page.contains(flm_host::stdpkg::preview::SCRIPT_TEXT), "{page}");
+    assert!(page.contains(flm_host::preview::SCRIPT_TEXT), "{page}");
     assert_eq!(get(preview.address(), "/index.html").status, 404);
     // Once mended, the document's page.
     files.write("doc/paper.flm", DOC);
@@ -411,16 +410,50 @@ fn before_a_build_gives_an_output_the_root_is_the_waiting_page_with_the_page_scr
 
 // --- a page built under `watch` ------------------------------------------------------------------
 
+/// The attribute that the HTML backend writes on the element of the style or script
+/// definition `definition`: `data-flm-def="IDENTIFIER"`.
+fn definition_marker(definition: &str) -> String {
+    format!("{}=\"{definition}\"", flm_core::stdlib::backends::html::page::DEF_ATTRIBUTE)
+}
+
 #[test]
 fn a_page_built_by_the_preview_carries_its_definitions_and_the_places_in_the_source() {
+    use flm_host::preview::{SCRIPT, STYLE};
     let files = Shared::with("doc/paper.flm", DOC);
     let preview = Preview::start(request(), &files);
-    preview.built();
+    let (_, output) = preview.built();
+    let built = String::from_utf8(output.unwrap().entry().unwrap().bytes.clone()).unwrap();
     let page = String::from_utf8(get(preview.address(), "/").body).unwrap();
-    assert_eq!(page.matches("data-flm-def=\"flm.preview.script\"").count(), 1, "{page}");
-    assert_eq!(page.matches("data-flm-def=\"flm.preview.style\"").count(), 1, "{page}");
-    assert!(page.contains(flm_host::stdpkg::preview::SCRIPT_TEXT), "{page}");
+    // A page that holds the page script is served as built.
+    assert_eq!(page, built);
+    assert_eq!(page.matches(&definition_marker(SCRIPT)).count(), 1, "{page}");
+    assert_eq!(page.matches(&definition_marker(STYLE)).count(), 1, "{page}");
+    assert!(page.contains(flm_host::preview::SCRIPT_TEXT), "{page}");
     assert!(page.contains("data-flm-source-span='[\"doc/paper.flm\","), "{page}");
+    preview.stop();
+}
+
+#[test]
+fn a_page_whose_template_writes_no_scripts_is_served_followed_by_the_script_and_its_stylesheet() {
+    use flm_host::preview::{SCRIPT, SCRIPT_TEXT, STYLE_TEXT};
+    let files = Shared::with("doc/paper.flm", DOC);
+    let mut request = request();
+    request.options.push(flm_host::settings::CommandLineSetting::new("compose.template=none", "test"));
+    let preview = Preview::start(request, &files);
+    let (_, output) = preview.built();
+    let output = output.expect("an output");
+    let entry = output.entry().expect("an entry");
+    let built = String::from_utf8(entry.bytes.clone()).unwrap();
+    assert!(!built.contains(&definition_marker(SCRIPT)), "{built}");
+    for target in ["/", "/index.html"] {
+        let answer = get(preview.address(), target);
+        assert_eq!(answer.status, 200, "{target}");
+        assert_eq!(answer.header("content-type"), Some("text/html; charset=utf-8"), "{target}");
+        let page = String::from_utf8(answer.body).unwrap();
+        assert!(page.starts_with(&built), "{target}: {page}");
+        assert_eq!(page.matches(SCRIPT_TEXT).count(), 1, "{target}: {page}");
+        assert!(page.contains(STYLE_TEXT), "{target}: {page}");
+    }
     preview.stop();
 }
 
@@ -456,6 +489,9 @@ fn a_client_is_told_the_build_first_then_every_update_in_order_and_two_clients_t
             "panel_side": "right",
             "panel_width": null,
             "panel_height": null,
+            "html_zoom": 100,
+            "pdf_zoom": null,
+            "controls_size": "normal",
             "unreadable": null,
         })
     );
@@ -597,6 +633,97 @@ fn a_change_through_one_server_reaches_the_pages_of_every_server_given_the_same_
     assert_eq!((&viewer["viewer"]["theme"], &viewer["viewer"]["wrap_lines"]), (&json!("dark"), &json!(false)));
     assert_eq!(&Client::connect(second.address()).next_named("hello")["viewer"], &viewer["viewer"]);
     second.stop();
+}
+
+/// The server of the viewer settings alone, for the viewer settings `viewer`, at a port the
+/// system chooses.
+fn viewer_server(viewer: &SharedViewer) -> ViewerServer {
+    ViewerServer::start(Port::Exactly(0), Editors::none(), viewer).expect("the server starts")
+}
+
+#[test]
+fn the_server_of_the_viewer_settings_alone_serves_the_preferences_page_and_its_files() {
+    let server = viewer_server(&in_memory());
+    assert_eq!(server.url(), format!("http://{}{PREFERENCES}", server.address()));
+    let page = send(server.address(), "GET", PREFERENCES, &[("Accept-Encoding", "gzip")], b"");
+    assert_eq!((page.status, page.header("content-type")), (200, Some("text/html; charset=utf-8")));
+    let page = String::from_utf8(decoded(&page)).unwrap();
+    for asset in ["tools.js", "tools.css"] {
+        assert!(page.contains(&format!("\"{ASSETS}{asset}\"")), "{page}");
+        let answer = get(server.address(), &format!("{ASSETS}{asset}"));
+        assert_eq!(answer.status, 200, "{asset}");
+    }
+    // Nothing of a document: no output, no tools page of a document.
+    for target in ["/", "/index.html", TOOLS, HELP, SETTINGS] {
+        assert_eq!(get(server.address(), target).status, 404, "{target}");
+    }
+}
+
+#[test]
+fn the_first_message_of_the_server_of_the_viewer_settings_alone_gives_no_build_and_the_viewer_settings() {
+    let home = home("alone");
+    let file = path_in(&home);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{"theme": "dark"}"#).unwrap();
+    let server = viewer_server(&SharedViewer::new(ViewerFile::read(Some(file))));
+    let hello = Client::connect(server.address()).next_named("hello");
+    assert!(hello["server"].is_string(), "{hello}");
+    assert_eq!(hello["build"], Value::Null);
+    let names: Vec<&str> = hello["editors"].as_array().unwrap().iter().map(|editor| editor["name"].as_str().unwrap()).collect();
+    assert_eq!(names, EDITORS.iter().copied().chain([CUSTOM]).collect::<Vec<_>>());
+    assert_eq!(hello["viewer"]["theme"], "dark");
+    assert_eq!(hello["viewer"]["html_zoom"], 100);
+}
+
+#[test]
+fn a_change_through_the_server_of_the_viewer_settings_alone_reaches_a_document_s_pages_and_the_reverse() {
+    let home = home("alone_and_document");
+    let file = path_in(&home);
+    let viewer = SharedViewer::new(ViewerFile::read(Some(file.clone())));
+    let alone = viewer_server(&viewer);
+    let files = Shared::with("doc/paper.flm", DOC);
+    let preview = Preview::start_with_viewer(request(), &files, &viewer);
+    preview.built();
+    let (mut preferences, mut document) = (Client::connect(alone.address()), Client::connect(preview.address()));
+    preferences.next_named("hello");
+    document.next_named("hello");
+    // From the Preferences page to the document's pages.
+    let answer = change_viewer(alone.address(), json!({ "theme": "dark" }));
+    assert_eq!(answer.status, 204, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(document.next_named("viewer")["viewer"]["theme"], "dark");
+    assert_eq!(preferences.next_named("viewer")["viewer"]["theme"], "dark");
+    // From a document's page to the Preferences page.
+    let answer = change_viewer(preview.address(), json!({ "controls_size": "large" }));
+    assert_eq!(answer.status, 204, "{}", String::from_utf8_lossy(&answer.body));
+    let viewer = preferences.next_named("viewer");
+    assert_eq!((&viewer["viewer"]["theme"], &viewer["viewer"]["controls_size"]), (&json!("dark"), &json!("large")));
+    assert_eq!(document.next_named("viewer")["viewer"], viewer["viewer"]);
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written, json!({ "theme": "dark", "controls_size": "large" }));
+    assert_eq!(&Client::connect(alone.address()).next_named("hello")["viewer"], &viewer["viewer"]);
+    // Once the server of the viewer settings alone stops, the document's server goes on.
+    drop(alone);
+    let answer = change_viewer(preview.address(), json!({ "wrap_lines": false }));
+    assert_eq!(answer.status, 204, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(document.next_named("viewer")["viewer"]["wrap_lines"], false);
+    preview.stop();
+}
+
+#[test]
+fn the_server_of_the_viewer_settings_alone_refuses_a_change_from_a_page_of_another_origin() {
+    let home = home("alone_origin");
+    let file = path_in(&home);
+    let server = viewer_server(&SharedViewer::new(ViewerFile::read(Some(file.clone()))));
+    let body = json!({ "theme": "dark" }).to_string();
+    for origin in ["http://example.com", "null", "http://localhost:1"] {
+        let answer = send(server.address(), "POST", VIEWER, &[("Origin", origin)], body.as_bytes());
+        let reason = String::from_utf8(answer.body).unwrap();
+        assert_eq!(answer.status, 403, "{origin}: {reason}");
+    }
+    assert!(!file.exists());
+    let own = format!("http://{}", server.address());
+    assert_eq!(send(server.address(), "POST", VIEWER, &[("Origin", &own)], body.as_bytes()).status, 204);
+    assert!(file.exists());
 }
 
 #[test]
@@ -1214,7 +1341,7 @@ fn the_settings_state_gives_each_value_in_effect_with_its_origin() {
     let files = Shared::with("doc/paper.flm", USES_NOTES);
     files.write("ext/notes.yaml", NOTES);
     let mut request = request();
-    request.extension_folders = vec![flm_host::packages::ExtensionFolder { path: String::from("ext"), required: false }];
+    request.extension_folders = vec![flm_host::extensions::ExtensionFolder { path: String::from("ext"), required: false }];
     request.options.push(flm_host::settings::CommandLineSetting::new("text.width=72", "-O text.width=72"));
     request.math = Some(flm_host::session::GivenMath::new(
         flm_host::seed::MathChoice::processor("passthrough"),
@@ -1277,7 +1404,7 @@ fn after_a_failed_preparation_the_settings_state_keeps_what_follows_from_the_pac
     let files = Shared::with("doc/paper.flm", USES_NOTES);
     files.write("ext/notes.yaml", NOTES);
     let mut request = request();
-    request.extension_folders = vec![flm_host::packages::ExtensionFolder { path: String::from("ext"), required: false }];
+    request.extension_folders = vec![flm_host::extensions::ExtensionFolder { path: String::from("ext"), required: false }];
     let preview = Preview::start(request.clone(), &files);
     preview.built();
     let state_after = |text: &str| {
@@ -1297,8 +1424,7 @@ fn after_a_failed_preparation_the_settings_state_keeps_what_follows_from_the_pac
     assert!(reason.starts_with("doc/paper.flm:"), "{reason}");
     assert_eq!(failed["schema_current"], true);
     let found = flm_host::session::document_packages(request, Arc::new(files.clone()), &[]).expect("found");
-    let schema = flm_host::seed::front_matter_schema(&found.factories.iter().collect::<Vec<_>>(), &found.suggestions);
-    assert_eq!(failed["schema"], schema);
+    assert_eq!(failed["schema"], found.front_matter_schema());
     let packages = failed["choices"]["packages"].as_array().unwrap();
     assert!(packages.contains(&json!({ "name": "notes" })), "{packages:?}");
     assert_eq!(failed["in_effect"], succeeded["in_effect"]);
@@ -1332,7 +1458,7 @@ fn preview_with(files: &Shared, doc: &str, extensions: &[(&str, &str)]) -> Previ
         files.write(&format!("defs/{name}/flmextension.yaml"), manifest);
     }
     let mut request = request();
-    request.extension_folders = vec![flm_host::packages::ExtensionFolder { path: String::from("defs"), required: false }];
+    request.extension_folders = vec![flm_host::extensions::ExtensionFolder { path: String::from("defs"), required: false }];
     let preview = Preview::start(request, files);
     preview.built();
     preview
@@ -1389,13 +1515,32 @@ fn the_state_gives_the_origin_of_each_setting_of_a_compose_template() {
     preview.stop();
 }
 
+/// A document whose front matter writes one field of the footnote kind, whose other fields
+/// come from the program's defaults and from the feature's own entry.
+const TITLED: &str = "---\nflm:\n  features:\n    xnotes:\n      kinds:\n        footnote: {heading_title: Remarks}\n---\nHello.\n";
+
+#[test]
+fn the_state_gives_the_origin_of_each_field_of_an_entry_of_a_collection_of_records() {
+    let preview = preview_with(&Shared::default(), TITLED, &[]);
+    let state: Value = serde_json::from_slice(&get(preview.address(), SETTINGS).body).unwrap();
+    let kinds = &state["in_effect"]["features"]["xnotes"]["keys"]["kinds"];
+    let fields = &kinds["entries"]["footnote"]["entries"];
+    assert_eq!(fields["heading_title"]["origin"]["source"], "front_matter", "{kinds}");
+    assert_eq!(fields["mark"]["origin"]["source"], "defaults", "{kinds}");
+    // A field of the feature's own entry, which no source writes, has no origin.
+    assert_eq!(kinds["value"]["footnote"]["commands"], json!(["footnote"]), "{kinds}");
+    assert!(fields.get("commands").is_none(), "{kinds}");
+    preview.stop();
+}
+
 #[test]
 fn the_sources_of_a_value_are_listed_lowest_rank_first_with_the_one_in_effect() {
-    let doc = "---\nflm:\n  use: [upper]\n  features:\n    citations: {heading_level: 4}\n---\nHello.\n";
-    let lower = "flm:\n  features:\n    citations: {heading_level: 2}\n";
-    let upper = "flm:\n  use: [lower]\n  features:\n    citations: {heading_level: 3}\n";
-    let preview = preview_with(&Shared::default(), doc, &[("lower", lower), ("upper", upper)]);
-    let answer = sources(preview.address(), "/flm/features/citations/heading_level");
+    let written = |name: &str| format!("floats: {{types: {{figure: {{caption_name: {name}}}}}}}");
+    let doc = format!("---\nflm:\n  use: [upper]\n  features:\n    {}\n---\nHello.\n", written("Img."));
+    let lower = format!("flm:\n  features:\n    {}\n", written("Ill."));
+    let upper = format!("flm:\n  use: [lower]\n  features:\n    {}\n", written("Pic."));
+    let preview = preview_with(&Shared::default(), &doc, &[("lower", lower.as_str()), ("upper", upper.as_str())]);
+    let answer = sources(preview.address(), "/flm/features/floats/types/figure/caption_name");
     let listed: Vec<(Value, Value, Value, Value)> = answer["sources"]
         .as_array()
         .unwrap_or_else(|| panic!("{answer}"))
@@ -1403,30 +1548,92 @@ fn the_sources_of_a_value_are_listed_lowest_rank_first_with_the_one_in_effect() 
         .map(|write| (write["value"].clone(), write["origin"]["source"].clone(), write["origin"]["extension"].clone(), write["in_effect"].clone()))
         .collect();
     let expected = vec![
-        (json!(1), json!("defaults"), Value::Null, json!(false)),
-        (json!(2), json!("package"), json!("lower"), json!(false)),
-        (json!(3), json!("package"), json!("upper"), json!(false)),
-        (json!(4), json!("front_matter"), Value::Null, json!(true)),
+        (json!("Fig."), json!("defaults"), Value::Null, json!(false)),
+        (json!("Ill."), json!("package"), json!("lower"), json!(false)),
+        (json!("Pic."), json!("package"), json!("upper"), json!(false)),
+        (json!("Img."), json!("front_matter"), Value::Null, json!(true)),
     ];
     assert_eq!(listed, expected, "{answer}");
-    assert_eq!((&answer["value"], &answer["origin"]["source"]), (&json!(4), &json!("front_matter")), "{answer}");
+    assert_eq!((&answer["value"], &answer["origin"]["source"]), (&json!("Img."), &json!("front_matter")), "{answer}");
     preview.stop();
 }
 
 #[test]
 fn a_write_inside_a_value_decided_whole_copies_the_other_values_of_the_package() {
-    let pair = "flm:\n  features:\n    compose:\n      template: {html: simple, text: none}\n";
+    // The entries of `magnification` are replaced whole.
+    let pair = "flm:\n  features:\n    graphics:\n      magnification: {html: {raster: 2, vector: 3}}\n";
     let files = Shared::default();
     let preview = preview_with(&files, "---\nflm:\n  use: [pair]\n---\nHello.\n", &[("pair", pair)]);
-    let copied = json!([{ "path": ["flm", "features", "compose", "template", "text"], "value": "none" }]);
-    assert_eq!(sources(preview.address(), "/flm/features/compose/template/html")["write_copies"], copied);
-    let path = json!(["flm", "features", "compose", "template", "html"]);
-    let answer = change(preview.address(), json!({ "revision": revision(preview.address()), "changes": [{ "path": path, "value": "none" }] }));
+    let copied = json!([{ "path": ["flm", "features", "graphics", "magnification", "html", "vector"], "value": 3 }]);
+    assert_eq!(sources(preview.address(), "/flm/features/graphics/magnification/html/raster")["write_copies"], copied);
+    let path = json!(["flm", "features", "graphics", "magnification", "html", "raster"]);
+    let answer = change(preview.address(), json!({ "revision": revision(preview.address()), "changes": [{ "path": path, "value": 4 }] }));
     assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
     assert_eq!(serde_json::from_slice::<Value>(&answer.body).unwrap(), json!({ "copied": copied }));
     let state: Value = serde_json::from_slice(&get(preview.address(), SETTINGS).body).unwrap();
-    let written = json!({ "use": ["pair"], "features": { "compose": { "template": { "html": "none", "text": "none" } } } });
+    let written = json!({ "use": ["pair"], "features": { "graphics": { "magnification": { "html": { "raster": 4, "vector": 3 } } } } });
     assert_eq!(state["front_matter"]["flm"], written, "{state}");
+    preview.stop();
+}
+
+/// Sets the compose template of `html` to `none` from the page, in a document that uses an
+/// extension whose `compose.template` is `template`. `own` holds the lines that the
+/// document's front matter writes under `flm` after `use`.
+/// Returns the settings state of the build that follows, and the values copied, which the
+/// sources of the value announce as the answer to the change gives them.
+fn after_a_template_for_html(template: &str, own: &str) -> (Value, Value) {
+    let names = format!("flm:\n  features:\n    compose: {{template: {template}}}\n");
+    let doc = format!("---\nflm:\n  use: [names]\n{own}---\nHello.\n");
+    let preview = preview_with(&Shared::default(), &doc, &[("names", names.as_str())]);
+    let announced = sources(preview.address(), "/flm/features/compose/template/html")["write_copies"].clone();
+    let path = json!(["flm", "features", "compose", "template", "html"]);
+    let answer = change(preview.address(), json!({ "revision": revision(preview.address()), "changes": [{ "path": path, "value": "none" }] }));
+    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(serde_json::from_slice::<Value>(&answer.body).unwrap(), json!({ "copied": announced }));
+    preview.handle.build_again();
+    preview.built();
+    let state = serde_json::from_slice(&get(preview.address(), SETTINGS).body).unwrap();
+    preview.stop();
+    (state, announced)
+}
+
+#[test]
+fn the_template_of_one_output_is_written_alone_over_maps() {
+    let (state, copied) = after_a_template_for_html("{text: none}", "");
+    assert_eq!(copied, json!([]));
+    let compose = &state["front_matter"]["flm"]["features"]["compose"];
+    assert_eq!(compose, &json!({ "template": { "html": "none" } }), "{state}");
+    // Each other output keeps the name of its own source.
+    let template = &state["in_effect"]["features"]["compose"]["keys"]["template"];
+    let expected = json!({ "html": "none", "text": "none", "latex-recomposed": "simple", "latex-rendered": "simple" });
+    assert_eq!(template["value"], expected, "{template}");
+    let source = |output: &str| template["entries"][output]["origin"]["source"].clone();
+    assert_eq!((source("html"), source("text"), source("latex-rendered")), (json!("front_matter"), json!("package"), json!("defaults")));
+}
+
+#[test]
+fn the_template_of_one_output_is_written_with_the_other_outputs_over_a_single_name() {
+    let written = json!({ "template": { "html": "none", "text": "simple", "latex-recomposed": "simple", "latex-rendered": "simple" } });
+    // The single name is the package's, or the front matter's own, which the map replaces.
+    let own = "  features:\n    compose: {template: simple}\n";
+    for (template, own) in [("simple", ""), ("{text: none}", own)] {
+        let (state, copied) = after_a_template_for_html(template, own);
+        assert_eq!(copied.as_array().map(Vec::len), Some(3), "{copied}");
+        let compose = &state["front_matter"]["flm"]["features"]["compose"];
+        assert_eq!(compose, &written, "{state}");
+    }
+}
+
+#[test]
+fn an_output_that_no_source_lists_has_the_library_s_default_template() {
+    // The front matter's map replaces the name of the package, and lists `html` alone.
+    let names = "flm:\n  features:\n    compose: {template: simple}\n";
+    let doc = "---\nflm:\n  use: [names]\n  features:\n    compose: {template: {html: simple}}\n---\nHello.\n";
+    let preview = preview_with(&Shared::default(), doc, &[("names", names)]);
+    let state: Value = serde_json::from_slice(&get(preview.address(), SETTINGS).body).unwrap();
+    assert_eq!(state["in_effect"]["features"]["compose"]["keys"]["template"]["value"], json!({ "html": "simple" }), "{state}");
+    assert_eq!(state["choices"]["default_template"], "none", "{state}");
+    assert_eq!(sources(preview.address(), "/flm/features/compose/template/text")["default"], "none");
     preview.stop();
 }
 
@@ -1446,7 +1653,7 @@ fn a_write_of_one_setting_of_a_compose_template_copies_nothing() {
 
 #[test]
 fn after_a_failed_preparation_a_write_that_would_copy_a_value_is_refused() {
-    let pair = "flm:\n  features:\n    compose:\n      template: {html: simple, text: none}\n";
+    let pair = "flm:\n  features:\n    graphics:\n      magnification: {html: {raster: 2, vector: 3}}\n";
     let files = Shared::default();
     let preview = preview_with(&files, "---\nflm:\n  use: [pair]\n---\nHello.\n", &[("pair", pair)]);
     let html = json!(["flm", "features", "compose", "template", "html"]);
@@ -1464,8 +1671,9 @@ fn after_a_failed_preparation_a_write_that_would_copy_a_value_is_refused() {
     };
     let set = json!({ "path": html, "value": "none" });
     let remove = json!({ "path": html, "remove": true });
-    // The package gives the names.
-    assert_eq!(answer_with("", set.clone()), (409, false));
+    // The package gives both magnifications of `html`, which are replaced together.
+    let raster = json!({ "path": ["flm", "features", "graphics", "magnification", "html", "raster"], "value": 4 });
+    assert_eq!(answer_with("", raster), (409, false));
     // The front matter writes a single name.
     let single = "    compose: {template: simple}\n";
     assert_eq!(answer_with(single, set.clone()), (409, false));
@@ -1489,7 +1697,7 @@ fn a_package_s_description_and_values_are_its_own() {
     files.write("ext/@acme/notes.yaml", SCOPED);
     files.write("ext/notes.yaml", UNUSED);
     let mut request = request();
-    request.extension_folders = vec![flm_host::packages::ExtensionFolder { path: String::from("ext"), required: false }];
+    request.extension_folders = vec![flm_host::extensions::ExtensionFolder { path: String::from("ext"), required: false }];
     let preview = Preview::start(request, &files);
     preview.built();
     // The description goes with the extension in use, never with another of the same stem.

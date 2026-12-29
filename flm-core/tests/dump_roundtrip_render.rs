@@ -8,12 +8,14 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::lang::text::plain_text_of;
 use flm_core::core::registry::FlmRegistry;
 use flm_core::core::run::{Externals, RunOptions};
 use flm_core::dump::session::PayloadReaders;
-use flm_core::model::doc::{Doc, DocContent, Fragment};
+use flm_core::model::doc::{DocContent, Fragment};
 use flm_core::model::element::ElementSpec;
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig};
 use flm_core::core::run::Run;
@@ -41,7 +43,7 @@ fn elements(registry: &Arc<FlmRegistry>) -> Vec<Arc<ElementSpec>> {
 fn run_of_fragment(registry: &Arc<FlmRegistry>, fragment: Arc<Fragment>) -> Run {
     let mut content = DocContent::new();
     content.place(fragment);
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), registry));
     let plan = text_plan(registry, &overrides(None, UnresolvedRefs::Error));
     pipeline::run_with(&doc, &plan, Externals::none(), &RunOptions::sequential())
 }

@@ -21,9 +21,9 @@
 //!   output depends on; see [style and script
 //!   definitions](crate::guide::concepts_overview#style-and-script-definitions)).
 //!   A host that embeds the content in a page of its own reads this table, the
-//!   table `flm.output.html.pieces` ([`HtmlPieces`]) of the pieces (document-level
-//!   values a backend places beside the content, such as the title;
-//!   [`Piece`](crate::core::piece::Piece)), and the definitions table
+//!   table `flm.output.html.pieces` ([`HtmlPieces`]) of the pieces (the parts
+//!   of the output a backend places beside the content, such as the title;
+//!   [`crate::core::piece`]), and the definitions table
 //!   `flm.html.definitions` ([`DEFINITIONS_TABLE`]).
 //!
 //! The page is assembled from output regions ([`Regions`](crate::core::region::Regions)):
@@ -96,6 +96,10 @@
 //!   requires reaches the page, the table `flm.html.definitions` it writes, and
 //!   the conditions `flm.html.unknown-requirement`,
 //!   `flm.html.unknown-definition` and `flm.html.definition-not-inlinable`.
+//! - [`mod@effective_settings`] — the table `flm.html.effective-settings`
+//!   ([`EFFECTIVE_SETTINGS`], [`HtmlEffectiveSettings`]): the setting
+//!   `root_heading_level`, with the value in effect for the render, for a
+//!   compose template or a stage that depends on it.
 //! - [`mod@mathjax`] — the formula renderer's script definition
 //!   `flm.html.mathjax`, what its shipped configuration does, and the
 //!   configuration a host writes for itself when it renders mathematics written
@@ -114,6 +118,7 @@ pub mod address;
 pub mod construct;
 pub mod conventions;
 pub mod defs;
+pub mod effective_settings;
 pub mod emit;
 pub mod escape;
 pub mod feature;
@@ -139,6 +144,7 @@ pub use conventions::{
     AUXILIARY_CLASSES, CONTENT_CLASS, CONVENTIONS, Convention, LIST_LABEL_CLASS, TagRule,
     UNKNOWN_MARKER_CLASS, markdown_table,
 };
+pub use effective_settings::{EFFECTIVE_SETTINGS, EFFECTIVE_SETTINGS_STAGE, HtmlEffectiveSettings};
 pub use emit::{
     AddressRefused, EmittedTree, InvalidName, NestingTooDeep,
     NoWorkerThread, RefusedInMath, emit_tree,

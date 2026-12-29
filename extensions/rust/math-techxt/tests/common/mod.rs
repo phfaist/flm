@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{
     FlmRegistry, PackageEntry, PackageFactory, PackageResolver, RegistryBuildError, RegistryBuilder, RegistryInputs,
@@ -15,7 +16,7 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
 use flm_core::model::addr::TreeId;
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::names::BackendName;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::lowering::lowered_table;
@@ -183,7 +184,7 @@ pub fn run_with(registry: &Arc<FlmRegistry>, workflow: &str, text: &str, overrid
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

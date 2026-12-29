@@ -281,9 +281,9 @@ fn a_run_in_title_that_already_ends_in_punctuation_takes_no_second_stop() {
     assert_eq!(html.matches("flm-pres-deco-runin").count(), 3, "{html}");
     // `Why?` and `Done.` end in punctuation of their own and take nothing;
     // `Note` takes the period.
-    assert!(html.contains("Why?</span></span>Because."), "{html}");
-    assert!(html.contains("Note</span>.</span>Something."), "{html}");
-    assert!(html.contains("Done.</span></span>Finished."), "{html}");
+    assert!(html.contains("Why?</span></span></span>Because."), "{html}");
+    assert!(html.contains("Note</span></span>.</span>Something."), "{html}");
+    assert!(html.contains("Done.</span></span></span>Finished."), "{html}");
     assert_golden("headings-runin-punctuation.html", &html);
 }
 
@@ -304,8 +304,8 @@ fn a_run_in_title_ending_in_emphasis_is_read_through_to_its_last_character() {
     );
     assert_only_unchecked_output(&run);
     let html = fragment(&run);
-    assert!(html.contains("this</em></span>.</span>Text."), "{html}");
-    assert!(html.contains("that!</em></span></span>More."), "{html}");
+    assert!(html.contains("this</em></span></span>.</span>Text."), "{html}");
+    assert!(html.contains("that!</em></span></span></span>More."), "{html}");
 }
 
 #[test]
@@ -351,12 +351,12 @@ fn the_stop_after_a_run_in_heading_is_a_render_option() {
         fragment(&run)
     };
     let colon = under(":");
-    assert!(colon.contains("Note</span>:</span>"), "{colon}");
+    assert!(colon.contains("Note</span></span>:</span>"), "{colon}");
     let none = under("");
-    assert!(none.contains("Note</span></span>"), "{none}");
+    assert!(none.contains("Note</span></span></span>"), "{none}");
     // The stop is document text like any other: it reaches the page escaped.
     let ampersand = under(" &");
-    assert!(ampersand.contains("Note</span> &amp;</span>"), "{ampersand}");
+    assert!(ampersand.contains("Note</span></span> &amp;</span>"), "{ampersand}");
 }
 
 #[test]

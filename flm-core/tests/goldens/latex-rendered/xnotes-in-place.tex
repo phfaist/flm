@@ -1,7 +1,7 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.0bee7603.sty
+% flm: latex-rendered; style file flmx.6da4719e.sty
 \documentclass{article}
-\usepackage{flmx.0bee7603}
+\usepackage{flmx.6da4719e}
 \begin{document}
 The claim holds in every case.\flmxXnote[kind=footnote, anchor=fn-1, doc-role=footnote]{\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{1}}{Except
 the empty one, which we exclude by convention.} The next sentence goes on.
@@ -30,9 +30,9 @@ And after.}
 
 Done.
 \end{document}
-% ===== latex-rendered:style flmx.0bee7603.sty =====
+% ===== latex-rendered:style flmx.6da4719e.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.0bee7603}
+\ProvidesPackage{flmx.6da4719e}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -456,16 +456,16 @@ Done.
 % note's mark in the running text, a superscript span of role
 % flm.xnotes.xnote.mark holding a link of kind xnote to the note; the notes
 % are a block of role flm.xnotes.<kind>.list, kind tokens xnotes and the
-% kind's name, holding the kind's title as an unnumbered heading and a
-% labeled list, each item's label a superscript span of role
-% flm.xnotes.entry.mark:
+% kind's name, holding the heading of the list (by default its title, an
+% unnumbered heading of the heading kind backmatter) and a labeled list,
+% each item's label a superscript span of role flm.xnotes.entry.mark:
 %   Text.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark,
 %     anchor=fnref-1]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1,
 %     doc-role=noteref, label={Footnote 1}]{1}}
 %   ...
 %   \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote},
 %     doc-role=endnotes]
-%   \flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 %   \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[style=superscript,
 %     role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]

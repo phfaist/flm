@@ -330,7 +330,7 @@ fn an_annotation_cut_inside_a_list_item_and_inside_a_footnote() {
     assert_eq!(printed("\\begin{itemize}\\item a \\phf[b\n\nc] d\\end{itemize}"), "• a [PhF: b\n\n  c] d\n");
     assert_eq!(
         printed("x\\footnote{a \\phf{b\n\nc} d}"),
-        "x¹\n\nFootnotes\n---------\n\n¹ a [PhF] b\n\n  c d\n"
+        "x¹\n\nFootnotes\n=========\n\n¹ a [PhF] b\n\n  c d\n"
     );
 }
 

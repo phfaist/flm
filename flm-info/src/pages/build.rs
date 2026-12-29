@@ -628,6 +628,7 @@ pub(super) fn namespace_label(namespace: &str) -> (&'static str, &'static str) {
         "script" => ("Script", "Scripts"),
         "settings-key" => ("Settings key", "Settings keys"),
         "argument-role" => ("Argument role", "Argument roles"),
+        "placeholder-function" => ("Placeholder function", "Placeholder functions"),
         _ => ("Entity", "Entities"),
     }
 }

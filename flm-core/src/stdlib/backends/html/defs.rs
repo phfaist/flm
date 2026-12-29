@@ -12,8 +12,8 @@
 //! On this backend the delivery is decided here:
 //!
 //! 1. Each tree's emission and the emission of each
-//!    [piece](crate::core::piece::Piece) (a document-level value placed beside
-//!    the content) record the identifiers
+//!    [piece](crate::core::piece) (a part of the output placed beside the
+//!    content) record the identifiers
 //!    their HTML requires (`flm.output.html`, `flm.output.html.pieces`).
 //! 2. The stage [`ResolveDefinitionsStage`] collects them, adds the identifiers
 //!    the host requires for the whole page (the render option

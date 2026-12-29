@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::namespaces::Family;
 use super::workflows::planned_stage;
-use super::{ElementValueView, Environment, PlannedStageView, is_empty, summary_of};
+use super::{ElementValueView, Environment, PlannedStageView, is_empty, piece_owner, summary_of};
 
 impl Environment {
     /// The entity called `name` in the namespace called `namespace` (one of the names
@@ -113,6 +113,9 @@ impl Environment {
                     view
                 })
                 .into_iter()
+                .chain(registry.assembly_stages().iter().filter(|entry| entry.decl.name == *name).map(|entry| {
+                    declaration(Some(&entry.owner), &entry.decl.docs).with_data(serde_json::to_value(&entry.decl).ok())
+                }))
                 .collect(),
             Family::LoweringRule => registry
                 .rules()
@@ -168,10 +171,7 @@ impl Environment {
                 .collect(),
             Family::Piece => declared_pieces(registry)
                 .filter(|piece| piece.name == name)
-                .map(|piece| {
-                    let owner = registry.table_named(piece.table.name()).map(|table| table.def.owner.to_string());
-                    declaration(owner.as_deref(), &piece.docs)
-                })
+                .map(|piece| declaration(piece_owner(registry, piece).as_deref(), &piece.docs))
                 .collect(),
             Family::Style => registry
                 .styles()
@@ -212,6 +212,12 @@ impl Environment {
                 .iter()
                 .filter(|role| role.name == *name)
                 .map(|role| declaration(Some(&role.owner), &role.docs))
+                .collect(),
+            Family::PlaceholderFunction => registry
+                .lang()
+                .placeholder_function(name)
+                .map(|function| declaration(Some(function.owner()), function.docs()))
+                .into_iter()
                 .collect(),
         }
     }
@@ -312,7 +318,8 @@ pub struct EntityDeclarationView {
     /// For a table, the stages that write it, in registration order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub written_by: Vec<String>,
-    /// For a stage, whether the plan in view schedules it; absent without a plan in view.
+    /// For a stage, whether the plan in view schedules it; absent without a plan in view,
+    /// and for an assembly stage, which runs when a document is made and in no plan.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<StageStatusView>,
 }

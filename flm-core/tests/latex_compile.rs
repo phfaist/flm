@@ -128,6 +128,16 @@
 //! some to several targets. `refs-no-hook-cleveref.tex` writes `\cref` and
 //! `\Cref`, with the heading hook off too, and loads `cleveref` (after
 //! `hyperref`, which it must follow) through the style file's own requests.
+//! Its theorem kinds count in counters of their own: `cleveref` names a
+//! reference by the type its label records, and for a kind in the shared
+//! counter that type depends on the installation (the kind where
+//! `cleveref`'s support for `amsthm` sets it, the shared counter `flmtheorem`
+//! under the kernel's first aid for `cleveref` of LaTeX 2024-11-01), so a
+//! `cleveref` reference to such a kind is not compiled here. The style file
+//! also holds the author's `\crefname` for the kind `exercise`, for which
+//! `cleveref` has no name of its own: it takes the name from the title of the
+//! theorem, but not under the kernel's first aid of LaTeX 2026-11-01, where a
+//! reference to such a kind prints `??`.
 //! A test compiles both, reads what the references print, and reads from the
 //! log that the second never loads `zref-clever`.
 //!
@@ -2334,6 +2344,40 @@ fn blank() -> Golden {
     split(&fs::read_to_string(goldens().join("userdefs-blank.tex")).expect("the golden"))
 }
 
+/// The golden whose three definitions ask whether an argument was provided and whether it
+/// holds as a truth value: `\flmUDp`, `\flmUDt`, and `\flmUDw`, whose calls pack their
+/// arguments.
+fn provided_and_truth() -> Golden {
+    split(
+        &fs::read_to_string(goldens().join("userdefs-provided-and-truth.tex")).expect("the golden"),
+    )
+}
+
+/// The `count` calls that the recomposed LaTeX of `golden` holds as `1:<call> 2:<call> …`, each
+/// as it is written there: the text from its marker to the whitespace before the next one, and
+/// for the last to the blank line that ends the paragraph.
+fn numbered_calls(golden: &Golden, count: usize) -> Vec<String> {
+    let output = &golden.output;
+    let mut calls = Vec::new();
+    for number in 1..=count {
+        let marker = format!("{number}:");
+        let from = output
+            .find(&marker)
+            .unwrap_or_else(|| panic!("`{marker}` is not in the recomposed LaTeX:\n{output}"))
+            + marker.len();
+        let rest = &output[from..];
+        let to = if number < count {
+            rest.find(&format!("{}:", number + 1)).expect("the next marker") - 1
+        } else {
+            rest.find("\n\n").expect("the end of the paragraph")
+        };
+        let call = rest[..to].to_string();
+        assert!(call.contains("\\flmUD"), "{number}: `{call}` is no call");
+        calls.push(call);
+    }
+    calls
+}
+
 /// The width of one `\sbox` the probe wrote to the log under `prefix`.
 fn width(values: &BTreeMap<String, String>, key: &str, log: &str) -> String {
     values
@@ -2446,28 +2490,7 @@ fn the_blank_test_of_a_recomposed_definition_answers_what_flms_own_test_answers_
     // definition can print.
     let golden = blank();
     let keys = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
-    // The recomposed LaTeX writes the eight calls as `1:<call> 2:<call> …`; the cut
-    // runs from each marker to the next, and the last to the blank line that
-    // ends the paragraph.
-    let mut calls: Vec<String> = Vec::new();
-    for (at, key) in keys.iter().enumerate() {
-        let marker = format!("{}:", at + 1);
-        let from = golden
-            .output
-            .find(&marker)
-            .unwrap_or_else(|| {
-                panic!("`{marker}` is not in the recomposed LaTeX:\n{}", golden.output)
-            })
-            + marker.len();
-        let rest = &golden.output[from..];
-        let to = match keys.get(at + 1) {
-            Some(_) => rest.find(&format!(" {}:", at + 2)).expect("the next marker"),
-            None => rest.find("\n\n").expect("the end of the paragraph"),
-        };
-        let call = rest[..to].to_string();
-        assert!(call.contains("\\flmUD"), "{key}: `{call}` is no call");
-        calls.push(call);
-    }
+    let calls = numbered_calls(&golden, keys.len());
     let mut body = String::from(
         "\\sbox0{BLANK}\\typeout{W blank = \\the\\wd0}\n\
          \\sbox1{FULL}\\typeout{W full = \\the\\wd1}\n",
@@ -2495,6 +2518,49 @@ fn the_blank_test_of_a_recomposed_definition_answers_what_flms_own_test_answers_
         &full_width,
     ]) {
         assert_eq!(&width(&w, key, &result.log), expected, "case {key}:\n{}", result.log);
+    }
+}
+
+#[test]
+fn the_provided_and_truth_tests_of_a_recomposed_definition_answer_what_flm_answers() {
+    under_each_engine(the_provided_and_truth_tests_of_a_recomposed_definition_answer_what_flm_answers_under);
+}
+
+fn the_provided_and_truth_tests_of_a_recomposed_definition_answer_what_flm_answers_under() {
+    // The calls are the recomposer's own bytes, cut out of the golden. Each definition is
+    // called with its first two arguments left out, written empty and written with content;
+    // the answers are FLM's, which `tests/latex_userdefs.rs` reads from the `text` backend.
+    // The heading's title holds one call of each definition, so the three forms of a test are
+    // proved in a moving argument too.
+    let golden = provided_and_truth();
+    let answers =
+        ["n-x", "yesBx", "yesBx", "nB.", "n-.", "yes-plus", "n-nB.", "yes-BFnB.", "yes-BnB."];
+    let mut body = format!("\\tableofcontents\n{}\n", golden.output);
+    for (at, (call, answer)) in
+        numbered_calls(&golden, answers.len()).iter().zip(answers).enumerate()
+    {
+        body.push_str(&format!(
+            "\\sbox0{{{call}}}\\typeout{{W call{at} = \\the\\wd0}}\n\
+             \\sbox1{{{answer}}}\\typeout{{W answer{at} = \\the\\wd1}}\n"
+        ));
+    }
+    let result = compile_document(
+        "userdefs-provided-and-truth",
+        "toc",
+        golden.style.as_slice(),
+        "",
+        &body,
+    );
+    assert!(result.ok, "did not compile: {}", first_error(&result.log));
+    assert!(result.toc.contains("Title yes-x yesB. yesA"), "{}", result.toc);
+    let w = typeout_values(&result.log, "W ");
+    for (at, answer) in answers.iter().enumerate() {
+        assert_eq!(
+            width(&w, &format!("call{at}"), &result.log),
+            width(&w, &format!("answer{at}"), &result.log),
+            "call {} does not print `{answer}`",
+            at + 1
+        );
     }
 }
 
@@ -4058,7 +4124,10 @@ fn references_without_the_label_hooks_print_what_their_commands_print_under() {
     // `noprefix` prints the number alone, one `\ref` per target; `S` and
     // `capital` the capitalized name; every other reference the package's
     // plain name, its options left out (`zref-clever`'s plain name of a lemma
-    // is its lowercase word).
+    // is its lowercase word). The theorem kinds of the `cleveref` case count
+    // in counters of their own, the exercise being exercise 1: for a kind in
+    // the shared counter, the name `cleveref` prints depends on the LaTeX
+    // installation.
     let cases = [
         (
             "refs-no-hook",
@@ -4068,7 +4137,7 @@ fn references_without_the_label_hooks_print_what_their_commands_print_under() {
         ),
         (
             "refs-no-hook-cleveref",
-            "See section 1, 1, 1, 1, Lemma 1, Lemma 1 and exercise 2, lemma 1, Exercise 2 and exercise 2.",
+            "See section 1, 1, 1, 1, Lemma 1, Lemma 1 and exercise 1, lemma 1, Exercise 1 and exercise 1.",
             // The resolved form, through `\cref`.
             "Proof (lemma 1).",
         ),

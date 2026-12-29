@@ -132,8 +132,9 @@ jobs:
       # names in TeX Live: `collection-langcyrillic` holds the Cyrillic font encodings and
       # their fonts, `bbm` and `bbm-macros` hold `bbm.sty` and its fonts, `doublestroke`
       # holds `dsfont.sty`, `stix` holds the STIX fonts' encodings, `stix2-otf` holds the
-      # OpenType font "STIX Two Math" that the template `simple` of `latex-rendered` gives
-      # to `unicode-math` under LuaLaTeX, and `sourceserif` and `sourcesans` hold
+      # OpenType font "STIX Two Math" that the templates `simple` and `technical-record` of
+      # `latex-rendered` give to `unicode-math` under LuaLaTeX, and with `roboto` the fonts
+      # of the text of `technical-record`, and `sourceserif` and `sourcesans` hold
       # `sourceserifpro.sty` and `sourcesanspro.sty`.
       - uses: TeX-Live/setup-texlive-action@v3
         if: ${{ inputs.latex }}
@@ -152,6 +153,7 @@ jobs:
             doublestroke
             stix
             stix2-otf
+            roboto
             sourceserif
             sourcesans
             sourcecodepro

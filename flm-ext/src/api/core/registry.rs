@@ -1,13 +1,16 @@
 //! Mirrors [`flm_core::core::registry`]: the builder a feature declares its
-//! contributions through.
+//! contributions through, and the registry that a running handler reads.
 
 use std::fmt;
 use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::api::core::assembly::AssemblyStage;
+use crate::api::core::piece::PieceDecl;
 use crate::api::core::stage::{RewriteStage, Stage};
 use crate::api::lang::mint::{ElementDef, FallbackDef, ScopedPackageDef};
+use crate::api::lang::rewrites::userdefs::PlaceholderFunction;
 use crate::api::lang::{BuiltLang, FlmDiagnostics};
 use crate::api::model::element::Aspect;
 use crate::api::core::lowering::LoweringRule;
@@ -15,7 +18,7 @@ use crate::api::core::services::Arity;
 use crate::api::stdlib::features::citations::CitationProvider;
 use crate::api::stdlib::features::compose::TemplateModule;
 use crate::runtime::ExtError;
-use crate::sealed::{DurableOwner, Sealed};
+use crate::sealed::{FeatureBuilderCore, FlmRegistryCore, Sealed};
 
 pub use flm_core::lang::mint::CallableKind;
 
@@ -208,6 +211,14 @@ pub enum StandardTable {
     /// see [reading the files of an
     /// output](crate::api::core::artifact#reading-the-files-of-an-output)).
     ArtifactSet,
+    /// [`Piece`](flm_core::core::piece::Piece): the content of a piece, a
+    /// tree or nothing, held in the table named as the piece
+    /// ([`api::stdlib::backends::pieces`](crate::api::stdlib::backends::pieces)).
+    /// A scripted stage that declares the table among its writes writes the
+    /// content with [`StageOut::piece`](crate::api::core::data::store::StageOut::piece);
+    /// one that declares it among its reads gets the table's projection
+    /// ([`TableValue::Projection`](crate::api::core::data::table::TableValue::Projection)).
+    Piece,
 }
 
 /// Mirrors [`FeatureBuilder`](flm_core::core::registry::FeatureBuilder): what a
@@ -221,7 +232,7 @@ pub enum StandardTable {
 /// method below states it ([`namespaces`](crate::adapter::names::namespaces)).
 ///
 /// The trait is sealed: the adapter alone implements it.
-pub trait FeatureBuilder: Sealed + DurableOwner {
+pub trait FeatureBuilder: Sealed + FeatureBuilderCore {
     /// Mirrors [`FeatureBuilder::feature`](flm_core::core::registry::FeatureBuilder::feature):
     /// the name of the feature being registered. What differs: an owned
     /// `String`.
@@ -288,7 +299,7 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     /// Mirrors [`FeatureBuilder::table_named`](flm_core::core::registry::FeatureBuilder::table_named)
     /// for the standard table types: declares a table this feature owns,
     /// named `name`, holding the `flm-core` type `ty` stands for. What
-    /// differs: the type is the value `ty`, one of the four
+    /// differs: the type is the value `ty`, one of the five
     /// [`StandardTable`]s, where `flm-core` takes a type parameter; it
     /// answers nothing, since the name is what a stage declares, writes and
     /// reads the table by. The name rule is [`table`](FeatureBuilder::table)'s,
@@ -480,8 +491,11 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     ///
     /// # Errors
     ///
-    /// The stage's name, or a table it writes, does not begin with the extension's stem
-    /// and a dot, or the builder refuses the stage. A capability the stage provides is
+    /// The stage's name does not begin with the extension's stem and a dot; a table
+    /// it writes neither begins so nor is one of the two tables of the identities
+    /// of labels ([`LABEL_IDENTITIES`](crate::api::stdlib::features::refs::LABEL_IDENTITIES),
+    /// [`TARGET_IDENTITIES`](crate::api::stdlib::features::refs::TARGET_IDENTITIES));
+    /// the builder refuses the stage. A capability the stage provides is
     /// named, not declared, and may be another feature's; the registry's validation
     /// refuses one that no feature declares.
     fn stage(&mut self, stage: Arc<dyn Stage>) -> Result<(), ExtError>;
@@ -501,6 +515,21 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     /// begin with the extension's stem and a dot
     /// ([`ExtError::NameOutsideExtension`]), or the builder refuses the stage.
     fn rewrite_stage(&mut self, stage: Arc<dyn RewriteStage>) -> Result<(), ExtError>;
+
+    /// Mirrors [`FeatureBuilder::assembly_stage`](flm_core::core::registry::FeatureBuilder::assembly_stage):
+    /// registers an assembly stage, which adds trees to each document made
+    /// with the registry ([`crate::api::core::assembly`]). What differs: it
+    /// takes the extension API's [`AssemblyStage`], whose
+    /// [`decl`](AssemblyStage::decl) is read here, once; the stage's
+    /// configuration is the one that the feature's `register` received.
+    ///
+    /// # Errors
+    ///
+    /// The stage's name does not begin with the extension's stem and a dot
+    /// ([`ExtError::NameOutsideExtension`]), or the builder refuses the
+    /// stage ([`ExtError::Core`]). A placing command that another stage
+    /// names is reported when the registry is built.
+    fn assembly_stage(&mut self, stage: Arc<dyn AssemblyStage>) -> Result<(), ExtError>;
 
     /// Mirrors [`FeatureBuilder::capability`](flm_core::core::registry::FeatureBuilder::capability):
     /// declares a capability, a state of the pipeline a stage can provide
@@ -543,6 +572,22 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     ///
     /// The builder refuses the declaration ([`ExtError::Core`]).
     fn peer_argument_role(&mut self, name: &str) -> Result<(), ExtError>;
+
+    /// Mirrors [`FeatureBuilder::placeholder_function`](flm_core::core::registry::FeatureBuilder::placeholder_function):
+    /// registers a placeholder function (`uppercase`), which a template applies to the
+    /// values of its references (`#[uppercase]{title}`), under the name `name`, which
+    /// consists of letters, digits, `_`, `-` and `.`, and need not begin with the
+    /// extension's stem. `docs` is written for a person who writes templates: what the
+    /// function returns for which values. What differs: the function is the extension
+    /// API's [`PlaceholderFunction`], an object of the extension that the host calls; in
+    /// a script, it is a function that receives the values as positional parameters, and a
+    /// value that is not a function is refused at the call.
+    ///
+    /// # Errors
+    ///
+    /// The builder refuses the name ([`ExtError::Core`]). A name registered twice is
+    /// reported when the registry is built.
+    fn placeholder_function(&mut self, name: &str, docs: &str, function: Arc<dyn PlaceholderFunction>) -> Result<(), ExtError>;
 
     /// Mirrors [`FeatureBuilder::lowering_rule`](flm_core::core::registry::FeatureBuilder::lowering_rule):
     /// declares a lowering rule. What differs: the rule is the extension API's
@@ -590,8 +635,9 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     /// whose variant must be what the slot's name calls for: a citation
     /// provider for `flm.citations.providers`, a template module for
     /// `flm.compose.templates` (described here, with the feature's
-    /// configuration), data for any other slot; a data value to a slot of
-    /// another type fails the registry build, which names the two types.
+    /// configuration), data or a piece declaration for `flm.pieces`, data for
+    /// any other slot; a data value to a slot of another type fails the
+    /// registry build, which names the two types.
     ///
     /// Data given to one of the standard data-valued slots is typed at the
     /// call by the slot's name: `flm.numbering.counters` (a counter
@@ -601,13 +647,22 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     /// repeat_parents_in_range?, ranges?, number_writer? }`),
     /// `flm.numbering.parent-sets` (`{ name, counters }`),
     /// `flm.latex.preamble` (a definition piece `{ name, content, docs?,
-    /// requires? }`) and `flm.latex.packages` (a package definition `{ id,
-    /// package, options, docs }`); the forms of the fields are those of the
-    /// data types of
-    /// [`numbering`](crate::api::stdlib::features::numbering) and
-    /// [`latex`](crate::api::stdlib::backends::latex). The value's own name
+    /// requires? }`), `flm.latex.packages` (a package definition `{ id,
+    /// package, options, docs }`), `flm.metadata.fields` (a field of the
+    /// metadata `{ key, schema }`) and `flm.pieces` (the declaration of a
+    /// piece that is a value, `{ name, place, default_on?, docs? }`); the
+    /// forms of the fields are those
+    /// of the data types of
+    /// [`numbering`](crate::api::stdlib::features::numbering),
+    /// [`latex`](crate::api::stdlib::backends::latex),
+    /// [`metadata`](crate::api::stdlib::features::metadata) and
+    /// [`pieces`](crate::api::stdlib::backends::pieces). The value's own name
     /// (`name`, or `id` for a package definition) must begin with the
-    /// extension's stem and a dot. Data given to any other slot is
+    /// extension's stem and a dot, as must the name of a piece declared with
+    /// [`PieceDecl::tree`] and of its piece element; a field's key, a root key
+    /// of the metadata, is not checked so. A field is given to `flm-core`'s
+    /// `declare_field`, a
+    /// peer contribution whichever method gives it. Data given to any other slot is
     /// contributed as it is. Like `flm-core`'s, the method is refused in the
     /// build's second round (a [`Finalizer`]).
     ///
@@ -615,8 +670,8 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     ///
     /// The value is not what the slot takes ([`ExtError::Argument`]), data
     /// that cannot cross or does not read as the slot's type
-    /// ([`ExtError::Value`]), a citation provider or a standard data-valued
-    /// slot's value named outside the extension's stem
+    /// ([`ExtError::Value`]), a citation provider, a piece declaration or a
+    /// standard data-valued slot's value named outside the extension's stem
     /// ([`ExtError::NameOutsideExtension`]), a template module's `describe`
     /// fails, or the builder refuses the contribution ([`ExtError::Core`]),
     /// such as `ContributionAfterAssembly`.
@@ -628,12 +683,12 @@ pub trait FeatureBuilder: Sealed + DurableOwner {
     /// precedence takes those of the feature placed last in the feature order
     /// first ([`StageCx::services_by_precedence`](crate::api::core::run::StageCx::services_by_precedence)).
     /// What differs: as [`contribute_to`](FeatureBuilder::contribute_to);
-    /// the value is data.
+    /// the value is data, or a piece declaration for `flm.pieces`.
     ///
     /// # Errors
     ///
-    /// As [`contribute_to`](FeatureBuilder::contribute_to); a value that is
-    /// not data ([`ExtError::Argument`]).
+    /// As [`contribute_to`](FeatureBuilder::contribute_to); a citation
+    /// provider or a template module ([`ExtError::Argument`]).
     fn contribute_first_to(&mut self, slot: &str, value: Contributed) -> Result<(), ExtError>;
 
     /// Mirrors [`FeatureBuilder::peer_slot`](flm_core::core::registry::FeatureBuilder::peer_slot):
@@ -776,15 +831,45 @@ pub trait Finalizer: Send + Sync {
     fn finalize(&self, b: &mut dyn FeatureBuilder) -> Result<(), ExtError>;
 }
 
+/// Mirrors [`FlmRegistry`](flm_core::core::registry::FlmRegistry): the
+/// registry, built from the features, with which a document is made and run.
+///
+/// It is answered by
+/// [`StageCx::registry`](crate::api::core::run::StageCx::registry) and
+/// [`AssemblyCx::registry`](crate::api::core::assembly::AssemblyCx::registry).
+/// A value composed from parts takes it
+/// ([`copy_pieces_into_value`](crate::api::lang::copy::copy_pieces_into_value)):
+/// the elements and the declarations that the parts name are the registry's.
+/// The heading kinds of the registry, and the part of a heading of one of
+/// them, are read through it
+/// ([`heading_kinds`](crate::api::stdlib::features::headings::heading_kinds),
+/// [`heading_node`](crate::api::stdlib::features::headings::heading_node)).
+///
+/// What differs: a façade lent for one call, whose one method is
+/// [`lang`](FlmRegistry::lang); the declarations, the services and the
+/// digest of the registry have no form across the boundary. It carries the
+/// durable table of the running handler's feature. The trait is sealed: the
+/// adapter alone implements it.
+pub trait FlmRegistry: Sealed + FlmRegistryCore {
+    /// Mirrors [`FlmRegistry::lang`](flm_core::core::registry::FlmRegistry::lang):
+    /// the language of the registry, with which a handler parses a text
+    /// ([`parse_fragment`](crate::api::lang::parse_fragment)). What differs:
+    /// a façade borrowing the registry; it carries the durable table of the
+    /// running handler's feature.
+    fn lang(&self) -> Box<dyn BuiltLang + '_>;
+}
+
 /// No `flm-core` counterpart: what a feature contributes to a service slot —
-/// data, or a handler object of the trait the slot's name calls for.
-/// `flm-core`'s `contribute_to::<S>` takes an `Arc<S>` of the slot's type;
-/// here the type is the variant.
+/// data, or a value that holds a handler object of the trait the slot's name
+/// calls for. `flm-core`'s `contribute_to::<S>` takes an `Arc<S>` of the
+/// slot's type; here the type is the variant.
 ///
 /// The slots that take a handler object are `flm.citations.providers` (a
 /// [`CitationProvider`]) and `flm.compose.templates` (a [`TemplateModule`]);
-/// every other slot takes data. Across a binding, data as it is, or a handle
-/// of kind `citation_provider` or `template_module`.
+/// `flm.pieces` takes data (a piece that is a value) or a [`PieceDecl`] (a
+/// piece that is a tree of the document); every other slot takes data.
+/// Across a binding, data as it is, or a handle of kind `citation_provider`,
+/// `template_module` or `piece_decl`.
 pub enum Contributed {
     /// Data: the value of a slot a script declared.
     Data(serde_json::Value),
@@ -792,6 +877,8 @@ pub enum Contributed {
     CitationProvider(Arc<dyn CitationProvider>),
     /// A compose template module, for `flm.compose.templates`.
     TemplateModule(Arc<dyn TemplateModule>),
+    /// A piece that is a tree of the document, for `flm.pieces`.
+    Piece(PieceDecl),
 }
 
-fn _object_safe(_: &dyn FeatureBuilder, _: &dyn LateInit, _: &dyn Finalizer) {}
+fn _object_safe(_: &dyn FeatureBuilder, _: &dyn LateInit, _: &dyn Finalizer, _: &dyn FlmRegistry) {}

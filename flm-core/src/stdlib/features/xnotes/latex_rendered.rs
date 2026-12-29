@@ -27,7 +27,7 @@
 //! The brackets the general rule writes around an xnote in place are not
 //! written: the LaTeX definition decides the look. The rule reports what the
 //! general rule reports: the refused content of the optional argument, an
-//! empty xnote and a missing entry.
+//! empty xnote, an xnote outside the document and a missing entry.
 //!
 //! # The piece
 //!
@@ -74,7 +74,7 @@ use crate::stdlib::backends::lowering::{lower_blocks_with_edges, lower_run};
 use super::config::{XnoteKind, XnotePlacement};
 use super::lower::{
     Brackets, Content, Mark, find, identifiers, lower_xnote, report_empty, report_labels,
-    report_missing, write_mark,
+    report_unrecorded, write_mark,
 };
 use super::{XNOTE, XnoteElement, xnote_decl};
 
@@ -135,7 +135,9 @@ impl Lower for XnoteRenderedRule {
 /// node, the mark as [`write_mark`] stages it (anchored, not linked), the
 /// content lowered through the rules, as blocks where it holds paragraphs.
 /// An xnote the table does not record is written as nothing and reported as
-/// `flm.run.missing-entry`; an empty one is reported as
+/// [`stage_mark`](super::stage_mark) states
+/// ([`OutsideDocument`](super::OutsideDocument) inside a synthesized value,
+/// `flm.run.missing-entry` otherwise); an empty one is reported as
 /// [`Empty`](super::Empty).
 ///
 /// # Errors
@@ -151,14 +153,15 @@ fn stage_rendered(
     nth: usize,
 ) -> Result<Vec<BuildId>, LowerError> {
     let Some(record) = find(lw, node, kind, nth)? else {
-        report_missing(lw, node);
+        report_unrecorded(lw, node);
         return Ok(Vec::new());
     };
     report_empty(lw, node, kind, nth)?;
-    let (_, anchor) = identifiers(lw, &record)?;
+    let (mark_anchor, anchor) = identifiers(lw, &record)?;
     let keys = keys(kind.name.as_str(), anchor.as_deref());
     let keys = lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(keys), Vec::new())?;
-    let mark = write_mark(cx, lw, kind, &record, Mark { anchored: true, linked: false })?;
+    let mark = Mark { anchored: true, linked: false };
+    let mark = write_mark(cx, lw, kind, &record, mark_anchor.as_deref(), anchor.as_deref(), mark)?;
     let content = Content::of(node, kind, nth);
     let body = if content.holds_blocks(node) {
         lower_blocks_with_edges(cx, lw, content.nodes(), Vec::new(), Vec::new())?

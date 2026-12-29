@@ -49,21 +49,32 @@
 </style>
     <style data-flm-def="flm.citations.style">/* flm.citations.style */
 /* Citations: the line height of a raised citation mark, so that the mark
-   does not push its line apart from the lines around it.  This is the only
-   rule.  The space before an attached citation mark is not set here: the
-   backend writes it as a no-break space in the text, inside its own span
-   (`flm-citations-space`), so that it is part of the text a reader
-   copies. */
+   does not push its line apart from the lines around it, and the space
+   above the list of cited works.  The space before an
+   attached citation mark is not set here: the backend writes it as a
+   no-break space in the text, inside its own span (`flm-citations-space`),
+   so that it is part of the text a reader copies. */
 @layer flm {
   :root {
     /* The line height of a raised mark: 0 keeps the raised numbers from
        pushing their line away from the line above. */
     --flm-citations-raised-line-height: 0;
+    /* The space above the list of cited works. */
+    --flm-citations-list-space: 2em;
   }
 
   /* A raised citation mark, written in the superscript form. */
   .flm-citations-mark[data-flm-style="superscript"] {
     line-height: var(--flm-citations-raised-line-height, 0);
+  }
+
+  /* The list of cited works: the block with the role doc-bibliography that
+     carries the kind token `citations`.  The list's first child, its
+     heading, takes no space above it (flm.html.style.headings), so the list
+     leaves the space that sets it apart from what comes before it on the
+     page. */
+  .flm-pres-block[data-flm-kind~="citations"][role="doc-bibliography"] {
+    margin-top: var(--flm-citations-list-space, 2em);
   }
 }
 </style>
@@ -676,11 +687,11 @@
   </head>
   <body>
     <main class="flm-content" id="flm-content">
-      <h1 class="flm-pres-block--heading" id="sec-results" data-flm-heading="section" data-flm-level="1" data-flm-toc="true">Results<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>]</span></h1>
+      <h1 class="flm-pres-block--heading" id="sec-results" data-flm-heading="section" data-flm-level="1" data-flm-toc="true"><span class="flm-pres-span flm-heading-title">Results<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>]</span></span></h1>
 <p class="flm-pres-par">Codes of this family are well studied<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>,<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a>]</span>. The bound is tight<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a>][<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>,<a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a>; Thm 4]</span>. A work first cited in a footnote.<sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript"><a class="flm-pres-link" href="#fn-1" role="doc-noteref" aria-label="Footnote 1" data-flm-kind="xnote">1</a></sup></p>
 <p class="flm-pres-par">As shown in <span class="flm-pres-span flm-citations-word">ref.&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone">[<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a>]</span> and <span class="flm-pres-span flm-citations-word">Refs.&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone">[<a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>]</span>, the claim holds (see, for instance, <span class="flm-pres-span flm-citations-mark" data-flm-kind="standalone">[<a class="flm-pres-link" href="#citation-1" role="doc-biblioref" data-flm-kind="cite">1</a>,<a class="flm-pres-link" href="#citation-3" role="doc-biblioref" data-flm-kind="cite">3</a>]</span>); a mark standing after a parenthesis shows its space (<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-2" role="doc-biblioref" data-flm-kind="cite">2</a>]</span>). See <a class="flm-pres-link" href="#sec-results" data-flm-kind="ref">Results<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<span class="flm-pres-link" data-flm-kind="cite">1</span>]</span></a>. A work no provider knows<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-5" role="doc-biblioref" data-flm-kind="cite">5</a>]</span>.</p>
       <div class="flm-pres-block flm-xnotes-footnote-list" role="doc-endnotes" data-flm-kind="xnotes footnote">
-  <h2 class="flm-pres-block--heading" data-flm-heading="xnotes" data-flm-level="2" data-flm-toc="false">Footnotes</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">Footnotes</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered xnotes footnote labeled">
     <li id="fn-1"><span class="flm-pres-list-label"><sup class="flm-pres-span flm-xnotes-entry-mark" data-flm-style="superscript">1</sup></span>
       <p class="flm-pres-par">See<span class="flm-pres-span flm-citations-space">&#xA0;</span><span class="flm-pres-span flm-citations-mark" data-flm-kind="attached">[<a class="flm-pres-link" href="#citation-4" role="doc-biblioref" data-flm-kind="cite">4</a>]</span>. <a class="flm-pres-link" href="#fnref--1yuhk" role="doc-backlink" aria-label="Back to Footnote 1" data-flm-kind="xnote-back">↩</a></p>
@@ -688,7 +699,7 @@
   </ol>
 </div>
       <div class="flm-pres-block flm-citations-bibliography" role="doc-bibliography" data-flm-kind="citations">
-  <h2 class="flm-pres-block--heading" data-flm-heading="citations" data-flm-level="2" data-flm-toc="false">References</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">References</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered citations labeled">
     <li id="citation-1"><span class="flm-pres-list-label"><span class="flm-pres-span flm-citations-entry-number">[1]</span></span>
       <p class="flm-pres-par">P. Shor, Scheme for reducing decoherence, 1995</p>

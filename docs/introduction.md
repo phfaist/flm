@@ -50,7 +50,7 @@ package `std`. They provide commands and environments for headings, text formatt
 mathematics, labels and cross-references, lists, footnotes, theorems and proofs,
 quotations, hyperlinks, images, figures, tables, citations, verbatim content and included
 files. They also let the author define macros and environments, and they provide the
-table of contents and the document's title, authors and date.
+table of contents and the document's title, authors, date and abstract.
 
 The standard features contain a *backend* for each of four output formats. A backend
 writes a document in one output format:
@@ -86,7 +86,7 @@ stages and output formats of your own.
 
 ### Running the `flm` program
 
-The `flm` program has eight commands:
+The `flm` program has nine commands:
 
 - `flm render INPUT` renders the document in the file `INPUT` and writes the output.
 - `flm check INPUT` checks the document and reports its problems. It writes no output.
@@ -95,6 +95,10 @@ The `flm` program has eight commands:
   the files of each build at OUTPUT.
 - `flm app INPUT` opens the document in FLM's desktop application, which shows the same
   live preview in a window of its own.
+- `flm lsp` runs a language server, a program that a text editor or an AI agent starts to
+  receive the problems of the open documents, documentation and completions ([Working in
+  an editor with the language
+  server](crate::guide::command_line#working-in-an-editor-with-the-language-server-flm-lsp)).
 - `flm schema` prints the JSON Schema of the settings files. A text editor can check a
   settings file against this schema.
 - `flm info` describes the packages, the commands, the settings and the workflows that
@@ -104,8 +108,8 @@ The `flm` program has eight commands:
   JSON, for instance a tree or a computed table. Use it to inspect what the library
   does.
 - `flm cache list` and `flm cache clean` list and remove the data of the program's
-  cache, the folder in which `flm render`, `flm check` and `flm watch` keep the results
-  of costly work from one run to the next ([The
+  cache, the folder in which `flm render`, `flm check`, `flm watch` and `flm lsp` keep
+  the results of costly work from one run to the next ([The
   cache](crate::guide::command_line#the-cache)).
 
 The shortest command, `flm INPUT`, opens the document in the desktop application or in
@@ -184,11 +188,13 @@ The following program takes these five steps and renders a document as plain tex
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
 use flm_core::stdlib::{StdlibConfig, add_features};
 
@@ -204,7 +210,7 @@ let fragment =
     parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())?;
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
 // 3. Build the plan of the `text` workflow.
 let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);

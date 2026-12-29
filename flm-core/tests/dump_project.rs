@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::Arc;
 
-use flm_core::model::addr::TreeId;
+use flm_core::model::addr::{NodeAddr, TreeId};
 use flm_core::model::doc::{Fragment, FragmentLayout};
 use flm_core::dump::diag::ExpectDiag;
 use flm_core::dump::golden::assert_json_golden;
@@ -331,11 +331,13 @@ fn a_source_map_projects_on_request() {
 // --- references and tables ----------------------------------------------------------------------
 
 #[test]
-fn a_node_reference_is_the_element_at_its_line_and_column() {
+fn a_node_reference_is_the_element_at_its_line_and_column_and_the_address() {
     let lang = lang(vec![macro_def("t", "emph", 1)]);
     let fragment = parse(&lang, "a\n \\emph{w}");
     let node = callables(&fragment)[0];
-    assert_eq!(node_ref_value(fragment.tree(), node.id(), &ProjectOptions::new()), s("t.emph@2:2"));
+    let addr = NodeAddr::new(TreeId::tree(3), node.id());
+    let expected = format!("t.emph@2:2 tree#3/{}", node.id().index());
+    assert_eq!(node_ref_value(Some(fragment.tree()), addr, &ProjectOptions::new()), s(&expected));
 }
 
 #[test]
@@ -346,7 +348,7 @@ fn a_tree_reference_is_the_tree_ids_display() {
 
 #[test]
 fn a_table_projects_under_its_name() {
-    let entries = map(vec![("t.emph@1:1", SerialValue::Int(1))]);
+    let entries = map(vec![("t.emph@1:1 tree#0/1", SerialValue::Int(1))]);
     assert_eq!(
         project_table("flm.numbering", entries.clone()),
         map(vec![("flm.numbering", entries)])

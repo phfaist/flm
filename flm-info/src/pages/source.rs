@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use flm_core::core::registry::HOST_FEATURE;
-use flm_core::lang::mint::CallableKind;
+use flm_core::lang::mint::{ArgStdKind, CallableKind};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -12,7 +12,7 @@ use super::paths::{self, LANGUAGE_OWNER};
 use super::texts::{self, EmbeddedText, TextSource};
 use super::{CommandPageView, Node, Page, ProgramExtensions, ProgramPaths, ProgramView, RootView};
 use crate::env::{
-    ArgumentView, CommandRef, CommandView, ElementValueView, EntityView, Environment, FeatureView, NamespaceView,
+    ArgumentView, CommandRef, CommandView, ElementValueView, EntityView, Environment, FeatureView, KeyView, NamespaceView,
     PackageView, ParsingView, ScopedPackageView, SettingsView, StageStatusView, UseSiteView, WorkflowView, split_docs,
 };
 
@@ -34,10 +34,10 @@ pub struct SourceOptions {
 /// Writes `page` as an FLM document.
 ///
 /// The document begins with a front matter. It gives the page's title, which the document's
-/// metadata reads as FLM and a compose template shows (the default template `simple` of the
-/// `text` and `html` outputs writes it first). It uses the extension `flmdoc`, whose markup
-/// the page is written in, and no math processor (`math: false`), since a page holds no
-/// mathematics:
+/// metadata reads as FLM and a compose template shows (the template `simple`, which the
+/// program gives the `text` and `html` outputs by default, writes it first). It uses the
+/// extension `flmdoc`, whose markup the page is written in, and no math processor
+/// (`math: false`), since a page holds no mathematics:
 ///
 /// ```text
 /// ---
@@ -841,6 +841,7 @@ fn command_declaration(doc: &mut Doc, page: &CommandPageView, view: &CommandView
         arguments.push(Param { keys, form: String::from("…"), name: String::from("body"), role: String::new(), text: String::new() });
     }
     doc.params(None, &arguments);
+    key_params(doc, &view.arguments, feature, None);
     let mut fields = Vec::new();
     for argument in &view.arguments {
         for field in &argument.fields {
@@ -854,6 +855,9 @@ fn command_declaration(doc: &mut Doc, page: &CommandPageView, view: &CommandView
         }
     }
     doc.params(Some("Fields written after it"), &fields);
+    for field in view.arguments.iter().flat_map(|argument| &argument.fields) {
+        key_params(doc, &field.arguments, feature, Some(&format!("\\{}", field.name)));
+    }
     doc.field("Element type", &link_code(&paths::entity("element", &view.element.name, None), &view.element.name));
     if view.weak {
         doc.field("Weak declaration", "applies in a mode only where no feature declares the name ordinarily in that mode");
@@ -884,11 +888,25 @@ fn signature(kind: CallableKind, name: &str, arguments: &[ArgumentView]) -> Stri
 }
 
 /// One argument of a command that the feature `feature` declares, as a parameter: its
-/// written form, its name, its role and its text, with the facts of its layout, mode,
-/// scoped packages and state events when they are not the default, of its opaque wrapper
-/// when the declaration places one, of its movable mark when the declaration sets it, and
-/// of `field`, the field it belongs to.
+/// written form, its name, its role and its text, with its facts ([`argument_keys`]) and
+/// the fact of `field`, the field it belongs to.
 fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&str>) -> Param {
+    let source = doc.declared(Some(feature), &argument.docs);
+    let text = doc.flm(&argument.docs, &source);
+    Param {
+        keys: argument_keys(argument).value("field", &field.map(code).unwrap_or_default()),
+        form: argument.written.clone(),
+        name: argument.name.clone().unwrap_or_default(),
+        role: argument.role.clone().unwrap_or_default(),
+        text,
+    }
+}
+
+/// The facts of an argument: its layout, mode, scoped packages and state events when they
+/// are not the default, its opaque wrapper when the declaration places one, its movable
+/// mark when the declaration sets it, and whether a key-value argument accepts keys that it
+/// does not declare.
+fn argument_keys(argument: &ArgumentView) -> Keys {
     let layout = word(&argument.layout);
     let mut keys = Keys::new();
     if layout != "inline" {
@@ -897,26 +915,57 @@ fn param(doc: &mut Doc, argument: &ArgumentView, feature: &str, field: Option<&s
     if let Some(mode) = &argument.mode {
         keys = keys.word("mode", mode);
     }
-    let keys = keys
-        .value("scoped", &code_list(&argument.scoped))
+    keys.value("scoped", &code_list(&argument.scoped))
         .value("events", &code_list(&argument.events.iter().map(word).collect::<Vec<_>>()))
         .flag("kept", argument.opaque_wrapper)
         .flag("movable", argument.movable)
-        .value("field", &field.map(code).unwrap_or_default());
-    let source = doc.declared(Some(feature), &argument.docs);
-    let text = doc.flm(&argument.docs, &source);
-    Param {
-        keys,
-        form: argument.written.clone(),
-        name: argument.name.clone().unwrap_or_default(),
-        role: argument.role.clone().unwrap_or_default(),
-        text,
+        .flag("additional-keys", matches!(argument.syntax, Some(ArgStdKind::KeyVals { additional_keys: true, .. })))
+}
+
+/// The keys of each key-value argument of `arguments`, the arguments of a command that the
+/// feature `feature` declares or of its field `field`, one list of parameters for each
+/// argument.
+fn key_params(doc: &mut Doc, arguments: &[ArgumentView], feature: &str, field: Option<&str>) {
+    let of_field = field.map(|field| format!(" of {}", code(field))).unwrap_or_default();
+    for (index, argument) in arguments.iter().enumerate() {
+        let title = match &argument.name {
+            Some(name) => format!("Keys of the argument {}{of_field}", code(name)),
+            None => format!("Keys of argument {}{of_field}", index + 1),
+        };
+        key_list(doc, &title, &argument.keys, feature);
+    }
+}
+
+/// `keys` as a list of parameters under `title`: each key's name, alone and with a value
+/// (`alt, alt={…}`), and its text, with the role and the facts of its value
+/// ([`argument_keys`]). Both forms are given because the declaration of a key does not say
+/// whether its value may be left out. The keys of a value that is itself a key-value
+/// argument follow, as a list of their own.
+fn key_list(doc: &mut Doc, title: &str, keys: &[KeyView], feature: &str) {
+    let params: Vec<Param> = keys
+        .iter()
+        .map(|key| {
+            let source = doc.declared(Some(feature), &key.docs);
+            let text = doc.flm(&key.docs, &source);
+            Param {
+                keys: argument_keys(&key.value),
+                form: format!("{0}, {0}={1}", key.name, key.value.written),
+                name: String::new(),
+                role: key.value.role.clone().unwrap_or_default(),
+                text,
+            }
+        })
+        .collect();
+    doc.params(Some(title), &params);
+    for key in keys {
+        key_list(doc, &format!("Keys of the value of {}", code(&key.name)), &key.value.keys, feature);
     }
 }
 
 /// One place that makes a scoped package available, as an item of the inline list of
 /// `places`: a link to the command's page, with the part of the command (the body, an
-/// argument by its name or by its position) and the field it belongs to.
+/// argument by its name or by its position), the field it belongs to and the key whose
+/// value it is.
 fn use_site(site: &UseSiteView) -> (Keys, String) {
     let command = match site.kind {
         Some(kind) => link_code(&paths::command(&site.feature, site.within.as_deref(), kind, &site.command), &written(kind, &site.command)),
@@ -928,6 +977,10 @@ fn use_site(site: &UseSiteView) -> (Keys, String) {
         Keys::new().word("argument", site.part.strip_prefix('#').unwrap_or(&site.part))
     };
     let keys = keys.value("field", &site.field.as_ref().map(|field| code(&format!("\\{field}"))).unwrap_or_default());
+    let command = match &site.key {
+        Some(key) => format!("{command} (key {})", code(key)),
+        None => command,
+    };
     (keys, command)
 }
 

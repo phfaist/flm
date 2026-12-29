@@ -5,14 +5,15 @@
 //! this object: the viewer settings of the live preview
 //! ([`watch::viewer`](crate::watch::viewer)), and the keys that a program reads itself. A
 //! reader ignores the keys it does not know, and a change keeps every key it does not name,
-//! so that readers of the file never remove one another's keys. The file never affects a
-//! build.
+//! so that readers of the file never remove one another's keys. The file may hold a secret
+//! (the `flm` program reads a GitHub token from it), so a change also keeps the permissions of
+//! the file.
 //!
 //! This module reads the object ([`read()`]) and writes it ([`write()`]); what a key means is up
 //! to its reader.
 
 use std::fmt;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -80,7 +81,8 @@ pub fn read(path: &Path) -> Result<Map<String, Value>, AuthorSettingsError> {
 
 /// Writes `object` into the settings file at `path`, as JSON over several lines, making its
 /// folder when it does not exist. The text is written into a file beside it first, which
-/// then replaces it, so that the file is never left written in part.
+/// then replaces it, so that the file is never left written in part. The new file has the
+/// permissions of the file that it replaces, from before the text is written into it.
 ///
 /// # Errors
 ///
@@ -96,10 +98,43 @@ pub fn write(path: &Path, object: &Map<String, Value>) -> Result<(), AuthorSetti
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}.part", std::process::id()));
     let part = PathBuf::from(part);
-    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
-    if let Err(error) = written {
+    if let Err(error) = write_through(&part, path, &text) {
         let _ = std::fs::remove_file(&part);
         return Err(unwritable(error));
     }
     Ok(())
+}
+
+/// Writes `text` into the new file `part`, with the permissions of the file at `path` when
+/// there is one, then gives `part` the name `path`.
+fn write_through(part: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(part)?;
+    match std::fs::metadata(path) {
+        Ok(replaced) => file.set_permissions(replaced.permissions())?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    file.write_all(text.as_bytes())?;
+    drop(file);
+    std::fs::rename(part, path)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn a_write_keeps_the_permissions_of_the_file() {
+        let home = std::env::temp_dir().join(format!("flm-author-settings-{}", std::process::id()));
+        let path = path_in(&home);
+        write(&path, &Map::new()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let object = Map::from_iter([(String::from("theme"), Value::from("dark"))]);
+        write(&path, &object).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(read(&path).unwrap(), object);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }

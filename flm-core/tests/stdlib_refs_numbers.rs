@@ -11,7 +11,7 @@
 //! - `\tsec{title}` — a section-like point: counter `tsec`, identified by its
 //!   title (`AnchorPolicy::Slug`), showing its title;
 //! - `\tthm{title}` — a theorem-like point: counter `tthm`, numbered within
-//!   `tsec`, identified by the number this document gave it
+//!   `tsec`, identified by its label or by the number this document gave it
 //!   (`AnchorPolicy::FromValue`), showing its title;
 //! - `\teqn{text}` — an equation-like point: counter `teqn`, standing on its
 //!   own, identified by its label or by its position
@@ -455,37 +455,58 @@ fn every_anchor_policy_gives_the_identifier_its_own_rule_says() {
         [
             // The title, under the prefix the element states.
             Some("s--First".to_string()),
-            // The number this document gave the point: the section's number
-            // first, then its own. The label plays no part.
-            Some("thm-1-1".to_string()),
+            // The label where there is one. Otherwise the number this
+            // document gave the point: the section's number first, then its
+            // own.
+            Some(refs::identity_anchor(&Label::new("thm", "big").into())),
             Some("thm-1-2".to_string()),
             // The label where there is one, the position otherwise.
-            Some(refs::label_anchor(&Label::new("eq", "x"))),
+            Some(refs::identity_anchor(&Label::new("eq", "x").into())),
             Some(refs::auto_anchor("eqn", 2)),
             // The first label, and nothing without one.
-            Some(refs::label_anchor(&Label::new("note", "n"))),
+            Some(refs::identity_anchor(&Label::new("note", "n").into())),
             None,
         ]
     );
 }
 
-/// A point identified by its number that states no number source: it has no
-/// number to be identified by, and falls back to its first surviving label, or
-/// to no identifier at all.
+/// A point identified by its label or its number that states no number
+/// source: the labeled one is identified by its label, and the unlabeled one
+/// has no number to be identified by and gets no identifier.
 #[test]
-fn a_point_identified_by_its_number_takes_its_label_where_it_is_not_numbered() {
+fn an_unlabeled_point_identified_by_its_number_has_no_identifier_where_it_is_not_numbered() {
     let run = render(&registry_numbering_none_of(&["tthm"]), ONE_OF_EACH);
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let ids = anchor_ids(&run);
-    assert_eq!(ids[1], Some(refs::label_anchor(&Label::new("thm", "big"))));
+    assert_eq!(ids[1], Some(refs::identity_anchor(&Label::new("thm", "big").into())));
     assert_eq!(ids[2], None);
     // The other policies are untouched by the point not being numbered.
     assert_eq!(ids[0], Some("s--First".to_string()));
 }
 
+/// A labeled point identified by its label or its number, of which no label
+/// remains because an earlier point has the label: it gets no identifier, and
+/// in particular none from its number.
+#[test]
+fn a_labeled_point_of_which_no_label_remains_has_no_identifier() {
+    let run = render(
+        &registry(),
+        "\\tsec{S}\n\n\\tthm{A}\\label{thm:x}\n\n\\tthm{B}\\label{thm:x}\n",
+    );
+    assert_eq!(identifiers(&run), ["flm.refs.duplicate-label"]);
+    assert_eq!(
+        anchor_ids(&run),
+        [
+            Some("s--S".to_string()),
+            Some(refs::identity_anchor(&Label::new("thm", "x").into())),
+            None,
+        ]
+    );
+}
+
 /// The same document in a registry that holds no numbering feature: nothing
-/// is numbered anywhere, so a point identified by its number falls back the
-/// same way, and every other policy gives what it always gives.
+/// is numbered anywhere, so an unlabeled point identified by its number gets
+/// no identifier, and every other policy gives what it always gives.
 #[test]
 fn without_the_numbering_feature_every_policy_still_gives_an_identifier() {
     let run = render(&registry_without_numbering(), ONE_OF_EACH);
@@ -497,11 +518,11 @@ fn without_the_numbering_feature_every_policy_still_gives_an_identifier() {
         anchor_ids(&run),
         [
             Some("s--First".to_string()),
-            Some(refs::label_anchor(&Label::new("thm", "big"))),
+            Some(refs::identity_anchor(&Label::new("thm", "big").into())),
             None,
-            Some(refs::label_anchor(&Label::new("eq", "x"))),
+            Some(refs::identity_anchor(&Label::new("eq", "x").into())),
             Some(refs::auto_anchor("eqn", 2)),
-            Some(refs::label_anchor(&Label::new("note", "n"))),
+            Some(refs::identity_anchor(&Label::new("note", "n").into())),
             None,
         ]
     );
@@ -804,7 +825,7 @@ fn links(run: &Run) -> Vec<(String, String)> {
 #[test]
 fn one_numbered_target_is_one_link_around_the_whole_text() {
     let run = render(&registry(), &format!("{TARGETS}See \\ref{{thm:big}}.\n"));
-    assert_eq!(links(&run), [("#thm-1-1".to_string(), "Thm.\u{a0}1.1".to_string())]);
+    assert_eq!(links(&run), [("#thm-big".to_string(), "Thm.\u{a0}1.1".to_string())]);
 }
 
 /// With several, each number links to its own target and the word links to
@@ -814,8 +835,8 @@ fn one_numbered_target_is_one_link_around_the_whole_text() {
 #[test]
 fn each_number_of_several_links_to_its_own_target() {
     let run = render(&registry(), &format!("{TARGETS}See \\ref{{eq:a,eq:b}}.\n"));
-    let first = format!("#{}", refs::label_anchor(&Label::new("eq", "a")));
-    let second = format!("#{}", refs::label_anchor(&Label::new("eq", "b")));
+    let first = format!("#{}", refs::identity_anchor(&Label::new("eq", "a").into()));
+    let second = format!("#{}", refs::identity_anchor(&Label::new("eq", "b").into()));
     assert_eq!(
         links(&run),
         [
@@ -834,9 +855,9 @@ fn an_unnumbered_target_among_several_is_a_link_around_its_content() {
     assert_eq!(
         links(&run),
         [
-            (format!("#{}", refs::label_anchor(&Label::new("eq", "a"))), "Eq.\u{a0}(1)".to_string()),
+            (format!("#{}", refs::identity_anchor(&Label::new("eq", "a").into())), "Eq.\u{a0}(1)".to_string()),
             (
-                format!("#{}", refs::label_anchor(&Label::new("note", "n"))),
+                format!("#{}", refs::identity_anchor(&Label::new("note", "n").into())),
                 "A note".to_string()
             ),
         ]
@@ -1009,7 +1030,7 @@ fn the_designation_of_a_label_is_what_a_reference_to_it_shows() {
     let counters = run.table(COUNTERS).unwrap();
     let designated = |label: &str| {
         let label = Label::parse(label).unwrap();
-        designation(&targets.by_label[&label], &label, counters).unwrap()
+        designation(&targets.by_label[&label.clone().into()], &label, counters).unwrap()
     };
     for (label, kind) in [("thm:big", "number"), ("note:n", "content")] {
         let shown = shown(&format!("See \\ref{{{label}}}."));

@@ -25,19 +25,22 @@
 //!   (600 by default).
 //!
 //! `latexmk` runs as `latexmk -norc -lualatex -f -interaction=nonstopmode -file-line-error
-//! -auxdir=_aux ENTRY`: `-norc` keeps a user's `latexmkrc` files from changing where the
+//! -outdir=_aux ENTRY`: `-norc` keeps a user's `latexmkrc` files from changing where the
 //! PDF is written; without `-halt-on-error`, LaTeX goes on past an error, so a PDF usually
 //! results; with `-f`, `latexmk` goes on running LaTeX after a pass that reported an error,
 //! as many passes as the document needs, so that the cross-references of that PDF are
 //! resolved. An exit status other than 0 is the Error `pdf-latex.failed`, and the PDF is
-//! still written when LaTeX produced one. `-shell-escape` is never passed.
+//! still written when the folder `_aux` holds one. `-shell-escape` is never passed.
 //!
-//! LaTeX's auxiliary files and its log go into the folder `_aux` (`-auxdir`), which the
-//! service `programs` links to the document's instance of the cache `latexmk.aux`: the
-//! auxiliary files of one build are there at the next, so that `latexmk` runs LaTeX only
-//! as many times as the changes since then need. When the program running the extension
-//! offers no cache folder, `_aux` is an empty folder, and `latexmk` runs as on a first
-//! build. The PDF stays in the temporary folder, and the log is collected from `_aux`.
+//! The PDF, LaTeX's auxiliary files and its log go into the folder `_aux` (`-outdir`, which
+//! `latexmk` also takes as the folder of the auxiliary files when `-auxdir` is not given).
+//! The service `programs` links that folder to the document's instance of the cache
+//! `latexmk.aux`, and the stage collects the PDF and the log from it, leaving them there:
+//! `latexmk` finds the files of one build at the next, and runs LaTeX only as many times as
+//! the changes since then need, not at all when the files of `latex-rendered` have not
+//! changed. The PDF it made last is then collected, also when `latexmk` runs nothing
+//! because its last run reported an error. When the program running the extension offers
+//! no cache folder, `_aux` is an empty folder, and `latexmk` runs as on a first build.
 
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
@@ -77,14 +80,15 @@ const PROGRAMS: &str = "programs";
 /// The program that compiles the LaTeX.
 const LATEXMK: &str = "latexmk";
 
-/// The folder of LaTeX's auxiliary files and its log, relative to the folder `latexmk` runs
-/// in: the path at which the service `programs` puts the folder of the cache [`AUX_CACHE`].
+/// The folder of the PDF, LaTeX's auxiliary files and its log, relative to the folder
+/// `latexmk` runs in: the path at which the service `programs` puts the folder of the cache
+/// [`AUX_CACHE`].
 const AUX_DIR: &str = "_aux";
 
-/// The arguments given to `latexmk` before `-auxdir` and the entry file's path.
+/// The arguments given to `latexmk` before `-outdir` and the entry file's path.
 const LATEXMK_ARGS: [&str; 5] = ["-norc", "-lualatex", "-f", "-interaction=nonstopmode", "-file-line-error"];
 
-/// The folder cache of LaTeX's auxiliary files, one per document.
+/// The folder cache of the PDF, LaTeX's auxiliary files and its log, one per document.
 const AUX_CACHE: &str = "latexmk.aux";
 
 /// The declaration of [`AUX_CACHE`]: one folder per document, kept 30 days after its last
@@ -260,10 +264,13 @@ impl Stage for Compile {
             return Ok(());
         };
         let job = job_name(&entry_path);
-        let (pdf, log) = (format!("{job}.pdf"), format!("{AUX_DIR}/{job}.log"));
+        // The PDF is read from the cache folder and stays there: `latexmk` decides what to
+        // run from its record of the files of the last build, the PDF among them, and a run
+        // in which it decides to run nothing still gives the PDF made last.
+        let (pdf, log) = (format!("{AUX_DIR}/{job}.pdf"), format!("{AUX_DIR}/{job}.log"));
         let timeout_ms = self.timeout_s.saturating_mul(1000);
         let mut args: Vec<Value> = LATEXMK_ARGS.iter().map(|arg| Value::from(*arg)).collect();
-        args.push(Value::from(format!("-auxdir={AUX_DIR}")));
+        args.push(Value::from(format!("-outdir={AUX_DIR}")));
         args.push(Value::from(entry_path.as_str()));
         let mut request = Map::new();
         request.insert("program".to_string(), Value::from(latexmk));
@@ -299,7 +306,7 @@ impl Stage for Compile {
         let content = collected.remove(&pdf);
         if status != Some(0) || content.is_none() {
             let outcome = match status {
-                Some(0) => format!("`{LATEXMK}` exited with the status 0 and wrote no file `{pdf}`"),
+                Some(0) => format!("`{LATEXMK}` exited with the status 0 and wrote no file `{job}.pdf`"),
                 Some(code) => format!("`{LATEXMK}` exited with the status {code}"),
                 None => format!("`{LATEXMK}` was stopped by a signal"),
             };

@@ -87,10 +87,10 @@
 //!   the resulting [`NumberSegment`]s with
 //!   [`Lowerer::splice`](crate::core::lowering::Lowerer::splice). The table
 //!   holds each point with the place where it is written, so that a rule
-//!   showing the number of its own node asks for it with
-//!   [`Counters::own_point`], and a copy of the node shown again shows the
-//!   number of what it copies. The table also carries every declared counter
-//!   style, compiled ([`Counters::style`]).
+//!   showing the number of its own node asks for it with [`own_number`], and
+//!   a copy of the node shown again shows the number of what it copies. The
+//!   table also carries every declared counter style, compiled
+//!   ([`Counters::style`]).
 //! - **The option type [`NumberingOptions`]**, bound on the document; a render
 //!   request may set it again, and its value then replaces the document's for
 //!   that render ([`Bind::Either`](crate::model::options::Bind::Either)).
@@ -107,6 +107,27 @@
 //! on any backend. The number of a construct is shown by the lowering rules of
 //! the feature that owns the construct, on every backend, through the counter
 //! table.
+//!
+//! ## Numbers in content that is not part of the document
+//!
+//! The stage numbers the reference points of the document's trees only. A
+//! rule asks for the number of its own node with [`own_number`]:
+//!
+//! - a node of content of the document copied to be shown again, in a
+//!   [synthesized value](crate::guide::concepts_overview#synthesized-values)
+//!   (a heading's title in a table of contents), shows the number of the
+//!   node it copies, found by the place where it is written; where several
+//!   points of the document are written at that place, it shows no number,
+//!   and nothing is reported;
+//! - a numbered construct of a value that copies nothing of the document (an
+//!   equation in the title of the document's metadata) is written without a
+//!   number, and is reported as the Error [`OutsideDocument`];
+//! - a construct of a value that is not numbered is written as the same text
+//!   is in the document.
+//!
+//! The recomposed LaTeX asks for no number: it writes a numbered construct as
+//! its LaTeX command or environment, which LaTeX numbers, and reports nothing
+//! ([`OutsideDocument`] states it).
 //!
 //! ## Checks made when the registry is built
 //!
@@ -206,7 +227,7 @@
 //!   feature also contributes the parent set `flm.headings.levels`.
 //! - The [`refs`](crate::stdlib::features::refs) feature reads the counter
 //!   table to write the number of a reference's target, and builds the anchor
-//!   of a point whose anchor is derived from its number with
+//!   of an unlabeled point whose element asks for its number with
 //!   [`identifier_text`].
 //! - Every text a counter style holds is FLM; number templates in the
 //!   `Formats` form ([`NumberTemplate::Formats`]) and within templates are
@@ -353,6 +374,8 @@
 //!   [`WriterCx`], [`JoinText`].
 //! - The counter table: [`COUNTERS`], [`Counters`], [`CounterRecord`],
 //!   [`NumberSegment`], [`ManyNumbers`].
+//! - The number of a rule's own node: [`own_number`], [`OwnNumber`], and
+//!   the condition it reports, [`OutsideDocument`].
 //! - The stage's diagnostic conditions: [`UnknownCounter`],
 //!   [`UndeclaredCounter`], [`UndeclaredStyle`], [`UndeclaredSubLevel`],
 //!   [`ParentUninitialized`], [`UnknownParentSet`], [`NotAnAncestor`],
@@ -444,6 +467,7 @@ mod formats;
 mod joiner;
 mod many;
 mod options;
+mod own;
 mod stage;
 mod style;
 mod table;
@@ -468,6 +492,7 @@ pub(crate) use feature::digest_style;
 pub use formats::{NumberFormat, NumberTemplate};
 pub use many::format_many;
 pub use options::{CounterOptions, NumberingOptions, WithinOption};
+pub use own::{own_number, OutsideDocument, OwnNumber};
 pub use style::{
     format, parts, Ancestor, CounterStyle, CounterStyleDecl, Delimiters, FormatError, FormatOptions,
     JoinDecl, Parent, PluralWords, PrefixWords, Segment, StyleError, SubLevelDecl,
@@ -477,6 +502,7 @@ pub use stage::{
     StageFailed, UndeclaredCounter, UndeclaredStyle, UndeclaredSubLevel, UnknownCounter,
     UnknownParentSet, UnknownWithinJoiner, NUMBER,
 };
+pub(crate) use table::PlaceKey;
 pub use table::{CounterRecord, Counters, ManyNumbers, NumberSegment, COUNTERS};
 pub(crate) use style::{list_shape, CompiledJoin, ListPiece};
 pub(crate) use template::{

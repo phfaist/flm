@@ -1,11 +1,14 @@
 // The zoom of the PDF view changed by the wheel and by a pinch reported as wheel events,
-// within its bounds, and the scroll offsets that keep the point under the pointer in place
-// while the zoom changes.
+// within its bounds, the scroll offsets that keep the point under the pointer in place
+// while the zoom changes, and the pixels of a page's canvas.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Box, Wheel, WheelContext } from '../src/tools/views/pdf-pages';
-import { ZOOMS, boundedZoom, placeIn, scrollKeeping, steppedZoom, wheelFactor } from '../src/tools/views/pdf-pages';
+import type { Box } from '../src/shared/zoom';
+import { placeIn, scrollKeeping } from '../src/shared/zoom';
+import { ZOOMS, boundedZoom, steppedZoom } from '../src/tools/state/zoom';
+import type { Wheel, WheelContext } from '../src/tools/views/pdf-pages';
+import { canvasRatio, wheelFactor } from '../src/tools/views/pdf-pages';
 
 function near(actual: number, expected: number): void {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
@@ -26,7 +29,7 @@ function wheel(deltaY: number, fields: Partial<Wheel> = {}): Wheel {
 function wheelZoom(zoom: number, pixels: number): number {
   const factor = wheelFactor(wheel(pixels, { ctrlKey: true }), CTRL, 800);
   assert.notEqual(factor, null);
-  return boundedZoom(zoom * (factor ?? 1), zoom);
+  return boundedZoom(zoom * (factor ?? 1));
 }
 
 test('a pinch reported as a wheel follows the fingers, a wheel with Ctrl or Cmd is gentler', () => {
@@ -70,16 +73,13 @@ test('opposite deltas of the wheel cancel', () => {
   near(zoom, wheelZoom(1, -100));
 });
 
-test('the wheel keeps the zoom within the bounds of the buttons', () => {
-  assert.equal(wheelZoom(1, 10000), ZOOMS[0]);
-  assert.equal(wheelZoom(1, -10000), ZOOMS[ZOOMS.length - 1]);
-  assert.equal(wheelZoom(ZOOMS[ZOOMS.length - 1], -100), ZOOMS[ZOOMS.length - 1]);
-  // A page fitted below the least step does not move further out, and moves in.
-  assert.equal(wheelZoom(0.3, 100), 0.3);
-  assert.ok(wheelZoom(0.3, -100) > 0.3);
-  assert.equal(boundedZoom(0.2, 0.3), 0.3);
-  assert.equal(boundedZoom(0.4, 0.3), 0.4);
-  assert.equal(boundedZoom(3.5, 2), 3);
+test('the wheel keeps the zoom within the levels, from 25% to 500%', () => {
+  assert.equal(wheelZoom(1, 10000), 0.25);
+  assert.equal(wheelZoom(1, -10000), 5);
+  assert.equal(wheelZoom(ZOOMS[ZOOMS.length - 1], -100), 5);
+  assert.equal(wheelZoom(ZOOMS[0], 100), 0.25);
+  assert.equal(boundedZoom(0.4), 0.4);
+  assert.equal(boundedZoom(6), 5);
 });
 
 test('the buttons step from the zoom the wheel left', () => {
@@ -110,4 +110,17 @@ test('the scroll offsets keep the point under the pointer on the same place of t
   const again = placeIn(after, kept, point);
   near(again.x, place.x);
   near(again.y, place.y);
+});
+
+test('a page\'s canvas holds at most 2^25 pixels, and at most 32767 on a side', () => {
+  // A letter page at 100% and at 500%, in CSS pixels.
+  const [width, height] = [816, 1056];
+  assert.equal(canvasRatio(width, height, 2), 2);
+  assert.equal(canvasRatio(width * 5, height * 5, 1), 1);
+  const ratio = canvasRatio(width * 5, height * 5, 2);
+  const pixels = Math.floor(width * 5 * ratio) * Math.floor(height * 5 * ratio);
+  assert.ok(ratio < 2);
+  assert.ok(pixels <= 2 ** 25 && pixels > 0.999 * 2 ** 25, `${pixels} pixels`);
+  // A long, narrow page: its height is the bound.
+  near(canvasRatio(100, 40000, 2) * 40000, 32767);
 });

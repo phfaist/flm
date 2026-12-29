@@ -193,7 +193,7 @@ pub(crate) struct Image<'r> {
 ///
 /// # Errors
 ///
-/// - [`LowerError::PlaceholderCharacters`] when the path or the value of an
+/// - [`LowerError::NeedsUseSite`] when the path or the value of an
 ///   option contains a placeholder of a user definition's template. This
 ///   happens only when the template is lowered without being expanded.
 /// - [`LowerError::Access`] or [`LowerError::Option`] when the calling rule

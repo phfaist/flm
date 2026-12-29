@@ -8,6 +8,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry};
@@ -15,7 +16,8 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::services::{ServiceError, SlotTarget};
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, Flm, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::techy::core::node::NodeTree;
 use flm_ext::adapter::dispatch;
 use flm_ext::adapter::handles::{module_handle, CallTable, Entry, Handle, HandleKind, MODULE_PATHS};
@@ -49,7 +51,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], texts: &[&str]) 
     }
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -179,7 +181,18 @@ fn case_one_runs_through_json_alone() {
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let mut found = items(&run, WORDS);
     found.sort_by_key(|item| item["tree"].as_str().map(str::to_string));
-    assert_eq!(found, [json!({ "tree": "tree#0", "words": 3 }), json!({ "tree": "tree#1", "words": 2 })]);
+    // The trees of the table of contents and of the two lists, which every document has,
+    // hold no words.
+    assert_eq!(
+        found,
+        [
+            json!({ "tree": "tree#0", "words": 3 }),
+            json!({ "tree": "tree#1", "words": 2 }),
+            json!({ "tree": "tree#2", "words": 0 }),
+            json!({ "tree": "tree#3", "words": 0 }),
+            json!({ "tree": "tree#4", "words": 0 }),
+        ]
+    );
     // The markers, under the default plan and with the per-plan definitions
     // expanded explicitly.
     let texts = ["A \\todo{check this} B.\n\nC \\todo{and that}.", "D \\todo{last}."];
@@ -420,15 +433,17 @@ fn stage_scenario(log: &Log) -> Run {
 fn a_stage_context_answers_its_methods_by_name() {
     let log = Log::default();
     let run = stage_scenario(&log);
-    assert_eq!(common::identifiers(&run), ["wc.seen", "wc.seen"], "{:?}", common::diagnostics(&run));
+    // The stage runs for each tree: the author's two, and the trees of the table of
+    // contents and of the two lists. The tree of the table of contents comes first.
+    assert_eq!(common::identifiers(&run), ["wc.seen"; 5], "{:?}", common::diagnostics(&run));
     assert_eq!(log.get("tree#0 scope"), json!("per-tree"));
     assert_eq!(log.get("tree#0 my_tree"), json!("tree"));
     assert_eq!(log.get("tree#0 my_tree span"), json!("One \\emph{two}."));
     assert_eq!(log.get("tree#0 tree span"), log.get("tree#0 my_tree span"));
     assert_eq!(log.get("tree#1 frozen_tree span"), json!("Three."));
     assert_eq!(log.get("tree#0 tree unknown"), Value::Null);
-    assert_eq!(log.get("tree#0 trees ids"), json!(["tree#0", "tree#1"]));
-    assert_eq!(log.get("tree#0 trees kinds"), json!(["tree", "tree"]));
+    assert_eq!(log.get("tree#0 trees ids"), json!(["tree#2", "tree#0", "tree#1", "tree#3", "tree#4"]));
+    assert_eq!(log.get("tree#0 trees kinds"), json!(["tree", "tree", "tree", "tree", "tree"]));
     // The walk covers every tree, each entry an address and a node.
     assert_eq!(
         log.get("tree#1 walk"),
@@ -452,22 +467,26 @@ fn a_stage_output_and_a_table_piece_answer_their_methods_by_name() {
     let run = stage_scenario(&log);
     assert_eq!(log.get("tree#0 table"), json!("table_piece"));
     assert_eq!(log.get("tree#0 push"), Value::Null);
-    assert_eq!(items(&run, "wc.tree-out"), [json!({ "tree": "tree#0" }), json!({ "tree": "tree#1" })]);
+    let trees = ["tree#2", "tree#0", "tree#1", "tree#3", "tree#4"].map(|tree| json!({ "tree": tree }));
+    assert_eq!(items(&run, "wc.tree-out"), trees);
     let undeclared = log.get("tree#0 table undeclared");
     assert_eq!(undeclared["err"]["kind"], json!("core"), "{undeclared}");
     assert_eq!(log.get("tree#0 diags"), Value::Null);
     // The diagnostic stands at the node its `at` names, the tree's first
-    // descendant (`One ` and `Three.`), not at the whole tree.
+    // descendant (`One ` and `Three.`), not at the whole tree. In the tree of the table of
+    // contents, which comes first, and in the tree of a list, the first descendant is the
+    // marker, on an empty source of its own.
     let spans: Vec<std::ops::Range<usize>> = run.diagnostics().iter().map(|d| d.span().range()).collect();
-    assert_eq!(spans, [0..4, 0..6], "{:?}", common::diagnostics(&run));
+    assert_eq!(spans, [0..0, 0..4, 0..6, 0..0, 0..0], "{:?}", common::diagnostics(&run));
 }
 
 #[test]
 fn a_table_read_and_a_trees_table_answer_their_methods_by_name() {
     let log = Log::default();
     stage_scenario(&log);
-    assert_eq!(log.get("ext items"), json!([{ "tree": "tree#0" }, { "tree": "tree#1" }]));
-    assert_eq!(log.get("trees ids"), json!(["tree#0", "tree#1"]));
+    let trees = ["tree#2", "tree#0", "tree#1", "tree#3", "tree#4"].map(|tree| json!({ "tree": tree }));
+    assert_eq!(log.get("ext items"), json!(trees));
+    assert_eq!(log.get("trees ids"), json!(["tree#0", "tree#1", "tree#2", "tree#3", "tree#4"]));
     assert_eq!(log.get("tree"), json!("Three."));
     assert_eq!(log.get("tree unknown"), Value::Null);
 }
@@ -577,11 +596,54 @@ fn a_node_answers_its_methods_by_name() {
 }
 
 #[test]
-fn a_key_value_list_and_its_entries_answer_their_methods_by_name() {
-    let (mut table, root) = table_with_root(4, "\\section[numbered=false, toc={a,b}, toc=c, bare]{Title}");
+fn a_key_value_argument_answers_its_list_its_entries_and_their_values_by_name() {
+    let (mut table, root) = table_with_root(4, "\\section[numbered=false, alt={a,\\emph{b}}, bare]{Title}");
     let section = named(&mut table, &root, "section");
     let mut ask = |target: &Value, method: &str, args: Value| outcome(call(&mut table, target, method, args));
-    let options = ask(&section, "argument_content_nodes_named", json!(["options"]));
+    let read = ask(&module("lang/mint"), "key_vals_argument", json!([section, "options"]));
+    let list = &read["list"];
+    assert_eq!(kind_of(list), Some(HandleKind::ParsedKeyVals), "{read}");
+    assert_eq!(ask(list, "len", json!([])), json!(3));
+    assert_eq!(ask(list, "is_empty", json!([])), json!(false));
+    let group = ask(list, "list", json!([]));
+    assert_eq!(ask(&group, "kind", json!([])), json!("group"));
+    let entries = ask(list, "iter", json!([]));
+    let keys: Vec<Value> = entries.as_array().into_iter().flatten().map(|entry| ask(entry, "key", json!([]))).collect();
+    assert_eq!(keys, [json!("numbered"), json!("alt"), json!("bare")]);
+    let alt = ask(list, "get", json!(["alt"]));
+    assert_eq!(kind_of(&alt), Some(HandleKind::ParsedKeyValEntry));
+    for method in ["node", "key_node"] {
+        let node = ask(&alt, method, json!([]));
+        assert_eq!(ask(&node, "kind", json!([])), json!("group"), "{method}");
+    }
+    let key = ask(&alt, "key_nodes", json!([]));
+    assert_eq!(ask(&module("lang/text"), "chars_text", json!([key])), json!("alt"));
+    let value = ask(&alt, "value", json!([]));
+    assert_eq!(kind_of(&value), Some(HandleKind::ParsedKeyValValue));
+    let node = ask(&value, "node", json!([]));
+    assert_eq!(ask(&node, "element_name", json!([])), json!("flm.key-vals.value"));
+    let content = ask(&value, "content", json!([]));
+    let content = pull_sequence(|target, method, args| Ok(ask(target, method, args)), &content).expect("the content");
+    let kinds: Vec<Value> = content.as_array().into_iter().flatten().map(|node| ask(node, "kind", json!([]))).collect();
+    assert_eq!(kinds, [json!("chars"), json!("callable")]);
+    let nodes = ask(&value, "nodes", json!([]));
+    assert_eq!(kind_of(&nodes), Some(HandleKind::Nodes));
+    let bare = ask(list, "entry", json!([2]));
+    assert_eq!(ask(&bare, "value", json!([])), Value::Null);
+    assert_eq!(ask(list, "entry", json!([3])), Value::Null);
+    assert_eq!(ask(list, "get", json!(["nothing"])), Value::Null);
+    let not_a_list = ask(&module("lang/mint"), "key_vals_argument", json!([section, "title"]));
+    assert_eq!(not_a_list["err"]["core_kind"], json!("not-a-list"), "{not_a_list}");
+    let no_argument = ask(&module("techy/extract"), "keyvals_argument", json!([section, 99]));
+    assert_eq!(no_argument["err"]["core_kind"], json!("extract"), "{no_argument}");
+}
+
+#[test]
+fn the_key_values_of_content_and_their_entries_answer_their_methods_by_name() {
+    let (mut table, root) = table_with_root(4, "\\emph{numbered=false, toc={a,b}, toc=c, bare}");
+    let emph = named(&mut table, &root, "emph");
+    let mut ask = |target: &Value, method: &str, args: Value| outcome(call(&mut table, target, method, args));
+    let options = ask(&emph, "argument_content_nodes_named", json!(["content"]));
     let list = ask(&module("techy/extract"), "parse_keyval_drop_annotations", json!([options]));
     assert_eq!(kind_of(&list), Some(HandleKind::KeyVals));
     assert_eq!(ask(&list, "len", json!([])), json!(4));
@@ -601,7 +663,7 @@ fn a_key_value_list_and_its_entries_answer_their_methods_by_name() {
     assert_eq!(ask(&bare, "value", json!([])), Value::Null);
     assert_eq!(ask(&list, "get", json!(["nothing"])), Value::Null);
     assert_eq!(ask(&list, "keyval", json!([4])), Value::Null);
-    let wrong = ask(&module("techy/extract"), "parse_keyval_drop_annotations", json!([[root, section]]));
+    let wrong = ask(&module("techy/extract"), "parse_keyval_drop_annotations", json!([[root, emph]]));
     assert_eq!(wrong["err"]["kind"], json!("argument"), "{wrong}");
 }
 
@@ -622,7 +684,8 @@ fn the_free_functions_answer_by_name_on_their_module() {
     let not = ask(&text, "read_chars", json!([children]));
     assert_eq!(not["err"]["kind"], json!("core"), "{not}");
     assert_eq!(not["err"]["core_kind"], json!("not-characters"), "{not}");
-    assert!(not["err"]["data"]["node"].is_u64(), "{not}");
+    // The call holds no context, so its nodes have no address.
+    assert_eq!(not["err"]["data"], json!({ "addr": null }), "{not}");
     let lowering = module("core/lowering");
     assert_eq!(ask(&lowering, "chars_at_lowering", json!([content])), json!("abc"));
     assert_eq!(ask(&lowering, "chars_at_lowering", json!([children]))["err"]["core_kind"], json!("not-characters"));
@@ -844,8 +907,8 @@ fn a_handle_of_a_finished_call_is_stale() {
 fn a_method_on_a_handle_of_another_kind_is_an_argument_error() {
     let (mut table, root) = table_with_root(7, "\\section[a=b]{T}");
     let section = named(&mut table, &root, "section");
-    let options = call(&mut table, &section, "argument_content_nodes_named", json!(["options"])).expect("written");
-    let list = call(&mut table, &module("techy/extract"), "parse_keyval_drop_annotations", json!([options])).expect("a list");
+    let read = call(&mut table, &module("lang/mint"), "key_vals_argument", json!([section, "options"])).expect("written");
+    let list = read["list"].clone();
     // A node's method on a key-value list.
     let error = call(&mut table, &list, "chars", json!([])).expect_err("not a node");
     assert_eq!(argument_method(&error), Some("chars"), "{error:?}");
@@ -965,7 +1028,9 @@ fn a_data_payload_element_and_the_lowered_trees_answer_by_name() {
     let out = run.table(text::TEXT_OUTPUT).expect("declared").map(|out| out.text.clone()).unwrap_or_default();
     assert!(out.contains("(warn) x"), "{out}");
     assert_eq!(log.get("kind"), json!("lowered_trees"));
-    assert_eq!(log.get("ids"), json!(["tree#0"]));
+    // The lowered trees hold the trees of the table of contents and of the two lists, which
+    // every document has.
+    assert_eq!(log.get("ids"), json!(["tree#0", "tree#1", "tree#2", "tree#3"]));
     assert_eq!(log.get("rounds"), json!(2));
     assert_eq!(log.get("requires"), json!(["flm.headings.style"]));
     assert_eq!(log.get("absent"), Value::Null);

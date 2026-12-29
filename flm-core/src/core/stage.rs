@@ -33,6 +33,9 @@
 //! decide which stages run and in which order; the runner
 //! ([`crate::core::run`]) calls the traits.
 //!
+//! An assembly stage, which adds trees to a document when the document is
+//! made and which no plan schedules, is defined in [`crate::core::assembly`].
+//!
 //! # The two kinds of stage
 //!
 //! A [`RewriteStage`] runs before the document's trees are frozen and turns
@@ -304,6 +307,11 @@ impl StageDecl {
 /// Requiring a capability makes the plan schedule a stage that provides it.
 /// An ordering-only edge does not: it only constrains the order of two stages
 /// that are scheduled anyway.
+///
+/// A stage may not read a table that it writes, neither in
+/// [`reads`](Needs::reads) nor in [`reads_opt`](Needs::reads_opt): building the
+/// plan then fails with
+/// [`PlanError::ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable).
 ///
 /// Build one with [`Needs::new`] and the methods that take and return it.
 ///

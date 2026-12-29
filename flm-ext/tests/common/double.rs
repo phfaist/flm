@@ -295,10 +295,12 @@ pub fn expanded_trees(
     registry: &Arc<flm_core::core::registry::FlmRegistry>,
     text: &str,
 ) -> (Vec<Arc<flm_core::techy::core::node::NodeTree<flm_core::lang::Flm>>>, Vec<String>) {
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::plan::{Plan, PlanRequest};
     use flm_core::core::run::{Externals, Run, RunOptions};
     use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-    use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+    use flm_core::model::doc::{DocContent, FragmentLayout};
+    use flm_core::model::options::OptionValues;
     use flm_core::stdlib::features::userdefs::EXPANDED;
     let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
     let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
@@ -306,7 +308,7 @@ pub fn expanded_trees(
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Plan::build(registry, &PlanRequest::new().demand(EXPANDED.name())).expect("a plan");
-    let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     let trees = run.table(EXPANDED).expect("declared").map(|table| table.trees.values().cloned().collect()).unwrap_or_default();
     let diagnostics = run.diagnostics().iter().map(|d| format!("{}: {}", d.identifier(), d.message())).collect();

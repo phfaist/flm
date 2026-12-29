@@ -16,17 +16,17 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{FlmRegistry, PackageEntry};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::{html, latex_recomposed, text};
 use flm_core::stdlib::features::citations::{NoEntry, ProviderFailed};
-use flm_core::stdlib::features::metadata::{DocMeta, MetaText};
 use flm_ext::host::HostService;
 use flm_ext::quickjs::{JsHost, JsSettings};
 use flm_ext::{ExtensionLoader, MemoryFiles};
@@ -112,9 +112,9 @@ fn run_doc_with(registry: &Arc<FlmRegistry>, workflow: &str, overrides: &Overrid
         .expect("the document parses");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let meta = DocMeta::default().title(MetaText::new("Three works"));
+    let meta = common::metadata(serde_json::json!({"title": "Three works"}));
     let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
-    let doc = Doc::with_options(content, OptionValues::new().with(meta));
+    let doc = make_doc(content, OptionValues::new().with(meta), registry);
     let mut run = Run::new(Arc::new(doc), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run

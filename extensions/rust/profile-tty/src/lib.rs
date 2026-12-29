@@ -21,9 +21,9 @@
 //! stem. The feature declares:
 //!
 //! - the option type `tty.render`, set on a render request (`-O tty.KEY=VALUE`) or by a
-//!   workflow's settings, with the key `colors`: `none`, `standard` (the default) or
-//!   `rich`, which colors the painter writes (the module `paint`), any other value being an
-//!   error of the stage, which then paints without colors; and the keys
+//!   workflow's settings, with the key `colors`: `none`, `standard` or `rich` (the
+//!   default), which colors the painter writes (the module `paint`), any other value being
+//!   an error of the stage, which then paints without colors; and the keys
 //!   `graphics_cell_width_pt` and `graphics_cell_height_pt`, the size of a terminal cell in
 //!   points (6 and 12 by default), by which an image's shown size is divided (the module
 //!   `graphics`), a value that is not a positive number being an error of the stage

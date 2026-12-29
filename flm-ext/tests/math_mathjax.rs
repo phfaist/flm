@@ -12,6 +12,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Instant;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{
     FlmRegistry, PackageEntry, PackageFactory, RegistryBuildError, RegistryBuilder, RegistryInputs,
@@ -20,7 +21,7 @@ use flm_core::lang::mint::ElementDef;
 use flm_core::core::settings::{FeatureSettings, PackageSettings};
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::element::element_of;
 use flm_core::model::options::OptionValues;
 use flm_core::core::run::{Externals, Run, RunOptions};
@@ -154,7 +155,7 @@ fn run_with(registry: &Arc<FlmRegistry>, workflow: &str, source: &str, overrides
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

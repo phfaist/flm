@@ -1,0 +1,38 @@
+<<!-- flm latex-rendered: the article template -->>
+\documentclass<<* if config.classoptions *>>[<<< config.classoptions >>>]<<* endif *>>{<<< config.documentclass >>>}
+
+\usepackage{<<< regions["style-package"] >>>}
+
+<<* if config.use_geometry *>>
+\usepackage[<<< config.geometry >>>]{geometry}
+<<* endif *>>
+
+% Only override verbatim hooks when the generated package provides them:
+% a document without code does not necessarily load this FLM component.
+\ifdefined\flmxDefineVerbatimFont
+  \flmxDefineVerbatimFont{code}{\ttfamily\small}
+  \renewcommand{\flmxVerbatimBlockBegin}{\vspace{2ex}}
+  \renewcommand{\flmxVerbatimBlockEnd}{\vspace{2ex}}
+\fi
+
+<<* if "flm.metadata.abstract" in pieces *>>
+% The abstract, as LaTeX's class article sets it: in small type, indented on
+% both sides, under its title, bold and centered.
+\flmxDefineBlock{flm.metadata.abstract}
+  {\par\small
+<<* if config.abstract_title *>>
+    \begin{center}{\bfseries <<< config.abstract_title >>>\vspace{-.5em}}\end{center}%
+<<* endif *>>
+    \begin{quotation}}
+  {\end{quotation}}
+
+<<* endif *>>
+\begin{document}
+<<* for name, piece in pieces|items if piece.place == "before-content" *>>
+<<< piece.text >>>
+<<* endfor *>>
+<<< regions.content >>>
+<<* for name, piece in pieces|items if piece.place == "after-content" *>>
+<<< piece.text >>>
+<<* endfor *>>
+\end{document}

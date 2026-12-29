@@ -35,7 +35,8 @@
 //! with several commands. For instance, the sections written with a second command for
 //! the kind `section` can be left out of the table of contents unless the author writes
 //! `toc=true`. A heading kind can also have no command at all. A program then creates
-//! the headings of this kind itself, for instance in a stage.
+//! the headings of this kind itself, for instance in a stage, with [`heading_node`], as
+//! it can create a heading of any kind.
 //!
 //! The heading kinds and the heading commands are part of the configuration of the
 //! feature, [`HeadingsConfig`]. A program passes the configuration to [`Headings::new`]
@@ -45,6 +46,10 @@
 //! The default configuration ([`HeadingsConfig::new`]) contains the five heading kinds
 //! `section`, `subsection`, `subsubsection`, `paragraph` and `subparagraph` at the
 //! levels 1 to 5, as in LaTeX, with one heading command of the same name for each kind.
+//! It also contains the heading kind [`backmatter`](BACKMATTER) at the level 1, which
+//! has no counter, so its headings are not numbered, and no command: a program
+//! creates its headings, such as the headings of the lists of notes, of the list of
+//! cited works and of the table of contents ([`list`]).
 //!
 //! The following example adds a heading kind `appendix` and a second heading command
 //! for sections:
@@ -53,15 +58,17 @@
 //! use flm_core::stdlib::features::headings::{HeadingCommand, HeadingDecl, HeadingsConfig};
 //! use flm_core::stdlib::features::numbering::NumberTemplate;
 //!
-//! // The five standard kinds, an `\appendix` numbered A, B, C, and a second
+//! // The standard kinds, an `\appendix` numbered A, B, C, and a second
 //! // command for sections that are not listed in the table of contents.
-//! let mut kinds = HeadingsConfig::new().headings;
-//! kinds.push(HeadingDecl::new("appendix", 1).number_format(NumberTemplate::formats("#{Alph}")));
-//! let config = HeadingsConfig::new()
-//!     .headings(kinds)
+//! let mut config = HeadingsConfig::new()
+//!     .command(HeadingCommand::new("appendix", "appendix"))
 //!     .command(HeadingCommand::new("quietsection", "section").default_value("toc", "false"));
+//! config
+//!     .headings
+//!     .push(HeadingDecl::new("appendix", 1).number_format(NumberTemplate::formats("#{Alph}")));
 //! assert_eq!(config.heading("appendix").map(|kind| kind.level), Some(1));
 //! assert_eq!(config.commands_of("section").count(), 2);
+//! assert_eq!(config.commands_of("backmatter").count(), 0);
 //! ```
 //!
 //! In LaTeX, `\appendix` is a switch and not a sectioning command. A program that
@@ -115,22 +122,19 @@
 //!   ([`KeyNotImplemented`]);
 //! - the key `alt` without a value: the error `flm.heading.missing-value`
 //!   ([`MissingValue`]);
-//! - a key other than `numbered`, `toc`, `alt` and the reserved keys: the error
-//!   `flm.heading.unknown-key` ([`UnknownKey`]);
 //! - a value of `numbered` or `toc` other than `true` and `false`: the error
 //!   `flm.heading.bad-value` ([`BadValue`]);
-//! - a key that is not plain text: the error `flm.heading.unreadable-options`
-//!   ([`UnreadableOptions`]);
 //! - a node of the alternative title that is tied to its place, such as a footnote: the
 //!   error `flm.movable.tied-to-place`
 //!   ([`TiedToPlace`](crate::lang::movable::TiedToPlace)), at that node.
 //!
 //! In each case, the heading is still written. For a condition `flm.heading.…`, the key
-//! in question is ignored, and for `flm.heading.unreadable-options` the whole key-value
-//! argument is ignored. A node tied to its place is left as written, and the alternative
-//! title is used with it. Each problem is reported once per render, by the lowering
-//! rule. [`heading_options`] and the aspects of the heading
-//! element report nothing.
+//! in question is ignored with its value, and the other keys of the argument are read. A
+//! node tied to its place is left as written, and the alternative title is used with it.
+//! Each problem is reported once per render, by the lowering rule. [`heading_options`] and
+//! the aspects of the heading element report nothing. An entry with any other key is
+//! skipped: the [check of the
+//! keys](crate::lang::mint::keyvals#the-check-of-the-keys) reports it.
 //!
 //! # Numbering
 //!
@@ -248,13 +252,15 @@
 //! Every heading is a node of the element type [`HEADING`] (`flm.heading`). Each heading
 //! kind is a separate element value of this type, which contains a [`HeadingElement`]:
 //! the declaration of the heading kind and its heading commands. The names of the heading
-//! commands are the names of the element value. The element value of a heading kind
-//! without a command has no name and is synthesized ([`SyntaxDef::Synthesized`]), so no
-//! document can write it.
+//! commands are the names of the element value. The element value of every heading kind
+//! is also declared as an element that no document writes and whose nodes take arguments
+//! ([`SyntaxDef::Unwritten`]), with the name of the heading kind as its key, so that a
+//! program creates a heading of the kind with [`heading_node`]. The element value of a
+//! heading kind without a command has this declaration alone: no document can write it.
 //!
 //! Every heading command takes the arguments returned by [`heading_args`]: the star, the
 //! optional key-value argument, the title, and the trailing argument that contains the
-//! `\label` commands.
+//! `\label` commands. A heading that a program creates takes the same arguments.
 //!
 //! The element value has three aspects:
 //!
@@ -299,9 +305,9 @@
 //! # The lowering rules
 //!
 //! [`RULE`] (`flm.heading.lower.default`), implemented by [`HeadingRule`], is the
-//! lowering rule of headings on every backend except `latex-recomposed`. It produces a
-//! [`flm.pres.block-heading`](crate::stdlib::backends::pres::BLOCK_HEADING) node, or
-//! for a run-in heading the decoration described in [Run-in
+//! default lowering rule of headings on every backend except `latex-recomposed`. It
+//! produces a [`flm.pres.block-heading`](crate::stdlib::backends::pres::BLOCK_HEADING)
+//! node, or for a run-in heading the decoration described in [Run-in
 //! headings](#run-in-headings). The payload of the node ([`HeadingPayload`]) contains the
 //! name and the level of the heading kind, whether the heading is listed in a table of
 //! contents, and the anchor.
@@ -311,12 +317,26 @@
 //! ([`title_number_format`](HeadingDecl::title_number_format), `#{number}. ` by
 //! default). In the output of the template, the number is a
 //! [`flm.pres.span`](crate::stdlib::backends::pres::SPAN) node with the role
-//! [`NUMBER_ROLE`](numbers::NUMBER_ROLE). Since the number is part of the content, a
-//! backend that measures the heading includes the number: on the `text` backend, the
-//! line under a numbered heading is as wide as `1. Introduction`, and not only as wide
-//! as `Introduction`.
+//! [`NUMBER_ROLE`](numbers::NUMBER_ROLE). The title is a
+//! [`flm.pres.span`](crate::stdlib::backends::pres::SPAN) node with the role
+//! [`TITLE_ROLE`], after the output of the template. Since the number is part of the
+//! content, a backend that measures the heading includes the number: on the `text`
+//! backend, the line under a numbered heading is as wide as `1. Introduction`, and not
+//! only as wide as `Introduction`.
 //!
-//! The rule reads the anchors table [`ANCHORS`] of the `refs` feature and the counter
+//! [`PARTS_RULE`] (`flm.heading.lower.parts`), also implemented by [`HeadingRule`], writes
+//! a heading in the same way without the heading title template. The content of the node
+//! is the number in its span, if the heading is numbered, followed by the title in its
+//! span, with nothing between the two spans. The number is written as `#{number}`
+//! without a key writes it in a template. The rule is for output in which the page
+//! layout separates the number from the title, for instance with the number in a column
+//! of its own. A compose template that prefers this rule
+//! ([`Template::lowering`](crate::stdlib::features::compose::Template::lowering)) joins the
+//! number and the title itself. The rule is marked [`DefaultMark::Never`]: it is used only
+//! if a plan request prefers it by name for a backend ([choosing a rule per
+//! backend](crate::guide::rendering#choosing-a-rule-per-backend)).
+//!
+//! The two rules read the anchors table [`ANCHORS`] of the `refs` feature and the counter
 //! table [`COUNTERS`] of the `numbering` feature. Both tables are declared as peer
 //! declarations ([`PeerName`](crate::core::registry::PeerName)) and read optionally, so
 //! a registry without one of these features still builds. Without the `numbering`
@@ -331,10 +351,10 @@
 //!   the `refs` feature reports the cause. The heading is written without an anchor, so
 //!   no link can point to it. This cannot happen to a heading without a label, since its
 //!   anchor is derived from its title.
-//! - The anchors table has no entry for the heading. This means that the rule lowers
-//!   content on which the stages did not run (see [value
-//!   catch-up](crate::guide::concepts_overview#value-catch-up)). The rule reports
-//!   `flm.run.missing-entry` ([`MissingEntry`]) and fails.
+//! - The anchors table has no entry for the heading: the heading is inside a
+//!   [synthesized value](crate::guide::concepts_overview#synthesized-values), such as
+//!   the title of a document, which no link can point to. The heading is written without
+//!   an anchor, and nothing is reported ([`own_anchor`](refs::own_anchor)).
 //!
 //! [`latex::LATEX_RULE`] (`flm.heading.lower.latex-recomposed`) is the lowering rule of
 //! headings on the `latex-recomposed` backend. It writes each heading as the LaTeX
@@ -344,8 +364,8 @@
 //! registry without the LaTeX features therefore still builds, and the rule is then not
 //! used. See [`latex`].
 //!
-//! Both rules can show the title again, away from the heading, as a copy of its
-//! content ([`ValueContent::Shown`]). A copy
+//! Each of these rules can show the title again, away from the heading, as a copy of
+//! its content ([`ValueContent::Shown`]). A copy
 //! shown again holds no label of what it copies, and each element says through its
 //! [`InCopy`](crate::model::aspects::InCopy) aspect what stands in its place in a
 //! copy: a footnote stands as its mark, a display-math environment as itself without
@@ -355,6 +375,35 @@
 //! the heading) and the heading is left out of the output. [`HeadingRule`] makes the
 //! copy for every heading; [`latex::HeadingLatexRule`] makes it only for a title that
 //! is not movable.
+//!
+//! # The heading kinds for the other features
+//!
+//! The feature gives the other features its heading kinds, each with its name, its
+//! level and its label types ([`HeadingKinds`]), as the one value of the service slot
+//! [`KINDS_SLOT`] (`flm.headings.kinds`). A feature reads them with [`heading_kinds`]
+//! when the registry is built, for instance to check that a heading kind that its
+//! configuration names exists.
+//!
+//! A feature or a program that places headings in a document builds each with
+//! [`heading_node`], from the name of its heading kind, its title and its labels. The
+//! function returns a piece of content ([`UnwrittenPiece`]) that the caller places in
+//! the tree it builds with [`copy_pieces_into_value`], such as the tree of a fragment that
+//! an assembly stage adds to the document. Such a heading is numbered, listed, referred
+//! to and lowered like a heading written with a command. A heading of a kind without a
+//! command is created only this way.
+//!
+//! # The table of the effective settings
+//!
+//! The table `flm.headings.effective-settings` ([`EFFECTIVE_SETTINGS`]) contains the level
+//! of each heading kind of the registry. A compose template that lists the table in its
+//! description ([`Template::reads`](crate::stdlib::features::compose::Template::reads))
+//! receives it as a map with the form of the setting `headings`:
+//!
+//! - `headings.NAME.level`: The level of the heading kind `NAME`, such as `1` for
+//!   `headings.section.level`. The heading kinds are in the order of the configuration.
+//!
+//! The table contains no other setting of the feature. The stage
+//! [`EFFECTIVE_SETTINGS_STAGE`] writes the table.
 //!
 //! # Settings
 //!
@@ -387,17 +436,20 @@
 //! - `userdefs` ([`userdefs`](crate::stdlib::features::userdefs)): If the value of
 //!   `numbered` or `toc` is given by a placeholder of a user definition, the value
 //!   cannot be read until the definition is expanded. The lowering rules then return
-//!   [`LowerError::PlaceholderCharacters`], so that the use sites of the definition are
+//!   [`LowerError::NeedsUseSite`], so that the use sites of the definition are
 //!   expanded first.
-//! - The backends: [`RULE`] requires the style identifier [`STYLE`] for every heading.
+//! - The backends: [`RULE`] and [`PARTS_RULE`] require the style identifier [`STYLE`] for
+//!   every heading.
 //!   On the `html` backend, [`STYLE`] refers to an empty style definition
 //!   ([`stylesheet`]). On the `latex-rendered` backend, [`STYLE`] is defined in the
 //!   definition piece [`latex_rendered::piece`]. [`latex::LATEX_RULE`] requires the
 //!   definition piece of the LaTeX hook `\flmHeading`
 //!   ([`heading_piece`](crate::stdlib::backends::latex::preamble::heading_piece)).
 
+pub mod effective_settings;
 pub mod latex;
 pub mod latex_rendered;
+pub mod list;
 pub mod numbers;
 pub mod title;
 
@@ -405,40 +457,47 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use techy::core::ParsingState;
 use techy::core::node::{BuildId, NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
-use techy::extract::parse_keyval_drop_annotations;
+use techy::extract::KeyValsArgument;
 
-use crate::core::settings::{SettingsDecl, named};
+use crate::core::settings::{Entries, SettingsDecl, named};
 use crate::model::aspects::{
-    AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, ContentRef, FixedBlockRole,
+    AcceptedRefTypes, AnchorPolicy, BlockRole, BlockRoleAspect, ContentRef, FixedBlockRole, Label,
     NumberSource, Placement, PointId, RefPoint, Referenceable, Sectioning,
 };
 use crate::model::element::{ElementSpec, element_value};
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
-    chars_at_lowering,
+    UseSiteReason, chars_at_lowering,
 };
-use crate::model::names::{CapName, ElementName, Name, RefKind};
+use crate::model::names::{ElementName, Name, RefKind};
 use crate::model::options::Bind;
-use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature, StyleDef};
-use crate::core::run::MissingEntry;
+use crate::core::registry::{
+    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, FlmRegistry, StyleDef,
+};
+use crate::core::services::{Arity, Services};
 use crate::lang::{Flm, FlmSpan};
 use crate::lang::copy::{
-    CopyError, ValueContent, ValuePiece, WrittenPiece, copy_pieces_into_value, copy_run_into_value,
-    key_value_pieces,
+    ArgumentPieces, CopyError, FieldPiece, UnwrittenPiece, ValueContent, ValuePiece, WrittenPiece,
+    copy_pieces_into_value, copy_run_into_value, trim_pieces,
 };
 use crate::lang::guard::{GuardPolicy, on_worker_thread};
-use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, SyntaxDef};
+use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, KeyValsKey, SyntaxDef, key_vals_argument};
 use crate::lang::movable::{CommandPart, tied_nodes};
-use crate::lang::text::is_space;
-use crate::stdlib::backends::lowering::lower_arg_named_or_nothing;
+use crate::lang::text::{is_space, truth_value};
+use crate::stdlib::backends::lowering::{lower_arg_named_or_nothing, part_span};
 use crate::stdlib::backends::pres::{self, DecorationPayload, HeadingPayload};
 use crate::stdlib::features::numbering::{
-    COUNTERS, Counters, FormatOptions, NumberTemplate, Within,
+    COUNTERS, Counters, FormatOptions, NumberTemplate, Within, own_number,
 };
 use crate::stdlib::features::refs::{self, ANCHORS};
 
+pub use effective_settings::{
+    EFFECTIVE_SETTINGS, EFFECTIVE_SETTINGS_STAGE, EffectiveHeadingKind, HeadingsEffectiveSettings,
+};
+pub use list::{ListHeading, ListHeadingError, ListHeadingSettings};
 use title::{CompileTitles, NumberRule, Titles, DEFAULT_TITLE_NUMBER_FORMAT};
 
 /// The feature's registered name, `headings`.
@@ -467,10 +526,8 @@ fn settings() -> SettingsDecl {
          command of the same name, such as `\\section` for the kind `section`. Set per render \
          request.",
         )
-        .merge_entries("headings", || named::to_data(&HeadingsConfig::default().headings, "name"))
-        .remove_false("headings")
-        .merge_entries("commands", || named::to_data(&HeadingsConfig::default().commands, "name"))
-        .remove_false("commands")
+        .collection("headings", Entries::Records, || named::to_data(&HeadingsConfig::default().headings, "name"))
+        .collection("commands", Entries::Records, || named::to_data(&HeadingsConfig::default().commands, "name"))
         .markup("headings.*.within.joiner.joined")
         .markup("headings.*.within.joiner.template")
         .markup("headings.*.number_format")
@@ -488,11 +545,46 @@ pub const HEADING: &str = "flm.heading";
 /// [`latex::LATEX_RULE`].
 pub const RULE: &str = "flm.heading.lower.default";
 
+/// The name of the lowering rule that writes the parts of a heading without the
+/// [heading title template](HeadingDecl::title_number_format),
+/// `flm.heading.lower.parts`, implemented by [`HeadingRule`].
+///
+/// This rule writes what [`RULE`] writes, except that the number of a numbered
+/// heading, in its span of role [`NUMBER_ROLE`](numbers::NUMBER_ROLE), is
+/// followed immediately by the title, in its span of role [`TITLE_ROLE`]. A
+/// compose template that prefers this rule
+/// ([`Template::lowering`](crate::stdlib::features::compose::Template::lowering))
+/// joins the number and the title itself.
+///
+/// The rule is marked [`DefaultMark::Never`], so it is used only where a plan
+/// request prefers it by name. A plan that prefers it for the backend
+/// `latex-recomposed` fails
+/// ([`PlanError::Incomplete`](crate::core::plan::PlanError::Incomplete)): this
+/// backend writes no presentation heading.
+///
+/// # Examples
+///
+/// The rule selection of a backend under which the backend writes the headings
+/// with this rule:
+///
+/// ```
+/// use flm_core::core::plan::Overrides;
+/// use flm_core::core::registry::LoweringSelection;
+/// use flm_core::stdlib::backends::html;
+/// use flm_core::stdlib::features::headings;
+///
+/// let mut overrides = Overrides::none();
+/// overrides
+///     .lowering
+///     .insert(html::BACKEND.into(), LoweringSelection::new().prefer(headings::PARTS_RULE));
+/// ```
+pub const PARTS_RULE: &str = "flm.heading.lower.parts";
+
 /// The style identifier of the `headings` feature, `flm.headings.style`.
 ///
-/// The lowering rule [`RULE`] requires this identifier for every heading. On
-/// the `html` backend, the identifier refers to an empty style definition
-/// ([`stylesheet`]). On the `latex-rendered` backend, the identifier is defined
+/// The lowering rules [`RULE`] and [`PARTS_RULE`] require this identifier for
+/// every heading. On the `html` backend, the identifier refers to an empty
+/// style definition ([`stylesheet`]). On the `latex-rendered` backend, the identifier is defined
 /// in the definition piece [`latex_rendered::piece`]. The names of the counter styles of
 /// the heading kinds ([`STYLE_PREFIX`]) begin with the same text, but they are
 /// counter styles and not style definitions.
@@ -502,11 +594,19 @@ pub const STYLE: &str = "flm.headings.style";
 /// of the paragraph it introduces, `flm.heading.runin`.
 pub const RUNIN_ROLE: &str = "flm.heading.runin";
 
+/// The role of the span that holds the title of a heading, without the number
+/// and the rest of what the [heading title
+/// template](HeadingDecl::title_number_format) writes before the title,
+/// `flm.heading.title`. It is written in the title of a heading and in its
+/// alternate title, for the headings of the document ([`HeadingRule`]) and for
+/// the title of a list or of the table of contents ([`ListHeading`]).
+pub const TITLE_ROLE: &str = "flm.heading.title";
+
 /// Returns the style definition of [`STYLE`] for the `html` backend.
 ///
 /// The definition contains no style rules, since headings need no stylesheet of
-/// their own. It exists so that the identifier that [`RULE`] requires is
-/// defined on the `html` backend.
+/// their own. It exists so that the identifier that [`RULE`] and
+/// [`PARTS_RULE`] require is defined on the `html` backend.
 pub fn stylesheet() -> StyleDef {
     StyleDef {
         id: Name::from(STYLE),
@@ -514,6 +614,21 @@ pub fn stylesheet() -> StyleDef {
         docs: String::from("headings, which need no style rules"),
     }
 }
+
+/// The name of the heading kind `backmatter` of the default configuration
+/// ([`HeadingsConfig::new`]): level 1, no counter, so that its headings are
+/// not numbered, listed in a table of contents, with the label types
+/// [`LABEL_TYPES`] and the anchor prefix [`ANCHOR_PREFIX`] of a section, and
+/// no heading command.
+///
+/// By default, no document can write a heading of this kind, since it has no
+/// heading command. It is the kind of the headings that a program creates,
+/// such as the heading of a list of notes or of the table of contents, with
+/// [`heading_node`]; [`heading_kinds`] gives it to the other features with the
+/// other heading kinds. A configuration changes it as any heading kind: in
+/// settings data, `headings: {headings: {backmatter: {level: 2}}}` gives it the
+/// level 2 and keeps its other fields.
+pub const BACKMATTER: &str = "backmatter";
 
 /// The default reference kind of the reference point of a heading, `section`.
 /// A reference kind is the category of a reference point ([`RefPoint`]), such
@@ -1001,16 +1116,17 @@ impl HeadingCommand {
 ///
 /// The default configuration, [`HeadingsConfig::new`], contains the five heading
 /// kinds `section`, `subsection`, `subsubsection`, `paragraph` and `subparagraph`
-/// at the levels 1 to 5, and one heading command with the same name for each
-/// heading kind. No heading kind is numbered by default. The submodule
-/// [`numbers`] describes the counters and the number formats of these heading
-/// kinds.
+/// at the levels 1 to 5, with one heading command with the same name for each,
+/// and the heading kind [`backmatter`](BACKMATTER) at the level 1, which has no
+/// heading command and no counter. No heading kind is numbered by default. The
+/// submodule [`numbers`] describes the counters and the number formats of these
+/// heading kinds.
 ///
 /// When the registry is built, the `headings` feature checks the configuration
 /// with [`HeadingsConfig::validate`], and the registry build fails if the check
-/// fails. A heading kind without a heading command is accepted. No document can
-/// write a heading of such a kind, but a program can create one, for instance in
-/// a stage.
+/// fails. A heading kind without a heading command is accepted: no document can
+/// write a heading of such a kind, but a program can create one with
+/// [`heading_node`], for instance in a stage.
 ///
 /// # Examples
 ///
@@ -1029,7 +1145,8 @@ impl HeadingCommand {
 #[serde(default, deny_unknown_fields)]
 pub struct HeadingsConfig {
     /// The heading kinds. The default is the five heading kinds `section`,
-    /// `subsection`, `subsubsection`, `paragraph` and `subparagraph`.
+    /// `subsection`, `subsubsection`, `paragraph` and `subparagraph`, and the
+    /// heading kind [`backmatter`](BACKMATTER).
     #[serde(deserialize_with = "crate::core::settings::named::deserialize")]
     #[schemars(
         transform = crate::core::settings::named::map_schema,
@@ -1037,7 +1154,9 @@ pub struct HeadingsConfig {
     )]
     pub headings: Vec<HeadingDecl>,
     /// The heading commands. The default is one heading command for each of the
-    /// five default heading kinds, with the name of the heading kind.
+    /// five default heading kinds `section` to `subparagraph`, with the name of
+    /// the heading kind. The heading kind [`backmatter`](BACKMATTER) has no
+    /// command.
     #[serde(deserialize_with = "crate::core::settings::named::deserialize")]
     #[schemars(
         transform = crate::core::settings::named::map_schema,
@@ -1057,8 +1176,9 @@ impl Default for HeadingsConfig {
 
 impl HeadingsConfig {
     /// Returns the default configuration: the five heading kinds `section` to
-    /// `subparagraph`, one heading command with the same name for each heading
-    /// kind, and no numbered heading kind (see [`HeadingsConfig`]).
+    /// `subparagraph`, with one heading command with the same name for each,
+    /// the heading kind [`backmatter`](BACKMATTER) without a command, and no
+    /// numbered heading kind (see [`HeadingsConfig`]).
     // The formats, the hierarchy, the fourth level showing nothing of its
     // parents, and the texts of `numbers` are the Python product's shipped
     // defaults, read from its headings feature, except that `paragraph` is
@@ -1068,7 +1188,7 @@ impl HeadingsConfig {
     pub fn new() -> HeadingsConfig {
         let letters = || NumberTemplate::formats("#{alph}");
         let counter = |kind: &str| format!("{COUNTER_PREFIX}{kind}");
-        HeadingsConfig::default_commands_for(vec![
+        let mut config = HeadingsConfig::default_commands_for(vec![
             HeadingDecl::new("section", 1),
             HeadingDecl::new("subsection", 2).within(Within::parent(counter("section"))),
             HeadingDecl::new("subsubsection", 3).within(Within::parent(counter("subsection"))),
@@ -1081,7 +1201,11 @@ impl HeadingsConfig {
             HeadingDecl::new("subparagraph", 5)
                 .number_format(letters())
                 .within(Within::parent(counter("paragraph"))),
-        ])
+        ]);
+        // The kind of the headings that a program creates, such as the heading
+        // of a list of notes: it has no command.
+        config.headings.push(HeadingDecl::new(BACKMATTER, 1).no_counter());
+        config
     }
 
     /// Returns the configuration with the heading kinds `headings`, one heading
@@ -1099,6 +1223,16 @@ impl HeadingsConfig {
     /// commands with one heading command for each heading kind. Each of these
     /// commands has the name of its heading kind and no default options. The
     /// setting [`numbering`](HeadingsConfig::numbering) is kept.
+    ///
+    /// Every heading kind of `headings` then has a command, also the kind
+    /// [`backmatter`](BACKMATTER) when `headings` lists it. To add a heading
+    /// kind to a configuration and keep its commands, push the kind onto the
+    /// field [`headings`](field@HeadingsConfig::headings) and add its command
+    /// with [`command`](HeadingsConfig::command). A list of xnotes, the list of
+    /// cited works or the table of contents that has a title and names the kind
+    /// `backmatter`, as each does by default, fails the build of the registry
+    /// when `headings` does not list that kind
+    /// ([`ListHeadingError::UnknownKind`]).
     ///
     /// Call this method before [`command`](HeadingsConfig::command), since it
     /// discards the heading commands added before it.
@@ -1231,7 +1365,7 @@ impl HeadingsConfig {
                         command.name
                     ));
                 }
-                if boolean(value).is_none() {
+                if truth_value(value).is_none() {
                     return Err(format!(
                         "Invalid default option ‘{key}={value}’ of heading command ‘\\{}’: the \
                          value must be ‘true’ or ‘false’",
@@ -1345,6 +1479,226 @@ impl Hash for HeadingsConfig {
     }
 }
 
+// --- the heading kinds given to the other features ------------------------------------------
+
+/// The name of the service slot of the heading kinds, `flm.headings.kinds`.
+///
+/// The `headings` feature declares this slot, which takes one value, and
+/// contributes that value: a [`HeadingKinds`], with each heading kind of its
+/// configuration. No other feature contributes to it: a second value fails
+/// the registry build. Another feature reads the value with [`heading_kinds`]
+/// when the registry is built, in a
+/// [`Finalizer`](crate::core::registry::Finalizer), for instance to check that
+/// a heading kind that its configuration names exists. In a registry without
+/// the `headings` feature, the slot does not exist.
+pub const KINDS_SLOT: &str = "flm.headings.kinds";
+
+/// One heading kind as the `headings` feature gives it to the other features
+/// in [`HeadingKinds`]: the parts of its declaration ([`HeadingDecl`]) that a
+/// feature reads to place a heading of the kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadingKind {
+    /// The name of the heading kind, such as `section`.
+    pub name: Name,
+    /// The level of the heading kind ([`HeadingDecl::level`]).
+    pub level: u8,
+    /// The label types that a heading of the kind accepts
+    /// ([`HeadingDecl::label_types`]).
+    pub label_types: Vec<String>,
+}
+
+/// The heading kinds of the `headings` feature: the value of the service slot
+/// [`KINDS_SLOT`], which [`heading_kinds`] returns.
+///
+/// It holds one [`HeadingKind`] for each heading kind of the configuration of
+/// the feature ([`HeadingsConfig::headings`]), in that order, the kinds that
+/// have no heading command included, such as [`backmatter`](BACKMATTER).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadingKinds {
+    /// The heading kinds, in the order of the configuration.
+    pub kinds: Vec<HeadingKind>,
+}
+
+impl HeadingKinds {
+    /// Returns the heading kinds of `config`.
+    fn of(config: &HeadingsConfig) -> HeadingKinds {
+        let kinds = config
+            .headings
+            .iter()
+            .map(|kind| HeadingKind {
+                name: kind.name.clone(),
+                level: kind.level,
+                label_types: kind.label_types.clone(),
+            })
+            .collect();
+        HeadingKinds { kinds }
+    }
+
+    /// Returns the heading kind named `name`, or `None` if the configuration
+    /// of the `headings` feature has no heading kind of that name.
+    pub fn kind(&self, name: &str) -> Option<&HeadingKind> {
+        self.kinds.iter().find(|kind| kind.name.as_str() == name)
+    }
+}
+
+/// Returns the heading kinds that the `headings` feature gives in the service
+/// slot [`KINDS_SLOT`] of `services`, or `None` for a registry without the
+/// `headings` feature.
+///
+/// A feature calls it when the registry is built, in a
+/// [`Finalizer`](crate::core::registry::Finalizer), with the services that its
+/// builder gives ([`FeatureBuilder::services`]); a program calls it with the
+/// services of a built registry
+/// ([`FlmRegistry::services`](crate::core::registry::FlmRegistry::services)).
+pub fn heading_kinds(services: &Services) -> Option<&HeadingKinds> {
+    services.service_named::<HeadingKinds>(KINDS_SLOT)
+}
+
+/// The reasons [`heading_node`] and [`heading_arguments`] cannot build a
+/// heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadingNodeError {
+    /// The registry has no `headings` feature.
+    NoHeadings {
+        /// The heading kind requested.
+        kind: String,
+    },
+    /// The configuration of the `headings` feature has no heading kind of
+    /// this name.
+    UnknownKind {
+        /// The heading kind requested.
+        kind: String,
+    },
+}
+
+impl std::fmt::Display for HeadingNodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HeadingNodeError::NoHeadings { kind } => {
+                write!(f, "Missing feature ‘{FEATURE}’ (heading kind ‘{kind}’)")
+            }
+            HeadingNodeError::UnknownKind { kind } => write!(f, "Unknown heading kind ‘{kind}’"),
+        }
+    }
+}
+
+impl std::error::Error for HeadingNodeError {}
+
+/// Returns a new heading of the heading kind `kind`, with the title `title` and
+/// the labels `labels`, at `span` and under `state`, as a piece that a program
+/// places among the pieces of a tree it builds with [`copy_pieces_into_value`]
+/// (for instance the tree of a fragment that an assembly stage adds to a
+/// document).
+///
+/// The heading is a node of the element value of the heading kind, declared
+/// for every heading kind as an element that no document writes and whose
+/// nodes take arguments ([`SyntaxDef::Unwritten`], with the kind's name as its
+/// key), and taking the arguments of a heading command ([`heading_args`]). The
+/// star and the key-value options are absent, so the heading is numbered if
+/// its kind is numbered and is listed in a table of contents; the title holds
+/// `title`; the trailing argument holds one `\label` field per label, written
+/// `type:label`, and is absent when `labels` is empty. A heading of a kind with
+/// heading commands is therefore the heading that the command with those
+/// arguments writes. For a kind without a command, such as
+/// [`backmatter`](BACKMATTER), the function is the only way for a program to
+/// build a heading node, with [`heading_arguments`] for a program that
+/// composes a tree in a form of its own. The labels' types are not checked: a
+/// label of a type that the heading kind does not accept is reported where the
+/// labels of headings are checked, as for a written heading.
+///
+/// The node is the one that a stage, an aspect and a lowering rule read as a
+/// heading, and a serialized tree stores it with its element value.
+///
+/// # Errors
+///
+/// [`HeadingNodeError::NoHeadings`] for a registry without the `headings`
+/// feature, and [`HeadingNodeError::UnknownKind`] when its configuration has no
+/// heading kind named `kind`.
+pub fn heading_node<'n, 't>(
+    registry: &FlmRegistry,
+    kind: &str,
+    title: Vec<ValuePiece<'n, 't>>,
+    labels: &[Label],
+    span: FlmSpan,
+    state: Arc<ParsingState<Flm>>,
+) -> Result<UnwrittenPiece<'n, 't>, HeadingNodeError> {
+    // The language holds the declaration of every heading kind of the
+    // feature's configuration: the heading kinds are read only to tell why
+    // the kind has none.
+    let Some(mut piece) = UnwrittenPiece::new(registry.lang(), FEATURE, HEADING, kind, span, state) else {
+        return Err(match heading_kinds(registry.services()) {
+            None => HeadingNodeError::NoHeadings { kind: kind.to_string() },
+            Some(_) => HeadingNodeError::UnknownKind { kind: kind.to_string() },
+        });
+    };
+    piece.arguments = lay_out_arguments(ArgumentPieces::Content(title), labels, |fields| {
+        let fields = fields
+            .into_iter()
+            .map(|(name, text)| FieldPiece::new(name, vec![Some(vec![WrittenPiece::Text(text)])]))
+            .collect();
+        ArgumentPieces::Fields(fields)
+    });
+    Ok(piece)
+}
+
+/// Returns the content of each argument of a heading of the heading kind
+/// `kind` that a program builds, in the order of the arguments of a heading
+/// command ([`heading_args`]): `title` for the title, the `\label` fields of
+/// `labels` for the trailing argument (absent when `labels` is empty), and
+/// nothing for the star and the key-value options.
+///
+/// The trailing argument holds one `\label` field per label, whose one
+/// argument holds the label written `type:label`. `fields` makes the content
+/// of the trailing argument, in the caller's form, from these fields, each
+/// given as the name of the field without its backslash and the text of its
+/// argument; it is not called when `labels` is empty.
+///
+/// [`heading_node`] gives its heading these arguments, each holding an
+/// [`ArgumentPieces`]. A program that composes the parts of a tree in a form
+/// of its own builds the same heading with them: a node of the element
+/// [`HEADING`] that the feature [`FEATURE`] declares with the form
+/// [`SyntaxDef::Unwritten`] and the kind's name as its key, whose arguments
+/// hold, in order, what this function returns.
+///
+/// # Errors
+///
+/// [`HeadingNodeError::NoHeadings`] for a registry without the `headings`
+/// feature, and [`HeadingNodeError::UnknownKind`] when its configuration has no
+/// heading kind named `kind`.
+pub fn heading_arguments<A>(
+    registry: &FlmRegistry,
+    kind: &str,
+    title: A,
+    labels: &[Label],
+    fields: impl FnOnce(Vec<(&'static str, String)>) -> A,
+) -> Result<Vec<Option<A>>, HeadingNodeError> {
+    let kinds = heading_kinds(registry.services())
+        .ok_or_else(|| HeadingNodeError::NoHeadings { kind: kind.to_string() })?;
+    kinds.kind(kind).ok_or_else(|| HeadingNodeError::UnknownKind { kind: kind.to_string() })?;
+    Ok(lay_out_arguments(title, labels, fields))
+}
+
+/// Returns the content of each argument of a heading, in the order of the
+/// arguments of a heading command ([`heading_args`]), as [`heading_arguments`]
+/// describes it, with no check of the heading kind.
+fn lay_out_arguments<A>(
+    title: A,
+    labels: &[Label],
+    fields: impl FnOnce(Vec<(&'static str, String)>) -> A,
+) -> Vec<Option<A>> {
+    let mut title = Some(title);
+    let mut labels = (!labels.is_empty())
+        .then(|| fields(labels.iter().map(|label| (refs::LABEL_FIELD, label.to_string())).collect()));
+    heading_args()
+        .iter()
+        .map(|arg| match arg.name.as_deref() {
+            Some(TITLE_ARG) => title.take(),
+            Some(refs::FIELDS_ARG) => labels.take(),
+            _ => None,
+        })
+        .collect()
+}
+
 // --- the element ----------------------------------------------------------------------------
 
 /// The data of the element value of one heading kind (see [the
@@ -1370,9 +1724,9 @@ pub struct HeadingElement {
 impl HeadingElement {
     /// Returns the heading command with which the heading `node` is written.
     ///
-    /// Returns `None` if the node has no name, for instance a heading that a
-    /// program created, or if no heading command of this heading kind has the
-    /// name of the node.
+    /// Returns `None` for a heading that a program created ([`heading_node`]),
+    /// whose node is named after its element, and if no heading command of this
+    /// heading kind has the name of the node.
     pub fn command_of(&self, node: &NodeRef<'_, Flm>) -> Option<&HeadingCommand> {
         let name = node.name()?;
         self.commands.iter().find(|command| command.name == name)
@@ -1436,32 +1790,28 @@ pub fn heading_options(
 /// the key `alt` ([`ALT_KEY`]) in the key-value argument of the heading.
 ///
 /// The alternative title is returned as a list of [`WrittenPiece`]s, which
-/// refer to the nodes and to the characters of the document
-/// ([`key_value_pieces`]). Whitespace at the start and at the end of the value
-/// is left out. If the value is a single group, the content of the group is
-/// returned, as in LaTeX's key-value lists. For instance, for
-/// `alt={Short \emph{title}}` the function returns the text `Short ` and the
-/// `\emph` node, and for `alt={}` it returns an empty list. If the key `alt` is
-/// given several times, the last `alt` with a value is used.
+/// refer to the nodes of the value in the document. Whitespace at the start
+/// and at the end of the value is left out. If the value is written in braces,
+/// the content of the braces is returned, as in LaTeX's key-value lists. For
+/// instance, for `alt={Short \emph{title}}` the function returns the text
+/// `Short ` and the `\emph` node, and for `alt={}` it returns an empty list.
+/// If the key `alt` is given several times, the last `alt` with a value is
+/// used.
 ///
-/// Returns `None` if the heading has no key `alt` with a value, or if the
-/// key-value argument cannot be read. This function reports no diagnostic; the
-/// lowering rules of headings report the problems in the key-value argument.
-/// The aspect method [`Sectioning::toc_title`] of a heading returns a copy of
-/// the alternative title.
+/// Returns `None` if the heading has no key `alt` with a value. This function
+/// reports no diagnostic; the lowering rules of headings report the problems
+/// in the key-value argument. The aspect method [`Sectioning::toc_title`] of a
+/// heading returns a copy of the alternative title.
 pub fn heading_alt<'t>(node: &NodeRef<'t, Flm>) -> Option<Vec<WrittenPiece<'t>>> {
-    let content = node.argument_content_nodes_named(OPTIONS_ARG).ok().flatten()?;
-    let keyvals = parse_keyval_drop_annotations(content).ok()?;
-    let entry = keyvals.iter().filter(|entry| entry.key() == ALT_KEY && entry.value().is_some()).last()?;
-    let pieces = key_value_pieces(&content, entry.value()?);
-    // A value written as one group, whitespace around it dropped, is the
-    // group's content: the group's children, trimmed the same way.
-    match pieces.as_slice() {
-        [WrittenPiece::Node(group)] if group.is_group() => {
-            Some(key_value_pieces(&group.children(), group.children()))
-        }
-        _ => Some(pieces),
-    }
+    let KeyValsArgument::List(list) = key_vals_argument(node, OPTIONS_ARG).ok()?? else {
+        return None;
+    };
+    let content = list
+        .iter()
+        .filter(|entry| entry.key().is_ok_and(|key| key == ALT_KEY))
+        .filter_map(|entry| entry.value()?.content())
+        .last()?;
+    Some(trim_pieces(content.iter().map(WrittenPiece::Node).collect()))
 }
 
 /// A problem in the key-value argument of a heading, found by
@@ -1473,28 +1823,14 @@ enum OptionProblem {
     NotImplemented(String),
     /// The key [`ALT_KEY`] without a value, with the key ([`MissingValue`]).
     MissingValue(String),
-    /// An unknown key, with the key ([`UnknownKey`]).
-    Unknown(String),
     /// A value of `numbered` or `toc` other than `true` and `false`, with the
     /// key and the value ([`BadValue`]).
     BadValue(String, String),
-    /// A key that is not plain text ([`UnreadableOptions`]).
-    Unreadable,
     /// A value of `numbered` or `toc` that contains a placeholder of a user
     /// definition, lowered without expansion. The characters of the value are
     /// known only at a use site of the definition
-    /// ([`LowerError::PlaceholderCharacters`]).
+    /// ([`LowerError::NeedsUseSite`]).
     Placeholder,
-}
-
-/// Returns `Some(true)` for the text `true`, `Some(false)` for the text
-/// `false`, and `None` for any other text.
-fn boolean(value: &str) -> Option<bool> {
-    match value {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
 }
 
 /// Sets the option `key` of `occurrence` to `value`, if `key` is
@@ -1519,43 +1855,40 @@ fn read_options(
     let mut problems = Vec::new();
     // The command's defaults were checked when the registry was built.
     for (key, value) in command.map(|command| command.defaults.as_slice()).unwrap_or_default() {
-        if let Some(value) = boolean(value) {
+        if let Some(value) = truth_value(value) {
             apply(&mut occurrence, key, value);
         }
     }
     if starred(node) {
         apply(&mut occurrence, NUMBERED_KEY, false);
     }
-    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, OPTIONS_ARG) else {
         return (occurrence, problems);
     };
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        problems.push(OptionProblem::Unreadable);
-        return (occurrence, problems);
-    };
-    for entry in keyvals.iter() {
-        let key = entry.key();
-        if key.is_empty() {
+    for entry in list.iter() {
+        // An entry with another key is reported by the check of the keys.
+        let Ok(key) = entry.key() else {
             continue;
-        }
+        };
+        let key = &*key;
         if RESERVED_KEYS.contains(&key) {
             problems.push(OptionProblem::NotImplemented(key.to_string()));
             continue;
         }
+        let value = entry.value().and_then(|value| value.content());
         // The alternative title is content, read by `heading_alt`; only its
         // absence is a problem here.
         if key == ALT_KEY {
-            if entry.value().is_none() {
+            if value.is_none() {
                 problems.push(OptionProblem::MissingValue(key.to_string()));
             }
             continue;
         }
         if key != NUMBERED_KEY && key != TOC_KEY {
-            problems.push(OptionProblem::Unknown(key.to_string()));
             continue;
         }
         // A key written without a value means `true`.
-        let text = match entry.value_content() {
+        let text = match value {
             None => Some(String::from("true")),
             Some(value) => match chars_at_lowering(value.iter()) {
                 Ok(read) => read.ok().map(|text| text.trim_matches(is_space).to_string()),
@@ -1565,7 +1898,7 @@ fn read_options(
                 }
             },
         };
-        match text.as_deref().and_then(boolean) {
+        match text.as_deref().and_then(truth_value) {
             Some(value) => apply(&mut occurrence, key, value),
             None => problems.push(OptionProblem::BadValue(
                 key.to_string(),
@@ -1590,24 +1923,6 @@ fn read_options(
     message = "Unsupported heading option ‘{key}’"
 )]
 pub struct KeyNotImplemented {
-    /// The key as written.
-    pub key: String,
-}
-
-/// The error that is reported when the key-value argument of a heading
-/// contains an unknown key (`flm.heading.unknown-key`).
-///
-/// The keys of a heading are `numbered`, `toc` and `alt`, as in
-/// `\section[toc=false]{Acknowledgments}`, and the reserved keys of
-/// [`RESERVED_KEYS`]. Reported by the lowering rule of the heading when it is
-/// invoked. The key is ignored, and the heading is otherwise written as usual.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.heading.unknown-key",
-    message = "Unknown heading option ‘{key}’: the heading options are ‘numbered’, ‘toc’ \
-               and ‘alt’"
-)]
-pub struct UnknownKey {
     /// The key as written.
     pub key: String,
 }
@@ -1653,20 +1968,6 @@ pub struct MissingValue {
     pub key: String,
 }
 
-/// The error that is reported when a key in the key-value argument of a
-/// heading is not plain text (`flm.heading.unreadable-options`).
-///
-/// Each key must be plain text, as `toc` in `\section[toc=false]{Notation}`.
-/// Reported by the lowering rule of the heading when it is invoked. The whole
-/// key-value argument is ignored: the options of the heading are read only from
-/// the default options of the heading command and from the star.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.heading.unreadable-options",
-    message = "Invalid heading options: each key must be plain text"
-)]
-pub struct UnreadableOptions;
-
 /// Reports one diagnostic for each problem in the key-value argument of the
 /// heading `node`, in the order in which the problems are written. `value` is
 /// the element value of the heading.
@@ -1677,13 +1978,14 @@ pub struct UnreadableOptions;
 /// [`TiedToPlace`](crate::lang::movable::TiedToPlace), at that node, for the
 /// heading command as written and the key `alt`.
 ///
-/// Both lowering rules of headings, [`RULE`] and [`latex::LATEX_RULE`], call
-/// this function. During a render, one of these rules is applied to each
-/// heading, so each problem is reported once per render.
+/// Every lowering rule of headings ([`RULE`], [`PARTS_RULE`] and
+/// [`latex::LATEX_RULE`]) calls this function. During a render, one of these
+/// rules is applied to each heading, so each problem is reported once per
+/// render.
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`], and reports no diagnostic, if
+/// Returns [`LowerError::NeedsUseSite`], and reports no diagnostic, if
 /// the value of `numbered` or `toc` contains a placeholder of a user definition
 /// that is lowered without expansion. The value is known only at the use sites
 /// of the definition. This error causes the use sites of the definition to be
@@ -1695,7 +1997,7 @@ fn report_option_problems(
 ) -> Result<(), LowerError> {
     let (_, problems) = read_options(node, value.command_of(node));
     if problems.contains(&OptionProblem::Placeholder) {
-        return Err(LowerError::PlaceholderCharacters);
+        return Err(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters));
     }
     for problem in problems {
         let span = node.span().clone();
@@ -1704,11 +2006,9 @@ fn report_option_problems(
                 Diagnostic::warning(KeyNotImplemented { key }, span)
             }
             OptionProblem::MissingValue(key) => Diagnostic::error(MissingValue { key }, span),
-            OptionProblem::Unknown(key) => Diagnostic::error(UnknownKey { key }, span),
             OptionProblem::BadValue(key, value) => {
                 Diagnostic::error(BadValue { key, value }, span)
             }
-            OptionProblem::Unreadable => Diagnostic::error(UnreadableOptions, span),
             OptionProblem::Placeholder => continue,
         });
     }
@@ -1833,10 +2133,28 @@ fn element(kind: &HeadingDecl, commands: Vec<HeadingCommand>, numbered: bool) ->
 /// `\label` commands after it, declare the trailing argument with
 /// [`label_fields_arg`](refs::label_fields_arg).
 pub fn heading_args() -> Vec<ArgDef> {
+    let mut keys = vec![
+        KeyValsKey::new(NUMBERED_KEY).docs("Whether the heading is numbered: `true` or `false`."),
+        KeyValsKey::new(TOC_KEY)
+            .docs("Whether the heading is listed in a table of contents: `true` or `false`."),
+        KeyValsKey::new(ALT_KEY).docs("The heading's title in a table of contents."),
+    ];
+    keys.extend(RESERVED_KEYS.map(|key| {
+        KeyValsKey::new(key)
+            .docs("Reserved for an option that is not implemented: the key is ignored, with a warning.")
+    }));
     vec![
         ArgDef::named(STAR_ARG, ArgStdKind::Star)
             .docs("With a star, the heading is not numbered, as with `numbered=false`."),
-        ArgDef::named(OPTIONS_ARG, ArgStdKind::KeyVals).docs(
+        ArgDef::named(
+            OPTIONS_ARG,
+            ArgStdKind::KeyVals {
+                plain_form: false,
+                keys,
+                additional_keys: false,
+            },
+        )
+        .docs(
             "The options of the heading, as key-value pairs: `numbered=true|false`, \
              `toc=true|false`, and `alt={…}` for the title in a table of contents.",
         ),
@@ -1845,64 +2163,85 @@ pub fn heading_args() -> Vec<ArgDef> {
     ]
 }
 
-/// The lowering rule [`RULE`] of headings, which is used on every backend except
-/// `latex-recomposed` (see [the lowering rules](self#the-lowering-rules)).
+/// The implementation of the lowering rules [`RULE`] and [`PARTS_RULE`] of
+/// headings (see [the lowering rules](self#the-lowering-rules)). The two rules
+/// differ in what is written before the title of a numbered heading: the output
+/// of the [heading title template](HeadingDecl::title_number_format) for
+/// [`RULE`], and the number alone for [`PARTS_RULE`].
 ///
-/// The rule lowers a heading to a
+/// Each rule lowers a heading to a
 /// [`flm.pres.block-heading`](crate::stdlib::backends::pres::BLOCK_HEADING)
 /// node. The payload of this node ([`HeadingPayload`]) contains the name and the
 /// level of the heading kind, whether the heading is listed in a table of
 /// contents, the anchor of the heading, and the number of the heading as plain
-/// text. The content of the node is the title of the heading, preceded by the
-/// number if the heading is numbered.
+/// text. The content of the node is the title of the heading in a span of role
+/// [`TITLE_ROLE`]. If the heading is numbered, the title is preceded by the
+/// output of the heading title template, which holds the number, or by the
+/// number alone. An empty title has no span.
 ///
 /// The node also holds the heading's *alternate title*, in the slot
 /// [`ALTERNATE_SLOT`](pres::ALTERNATE_SLOT); the title is in the slot
 /// [`BODY_SLOT`](pres::BODY_SLOT). The alternate title is the title as it is
-/// shown away from the heading: the output of the heading title template, as
-/// before the title, followed by a copy of the alternative title (`alt=`,
-/// [`heading_alt`]) where the heading has one, and of the title otherwise. The
-/// copy is made to be shown again ([`ValueContent::Shown`]): for instance, a
-/// footnote in the title is its mark only in the copy. The `latex-rendered`
-/// backend writes the alternate title as the key `alternate` of the heading.
-/// The `html` and `text` backends write only the title.
+/// shown away from the heading: the nodes written before the title, followed by
+/// a copy of the alternative title (`alt=`, [`heading_alt`]) where the heading
+/// has one, and of the title otherwise, in a span of the same role as the
+/// title. The copy is made to be shown again
+/// ([`ValueContent::Shown`]): for instance, a footnote in the title is its mark
+/// only in the copy. The `latex-rendered` backend writes the alternate title as
+/// the key `alternate` of the heading, and its plain text as the key `plain`,
+/// with one space between the number and the title where nothing stands between
+/// their two spans. The `html` and `text` backends write
+/// only the title.
 ///
-/// The rule lowers a run-in heading to a
+/// Each rule lowers a run-in heading to a
 /// [`flm.pres.deco.runin`](crate::stdlib::backends::pres::DECO_RUNIN)
 /// decoration of role [`RUNIN_ROLE`]. The decoration contains a
 /// [`flm.pres.runin-heading`](crate::stdlib::backends::pres::RUNIN_HEADING)
 /// node, with the same payload and the same content as a block heading.
 ///
-/// The rule also reports the problems in the key-value argument of the heading
+/// Each rule also reports the problems in the key-value argument of the heading
 /// (see [the options of a heading](self#the-options-of-a-heading)).
 ///
 /// A `HeadingRule` can be constructed only in the `headings` feature, because
-/// the rule contains the compiled heading title templates of the heading kinds
+/// it contains the compiled heading title templates of the heading kinds
 /// ([`HeadingDecl::title_number_format`]).
 #[derive(Debug, Clone)]
 pub struct HeadingRule {
     titles: Arc<Titles>,
+    number_form: NumberForm,
+}
+
+/// How a [`HeadingRule`] writes the number of a heading before its title.
+#[derive(Debug, Clone, Copy)]
+enum NumberForm {
+    /// In the output of the [heading title
+    /// template](HeadingDecl::title_number_format) of the heading kind, as the
+    /// rule [`RULE`] writes it.
+    InTemplate,
+    /// Alone, as the rule [`PARTS_RULE`] writes it.
+    Alone,
 }
 
 impl HeadingRule {
     /// Builds the nodes written before the title of a heading in the lowered
     /// tree (see [`Lowerer`]), and returns them. The heading has the heading
-    /// kind `kind` and the reference point `point`, and is written at
-    /// `written_at`: a heading of content copied to be shown again shows the
-    /// number of the heading it copies
-    /// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+    /// kind `kind`, and `point` is the point whose number it shows as its own,
+    /// as [`own_number`] gave it, or `None` where it shows no number.
     ///
-    /// The nodes are the output of the [heading title
-    /// template](HeadingDecl::title_number_format) of the heading kind, in which
-    /// each `#{number}` is replaced with the number of the heading. The number is
-    /// placed in a span with the role [`NUMBER_ROLE`](numbers::NUMBER_ROLE). The
-    /// number is formatted without the word of its counter style (such as `§`),
-    /// which belongs to a reference to the heading, and without delimiters.
+    /// With [`NumberForm::InTemplate`], the nodes are the output of the [heading
+    /// title template](HeadingDecl::title_number_format) of the heading kind, in
+    /// which each `#{number}` is replaced with the number of the heading. With
+    /// [`NumberForm::Alone`], they are the number alone, as `#{number}` without a
+    /// key writes it. In both forms, the number is placed in a span with the role
+    /// [`NUMBER_ROLE`](numbers::NUMBER_ROLE), and it is formatted without the
+    /// word of its counter style (such as `§`), which belongs to a reference to
+    /// the heading, and without delimiters.
     ///
     /// Returns an empty list if the heading has no number. This is the case for
     /// a heading that is not numbered, for every heading of a heading kind that
-    /// is not numbered ([`HeadingsConfig::numbering`]), and for every heading in
-    /// a registry without the `numbering` feature.
+    /// is not numbered ([`HeadingsConfig::numbering`]), for every heading in a
+    /// registry without the `numbering` feature, and for a heading inside a
+    /// synthesized value that copies no heading of the document.
     ///
     /// # Errors
     ///
@@ -1914,8 +2253,7 @@ impl HeadingRule {
     fn number(
         &self,
         kind: &Name,
-        point: PointId,
-        written_at: &FlmSpan,
+        point: Option<PointId>,
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Vec<BuildId>, LowerError> {
@@ -1925,17 +2263,21 @@ impl HeadingRule {
         // the heading's content rather than in its payload, so that a backend
         // measuring the heading measures it.
         let options = FormatOptions::new().without_word().without_delimiters();
+        let Some(point) = point else { return Ok(Vec::new()) };
         let written = {
             let Some(counters) = lw.get(COUNTERS)? else { return Ok(Vec::new()) };
-            let point = counters.own_point(point, written_at);
             if counters.record(point).is_none() {
                 return Ok(Vec::new());
             }
-            title::title_number(&self.titles, kind, |keys| {
+            let number = |keys| {
                 counters
                     .format_with_keys(point, keys, &options)
                     .map(|result| result.map_err(|error| error.to_string()))
-            })?
+            };
+            match self.number_form {
+                NumberForm::InTemplate => title::title_number(&self.titles, kind, number)?,
+                NumberForm::Alone => title::number_alone(&self.titles, kind, number)?,
+            }
         };
         let Some(written) = written else { return Ok(Vec::new()) };
         lw.splice(cx, &written)
@@ -1953,35 +2295,7 @@ impl Lower for HeadingRule {
             .ok_or_else(|| LowerError::structure("a heading without its element's data"))?;
         report_option_problems(&node, value, lw)?;
         let point = PointId { addr: lw.addr(), index: 0 };
-        // The table itself is absent in a registry that holds no feature
-        // computing anchors: the heading is printed with no anchor, and the
-        // registry build's Note about the unresolved declaration is the whole
-        // report. With the table present, `Some(None)` is a heading the
-        // anchors stage saw and gave no anchor, because another point had
-        // claimed the same one: the heading is printed, unlinkable. `None` is
-        // a heading the stage never saw, which is the access-site error.
-        let anchor: Option<String> = match lw.get(ANCHORS)? {
-            None => None,
-            Some(anchors) => {
-                let Some(entry) = anchors.lookup(point) else {
-                    let table = CapName::from(ANCHORS.name());
-                    let producer = lw
-                        .producer_of(&table)
-                        .map(|stage| stage.to_string())
-                        .unwrap_or_else(|| "nobody".to_string());
-                    lw.diagnose(Diagnostic::error(
-                        MissingEntry {
-                            table: table.to_string(),
-                            producer,
-                            element: HEADING.to_string(),
-                        },
-                        node.span().clone(),
-                    ));
-                    return Err(LowerError::structure("the heading has no anchor entry"));
-                };
-                entry.map(String::from)
-            }
-        };
+        let anchor = refs::own_anchor(lw, point)?;
         self.write(&node, value, point, anchor, cx, lw)
     }
 }
@@ -2004,16 +2318,21 @@ impl HeadingRule {
         // heading, and no second report of what the parse already reported.
         // The number, where this document gave the heading one, stands before
         // the title inside the heading's own content.
-        let mut body = self.number(&value.decl.name, point, node.span(), cx, lw)?;
-        body.extend(lower_arg_named_or_nothing(cx, lw, node, TITLE_ARG)?);
-        let mut alternate = self.number(&value.decl.name, point, node.span(), cx, lw)?;
-        alternate.extend(lw.splice(cx, &alternate_text(node)?)?);
+        // The number is asked for once, so that a numbered heading inside a
+        // synthesized value is reported once.
+        let numbered = own_number(lw, node, point)?;
+        let mut body = self.number(&value.decl.name, numbered, cx, lw)?;
+        let title = lower_arg_named_or_nothing(cx, lw, node, TITLE_ARG)?;
+        body.extend(title_span(cx, lw, title)?);
+        let mut alternate = self.number(&value.decl.name, numbered, cx, lw)?;
+        let title = lw.splice(cx, &alternate_text(node)?)?;
+        alternate.extend(title_span(cx, lw, title)?);
         let payload = HeadingPayload {
             name: value.decl.name.clone(),
             level,
             in_toc: value.in_toc(node),
             anchor,
-            number: number_text(point, node.span(), lw)?,
+            number: number_text(numbered, lw)?,
         };
         lw.require(&Name::from(STYLE));
         let element = ElementName::from(if value.decl.run_in {
@@ -2039,6 +2358,17 @@ impl HeadingRule {
         }
         Ok(Lowering::Emit(vec![heading]))
     }
+}
+
+/// Stages the span of role [`TITLE_ROLE`] around `title`, the staged nodes of
+/// the title of a heading or of its alternate title. Returns nothing for an
+/// empty title.
+///
+/// Every rule that writes a heading with the presentation elements calls it:
+/// [`HeadingRule`], and the rules of the lists whose title a [`ListHeading`]
+/// stages.
+fn title_span(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, title: Vec<BuildId>) -> Result<Vec<BuildId>, LowerError> {
+    part_span(cx, lw, TITLE_ROLE, title)
 }
 
 /// Returns the text of the alternate title of the heading `node` (see
@@ -2092,7 +2422,7 @@ fn title_is_movable(node: &NodeRef<'_, Flm>) -> bool {
 /// synthesized value, in which each element stands as what it says stands in
 /// its place in a copy (a footnote, for instance, as its mark).
 ///
-/// Both lowering rules of headings call it: [`HeadingRule`] for the alternate
+/// The lowering rules of headings call it: [`HeadingRule`] for the alternate
 /// title of a heading without an alternative title, and
 /// [`latex::HeadingLatexRule`] for a title that is not movable
 /// ([`title_is_movable`]).
@@ -2113,25 +2443,26 @@ fn title_shown_again(node: &NodeRef<'_, Flm>) -> Result<Arc<NodeTree<Flm>>, Lowe
     }))
 }
 
-/// Returns the number of the heading with the reference point `point`,
-/// written at `written_at`, as plain text, for the payload of the heading.
+/// Returns the number of the heading whose number is that of the point
+/// `point`, as [`own_number`] gave it, as plain text, for the payload of the
+/// heading.
 ///
 /// The number is formatted without the word and the delimiters of its counter
 /// style, and converted to plain text with [`plain_text`](pres::plain_text).
-/// Returns `None` if the heading has no number, that is, if the registry has no
-/// counter table, or if the counter table has no number for the heading's own
-/// point
-/// ([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point)).
+/// Returns `None` if the heading has no number, that is, if `point` is
+/// `None`, if the registry has no counter table, or if the counter table has
+/// no number for the point.
 ///
 /// # Errors
 ///
 /// Returns [`LowerError`] if the counter table cannot be read, or if the number
 /// cannot be formatted from the counter record. The second case is a fault in
 /// the program, as for [`HeadingRule::number`].
-fn number_text(point: PointId, written_at: &FlmSpan, lw: &mut dyn Lowerer) -> Result<Option<String>, LowerError> {
+fn number_text(point: Option<PointId>, lw: &mut dyn Lowerer) -> Result<Option<String>, LowerError> {
+    let Some(point) = point else { return Ok(None) };
     let options = FormatOptions::new().without_word().without_delimiters();
     let Some(counters) = lw.get(COUNTERS)? else { return Ok(None) };
-    let Some(segments) = counters.format(counters.own_point(point, written_at), &options) else {
+    let Some(segments) = counters.format(point, &options) else {
         return Ok(None);
     };
     let segments = segments.map_err(|error| LowerError::other(error.to_string()))?;
@@ -2152,11 +2483,16 @@ fn number_text(point: PointId, written_at: &FlmSpan, lw: &mut dyn Lowerer) -> Re
 ///
 /// - one element value of type [`HEADING`] for each heading kind of the
 ///   configuration, with the names of the heading commands of the kind;
-/// - the lowering rules of headings, [`RULE`] and [`latex::LATEX_RULE`];
+/// - the lowering rules of headings, [`RULE`], [`PARTS_RULE`] and
+///   [`latex::LATEX_RULE`];
 /// - the element [`title::NUMBER_ELEMENT`], which contains the number of a
 ///   heading in its title, with its lowering rules;
 /// - the counters, the counter styles and the parent set of the heading kinds
 ///   ([`numbers`]);
+/// - the service slot [`KINDS_SLOT`], with its one value, the heading kinds of
+///   the configuration ([`HeadingKinds`]);
+/// - the table [`EFFECTIVE_SETTINGS`], with the level of each heading kind, and the stage
+///   that writes it;
 /// - a late-initialization hook ([`LateInit`](crate::core::registry::LateInit))
 ///   that compiles the heading title templates of the heading kinds.
 #[derive(Debug, Default, Clone)]
@@ -2195,56 +2531,87 @@ impl FlmFeature for Headings {
         self.config
             .validate()
             .map_err(|detail| BuildError::Feature { feature: owner.clone(), detail })?;
+        // The kinds, for the features that place headings of a kind that
+        // their configuration names; this feature alone gives them.
+        b.service_slot::<HeadingKinds>(
+            KINDS_SLOT,
+            Arity::Single,
+            "the heading kinds of the `headings` feature: the name, the level and the label types \
+             of each, in the order of its configuration",
+        )?;
+        b.contribute_to(KINDS_SLOT, Arc::new(HeadingKinds::of(&self.config)))?;
+        b.table(
+            EFFECTIVE_SETTINGS,
+            "The level of each heading kind of the registry, in the form of the setting \
+             `headings` of the `headings` feature. The table contains no other setting.",
+        )?;
+        b.stage(Arc::new(effective_settings::WriteEffectiveSettings))?;
         // The `\label` field of a heading command is the references
         // feature's, with that feature's role on its argument; declared as a
         // peer, so that a registry without that feature still builds.
         b.peer_argument_role(refs::DEFINED_LABEL_ARG_ROLE)?;
         // One value per kind, written under the names of every command of the
-        // kind. A kind no command writes still has its value, synthesized (no
-        // name, so no document can write it): a program may create its
-        // headings itself, for instance in a stage.
+        // kind, and declared once more as unwritten, under the kind's name as
+        // its key, so that a program builds a heading of any kind
+        // (`heading_node`); the two declarations share the value. A kind no
+        // command writes has the unwritten declaration alone.
         for kind in &self.config.headings {
             let commands: Vec<HeadingCommand> =
                 self.config.commands_of(kind.name.as_str()).cloned().collect();
             let names: Vec<String> = commands.iter().map(|command| command.name.clone()).collect();
-            let (syntax, docs) = if names.is_empty() {
-                let docs = format!(
+            let value = element(kind, commands, self.config.numbers(kind));
+            let built_docs = if names.is_empty() {
+                format!(
                     "`{}`: {} This heading kind has no heading command; only a program can \
                      create its headings.",
                     kind.name,
                     kind_docs(kind)
-                );
-                (SyntaxDef::Synthesized, docs)
+                )
             } else {
-                (SyntaxDef::Macro { args: heading_args() }, command_docs(kind))
+                format!(
+                    "`{}`: {} A heading of this kind that a program creates.",
+                    kind.name,
+                    kind_docs(kind)
+                )
             };
+            if !names.is_empty() {
+                b.element(
+                    ElementDef::new(
+                        owner.clone(),
+                        names,
+                        SyntaxDef::Macro { args: heading_args() },
+                        Arc::clone(&value),
+                    )
+                    .docs(command_docs(kind)),
+                )?;
+            }
             b.element(
                 ElementDef::new(
                     owner.clone(),
-                    names,
-                    syntax,
-                    element(kind, commands, self.config.numbers(kind)),
+                    Vec::<&str>::new(),
+                    SyntaxDef::Unwritten { key: kind.name.clone(), args: heading_args() },
+                    value,
                 )
-                .docs(docs),
+                .docs(built_docs),
             )?;
         }
-        // The anchors table belongs to the references feature, so the rule
-        // declares it as a peer table and reads it optionally: without that
-        // feature the rule still runs and the heading is printed with no
+        // The anchors table belongs to the references feature, so the rules
+        // declare it as a peer table and read it optionally: without that
+        // feature a rule still runs and the heading is printed with no
         // anchor.
         b.peer_table::<refs::Anchors>(
             ANCHORS.name(),
-            "the anchors table of the `refs` feature, from which the lowering rule of \
-             headings reads the anchor of each heading",
+            "the anchors table of the `refs` feature, from which the lowering rules of \
+             headings read the anchor of each heading",
         )?;
         // The counter table belongs to the numbering feature, which may not be
-        // there either; the rule then shows no number. The heading counters
+        // there either; the rules then show no number. The heading counters
         // and their styles are declared into that feature's slots the same
         // way, as peer contributions.
         b.peer_table::<Counters>(
             COUNTERS.name(),
-            "the counter table of the `numbering` feature, from which the lowering rule of \
-             headings reads the number of each heading",
+            "the counter table of the `numbering` feature, from which the lowering rules of \
+             headings read the number of each heading",
         )?;
         numbers::declare(b, &self.config)?;
         // The number node a kind's title number format puts where it writes
@@ -2261,9 +2628,9 @@ impl FlmFeature for Headings {
                 Arc::clone(&number_element),
             )
             .docs(
-                "The number of a heading, placed in its title where the heading title template \
-                 of the heading kind contains `#{number}`. This element cannot be written in a \
-                 document; the lowering rule of the heading inserts it.",
+                "The number of a heading, placed before its title: where the heading title \
+                 template of the heading kind contains `#{number}`, or alone. This element \
+                 cannot be written in a document; the lowering rule of the heading inserts it.",
             ),
         )?;
         b.element_type_text(
@@ -2273,8 +2640,8 @@ impl FlmFeature for Headings {
         )?;
         b.element_type_text(
             title::NUMBER_ELEMENT,
-            "The number of a heading, placed in its title where the heading title template of \
-             the heading kind contains `#{number}`.",
+            "The number of a heading, placed before its title: where the heading title template \
+             of the heading kind contains `#{number}`, or alone.",
         )?;
         b.lowering_rule(
             LoweringRule::new(
@@ -2290,7 +2657,7 @@ impl FlmFeature for Headings {
             ),
         )?;
         // Every kind's title number format is compiled once the language is
-        // built, and the heading rule reads the compiled templates.
+        // built, and the heading rules read the compiled templates.
         let titles = Arc::new(Titles::new(
             self.config
                 .headings
@@ -2306,6 +2673,7 @@ impl FlmFeature for Headings {
         let mut decl = LoweringDecl::new()
             .reads_opt(ANCHORS)
             .reads_opt(COUNTERS)
+            .produces(pres::SPAN)
             .produces(pres::BLOCK_HEADING);
         if self.config.headings.iter().any(|kind| kind.run_in) {
             decl = decl.produces(pres::DECO_RUNIN).produces(pres::RUNIN_HEADING);
@@ -2314,15 +2682,34 @@ impl FlmFeature for Headings {
             LoweringRule::new(
                 RULE,
                 HEADING,
-                decl,
-                Arc::new(HeadingRule { titles }),
+                decl.clone(),
+                Arc::new(HeadingRule {
+                    titles: Arc::clone(&titles),
+                    number_form: NumberForm::InTemplate,
+                }),
                 DefaultMark::Everywhere,
             )
             .docs(
                 "a heading lowers to a `flm.pres.block-heading` node that contains the number of \
-                 the heading, if the heading is numbered, followed by the title; a run-in \
+                 the heading, if the heading is numbered, followed by the title in a \
+                 `flm.pres.span` node with the role `flm.heading.title`; a run-in \
                  heading lowers to a `flm.pres.deco.runin` decoration that contains a \
                  `flm.pres.runin-heading` node with the same content",
+            ),
+        )?;
+        b.lowering_rule(
+            LoweringRule::new(
+                PARTS_RULE,
+                HEADING,
+                decl,
+                Arc::new(HeadingRule { titles, number_form: NumberForm::Alone }),
+                DefaultMark::Never,
+            )
+            .docs(
+                "a heading lowers as with the rule `flm.heading.lower.default`, without the \
+                 heading title template: the number of a numbered heading, in a `flm.pres.span` \
+                 node with the role `flm.heading.number`, is followed immediately by the title, \
+                 in a `flm.pres.span` node with the role `flm.heading.title`",
             ),
         )?;
         b.style_def(stylesheet())?;
@@ -2470,7 +2857,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_kinds_run_from_section_to_subparagraph() {
+    fn the_shipped_kinds_are_section_to_subparagraph_then_backmatter() {
         let config = HeadingsConfig::new();
         let kinds: Vec<(&str, u8)> =
             config.headings.iter().map(|kind| (kind.name.as_str(), kind.level)).collect();
@@ -2481,13 +2868,21 @@ mod tests {
                 ("subsection", 2),
                 ("subsubsection", 3),
                 ("paragraph", 4),
-                ("subparagraph", 5)
+                ("subparagraph", 5),
+                (BACKMATTER, 1)
             ]
         );
         let commands: Vec<&str> =
             config.commands.iter().map(|command| command.name.as_str()).collect();
         assert_eq!(commands, ["section", "subsection", "subsubsection", "paragraph", "subparagraph"]);
         assert!(config.commands.iter().all(|command| command.defaults.is_empty()));
+        // The kind `backmatter` is never numbered and is listed, with the labels
+        // and the anchors of a section.
+        let backmatter = config.heading(BACKMATTER).expect("shipped");
+        assert_eq!(backmatter.counter, None);
+        assert!(!backmatter.skip_toc);
+        assert_eq!(backmatter.label_types, LABEL_TYPES);
+        assert_eq!(backmatter.anchor_prefix, ANCHOR_PREFIX);
         assert_eq!(config.validate(), Ok(()));
     }
 

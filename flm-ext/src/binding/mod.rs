@@ -41,11 +41,19 @@
 //! alive, so that the handles it names still resolve; the table then drops,
 //! which ends every handle of the call.
 //!
-//! The frame is pushed inside [`Binding::enter`], after the instance exists:
-//! a native called while an instance is being created sees no frame of the
-//! call. It sees the frame of the call it is created in, if any, which is
-//! another loaded extension's, and is refused without that call's table
-//! being borrowed (invariant 2 of [`frames`]).
+//! # The load of an instance
+//!
+//! The load of an extension is a call too. Creating an instance runs code of
+//! the extension: a script's modules and its default export, a guest's entry
+//! `define`, on the loading thread and on every thread that creates an
+//! instance. [`run_load`] runs that code inside a frame with a table of its
+//! own, so that a call of the interface is answered as inside a handler, and an
+//! object that it answers lives until the load returns; used later, it is
+//! refused as any object of another call. The frame of a handler call is pushed
+//! inside [`Binding::enter`], after the instance exists, so the load that a
+//! handler call starts never sees that call's table. A load has no
+//! registration: it is lent nothing, and no handler object can be lent from it
+//! ([`natives`]).
 
 pub(crate) mod frames;
 pub(crate) mod handlers;
@@ -138,8 +146,10 @@ pub(crate) trait Instance {
 pub(crate) enum EntryArg<'a> {
     /// A name.
     Text(String),
-    /// A feature's settings, which the entries `register`, `rehearse`,
-    /// `read_settings` and `template_describe` receive.
+    /// Data: a feature's settings, which the entries `register`, `rehearse`,
+    /// `read_settings` and `template_describe` receive; the record of a use, which
+    /// `shows_pieces` receives; the values of a placeholder function, which
+    /// `placeholder_function` receives in their data form.
     Json(Value),
     /// A handler's position among the feature's late-initialization hooks or its
     /// finalizers.
@@ -270,7 +280,7 @@ pub(crate) fn run_handler<'c, R>(
     let mut args = vec![EntryArg::Text(package.clone()), EntryArg::Text(feature.clone())];
     args.extend(call.args);
     let reply = Arc::clone(&registration.binding).enter(&progress, &mut |instance| {
-        let frame = Frame { call: table.call(), registration: registration.clone(), table: &mut table };
+        let frame = Frame::of_handler(registration.clone(), &mut table);
         frames::enter(frame, || {
             if rehearses && !instance.registered().ran(package, feature, settings) {
                 let rehearsal =
@@ -286,6 +296,14 @@ pub(crate) fn run_handler<'c, R>(
         })
     })?;
     convert(&mut table, reply)
+}
+
+/// Runs `f`, code of the load of an instance of the loaded extension of number `load`
+/// ([`Binding::id`]), inside a frame whose fresh handle table lives until `f` returns: the
+/// calls of the interface that the code makes are answered on it.
+pub(crate) fn run_load<R>(load: u64, f: impl FnOnce() -> R) -> R {
+    let mut table = CallTable::new(frames::next_call());
+    frames::enter(Frame::of_load(load, &mut table), f)
 }
 
 /// The binding's [`ExtRuntime`]: a loaded extension, which runs the features of every

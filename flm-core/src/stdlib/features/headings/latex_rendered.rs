@@ -2,18 +2,19 @@
 //! `latex-rendered` backend, `flm.latex.def.flmx.headings.number` ([`piece`]).
 //!
 //! The piece is the LaTeX text of the fragment `sty/headings.sty`, included at
-//! compile time. It registers, with the backend's definition commands
-//! (`\flmxDefineBlock`, `\flmxDefineSpan`, ...), the default look of the span
-//! role `flm.heading.number`, a heading's number inside its title, written as
-//! it stands. Its comment block says what each role and kind token is and how a
+//! compile time. It registers, with the backend's definition command
+//! `\flmxDefineSpan`, the default looks of the two span roles of a heading,
+//! `flm.heading.number`, the number, and `flm.heading.title`, the title, both
+//! written as they stand. Its comment block says what each role is and how a
 //! template registers another look.
 //!
 //! It delivers the feature's style identifier [`STYLE`](super::STYLE), which
-//! the heading rule requires at every heading it stages: a `latex-rendered`
-//! document holding a heading of the headings feature holds the piece in its
-//! style file, and a heading another feature writes needs nothing of it. Its
-//! identifier is not `flm.latex.def.flmx.headings`, which is the backend's
-//! headings chunk's.
+//! the two lowering rules that write a heading on this backend,
+//! [`RULE`](super::RULE) and [`PARTS_RULE`](super::PARTS_RULE), require at
+//! every heading they stage: a `latex-rendered` document holding a heading of
+//! the headings feature holds the piece in its style file, and a heading
+//! another feature writes needs nothing of it. Its identifier is not
+//! `flm.latex.def.flmx.headings`, which is the backend's headings chunk's.
 //!
 //! The feature contributes the piece to the LaTeX family's preamble slot
 //! ([`preamble::SLOT`]) with a peer declaration, so that a registry
@@ -35,7 +36,7 @@ pub fn piece() -> LatexPreambleDef {
     LatexPreambleDef::new(
         "flmx.headings.number",
         include_str!("sty/headings.sty"),
-        "the number of a heading, as it stands",
+        "the number and the title of a heading, as they stand",
     )
     .requires([CORE_CHUNK])
     .delivering([super::STYLE])

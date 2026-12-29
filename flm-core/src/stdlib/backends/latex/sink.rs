@@ -174,22 +174,19 @@ impl fmt::Display for RawCommentRefused {
 /// assert_eq!(comment_percent("\\\\\\% sure"), None);   // a line break, then an escaped per cent
 /// ```
 pub fn comment_percent(text: &str) -> Option<usize> {
+    unescaped(text, b'%').next()
+}
+
+/// The byte offsets at which the LaTeX text `text` holds the ASCII character
+/// `ch` with its meaning of LaTeX syntax: each `ch` whose run of immediately
+/// preceding backslashes has even length, as [`comment_percent`] describes for
+/// `%`.
+pub(super) fn unescaped(text: &str, ch: u8) -> impl Iterator<Item = usize> + '_ {
     let bytes = text.as_bytes();
-    for (at, byte) in bytes.iter().enumerate() {
-        if *byte != b'%' {
-            continue;
-        }
-        let mut backslashes = 0usize;
-        let mut before = at;
-        while before > 0 && bytes[before - 1] == b'\\' {
-            backslashes += 1;
-            before -= 1;
-        }
-        if backslashes % 2 == 0 {
-            return Some(at);
-        }
-    }
-    None
+    bytes.iter().enumerate().filter(move |(_, byte)| **byte == ch).map(|(at, _)| at).filter(|at| {
+        let backslashes = bytes[..*at].iter().rev().take_while(|byte| **byte == b'\\').count();
+        backslashes % 2 == 0
+    })
 }
 
 /// The only printable ASCII character that is not a letter or a digit and is

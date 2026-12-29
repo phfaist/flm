@@ -1,7 +1,7 @@
 //! This module implements the command `flm cache`, which lists and removes the data stored
 //! in the program's cache.
 //!
-//! The program's cache is the folder in which `flm render`, `flm check` and `flm watch`
+//! The program's cache is the folder in which `flm render`, `flm check`, `flm watch` and `flm lsp`
 //! store the results of expensive work from one run to the next. This folder is given with
 //! the option `--cache-dir`, or else found from the environment variables and the system
 //! ([`crate::cache`]). The data in the cache folder is organized in *caches*, each

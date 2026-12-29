@@ -12,7 +12,7 @@ import { FRONT_MATTER, SETTINGS, SETTINGS_SOURCES, SETTINGS_YAML, pointerOf, rea
 import type { ViewerChange } from '../shared/viewer';
 import { VIEWER } from '../shared/viewer';
 import type { ExportOutcome } from './state/export';
-import { dispatch } from './state/store';
+import { dispatch, preview, viewer } from './state/store';
 
 /**
  * Sends the request `POST path`, which does `action`, with `body` as JSON when given; a
@@ -85,6 +85,17 @@ export function chooseProfile(name: string): Promise<boolean> {
  */
 export function changeViewer(change: ViewerChange): Promise<boolean> {
   return post(VIEWER, 'change the viewer settings', change);
+}
+
+/**
+ * Stores `change` of a viewer setting that the tools page keeps of its own state (the
+ * panel's place, the levels of the zoom), unless the settings cannot be written or the
+ * connection is lost: no request is sent then, and the tools page keeps the state in memory
+ * until the next `hello` or `viewer`. Gives whether the server made the change.
+ */
+export function storeViewer(change: ViewerChange): Promise<boolean> {
+  if (viewer.value.settings.unreadable !== null || preview.value.connection === 'disconnected') return Promise.resolve(false);
+  return changeViewer(change);
 }
 
 /**

@@ -2,7 +2,8 @@
 //! heading, such as `1.2. ` in `1.2. Notation`. Each heading kind has one, its
 //! [`title_number_format`](super::HeadingDecl::title_number_format); it is written in
 //! the template language, compiled once when the registry is built, and instantiated
-//! at every numbered heading.
+//! by the default lowering rule of headings ([`RULE`](super::RULE)) at every numbered
+//! heading.
 //!
 //! # The template
 //!
@@ -40,14 +41,18 @@
 //! other than `number`, or that gives `number` a key it does not take, fails the
 //! registry build with an error that gives the heading kind.
 //!
-//! At each heading the document numbered, the lowering rule of the heading
-//! ([`HeadingRule`](super::HeadingRule)) instantiates the kind's template. Each
+//! At each heading the document numbered, the default lowering rule of headings
+//! ([`RULE`](super::RULE)) instantiates the kind's template. Each
 //! `#{number}` is replaced by a node of the element [`NUMBER_ELEMENT`] holding the
 //! number, and that node lowers to a
 //! [`flm.pres.span`](crate::stdlib::backends::pres::SPAN) of role [`NUMBER_ROLE`]
 //! around the number alone ([`NumberRule`]); the rest of the template is ordinary
 //! heading content before the title. The element is *synthesized*: it has no source
 //! form, so no document can write it.
+//!
+//! The lowering rule [`PARTS_RULE`](super::PARTS_RULE), which a plan request can prefer,
+//! does not instantiate the template. It writes the same node before the title, holding
+//! the number as `#{number}` without a key writes it, and nothing else.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -89,8 +94,9 @@ pub const NUMBER_PLACEHOLDER: &str = "number";
 /// the number, a period and a space before the title, as in `1. Introduction`.
 pub const DEFAULT_TITLE_NUMBER_FORMAT: &str = "#{number}. ";
 
-/// The element of the node that holds a heading's number inside the
-/// instantiated heading title template, `flm.heading.number`.
+/// The element of the node that holds a heading's number before the title,
+/// `flm.heading.number`: inside the instantiated heading title template, or
+/// alone ([`PARTS_RULE`](super::PARTS_RULE)).
 ///
 /// The element is synthesized (it has no source form, so no document can write
 /// it). Its lowering rule, [`NUMBER_RULE`], lowers it to a span of role
@@ -123,7 +129,7 @@ struct CompiledTitle {
 }
 
 /// What the headings feature shares between its registration, its
-/// late-initialization build hook and its lowering rule: each kind's heading
+/// late-initialization build hook and its lowering rules: each kind's heading
 /// title template as declared, the element of the number node, and the compiled
 /// templates once the hook has run.
 pub(super) struct Titles {
@@ -148,6 +154,20 @@ impl Titles {
             compiled: OnceLock::new(),
         }
     }
+
+    /// Returns the compiled heading title template of the heading kind `kind`.
+    ///
+    /// # Errors
+    ///
+    /// [`LowerError`] when the template was not compiled (the build hook did
+    /// not run).
+    fn title(&self, kind: &Name) -> Result<&CompiledTitle, LowerError> {
+        self.compiled.get().and_then(|compiled| compiled.get(kind)).ok_or_else(|| {
+            LowerError::other(format!(
+                "the heading title template of the heading kind `{kind}` was not compiled"
+            ))
+        })
+    }
 }
 
 /// Returns the element value of [`NUMBER_ELEMENT`].
@@ -155,8 +175,8 @@ pub(super) fn number_element() -> Arc<ElementSpec> {
     Arc::new(
         ElementSpec::new(NUMBER_ELEMENT)
             .docs(
-                "The number of a numbered heading, where the kind's heading title template \
-                 writes `#{number}`. No document can write it.",
+                "The number of a numbered heading, before its title: where the kind's heading \
+                 title template writes `#{number}`, or alone. No document can write it.",
             )
             .with::<dyn BlockRoleAspect>(Arc::new(FixedBlockRole(BlockRole::DEFAULT))),
     )
@@ -258,11 +278,7 @@ pub(super) fn title_number(
     kind: &Name,
     mut number: impl FnMut(AncestorKeys) -> Option<Result<Vec<NumberSegment>, String>>,
 ) -> Result<Option<Arc<NodeTree<Flm>>>, LowerError> {
-    let title = titles.compiled.get().and_then(|compiled| compiled.get(kind)).ok_or_else(|| {
-        LowerError::other(format!(
-            "the heading title template of the heading kind `{kind}` was not compiled"
-        ))
-    })?;
+    let title = titles.title(kind)?;
     let mut entries = Vec::with_capacity(title.occurrences.len());
     for occurrence in &title.occurrences {
         let Some(segments) = number(occurrence.keys) else { return Ok(None) };
@@ -279,9 +295,31 @@ pub(super) fn title_number(
         .map_err(|error| LowerError::other(error.to_string()))
 }
 
+/// Returns the number of a heading of kind `kind` alone, as the placeholder
+/// `#{number}` without a key writes it: a node of [`NUMBER_ELEMENT`] holding what
+/// `number` writes for no key, as a synthesized value ready to be spliced. `None`
+/// when `number` has no number for the heading.
+///
+/// The kind's heading title template is not instantiated. It gives the node its
+/// source and its parsing state, as it does for the node of a placeholder.
+///
+/// # Errors
+///
+/// The same as [`title_number`].
+pub(super) fn number_alone(
+    titles: &Titles,
+    kind: &Name,
+    number: impl FnOnce(AncestorKeys) -> Option<Result<Vec<NumberSegment>, String>>,
+) -> Result<Option<Arc<NodeTree<Flm>>>, LowerError> {
+    let title = titles.title(kind)?;
+    let Some(segments) = number(AncestorKeys::default()) else { return Ok(None) };
+    let segments = segments.map_err(LowerError::other)?;
+    number_node(&titles.spec, title.template.tree(), &segments).map(Some)
+}
+
 /// Returns a value tree holding one node of [`NUMBER_ELEMENT`] whose body is the
 /// content of `segments`, with a source span at the start of `anchor`, the
-/// compiled template the node is substituted into.
+/// compiled heading title template of the heading's kind.
 fn number_node(
     spec: &Arc<FlmSynthesizedSpec>,
     anchor: &Arc<NodeTree<Flm>>,

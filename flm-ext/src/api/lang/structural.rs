@@ -46,6 +46,9 @@ pub const PLACEHOLDER: &str = names::PLACEHOLDER;
 /// Mirrors [`FIELD`](names::FIELD): `flm.field`, the element of a field node, a macro that a construct reads as data.
 pub const FIELD: &str = names::FIELD;
 
+/// Mirrors [`KEY_VALS_VALUE`](names::KEY_VALS_VALUE): `flm.key-vals.value`, the element of the node of a value of a key-value argument.
+pub const KEY_VALS_VALUE: &str = names::KEY_VALS_VALUE;
+
 /// Mirrors [`UNKNOWN_MACRO`](names::UNKNOWN_MACRO): `flm.unknown.macro`, the element of a macro no feature defines.
 pub const UNKNOWN_MACRO: &str = names::UNKNOWN_MACRO;
 
@@ -53,4 +56,4 @@ pub const UNKNOWN_MACRO: &str = names::UNKNOWN_MACRO;
 pub const UNKNOWN_ENVIRONMENT: &str = names::UNKNOWN_ENVIRONMENT;
 
 /// Mirrors [`NAMES`](names::NAMES): every structural element name, in the fixed order of the set.
-pub const NAMES: [&str; 13] = names::NAMES;
+pub const NAMES: [&str; 14] = names::NAMES;

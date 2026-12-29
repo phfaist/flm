@@ -306,9 +306,8 @@ pub fn block_role_of(node: &NodeRef<'_, Flm>) -> BlockRole {
 ///   [`item_options`](crate::stdlib::features::lists::item_options),
 ///   [`read_caption`](crate::stdlib::features::floats::read_caption)): a
 ///   bracket holding only whitespace is as if it were not written;
-/// - the trimming of a key-value entry's value
-///   ([`key_value_pieces`](crate::lang::copy::key_value_pieces): `tag=~x~`
-///   gives `x`);
+/// - the trimming of the content of a key's value by the readers of a
+///   key-value argument (`tag=~x~` gives `x`);
 /// - the value tests of a user definition's template, which read the one
 ///   placeholder of their test argument, whitespace aside
 ///   ([`userdefs`](crate::lang::rewrites::userdefs));
@@ -330,9 +329,10 @@ pub fn block_role_of(node: &NodeRef<'_, Flm>) -> BlockRole {
 /// a character of the text, and the pass and every reader above count it as
 /// content, as they count every character other than the space, the tab, the
 /// carriage return and the line feed ([the whitespace of FLM
-/// text](crate::lang::text#whitespace)). The one exception is the key of a
-/// `key=value` entry, whose ends techy's key-value reader trims of every
-/// Unicode whitespace character, U+00A0 included.
+/// text](crate::lang::text#whitespace)). The one exception is an entry of a
+/// key-value argument or of a comma-separated argument: techy's list parser
+/// leaves every Unicode whitespace character, U+00A0 included, out of the ends
+/// of a key and of a value written without braces.
 ///
 /// The aspect has no method: its presence is the whole statement, the same
 /// for every node of the element. It is meant for an inline element, of the
@@ -647,6 +647,11 @@ pub fn copied_as(node: &NodeRef<'_, Flm>, purpose: ValueContent) -> CopiedAs {
 /// kind](RefPoint::kind) of the point, so one point may carry labels of several
 /// types, among those the point [accepts](AcceptedRefTypes), and each label is
 /// looked up as a whole.
+///
+/// The `refs` feature does not compare the labels themselves to find out
+/// whether two mentions are the same label. It compares their identities
+/// ([`LabelIdentity`](crate::stdlib::features::refs::LabelIdentity)), which by
+/// default are equal exactly when the labels are equal.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Label {
     /// The label type (`sec` in `sec:intro`).
@@ -747,10 +752,17 @@ pub enum AnchorPolicy {
         /// The content the identifier is encoded from.
         content: ContentRef,
     },
-    /// The prefix, a hyphen, and the number the document gave the point: the
-    /// values of the counters it is numbered within, outermost first, then its
-    /// own number, each written in decimal and joined by hyphens, as in
+    /// The point's first remaining label if it has one; otherwise the prefix,
+    /// a hyphen, and the number the document gave the point: the values of
+    /// the counters it is numbered within, outermost first, then its own
+    /// number, each written in decimal and joined by hyphens, as in
     /// `theorem-2-3`.
+    ///
+    /// A point with a remaining label gets the identifier
+    /// [`AnchorPolicy::FromFirstLabel`] would give, never one from its number.
+    /// Its identifier therefore does not change when a point is inserted
+    /// before it, and it is the same in every document that contains the
+    /// point. A point without a label gets an identifier from its number.
     ///
     /// The element gives the prefix, as under [`AnchorPolicy::Slug`] and
     /// [`AnchorPolicy::Auto`]. The numbers are written in decimal regardless of
@@ -759,12 +771,12 @@ pub enum AnchorPolicy {
     /// [`value_anchor`](crate::stdlib::features::refs::value_anchor) writes
     /// them.
     ///
-    /// **A point that the document did not number** (because a counter it
-    /// depends on has no value yet, or because no numbering feature is
-    /// registered) falls back to what [`AnchorPolicy::FromFirstLabel`] gives:
-    /// the point's first remaining label if it has one, and no identifier
-    /// otherwise. The identifier of a point under this policy therefore
-    /// depends on the numbering.
+    /// **Two kinds of point get no identifier.** The first kind is a labeled
+    /// point of which no label remains: each of its labels belongs to an
+    /// earlier point or has a type that the point does not accept. The second
+    /// kind is a point without a label that the document did not number,
+    /// because a counter it depends on has no value yet, or because no
+    /// numbering feature is registered.
     FromValue {
         /// The text written before the number.
         prefix: String,

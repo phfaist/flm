@@ -201,8 +201,8 @@ document's author or the host defines by substitution: a name, an argument
 syntax, a template and the parsing modes it is defined for
 ([`Definition`](crate::lang::rewrites::userdefs::Definition)). Its template is
 written in the [template language](crate::lang::rewrites::userdefs::template),
-FLM text with placeholders (`#1`, `#{name}`, `#{body}`). The Python
-implementation calls the same construct `substmacros`.
+FLM text with placeholders (`#1`, `#{name}`, `#{body}`), conditionals, a loop
+and functions. The Python implementation calls the same construct `substmacros`.
 
 User definitions are part of the configuration of the
 [`userdefs`](crate::stdlib::features::userdefs) feature,
@@ -261,13 +261,13 @@ a standard kind of argument and whose other keys hold the kind's parameters,
 beside the argument's own keys:
 `{syntax: delimited-group, delimiters: ["(", ")"], name: size}` declares the
 argument that `{code: "r()", name: size}` declares. Every code has its
-structured syntax (the table of argument codes gives it), and four forms have
-a structured syntax but no code: a group read as plain characters
-(`chars-group`), a group of `key=value` pairs (`key-vals`), the field macros a
-call absorbs (`tack-on`), and a terminated argument with an opener or with fixed
-text before the repeated run of its terminator (`terminated` with `opener` or
-`head`). The kinds and their
-parameters are listed in [the kind as
+structured syntax (the table of argument codes gives it), and six forms have a
+structured syntax but no code: a group read as plain characters
+(`chars-group`), a key-value argument (`key-vals`), the value of one of its
+keys (`key-value`), a comma-separated argument (`comma-list`), the field macros
+a call absorbs (`tack-on`), and a terminated argument with an opener or with
+fixed text before the repeated run of its terminator (`terminated` with
+`opener` or `head`). The kinds and their parameters are listed in [the kind as
 data](crate::lang::mint::ArgStdKind#the-kind-as-data). A map gives exactly one
 of `syntax` and `code`.
 
@@ -279,30 +279,42 @@ others are the splice pass, which inserts the content of included files in place
 of their `\input` commands, and the block-structure pass, which groups content
 into paragraphs and blocks). A plan for the recomposed LaTeX keeps the use sites
 of most definitions instead and writes them as calls (difference 2 below). A
-placeholder is replaced by the content of its argument, regardless of the form
-the argument was declared with: a verbatim argument gives the characters between
-its delimiters, so `\c{x%y}`, with the template `see #1`, gives the text
-`see x%y`.
+placeholder is replaced by the content of its argument, without the delimiters: a
+verbatim argument gives the characters between its delimiters, so `\c{x%y}`,
+with the template `see #1`, gives the text `see x%y`. A template reads the
+entries of a comma-separated argument and of a key-value argument one by one
+([arguments that are lists or
+maps](crate::guide::language_syntax#arguments-that-are-lists-or-maps)). The
+declaration of a key-value argument lists the keys that a use site can write, or
+sets `additional_keys: true`; a use site that writes another key is the error
+`flm.key-vals.unknown-key`.
 
-### The three tests a template can write
+### The four tests a template can write
 
-The template language has three families of conditional commands. They are easy
-to confuse, and difference 4 below concerns them. Each takes as its first
-argument the thing it tests: one placeholder for the *provided* and *value*
-tests, any content for the *blank* test.
+The template language has four families of conditional commands. They are easy
+to confuse, and differences 4 and 8 below concern them. Each takes as its first
+argument the thing it tests: any content for the *blank* test, and one
+placeholder for the others. For an argument of a user definition, they test:
 
-- **provided**: `\IfProvidedT`, `\IfProvidedF`, `\IfProvidedTF`, and the
-  synonyms `\IfBooleanT/F/TF`. The test holds when the use site *wrote*
+- **provided**: `\IfProvidedT/F/TF`. The test holds when the use site *wrote*
   something for this argument (a `*` marker, an optional argument in brackets,
   a mandatory group). A declared default value does not make it hold.
 - **value**: `\IfValueT/F/TF` and their negations `\IfNoValueT/F/TF`. The test
   holds when the placeholder has something to substitute. An argument the use
   site left out but that has a declared default value *has* a value, because a
   default is bound before the conditionals are evaluated.
+- **boolean**: `\IfBooleanT/F/TF`. The test reads a truth value. It holds for a
+  `*` marker that the use site wrote, and for an argument or a declared default
+  value that is the word `true`. It does not hold for the word `false` or for blank
+  content. Any other content is an error.
 - **blank**: `\ifblank` and its negation `\notblank`. The test holds when its
   argument, with its placeholders substituted, is empty or holds nothing but
   comments. Whitespace is content, so `\m{ }` is not blank. The test sees a
   declared default value, for the same reason as the *value* test.
+
+[The table of the
+conditionals](crate::guide::language_syntax#conditionals) gives the answers for
+the other values too (a truth value, a number, a text, a list or a map).
 
 ### Differences from `substmacros`
 
@@ -324,20 +336,19 @@ the differences below are places where a familiar name behaves differently.
    definition is expanded on the plain-text and HTML outputs; on the recomposed
    LaTeX it is kept, and each use site is written as a call of the definition
    (see [Recomposing to LaTeX](#recomposing-to-latex)).
-3. **A substitution argument on an argument placeholder is refused when the
-   registry is built.** A substitution argument (`#[…]{name}`) is data for a
-   placeholder whose content an expansion hook computes (an expansion hook is
-   the code of a feature that supplies the content of a named placeholder when a
-   use site is expanded; see
-   [`expand`](crate::lang::rewrites::userdefs::expand)); a numbered or named
-   argument placeholder and `#{body}` accept none. The Python implementation
-   discards it silently.
+3. **A bracket on an argument placeholder names a function.** `#[f]{name}`
+   stands for what the [placeholder
+   function](crate::guide::language_syntax#placeholder-functions) `f` returns for
+   the value of `name`. A bracket that names no function is an error when the
+   registry is built. The Python implementation discards the bracket silently. A
+   bracket is data (a substitution argument) only for the names that a feature
+   declares to accept it, as `#[bare]{number}` in the title template of a
+   heading.
 4. **A declared default value is bound first.** An argument the use site left
    out but that has a declared default value therefore has a value for
    `\IfValue` and `\IfNoValue`, and `\ifblank` tests the default value. The
    Python implementation tests the argument as the use site wrote it, in all
-   three families. The *provided* family exists under a name of its own for this
-   reason: it tests what the use site wrote.
+   its families. The *provided* family tests what the use site wrote here.
 5. **`\ifblank` may test any content**, not only a placeholder. Content that is
    not a placeholder is tested as it is: anything but comments is content, hence
    not blank. The Python implementation raises an error for an argument that is
@@ -378,14 +389,31 @@ the differences below are places where a familiar name behaves differently.
    placeholder as a number shifted by the offset, so the two disagree; this
    library does not follow it. With no offset declared, which is the common
    case, the two implementations agree.
-8. **`\IfProvidedT/F/TF`** is this library's name for the Python
-   implementation's `\IfBooleanT/F/TF`. Both are accepted.
+8. **`\IfBooleanT/F/TF` reads a truth value.** In the Python implementation,
+   the test holds when the use site wrote the argument, a question that this
+   library asks with `\IfProvidedT/F/TF`. The two tests give the same answer for
+   a `*` marker without a default value, and a different one in these cases:
+
+   - An argument that the use site wrote empty (`\foo[]`) or as the word `false`
+     takes the false branch of `\IfBooleanTF`, and the true branch of
+     `\IfProvidedTF`.
+   - An argument that the use site wrote with other content than `true` and `false`
+     (`\foo[Title]`) is the error `flm.userdefs.bad-truth-value` and takes the false
+     branch of `\IfBooleanTF`. It takes the true branch of `\IfProvidedTF`.
+   - An argument that the use site left out, and whose default value is `true`,
+     takes the true branch of `\IfBooleanTF`, and the false branch of
+     `\IfProvidedTF`.
+
+   A definition that relies on the answers of the Python implementation in one of
+   these cases writes `\IfProvidedTF`.
 9. **A placeholder that refers to an argument the definition does not have
    refuses the definition when the registry is built**
    (`flm.userdefs.bad-placeholder`). The Python implementation raises an error
    at each use site's parse. A template writing `#3` for a definition of one
    argument can never work, so the mistake is reported once, where it was made,
-   rather than at every use.
+   rather than at every use. The same holds for a placeholder that is the argument
+   of a command without braces, as in `\textbf#1`: the Python implementation fails
+   at each use too. Write `\textbf{#1}`.
 10. **A definition with no template is refused when the registry is built.** The
     Python implementation accepts an entry with no `content` and expands it to
     nothing. Here a declaration that does nothing is taken as a mistake in the
@@ -473,7 +501,9 @@ writes it back as `\@`, as the Python implementation's LaTeX output does.
   not a line break. The Python option `simplify_whitespace` turns the same
   collapsing off. Here collapsing is part of what the source format means, and
   the [tree contract](crate::lang::rewrites::blocks::check) (what every frozen
-  tree satisfies) requires collapsed text everywhere downstream.
+  tree satisfies) requires it of the text that the block-structure pass
+  resolves, which is all text except verbatim content, what stands directly in a
+  formula, and text that a command reads as typed, such as the keys of `\cite`.
 - **The typographic substitutions are four independent switches**, the fields of
   [`BlocksConfig`](crate::lang::rewrites::blocks::BlocksConfig), all on by
   default. The Python implementation groups them under one `auto` key that also
@@ -530,11 +560,12 @@ differences:
   keys `numbered`, `toc` and `alt` (an alternative title, which the table of
   contents shows in place of the title); the key `pdfbookmark` is reserved and
   not implemented yet (a Warning). LaTeX's short title,
-  `\section[Short]{A long title}`, is the Error `flm.heading.unknown-key` here:
+  `\section[Short]{A long title}`, is the Error `flm.key-vals.unknown-key` here:
   the bracket holds key-value pairs, and the alternative title is written
   `alt={Short}`. The feature `toc` builds a table of contents, off by default
-  and placed by the output's template; the heading also carries whether it
-  is listed (`data-flm-toc` on a block heading in the HTML output). In the
+  and placed by the output's template, under the title `Contents` (the setting
+  `toc.heading_title`); the heading also carries whether it is listed
+  (`data-flm-toc` on a block heading in the HTML output). In the
   recomposed LaTeX, the LaTeX hook `\flmHeading` (a macro the style file defines
   with a default and a user may redefine) receives it as its key `toc`. The
   hook's default adds a starred heading that is listed (`toc=true`) to LaTeX's
@@ -655,8 +686,11 @@ sets it under `--continue-with-errors`.
 
 **A reference's target is split at commas, as in the Python implementation.**
 `\ref{a,b}` refers to two targets, each resolved and linked on its own, and the
-numbers of one counter style are written together. Four things differ:
+numbers of one counter style are written together. Five things differ:
 
+- An empty target among several, as in `\ref{a,,b}`, is ignored. The Python
+  implementation looks up a target with an empty label for it, and fails with
+  an error when it finds none.
 - The options of a reference apply to **every** target. The Python
   implementation reads the option `S` (the capitalized wording) for a single
   target only and ignores it for several.
@@ -685,6 +719,19 @@ numbers of one counter style are written together. Four things differ:
 
 The label written on a reference point is **not** split: one `\label` declares
 one label, commas included.
+
+**A labeled theorem, float or footnote is identified by its label.** The Python
+implementation identifies each of the three by its number, labeled or not:
+`theorem-2`, `figure-1`, `footnote-1`. Here the identifier of a labeled one is
+made from its first label, as for a heading or an equation: a figure with
+`\label{figure:photo}` has the identifier `figure-photo`. That identifier does
+not change when another figure is added before it, and it is the same in every
+document that shows the figure, so that a link from another page does not depend
+on the number one document gave. A theorem, a float or a numbered footnote
+without a label is identified by its number, as in the Python implementation:
+`theorem-2`, `figure-1`, and `fn-1` for a footnote (`footnote-1` in the Python
+implementation;
+[`AnchorPolicy::FromValue`](crate::model::aspects::AnchorPolicy::FromValue)).
 
 **An unresolved reference is never a link.** Under
 [`UnresolvedRefs::Allow`](crate::stdlib::features::refs::UnresolvedRefs) the
@@ -720,6 +767,14 @@ carries, and a label found in neither is reported once as
 - **The order of several resolvers has no counterpart.** There is one table. A
   host with several sources merges them itself and decides in its own code
   which one wins.
+- **A label whose meaning depends on where it is written needs a rule.** A
+  resolver can read the resource information to find out in which source a
+  reference is written, and return a different target for each source. Here, a
+  feature registered by the host supplies a rule for the identities of labels,
+  which can add to a label a scope such as the path of its source. The keys of
+  the external index are identities, and can have such a scope too ([A rule for
+  the identities of
+  labels](crate::guide::extending#a-rule-for-the-identities-of-labels)).
 
 What is gained: the text shown for an external target is FLM content, not a
 string, so markup in it is written to the output the same way as markup in a
@@ -1027,7 +1082,7 @@ The environments are the Python implementation's three, `itemize`,
 `(i)`, `a-`), and they are configured as there, per environment name, in
 [`ListsConfig`](crate::stdlib::features::lists::ListsConfig). `\item[…]`, and
 `\label{item:…}` directly after an `\item`, are read as they are there, except
-for a bracket holding `=` (below). The differences:
+for a bracket that contains a comma or an `=` (below). The differences:
 
 - **Whether a list is numbered is declared, not read off its labels.** A list
   kind (`itemize`, `enumerate`, `description`, or one a host declares) says
@@ -1055,11 +1110,12 @@ for a bracket holding `=` (below). The differences:
   those characters as the number wherever it was. Here the bracket is reported,
   and the label is written `label={Step #{arabic}.}`.
 - **An `\item`'s bracket is a key-value argument** whose only key is `tag`. A
-  bracket holding no `=` is the tag as a whole, as there; one holding `=` is
-  read as keys, so `\item[a=b]`, the tag `a=b` in the Python implementation, is
-  an unknown key here, which is reported. Write `\item[tag={a=b}]`; braces
-  around the whole bracket, `\item[{a=b}]`, are removed when the bracket is read
-  and protect nothing.
+  bracket that contains neither a comma nor an `=` outside braces, commands and
+  formulas is the tag as a whole, as there. Any other bracket is read as a list
+  of keys: `\item[a, b]`, the tag `a, b` in the Python implementation, consists
+  here of the keys `a` and `b`, and `\item[a=b]` of the key `a`. Each is an
+  unknown key, which is reported. Write such a tag in braces, `\item[{a, b}]`
+  or `\item[{a=b}]`, or as the value of the key, `\item[tag={a=b}]`.
 - **Items are numbered by the numbering feature**, one count per list. In a
   registry without that feature a numbered list shows no labels and is
   reported, where the Python renderer counted the items itself.
@@ -1114,7 +1170,7 @@ there, and the default configuration of the feature declares one xnote kind,
   | `category_name` | `name` (ASCII letters only) |
   | `endnote_command` (one command, or none) | `commands` (any number, or none) |
   | `counter_formatter` | `numbered`, whether the kind is numbered at all; then `number_format`, the number a reference shows, and `mark`, the text of the mark, each a number template in the [template language](crate::guide::concepts_overview#the-template-language-shared-by-features); the counter is declared to the numbering feature |
-  | `heading_title` | `title` (FLM text, the kind's plural word by default, `None` for no heading) and `title_level` |
+  | `heading_title` | `heading_title` (FLM text, the kind's plural word by default, `None` for no heading), with `heading_kind` (the heading kind of the heading, `backmatter` by default, which gives its level), `heading_labels` and `document_heading` |
   | — | `words` (what a reference writes, `Footnote~2`), `label_type` (`fn`), `within`, `placement`, `layout`, `backlink`, `latex_command` |
 
   A category that a feature added to a document at run time (the Python
@@ -1124,8 +1180,21 @@ there, and the default configuration of the feature declares one xnote kind,
   xnotes are nodes of that feature's own elements rather than calls into the
   xnotes feature. The Python render options of the list of notes (whether a
   heading is written, at which level, a heading above all the lists) are the
-  xnote kind's `title` and `title_level` here. There is one list per xnote
-  kind, and a render leaves a list out through
+  four settings of the heading of the xnote kind's list here: its title
+  (`heading_title`), and its heading kind (`heading_kind`), whose level is the
+  level of the heading. By default, every list has the heading kind
+  `backmatter`, at level 1 and with no counter, and so do the bibliography and
+  the table of contents, so a change of that heading kind changes all these
+  headings. By default the heading is the title of the list, with no number and
+  no label, and out of the table of contents. With
+  `document_heading`, it is a heading of the document of its heading kind, with
+  the labels of `heading_labels`, numbered and listed in the table of contents
+  as any heading of that kind: with `heading_kind: section`, the list of
+  footnotes stands under a numbered section that `\ref` reaches ([the lists of
+  xnotes](crate::guide::language_syntax#the-lists-of-xnotes)). There is one list
+  per xnote kind, placed after the content, or where the author writes
+  `\printxnotes` when the feature's setting `print_command` is on; a render
+  leaves a list out through
   [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions).
 - **A footnote can be labeled and referred to.** In
   `\footnote[\label{fn:x}]{…}`, the optional argument holds `\label`s and
@@ -1187,9 +1256,11 @@ there, and the default configuration of the feature declares one xnote kind,
   written; a note holding paragraphs is then a block, as a list is, and ends
   the paragraph it is written in. A note's content may hold paragraphs and lists; the
   xnote kind's `layout` says how the content argument is laid out.
-- **Identifiers**: a numbered note is `fn-1` on the page, and its mark carries an
-  identifier of its own, which the list's link back to the mark points at. The
-  Python identifier is `footnote-1`, and there is no link back.
+- **Identifiers**: a numbered note without a label is `fn-1` on the page (a
+  labeled one is identified by its label, see [Labels and
+  references](#labels-and-references)), and its mark carries an identifier of
+  its own, which the list's link back to the mark points at. The Python
+  identifier is `footnote-1`, and there is no link back.
 
 The page's markup and the recomposed LaTeX of a footnote are listed with the
 other differences of those outputs below: a footnote is written
@@ -1947,12 +2018,17 @@ citations on at all. The Python settings map to its configuration
   configuration's `style`, a counter style);
 - `citation_optional_text_separator` to `note_separator`;
 - `references_heading_title` to `heading_title` (`References` by default in
-  both);
+  both), one of the four settings of the heading of the list, as for a list of
+  footnotes;
 - `sort_and_compress` to the citation counter style's `ranges` (below);
 - `use_endnotes=False` to the in-place placement,
   `placement: CitationPlacement::InPlace`, under which a citation mark shows
   its entries, `[Knuth, 1984][Lamport, 1994; Thm 4]`, as the Python
   implementation's does.
+
+The list of cited works is placed after the content, after the lists of notes,
+or where the author writes `\printbibliography` when the setting
+`print_command` of the feature is on.
 
 The Python implementation's external citation providers, asked in order through
 `get_citation_full_text_flm(prefix, key, resource_info)`, are the citation
@@ -2006,16 +2082,17 @@ The citation entries differ as this second table says:
 | a key that no provider knows, or no provider at all, raises an error and stops the render | the key is numbered and marked like any other, its line in the list (or its bracket in place) shows that the citation entry is missing, and an Error is reported; no provider at all is an Error of its own | a missing citation entry does not stop its key from being numbered, and the document is processed despite its mistakes |
 | the providers asked while rendering | asked once per distinct key by a stage, also under `check`, which reports a missing citation entry as a render does | whether every cited key has a citation entry is part of what a check of the document reports |
 | a provider's answer given as a parsed fragment used as it is, a paragraph or a list included (an answer given as text is read as inline content) | a citation entry holding a paragraph break or a block, such as a list or a heading, is refused with an Error, and its key has no citation entry | a citation entry is inline content: a line of the list, or the inside of a citation mark in place |
-| the heading `References` written only under the render option `include_headings_at_level`, at the level it gives (the Python command line's configuration sets it to 1, for every list of notes); `endnotes_heading_level`, 1 by default, is the level of a heading above all the lists of notes | the heading written above the list by default, at the level `heading_level`, 2 by default, the level of the heading above a list of footnotes; `CitationsConfig::without_heading` places the list with no heading, as the Python library does when no level is given | the list is headed as a list of footnotes is, at the same level |
+| the heading `References` written only under the render option `include_headings_at_level`, at the level it gives (the Python command line's configuration sets it to 1, for every list of notes); `endnotes_heading_level`, 1 by default, is the level of a heading above all the lists of notes | the heading written above the list by default, of the heading kind `heading_kind`, `backmatter` by default, at that heading kind's level, 1 by default, as the heading above a list of footnotes; `CitationsConfig::without_heading` places the list with no heading, as the Python library does when no level is given; with `document_heading`, the heading is a heading of the document, numbered and listed as its heading kind says | the list is headed as a list of footnotes is, with the same settings and the same heading kind |
 
 **The standard citation provider of the `flm` program.** The Python package
 `flm-citations`, which fetches the details of cited works from the arXiv and
 doi.org and reads bibliography files, is the feature `citations-standard` of the
 host's package `std` here, part of every document that the `flm` program
 renders (the cargo feature `citations` of `flm-host`). Both fetch through the
-same crate, `autocitefetch`, so the sources, the cache file
-`.flm-citations.jsonl`, its lifetimes, the batching of keys and the waiting
-between requests are the same. Beside the cache file, the `flm` program also
+same crate, `autocitefetch`, so the sources `arxiv`, `doi`, `manual` and `bib`,
+the cache file `.flm-citations.jsonl`, its lifetimes, the batching of keys and
+the waiting between requests are the same. The sources `hexagon` and `github`
+are new here. Beside the cache file, the `flm` program also
 keeps every fetched record in a central cache shared by all documents, from
 which a document's cache file is filled (see
 [Citations](crate::guide::command_line#citations)). The differences:
@@ -2033,10 +2110,10 @@ which a document's cache file is filled (see
 | a bibliography file given by a web address (`https://…`) fetched | a bibliography file is a file, read as every file of a build is | every file a build reads is on its list of files read |
 | a preprint and its published version cited side by side, `\cite{arxiv:…}` and `\cite{doi:…}` where the arXiv gives that DOI, shown as two citation entries and nothing more | two citation entries too, and a Warning at the preprint's first citation that gives the two keys | the author learns that two keys refer to one work, and decides whether both are meant |
 | `manual_format`, the name of the markup a `manual:` key is written in | none: a `manual:` key is FLM | one meaning for the key |
-| the keys of a `\cite` read as a list separated by commas, the braces of a `manual:` key respected, so that `\cite{manual:{X et al., Journal of Future Results (2034)}}` is one key, which may hold a comma and a command; each key's text taken as written, so that two spellings of a key that differ only in their inner whitespace (`manual:{A   B}` and `manual:{A B}`) are two works | the braces respected too: the keys of a `\cite` are FLM content, split at the commas outside every group, each recomposed to the source written for it with every run of whitespace written as one space, so that two such spellings are one work; a key is read as any other content of the document, under the document's settings | a key is its FLM source, as a defined term's identity is, a run of whitespace counting as one space |
+| the keys of a `\cite` read as a list separated by commas, the braces of a `manual:` key respected, so that `\cite{manual:{X et al., Journal of Future Results (2034)}}` is one key, which may hold a comma and a command; each key's text taken as written, so that two spellings of a key that differ only in their inner whitespace (`manual:{A   B}` and `manual:{A B}`) are two works | the braces respected too: the keys of a `\cite` are FLM content, read as a list during the parse. A comma inside braces, in the argument of a command or in a formula belongs to its key, and so does a comma in the content that a user definition writes in place of a placeholder (`#1`). Each key is recomposed to the source written for it with every run of whitespace written as one space, so that two such spellings are one work; a key is read as any other content of the document, under the document's settings | a key is its FLM source, as a defined term's identity is, a run of whitespace counting as one space |
 | `ttl_policy`, `retry`, `max_chain_depth`, `refresh_batching`, `prune_cache` | not settings yet: the crate's defaults apply | not implemented yet |
 | the progress written to the logger `flm_citations.retrieve`, at its level `INFO` or `DEBUG`; `on_event`, a function receiving each event | a row of the build's progress sheet for each pass that has keys to fetch, counted in those keys, and a log line at the level `Info` for each request and each wait, on the log sink that the program embedding the host library gives; `flm render` shows the count on its [progress line](crate::guide::command_line#progress-of-a-build), and under `-v` writes the log lines to standard error | the host library prints nothing; the program decides what to show |
-| citation entries set by the Python formatter `citeproc-py` in the package's patched style "American Physical Society - et al." | citation entries set by the Rust formatter `hayagriva` in a copy of the same style file, its information block and one empty `<else>` brought to the form the CSL schema requires | the Rust formatter of the Citation Style Language (CSL); two formatters reading one style may differ in small ways, such as a word with capitals inside it written in title case by a style (`The TeXbook` becomes `The Texbook`), in a title or in a container's name alike |
+| citation entries set by the Python formatter `citeproc-py` in the package's patched style "American Physical Society - et al." | citation entries set by the Rust formatter `hayagriva` in a copy of the same style file, its information block and one empty `<else>` brought to the form the CSL schema requires, and a rule added that shows the title of software | the Rust formatter of the Citation Style Language (CSL); two formatters reading one style may differ in small ways, such as a word with capitals inside it written in title case by a style (`The TeXbook` becomes `The Texbook`), in a title or in a container's name alike |
 | `bib_csl_style`, a style file | `style`: `{file: …}`, a style file, or `{name: …}`, a style of the formatter's archive | the archive's styles are available by name |
 | the links after a citation entry fixed: the DOI and the arXiv entry, the address only where neither exists | the same by default, each a setting: `doi_link`, `arxiv_link`, `url_link` (`always`, `never`, `only-if-no-other-link`) | new: a small addition, with the defaults unchanged |
 | the citation entry written as FLM text and parsed, the characters special to FLM escaped only inside italic and bold runs, so that a `%` in a title drops the rest of the entry | the citation entry built from the formatter's runs, every character shown as it is, a formula between dollar signs, `$x^2$`, read as an inline formula regardless of the document's `dollar_math` setting; a formula that does not parse is an error at the citation | a character of a record cannot break or change a citation entry |
@@ -2323,16 +2400,20 @@ the recomposed LaTeX differs.
       `\providecommand\flmUDmymacro[2]{\textbf{#1}, \emph{#2}}`, defined unless
       the name is already taken, or a robust command for a name listed in the
       render option `robust_names`;
-    - every argument form that can be declared is one brace group: a key-value
-      argument as its content, keys included, and a verbatim argument as its
-      characters, written as text, `\flmUDcode{a\_b}`;
+    - every argument form that can be declared is one brace group, for instance
+      a verbatim argument as its characters, written as text,
+      `\flmUDcode{a\_b}`. There are two exceptions, for which the use sites of the
+      definition are written expanded: an argument that ends at a terminator
+      (`terminated`), and a comma-separated argument or a key-value argument that
+      the template reads;
     - a declared default value is computed at the use site that left the
       argument out (including a default that refers to another argument or tests
       one) and written as that argument's group, so the definition has no
       default at all;
-    - all fourteen conditionals of the template language are kept, each as the
-      branch its test selects, as LaTeX's own `\IfBooleanTF` over the flag the
-      call carries, or as `\flmIfBlankTF` for `\ifblank` and `\notblank`;
+    - the conditionals of the template language are kept, each as the branch its
+      test selects, as LaTeX's own `\IfBooleanTF` over the flag the call carries,
+      as `\flmIfBlankTF` for `\ifblank` and `\notblank`, or as `\flmIfTrueTF` for
+      `\IfBooleanTF` about an argument that is not a marker;
     - the number of arguments has no limit: past nine *effective* arguments
       (values and flags counted together), the call passes them in one group,
       `\flmUDbig{{a}{b}{c}…}`, and the body reads argument *n* with `\flmArg`;
@@ -2356,24 +2437,33 @@ the recomposed LaTeX differs.
       the template uses it nowhere. Reaching it through a placeholder is not
       implemented.
 
-    **What is left is expanded, as in the Python implementation.** Three kinds
+    **What is left is expanded, as in the Python implementation.** These kinds
     of definition are expanded at each use site instead, as the Python
-    recomposer expands every definition, and none of them is a limit of the
-    recomposition: a definition of a **special character sequence**,
-    whose characters are not a LaTeX command at all; a definition marked
-    **always expanded**, which asked for it; and a definition the registry
-    **refused**, whose refusal was reported when it happened. A definition that
-    uses one of the three is expanded with it, and so is a template holding a
-    placeholder that is neither an argument nor the body, which no definition
-    written in a document can produce. Nothing is reported for these. A fourth
-    case is found as the template is lowered: a definition is written as a
-    LaTeX definition where its template *typesets* its arguments (`see #1`,
-    `\emph{#1}`), and a template that computes something from an argument's
-    characters (puts it into an address, a reference key, a term or code:
-    `\href{https://doi.org/#1}{#1}`, `\ref{sec:#1}`, `\verbcode{#1}`) has every
-    use site expanded, as the Python implementation does, with nothing
-    reported. Every use site of a definition written as a LaTeX definition is
-    written as a call.
+    recomposer expands every definition: a definition of a **special character
+    sequence**, whose characters are not a LaTeX command at all; a definition
+    marked **always expanded**, which asked for it; a definition the registry
+    **refused**, whose refusal was reported when it happened; a definition whose
+    template or default value holds a **loop** `\Foreach` or a **placeholder
+    function**, which LaTeX cannot run, or reads an entry of a **comma-separated
+    argument** or of a **key-value argument**; and a definition with a **blank test**
+    that LaTeX would answer differently, of the body or of an argument whose
+    default value holds a conditional; and a definition whose template or default
+    value **passes a placeholder to an always expanded definition that computes
+    something from it** (a command of `jsuserdefs`, a command of `phfpack` such as
+    `\ket`, or a definition that applies a placeholder function, a loop or a test
+    of content to its placeholder). A
+    definition that uses one of these is expanded with it, except that any other
+    use of a definition marked always expanded is written into the LaTeX
+    definition as its expansion. The [rendering
+    chapter](crate::guide::rendering#when-a-definition-is-written-as-a-latex-definition)
+    describes each. Nothing is reported for these. One more case is found as the
+    template is lowered: a definition is written as a LaTeX definition where its
+    template *typesets* its arguments (`see #1`, `\emph{#1}`), and a template
+    that computes something from an argument's characters (puts it into an
+    address, a reference key, a term or code: `\href{https://doi.org/#1}{#1}`,
+    `\ref{sec:#1}`, `\verbcode{#1}`) has every use site expanded, as the Python
+    implementation does, with nothing reported. Every use site of a definition
+    written as a LaTeX definition is written as a call.
 
     **A verbatim block causes no problem anywhere**, where the Python
     implementation could not handle it. A code block that a template holds, or
@@ -2649,7 +2739,9 @@ output is a new design, and no compatibility with the Python output is offered:
 - **One engine.** The output is for LuaLaTeX alone; the style file stops any
   other engine. Compile with `lualatex` twice, or with `latexmk -lualatex`.
 - **The table of contents is FLM's**, built and numbered by FLM, with page
-  numbers through `\pageref`; LaTeX's `\tableofcontents` is not used.
+  numbers through `\pageref`; LaTeX's `\tableofcontents` is not used. Its title
+  is FLM's too, the setting `toc.heading_title`; LaTeX's `\contentsname` is not
+  used.
 - **Running LaTeX** to a PDF file, the Python workflow `runlatexpdf`, is the
   profile `pdf-latex` here, the extension `profile-pdf-latex`, which the program
   carries compiled in: the command is `flm render -p pdf-latex -o paper.pdf paper.flm`,
@@ -2737,7 +2829,7 @@ The differences a Python user would notice:
 | lists | a `<dl>` with floated labels, the item's identifier on its `<dt>` | `<ol>`, `<ul>` or `<dl>` by the list's structure (numbered, unnumbered, or terms with descriptions), each label in a label span, the list laid out as a grid with one column of labels and the browser's own marker switched off, or in a `<dt>` for a description list; the item's identifier on its `<li>`, or on its `<dt>` |
 | footnotes | the mark a link `<a href="#footnote-1" class="href-endnote …">a</a>`; the list, where the template places it, a `<dl class="enumeration footnote-list">` with the letter in a `<dt id="footnote-1">` | the mark a `<sup>` carrying the mark's own identifier around `<a href="#fn-1" role="doc-noteref" aria-label="Footnote 1">1</a>`; the list placed inside `<main>` after the trees, a `<div role="doc-endnotes">` holding the title as a heading and an `<ol>` whose entries carry `id="fn-1"`, a raised label and a link back to the mark (`role="doc-backlink"`); an xnote kind shown in place a `<span>` or `<div>` of role `doc-footnote`, its brackets drawn by the stylesheet; no script |
 | theorems | written with markup and classes of their own | a block `<div>` of the HTML contract's block class and the role `flm.theorems.theorem`, its `data-flm-kind` the theorem class and the theorem kind (`theoremlike lemma`), its heading a run-in decoration at the start of the first paragraph, the name and the title in spans of the roles `flm.theorems.name` and `flm.theorems.title`, a proof's closing mark a final decoration at the end of the last paragraph; the feature's stylesheet sets the name in bold, a proof's name in italics |
-| floats | written with markup and classes of their own | a `<figure>` of the HTML contract's block class and the role `flm.floats.float`, its `data-flm-kind` the float type and `numbered` or `unnumbered` (`figure numbered`), holding the content in a `<div>` of the role `flm.floats.float.content` and, where the float is numbered or captioned, a `<figcaption>` of the role `flm.floats.float.caption` placed last, whose paragraph holds the number in a span of the role `flm.floats.float.number`; the feature's stylesheet sets the float apart and centers it |
+| floats | written with markup and classes of their own | a `<figure>` of the HTML contract's block class and the role `flm.floats.float`, its `data-flm-kind` the float type and `numbered` or `unnumbered` (`figure numbered`), holding the content in a `<div>` of the role `flm.floats.float.content` and, where the float is numbered or captioned, a `<figcaption>` of the role `flm.floats.float.caption` placed last, whose paragraph holds the number in a span of the role `flm.floats.float.number` and the caption's text in a span of the role `flm.floats.float.text`; the feature's stylesheet sets the float apart and centers it |
 | tables of cells | `<table class="cells">`, each cell a `<td>` or a `<th>` carrying `cell`, a `cellstyle-<token>` class per cell style token and a `celltbledge-<edge>` class per edge of the table it touches | `<table class="flm-pres-cells">`, one `<tr>` per row, each cell a `<td>` or a `<th scope="col">` / `<th scope="row">` carrying `colspan`, `rowspan`, `data-flm-align`, `data-flm-rules` and one `data-flm-style-<name>` per custom cell style; no edge class, the outline drawn on the table by the feature's stylesheet ([Tables of cells](#tables-of-cells)) |
 | citations | written with markup and classes of their own | the citation mark a span of the role `flm.citations.mark`, its kind token `attached` or `standalone`, holding the numbers as links of kind `cite` to `#citation-<n>` (see [Citations](#citations)); the list of citation entries a block of role `flm.citations.bibliography` holding a heading and a labeled list, each entry carrying `citation-<n>`; the list carries `role="doc-bibliography"` and each number's link `role="doc-biblioref"`, the entries no role; the feature's stylesheet `flm.citations.style` only where a citation is written |
 | the whole output | a bare fragment by default; a page only under a template | a complete page, assembled by the HTML backend's final stage (see [output regions and the final stage](crate::guide::concepts_overview#output-regions-and-the-final-stage)). The HTML of each tree is a table that an embedding program reads ([`OUTPUT_TABLE`](crate::stdlib::backends::html::OUTPUT_TABLE)); the `flm` program assembles the same parts through a compose template (by default `simple`, a complete page; `flm render --help` lists the others) |
@@ -2798,7 +2890,7 @@ unless `-n` is given; `-c TEXT` gives the content on the command line; `-B`
 reads the content as paragraphs and blocks. The front matter of a file is the
 block of YAML between a first line `---` and the next `---` line: its key `flm`
 holds the document's settings, and its other keys are the author's metadata
-(title, authors, date); positions in messages count lines from the top of the
+(title, authors, date, abstract); positions in messages count lines from the top of the
 file. See [the command-line chapter](crate::guide::command_line). The
 differences:
 
@@ -2889,25 +2981,25 @@ differences:
   terminal (see [opening the source in an
   editor](crate::guide::command_line#opening-the-source-in-an-editor)). An editor
   command can start any other editor.
-- **The default output is a complete page.** With no compose template given,
-  the Python program prints the bare content; here the compose template
-  `simple` is the default. On HTML, `-t none` gives the content and every part
-  the backend places beside it (the title, the authors and the date before it,
+- **The default output is a complete page.** With no compose template given, the
+  Python program prints the bare content; here the compose template `simple` is
+  the default. On HTML, `-t none` gives the content and every part the backend
+  places beside it (the title, the authors, the date and the abstract before it,
   the lists of notes and the bibliography after it), each inside a `<div>` that
   identifies it (`id="flm-region-content"`), where the Python program writes the
   content bare. The Python program's bare output held no title: its title,
   authors and date were written by its `simple` template alone. For the content
   without them, leave the metadata's parts out of the render with the `pieces`
-  setting:
-  `-t none -O 'pieces.exclude=[flm.metadata.title, flm.metadata.author, flm.metadata.date]'`.
+  setting: `-t none -O 'pieces.exclude=[flm.metadata.title, flm.metadata.author,
+  flm.metadata.date, flm.metadata.abstract]'`.
 - **The title of the `simple` page is larger.** It is set at `2rem`
   (`--flm-metadata-title-size`), where the Python program's `simple` template set it
   at `1.6rem`. The text size (16px), the authors and the date under the title, and the
   line under them follow that template.
 - **The Python program's templates are not read**, nor is `-P`. The program's
   compose templates (`flm render --help` lists them) are written in the template
-  language of the `minijinja` crate; they place the title, the authors, the date
-  and the lists of notes as parts of their own, which the Python templates could
+  language of the `minijinja` crate; they place the title, the authors, the date,
+  the abstract and the lists of notes as parts of their own, which the Python templates could
   not. A compose template's settings are given, as in the Python program, under
   the output's name and the template's name:
   `-O 'compose.template_config={latex-rendered: {article: {documentclass: report}}}'`.
@@ -2947,7 +3039,9 @@ differences:
   `flmpackage.yaml` becomes `flmextension.yaml`; the per-user folder
   `~/.flm/packages` becomes `~/.flm/extensions`. A setting written by a source
   of higher rank replaces the lower one's as a whole, except for the
-  collections of named things (below). Settings cannot be imported from a web address or from a
+  collections of named things (below) and the choice and the settings of the
+  [compose templates](crate::guide::command_line#compose-templates).
+  Settings cannot be imported from a web address or from a
   Python module.
 - **A collection of named things is a map, combined entry by entry.** The xnote
   kinds, the float types, the theorem kinds and classes, the environments of
@@ -2957,15 +3051,16 @@ differences:
   combined one entry at a time, so a document keeps the defaults and adds one
   entry by writing that entry alone, where the Python program's list needed the
   item `$defaults`; an entry written `false` is removed, where the Python
-  program needed `$remove-item`. An entry that is written replaces the entry of
-  its name as a whole, where `$merge-config` changed a few of its fields: the
-  fields it does not write take the values that the feature gives a new entry
-  of that name, not those of the entry it replaces, so a document that changes
-  the standard footnote's mark writes its words and `commands: [footnote]` too
-  (see [the command-line
-  chapter](crate::guide::command_line#configuration-files-and-document-front-matter)).
+  program needed `$remove-item`. Every one of these collections but the user
+  definitions holds records, whose entries the sources combine one field at a
+  time, where the Python program needed `$merge-config`: a document that changes
+  the standard footnote's mark writes that field alone, and the footnote keeps
+  its other fields (see [the command-line
+  chapter](crate::guide::command_line#collections-of-named-entries)). A user
+  definition that is written replaces the definition of its name as a whole.
   Any other list is replaced as a whole, as in the Python program.
-  `-O FEATURE.KEY.NAME=VALUE` writes one entry from the command line.
+  `-O FEATURE.KEY.NAME=VALUE` writes one entry from the command line, and
+  `-O FEATURE.KEY.NAME.FIELD=VALUE` one field of an entry.
 - **Two extensions that disagree stop the command, unless one uses the
   other.** The Python program merges its files in order, the first one winning,
   and reports nothing. Here a package of an extension wins over the packages it
@@ -3044,7 +3139,9 @@ differences:
   one file only: write `-o paper.tex` (which also writes
   `paper-flmrecomposed.1a2b3c4d.sty`) or `-o paper/`. The Python program
   printed one LaTeX file with the definitions in its preamble.
-- **New**: `flm check`, `flm app`, `--continue-with-errors`, `--source-spans`,
+- **New**: `flm check`, `flm app`, `flm lsp` (a [language server for text
+  editors](crate::guide::command_line#working-in-an-editor-with-the-language-server-flm-lsp)),
+  `--continue-with-errors`, `--source-spans`,
   `-O`, `--layout inline`, `-o DIR/`, which writes into a folder, a workflow of several outputs, all
   written by one command under one stem (`-o paper.html` writes `paper.html`
   and `paper.txt` for the outputs `html` and `text`), and a compose template

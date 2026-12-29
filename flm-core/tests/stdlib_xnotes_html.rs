@@ -25,6 +25,7 @@ use flm_core::stdlib::backends::html::{
 };
 use flm_core::stdlib::backends::{lowering, pieces};
 use flm_core::stdlib::features::blocks::Blocks;
+use flm_core::stdlib::features::headings::BACKMATTER;
 use flm_core::stdlib::features::numbering::{
     CounterStyleDecl, NumberTemplate, NumberingConfig, PrefixWords,
 };
@@ -65,7 +66,7 @@ fn std() -> Arc<FlmRegistry> {
 
 /// The configuration whose `footnote` kind is shown in place.
 fn in_place() -> XnotesConfig {
-    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)] }
+    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)], ..XnotesConfig::empty() }
 }
 
 /// An unnumbered kind shown in place, `\sidenote{…}`, with the empty mark.
@@ -205,8 +206,8 @@ fn a_labeled_xnote_is_the_target_of_a_reference_on_the_page() {
     let main = main_of(&page(&run));
     // The reference links to the xnote's identifier, which the list entry
     // carries.
-    assert!(main.contains("href=\"#fn-1\""), "{main}");
-    assert!(main.contains("<li id=\"fn-1\">"), "{main}");
+    assert!(main.contains("href=\"#fn-e\""), "{main}");
+    assert!(main.contains("<li id=\"fn-e\">"), "{main}");
     assert!(main.contains(">Footnote&#xA0;1</a>"), "{main}");
 }
 
@@ -231,10 +232,11 @@ fn the_list_is_an_endnotes_block_with_its_title_and_a_labeled_list_with_links_ba
         "<div class=\"flm-pres-block flm-xnotes-footnote-list\" role=\"doc-endnotes\" \
          data-flm-kind=\"xnotes footnote\">"
     ), "{list}");
-    // The title, a level-2 heading out of every table of contents.
+    // The title, a heading of the kind `backmatter`, at its level 1, out of
+    // every table of contents.
     assert!(list.contains(
-        "<h2 class=\"flm-pres-block--heading\" data-flm-heading=\"xnotes\" data-flm-level=\"2\" \
-         data-flm-toc=\"false\">Footnotes</h2>"
+        "<h1 class=\"flm-pres-block--heading\" data-flm-heading=\"backmatter\" data-flm-level=\"1\" \
+         data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">Footnotes</span></h1>"
     ), "{list}");
     assert!(list.contains(
         "<ol class=\"flm-pres-list\" data-flm-kind=\"numbered xnotes footnote labeled\">"
@@ -276,7 +278,7 @@ fn a_contributed_kind_s_list_has_its_links_back_too() {
 
 #[test]
 fn an_empty_back_link_text_writes_no_link_back() {
-    let registry = registry(XnotesConfig { kinds: vec![XnoteKind::footnote().backlink("")] });
+    let registry = registry(XnotesConfig { kinds: vec![XnoteKind::footnote().backlink("")], ..XnotesConfig::empty() });
     let run = clean_with(&registry, &["A\\footnote{a}"]);
     let main = main_of(&page(&run));
     assert!(main.contains("<li id=\"fn-1\">"), "{main}");
@@ -371,8 +373,8 @@ fn in_place_inline_content_is_one_span_with_the_mark_inside_no_link_no_bracket()
          data-flm-kind=\"xnotes footnote\"><sup class=\"flm-pres-span flm-xnotes-xnote-mark\" id=\"fnref--1"
     ), "{span}");
     assert!(span.contains(
-        "data-flm-style=\"superscript\">1</sup>Except the empty one, which we exclude by \
-         convention.</span> The next"
+        "data-flm-style=\"superscript\">1</sup><span class=\"flm-pres-span flm-xnotes-xnote-content\">Except the empty \
+         one, which we exclude by convention.</span></span> The next"
     ), "{span}");
     assert!(html.contains("every case. <span"), "{html}");
     assert!(!html.contains("<a "), "{html}");
@@ -421,7 +423,8 @@ fn an_unnumbered_kind_s_mark_is_an_empty_span_so_that_its_identifier_exists() {
     assert!(span.starts_with(&format!(
         "<span class=\"flm-pres-span flm-xnotes-xnote-inplace\" id=\"{id}\" role=\"doc-footnote\" \
          data-flm-kind=\"xnotes sidenote\"><sup class=\"flm-pres-span flm-xnotes-xnote-mark\" \
-         id=\"{mark}\" data-flm-style=\"superscript\"></sup>An aside.</span> And on."
+         id=\"{mark}\" data-flm-style=\"superscript\"></sup><span class=\"flm-pres-span flm-xnotes-xnote-content\">An aside.</span></span> \
+         And on."
     )), "{span}");
 }
 
@@ -432,7 +435,7 @@ fn an_in_place_block_where_no_block_can_stand_is_the_inline_span() {
     assert_eq!(identifiers(&run), [UNCHECKED_OUTPUT, "flm.blocks.block-in-inline"], "{}", run.diagnostics().render_all());
     let html = fragment(&run);
     assert!(html.contains("<span class=\"flm-pres-span flm-xnotes-xnote-inplace\""), "{html}");
-    assert!(html.contains("</sup>p q</span>"), "{html}");
+    assert!(html.contains("</sup><span class=\"flm-pres-span flm-xnotes-xnote-content\">p q</span></span>"), "{html}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -440,9 +443,9 @@ fn an_in_place_block_where_no_block_can_stand_is_the_inline_span() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn the_title_heading_takes_the_tag_heading_tags_maps_xnotes_to() {
+fn the_title_heading_takes_the_tag_heading_tags_maps_its_heading_kind_to() {
     let options = HtmlRenderOptions {
-        heading_tags: BTreeMap::from([(Name::from(xnotes::TITLE_HEADING), String::from("h3"))]),
+        heading_tags: BTreeMap::from([(Name::from(BACKMATTER), String::from("h3"))]),
         ..HtmlRenderOptions::default()
     };
     let overrides =
@@ -451,13 +454,13 @@ fn the_title_heading_takes_the_tag_heading_tags_maps_xnotes_to() {
     assert_only_unchecked_output(&run);
     let main = main_of(&page(&run));
     assert!(main.contains(
-        "<h3 class=\"flm-pres-block--heading\" data-flm-heading=\"xnotes\" data-flm-level=\"2\" \
-         data-flm-toc=\"false\">Footnotes</h3>"
+        "<h3 class=\"flm-pres-block--heading\" data-flm-heading=\"backmatter\" data-flm-level=\"1\" \
+         data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">Footnotes</span></h3>"
     ), "{main}");
     // A kind with no title writes no heading.
     let mut kind = XnoteKind::footnote();
-    kind.title = None;
-    let untitled = registry(XnotesConfig { kinds: vec![kind] });
+    kind.heading_title = None;
+    let untitled = registry(XnotesConfig { kinds: vec![kind], ..XnotesConfig::empty() });
     let main = main_of(&page(&clean_with(&untitled, &["A\\footnote{a}"])));
     assert!(!main.contains("flm-pres-block--heading"), "{main}");
     assert!(main.contains("role=\"doc-endnotes\""), "{main}");
@@ -479,8 +482,9 @@ fn a_heading_s_identifier_is_encoded_from_its_title_without_the_xnotes_in_it() {
     ]));
     let ids: Vec<Option<String>> = html
         .match_indices("<h1 ")
-        .map(|(at, _)| {
-            let tag = &html[at..at + html[at..].find('>').expect("a closed tag")];
+        .map(|(at, _)| &html[at..at + html[at..].find('>').expect("a closed tag")])
+        .filter(|tag| tag.contains("data-flm-heading=\"section\""))
+        .map(|tag| {
             tag.split_once(" id=\"").map(|(_, rest)| rest[..rest.find('"').expect("a quote")].to_string())
         })
         .collect();
@@ -512,7 +516,7 @@ fn without_the_references_feature_there_is_no_link_no_link_back_and_no_identifie
         index::feature(),
         refpoints::feature(),
         numbering::feature(),
-        Arc::new(XnotesFeature::new(XnotesConfig::new())),
+        Arc::new(XnotesFeature::new(common::stdlib::without_headings(XnotesConfig::new()))),
         lowering::feature(),
         pieces::feature(),
         html::feature(),
@@ -663,7 +667,7 @@ fn a_labeled_xnote_in_a_title_shown_again_renders_and_a_reference_to_it_names_th
     let run = clean(&[document]);
     let main = main_of(&page(&run));
     assert!(main.contains(&format!("Intro{SHOWN_MARK}</a> and ")), "{main}");
-    assert!(main.contains("href=\"#fn-1\" data-flm-kind=\"ref\">Footnote&#xA0;1</a>"), "{main}");
+    assert!(main.contains("href=\"#fn-a\" data-flm-kind=\"ref\">Footnote&#xA0;1</a>"), "{main}");
     assert_eq!(main.matches("<li id=\"fn-").count(), 1, "{main}");
 }
 

@@ -42,14 +42,21 @@ use crate::lang::Flm;
 /// ([`TextMark::addr`](crate::stdlib::backends::text::TextMark::addr)) are
 /// addresses of this kind.
 ///
+/// The text of an address (its `Display` form) is the word `lowered`, a colon,
+/// the identifier of the document tree, a slash and the index, such as
+/// `lowered:tree#0/13`. The index counts the nodes of the lowered tree, which are
+/// numbered separately from the nodes of the document's tree. The address of a
+/// node of the document's tree has another text, such as `tree#0/13`, in the
+/// data form of a table ([`ProjectCx::node_ref`]).
+///
 /// # Examples
 ///
 /// ```
 /// use flm_core::model::addr::TreeId;
 /// use flm_core::stdlib::backends::lowering::LoweredAddr;
 ///
-/// let addr = LoweredAddr::at(TreeId::tree(0), 5);
-/// assert_eq!(addr.to_string(), "tree#0/5");
+/// let addr = LoweredAddr::at(TreeId::tree(0), 13);
+/// assert_eq!(addr.to_string(), "lowered:tree#0/13");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LoweredAddr {
@@ -87,9 +94,9 @@ impl LoweredAddr {
 }
 
 impl fmt::Display for LoweredAddr {
-    /// `tree#0/5`: the tree, then the index.
+    /// Writes the word `lowered`, the tree, then the index: `lowered:tree#0/13`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.tree, self.index)
+        write!(f, "lowered:{}/{}", self.tree, self.index)
     }
 }
 

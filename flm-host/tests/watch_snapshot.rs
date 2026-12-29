@@ -1,6 +1,7 @@
 //! The document snapshot of the live preview (the module `watch::snapshot`): the headings, the
 //! labels and the constructs at a place, over real builds of documents held in memory. It
-//! performs no input or output, so these tests pass with the crate's default features off.
+//! performs no input or output, so these tests pass in a build with the cargo features
+//! `session` and `watch-update` alone.
 
 use std::sync::Arc;
 

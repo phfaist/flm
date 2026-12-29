@@ -115,14 +115,66 @@ browser, with a warning that says why. The key `open_in` of the settings file
 opens the browser, with no warning. The guide chapter "The flm command-line
 tool" describes `flm app` and this short form in full.
 
+## Zooming
+
+In a document's window, *View > Zoom In* (Ctrl+= or Cmd+=), *Zoom Out* (Ctrl+-
+or Cmd+-) and *Actual Size* (Ctrl+0 or Cmd+0) zoom the output that the window
+shows, the HTML page, the text or the PDF's pages, and leave the status bar and
+the panel at their size. They act as the zoom keys of `flm watch`'s preview, and
+the level shown in the status bar follows them. *Actual Size* brings an HTML
+page or a text back to 100%, and a PDF back to the level that fits the width of
+its first page in the view, at most 100%. The levels are viewer settings, shared
+by every document (see "The settings file" below). In the other windows (the
+help, the welcome window, the updates window, the Preferences window), the same
+items zoom the whole window.
+
+## Back and Forward
+
+In a document's window, a click on a link to another place of the output, such
+as an entry of the table of contents or a reference to a section, scrolls there,
+in an HTML page as in a PDF. *View > Back* (Ctrl+[ or Cmd+[) then returns to the
+place of the click, and *View > Forward* (Ctrl+] or Cmd+]) goes to the link's
+place again, as the mouse's back and forward buttons do, and, for a PDF, the
+*Back* and *Forward* buttons above the pages. On Linux, the mouse's buttons do
+nothing: WebKitGTK, the web view of the application there, passes them to the
+page as the main button (version 2.52). A link of the PDF to a web address
+opens in the system's browser, and a link to a `mailto:` address in the
+system's mail program. In a help window, the two items go back and forward
+among the help pages shown, as the window's own *Back* and *Forward* do. In the
+other windows, they do nothing.
+
+## Printing
+
+The application prints nothing itself. *File > Print…* (Ctrl+P or Cmd+P), in a
+document's window or in a help window opened from it, shows the message "To
+print this document, export it to HTML or PDF and print using your preferred
+application." Its button *Export…* brings the document's window to the front
+and opens its *Export* tab, where you export the document; *Cancel* closes the
+message. In the other windows, the item does nothing. In `flm watch`'s preview,
+in a browser, Ctrl+P (or Cmd+P) prints the output.
+
+## The Preferences window
+
+The Preferences window holds the viewer settings: the theme, the size of the
+controls, the editor in which the document opens, and the other choices of the
+*Viewer* tab of `flm watch`'s preview. It opens at *File > Preferences…*
+(Ctrl+,) on Windows and Linux, and at *Settings…* (Cmd+,) in the application
+menu on macOS, where the window is named *Settings*. The window belongs to no
+document: it opens with or without documents open, and a change made in it
+applies at once to every document's window, and the reverse. A document's window
+has no *Viewer* tab. When no editor is set, *Edit* in a document's window opens
+the Preferences window, where you choose one.
+
 ## The settings file
 
 The application and `flm watch` share the *viewer settings*: the editor in which
-a clicked place of the document opens, the theme, the panel's place and size, and
-the other choices of the *Viewer* tab. They are kept in your settings file,
-`~/.flm/settings.json`, a JSON object whose keys are at its top level. The same
-file holds the key `open_in` of the `flm` program, which the application keeps
-as it is, and the application's own key `check_for_updates`:
+a clicked place of the document opens, the theme, the panel's place and size,
+the levels of the zoom, and the other choices of the Preferences window (the
+*Viewer* tab of `flm watch`). They are kept
+in your settings file, `~/.flm/settings.json`, a JSON object whose keys are at
+its top level. The same file holds the key `open_in` of the `flm` program, which
+the application keeps as it is, the key `citations_github_token`, which both
+read, and the application's own key `check_for_updates`:
 
 ```json
 {
@@ -136,6 +188,10 @@ as it is, and the application's own key `check_for_updates`:
 The key `check_for_updates` sets how often the application checks for updates
 on its own (see "Checking for updates" above): `"weekly"`, `"daily"` or
 `"never"`. Without the key, the application checks daily.
+
+The key `citations_github_token` holds the GitHub token with which the details
+of cited repositories (`\cite{github:OWNER/REPO}`) are fetched, or `null` for no
+token.
 
 The application also keeps data of its own in `~/.flm/app.json`: the list of
 the documents opened last, for *File > Open Recent*, the time of the last check

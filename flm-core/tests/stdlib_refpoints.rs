@@ -187,7 +187,7 @@ fn every_item_showing_the_bullet_shares_one_tree_and_a_reference_shares_it_too()
     assert_eq!(plain_text(&d), "-");
     // The target a reference resolves to shows that very tree, not a copy.
     let targets = run.table(&REF_TARGETS).expect("declared").expect("written");
-    let target = &targets.by_label[&Label::new("item", "a")];
+    let target = &targets.by_label[&Label::new("item", "a").into()];
     assert!(Arc::ptr_eq(target.display.content.as_ref().expect("content"), &a));
 }
 
@@ -309,7 +309,7 @@ fn the_aspect_is_asked_once_per_node_in_a_run_that_numbers_anchors_and_resolves(
     let numbers: Vec<i64> = ["a", "c"]
         .iter()
         .map(|label| {
-            let point = targets.by_label[&Label::new("eq", *label)].point;
+            let point = targets.by_label[&Label::new("eq", *label).into()].point;
             counters.record(point).expect("numbered").value.number()
         })
         .collect();
@@ -392,11 +392,11 @@ fn assert_needs_refpoints(error: PlanError, expected_stage: &str) {
 #[test]
 fn a_registry_holding_refs_without_refpoints_builds_and_fails_to_plan() {
     // The registry builds: what a stage reads is settled when a plan is made.
-    // Every plan scheduling the label scan then fails, naming the stage and
-    // the table of reference points.
+    // Every plan scheduling the label scan then fails, naming the table of
+    // reference points and the stage that identifies the labels for the scan.
     let mut features = base();
     features.extend([index::feature(), refs::feature(), headings::feature()]);
-    assert_needs_refpoints(plan_error(features), "flm.refs.scan");
+    assert_needs_refpoints(plan_error(features), "flm.refs.identify-labels");
 }
 
 #[test]

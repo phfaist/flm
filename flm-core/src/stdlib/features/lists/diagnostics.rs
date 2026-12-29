@@ -5,7 +5,7 @@
 //! The conditions are reported by the lowering rules of the feature:
 //!
 //! - The rule that lowers a list reports the mistakes in the optional
-//!   arguments of the list and of its items ([`UnknownKey`],
+//!   arguments of the list and of its items ([`NotALabelForm`],
 //!   [`MissingValue`], [`BadLabelForm`], [`RefIgnored`]), the mistakes in the
 //!   body of the list ([`ContentBeforeItem`], [`MissingTag`]), and the
 //!   problems with the labels beside the items ([`BadLabel`],
@@ -15,7 +15,8 @@
 //!   backend report these conditions, so a document gets the same reports on
 //!   every backend.
 //! - [`ListLatexRule`](super::latex::ListLatexRule) also reports
-//!   [`NoEnumitemFormat`] and [`NumberReadAsCharacters`]. These conditions
+//!   [`NoEnumitemFormat`], [`NoEnumitemFunction`] and
+//!   [`NumberReadAsCharacters`]. These conditions
 //!   concern the way in which the recomposed LaTeX writes the label template
 //!   and the reference template of a list.
 //! - The rule [`ItemRule`](super::ItemRule) of `\item` reports
@@ -23,36 +24,28 @@
 
 use techy::error::DiagnosticInfo;
 
-/// The error that is reported when the optional argument of a list or of an
-/// `\item` contains an unknown key (`flm.lists.unknown-key`).
+/// The error that is reported when the optional argument of a list is written
+/// without a key and is not a short label form (`flm.lists.not-a-label-form`).
 ///
 /// The optional argument of a list accepts the keys `label` and `ref`, as in
-/// `\begin{enumerate}[label=(#{alph}), ref=#{alph}]`. Instead of key-value
-/// pairs, it also accepts a short label form, as in `\begin{enumerate}[(a)]`.
-/// A short label form consists only of the characters `[]().:-+*aAiI1`. A
-/// label with other characters is given with the `label` key, as in
-/// `\begin{enumerate}[label={Step~#{arabic}:}]`. An optional argument of a
-/// list that contains no `=` and is not a short label form is reported as a
-/// whole as an unknown key.
+/// `\begin{enumerate}[label=(#{alph}), ref=#{alph}]`. An argument that contains no
+/// comma and no `=` outside braces, commands and formulas has no key: it must be a
+/// short label form, as in `\begin{enumerate}[(a)]`. A short label form consists
+/// only of the characters `[]().:-+*aAiI1`. A label with other characters is given
+/// with the `label` key, as in `\begin{enumerate}[label={Step~#{arabic}:}]`.
 ///
-/// The optional argument of an `\item` accepts the key `tag`, as in
-/// `\item[tag={a=b}]`. An argument that contains no `=` is the tag itself, as
-/// in `\item[Term]`.
-///
-/// Reported by the lowering rule of the list, on every backend. The unknown
-/// key is ignored, and the other keys of the argument are used.
+/// Reported by the lowering rule of the list, on every backend. The argument is
+/// ignored.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
-    id = "flm.lists.unknown-key",
-    message = "Invalid ‘{key}’ in argument of ‘{construct}’"
+    id = "flm.lists.not-a-label-form",
+    message = "Invalid ‘{written}’ in argument of ‘{environment}’"
 )]
-pub struct UnknownKey {
-    /// The list environment's name, or the item's command as written
-    /// (`\item`).
-    pub construct: String,
-    /// The unknown key, as written. When the whole argument is reported, this
-    /// is the text of the whole argument.
-    pub key: String,
+pub struct NotALabelForm {
+    /// The list environment's name.
+    pub environment: String,
+    /// The argument as written.
+    pub written: String,
 }
 
 /// The error that is reported when a key in the optional argument of a list
@@ -117,7 +110,11 @@ pub struct BadLabelForm {
 /// stands for the number of the item in the number format `name`, and the
 /// rest of the template is FLM content, as in `label=(#{alph})` or
 /// `label={\textbf{#{arabic}}.}`. A template is not valid if it contains a
-/// placeholder that is not a number format, or content that is not valid FLM.
+/// placeholder that is neither a number format nor a placeholder function
+/// applied to number formats (`#[f]{arabic}`), or content that is not valid FLM.
+/// The label template of an unnumbered list may contain no placeholder at all: a
+/// placeholder function in it, such as `#[f]{}`, is reported by this condition,
+/// and a number format by [`LabelNamesNumber`].
 ///
 /// Reported by the lowering rule of the list, on every backend. If the label
 /// template is not valid, the list uses the label template of its
@@ -146,8 +143,9 @@ pub struct BadLabel {
     /// The template. A short label form is given as the label template that it
     /// stands for, e.g. `(#{roman})` for `(i)`.
     pub template: String,
-    /// The messages that were reported when the template was compiled,
-    /// separated by semicolons.
+    /// What is not valid: the messages that were reported when the template was
+    /// compiled, separated by semicolons, or a sentence about the placeholder
+    /// function in the label of an unnumbered list.
     pub detail: String,
 }
 
@@ -321,6 +319,38 @@ pub struct NoEnumitemFormat {
     /// The name of the first number format in the template that `enumitem`
     /// does not support, e.g. `fnsymbol`.
     pub format: String,
+}
+
+/// The error that is reported on the `latex-recomposed` backend when the label
+/// template or the reference template of a list contains both a number format and
+/// a [placeholder function](crate::lang::rewrites::userdefs::PlaceholderFunction)
+/// (id `flm.lists.no-enumitem-function`).
+///
+/// The recomposed LaTeX writes a number format as a command of LaTeX's
+/// `enumitem` package, and LaTeX computes the number each time it sets a label.
+/// A placeholder function runs in FLM, before any number exists, so a template
+/// such as `label=(#[f]{arabic})` has no form in LaTeX. The other backends write
+/// the number themselves and report nothing. A template without a number format,
+/// such as `label=(#[f]{})`, is a fixed label, which the recomposed LaTeX writes
+/// with the result of the function.
+///
+/// Reported by the rule [`ListLatexRule`](super::latex::ListLatexRule), once
+/// for each key. The key is left out of the recomposed LaTeX, as for
+/// [`NoEnumitemFormat`].
+#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
+#[diagnostic(
+    id = "flm.lists.no-enumitem-function",
+    message = "Unsupported placeholder function ‘{placeholder}’ in ‘{key}’ value ‘{template}’ for backend ‘latex-recomposed’ (placeholder functions may not be combined with number formats)"
+)]
+pub struct NoEnumitemFunction {
+    /// The key of the template: `label` for the label template, or `ref` for
+    /// the reference template.
+    pub key: String,
+    /// The template.
+    pub template: String,
+    /// The first placeholder with a function in the template, as written, e.g.
+    /// `#[f]{arabic}`.
+    pub placeholder: String,
 }
 
 /// The error that is reported on the `latex-recomposed` backend when the label

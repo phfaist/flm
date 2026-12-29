@@ -543,10 +543,13 @@ fn two_different_artifacts_under_one_identity_are_reported() {
     let plan = common::pipeline::plan_for(&registry, &request);
     let doc = common::pipeline::doc(&registry, &["One.", "Two."]);
     let run = common::pipeline::run(&doc, &plan, &RunOptions::sequential());
-    assert_eq!(errors(&run), ["flm.artifacts.duplicate"]);
+    // Five trees write the identity: the two texts, and the table of contents
+    // and the lists of the footnotes and of the cited works, trees of the
+    // document.
+    assert_eq!(errors(&run), ["flm.artifacts.duplicate"; 4]);
     let set = output(&run, html::DOCUMENT);
     assert_eq!(set.len(), 2);
-    assert_eq!(set.violations().len(), 1);
+    assert_eq!(set.violations().len(), 4);
 }
 
 /// With no resolver and the default options, the page names

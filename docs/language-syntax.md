@@ -232,7 +232,8 @@ commands of the standard features use the following kinds:
 | `{…}`, or a single token | [mandatory](crate::lang::mint::ArgStdKind::Mandatory) | `\emph{text}`, `\emph x` |
 | `[…]`, may be left out | [optional](crate::lang::mint::ArgStdKind::Optional) | `\verbcode[python]+…+` |
 | `*`, may be left out | [star](crate::lang::mint::ArgStdKind::Star) | `\section*{Title}` |
-| `[key=value,…]`, may be left out | [key-value options](crate::lang::mint::ArgStdKind::KeyVals) | `\ref[noprefix]{sec:a}` |
+| `[key=value,…]`, may be left out | [key-value argument](crate::lang::mint::ArgStdKind::KeyVals) | `\ref[noprefix]{sec:a}` |
+| `{…,…}` | [comma-separated argument](crate::lang::mint::ArgStdKind::CommaList) | `\cite{knuth84,lamport94}` |
 | `{…}` read as plain characters | [character group](crate::lang::mint::ArgStdKind::CharsGroup) | `\label{sec:intro}` |
 | raw text between a pair of delimiters | [verbatim](crate::lang::mint::ArgStdKind::Verbatim) | `\verbtext+a{b}\c+` |
 | field macros written after the command | [tack-on argument](crate::lang::mint::ArgStdKind::TackOn) | `\section{Title}\label{sec:a}` |
@@ -293,6 +294,68 @@ packages](crate::guide::concepts_overview#scoped-packages)). Outside the
 arguments and bodies where its scoped package is available, such a command is
 an [unknown macro](#unknown-macros-and-environments), unless another
 definition of the same name applies there.
+
+### Key-value arguments and comma-separated arguments
+
+A *key-value argument* is a list of entries between brackets, separated by
+commas. An entry is a key, as in `\ref[noprefix]{sec:a}`, or a key with a
+value, as in `\section[numbered=false, toc=false]{Title}`. A *comma-separated
+argument* is a list of items separated by commas: the citation keys of `\cite`
+and the targets of `\ref` are written in this way, as in
+`\cite{knuth84,lamport94}`. The command that takes the argument determines
+which keys it accepts and what a key without a value means.
+
+The following rules apply to both kinds of list:
+
+- Whitespace and comments are ignored around an entry and around an item. For
+  instance, `\cite{knuth84, lamport94}` means the same as
+  `\cite{knuth84,lamport94}`.
+- An entry that is empty is ignored: `\ref{eq:a,,eq:b}` has two targets.
+- A comma inside braces, in the argument of a command or in a formula does not
+  separate two entries.
+- Braces around several entries make them a single one, whose commas and `=`
+  signs are part of the text. For instance, `\item[{a, b}]` gives an item the
+  tag `a, b` (see [tags](#tags)).
+- When the template of a [user definition](#author-definitions) writes one of
+  its ordinary arguments as an item of a list, the content of the argument is one
+  item, including its commas. For instance, if `\mycite` has a mandatory argument
+  and the template `\cite{#1}`, then `\mycite{knuth84,lamport94}` cites one key,
+  `knuth84,lamport94`. To let `\mycite` cite any number of works, declare its
+  argument as a comma-separated argument, whose items then become the items of
+  `\cite` (see [lists given to a command](#lists-given-to-a-command)).
+
+The following rules apply to a key-value argument only:
+
+- The first `=` of an entry ends the key, and the rest of the entry is the
+  value. Like a comma, an `=` inside braces, in the argument of a command or in
+  a formula does not count.
+- Whitespace and comments are also ignored around `=`. For instance,
+  `[numbered = false, toc = false]` means the same as
+  `[numbered=false,toc=false]`.
+- Write a value that contains a comma or a `]` in braces, as in
+  `[alt={A plot, before and after}, width=5cm]`. The braces are not part of the
+  value.
+- After a value written in braces, only whitespace and comments may precede the
+  next comma or the end of the list. Any other content there is reported as the
+  error `core.arguments.unexpected-content-after-value`. Enclose the whole value
+  in braces, even if only a part of it contains a comma.
+- Where a key is written several times, the last entry counts:
+  `[width=3cm, width=5cm]` means the same as `[width=5cm]`.
+- An entry with a key that the command does not accept is
+  reported as the error `flm.key-vals.unknown-key`, and is ignored. The message
+  names the command and the keys that it accepts. For instance,
+  `\section[tco=false]{Title}` is reported for the key `tco` of `\section`. An
+  entry without a key, such as `[=5cm]`, and a key that contains a command are
+  reported in the same way.
+
+The following rules apply to a comma-separated argument only:
+
+- An `=` is an ordinary character, which is part of the item wherever it stands:
+  `\ref{eq:a=b}` refers to the label `eq:a=b`, and an item can begin with `=`. An
+  item is not a key, so no item is reported as an unknown key.
+- An argument that is not optional is always written in braces, even if it has a
+  single item: a single token does not count, unlike for other mandatory
+  arguments.
 
 ### Environments
 
@@ -586,6 +649,13 @@ commands in the configuration of the
 level is valid. For instance, a developer can declare a heading kind `chapter`
 at the level 0, above the sections.
 
+By default, the standard features also declare the heading kind `backmatter`,
+at the level 1, with no command and no counter: no document writes a heading of
+this kind, and a heading of this kind is not numbered. By default, it is the
+heading kind of the headings above the lists of xnotes, above the list of
+references and above the table of contents (see [the lists of
+xnotes](#the-lists-of-xnotes)).
+
 A heading command takes the following arguments, in this order
 ([`heading_args`](crate::stdlib::features::headings::heading_args)):
 
@@ -660,7 +730,9 @@ the construct as written.
 key-value argument of a heading. In each case, the heading is still written.
 
 - A key other than `numbered`, `toc`, `alt` and `pdfbookmark` is reported as the
-  error `flm.heading.unknown-key`, and the key is ignored.
+  error `flm.key-vals.unknown-key`, as [for any
+  command](#key-value-arguments-and-comma-separated-arguments), and the key is
+  ignored.
 - A value of `numbered` or `toc` other than `true` and `false` is reported as
   the error `flm.heading.bad-value`, and the key is ignored.
 - The key `alt` without a value is reported as the error
@@ -668,8 +740,6 @@ key-value argument of a heading. In each case, the heading is still written.
 - The key `pdfbookmark` is reserved for the title of a PDF bookmark and is not
   implemented. It is reported as the warning `flm.heading.key-not-implemented`,
   and the key is ignored.
-- A key that is not plain text is reported as the error
-  `flm.heading.unreadable-options`, and the whole key-value argument is ignored.
 
 ### Numbered headings
 
@@ -709,11 +779,13 @@ declare another number format and another parent counter for each heading kind
 numbering options of a document, a heading kind can also be numbered within
 other counters (see [the numbering guide](crate::guide::numbering)).
 
-The headings of each standard heading kind are counted in a *counter* named
-after the heading kind: `flm.headings.section`, `flm.headings.subsection`, and
-so on up to `flm.headings.subparagraph` (see [counters and counter
+The headings of each of the heading kinds `section` to `subparagraph` are
+counted in a *counter* named after the heading kind: `flm.headings.section`,
+`flm.headings.subsection`, and so on up to `flm.headings.subparagraph` (see
+[counters and counter
 styles](crate::guide::concepts_overview#counters-and-counter-styles)). You use
-these names to refer to the counters in the numbering options of a document.
+these names to refer to the counters in the numbering options of a document. The
+heading kind `backmatter` has no counter.
 
 A heading written with a star or with `numbered=false` has no number, and it
 does not advance the counter of its heading kind. The headings after it continue
@@ -855,10 +927,14 @@ heading is written with `toc=false` or its heading kind is declared as never
 listed
 ([`HeadingDecl::skip_toc`](crate::stdlib::features::headings::HeadingDecl::skip_toc)).
 With the default depth, 3, the sections, the subsections and the subsubsections
-are listed. A starred heading is listed like any other heading. The headings of
-a [file that opens with a heading](#a-file-that-opens-with-a-heading) are listed
-where the file is included. For instance, write the following front matter to
-list only the sections and the subsections:
+are listed. A starred heading is listed like any other heading. By default, the
+headings above the lists of xnotes, above the list of references and above the
+table of contents are titles, which are not listed. Where a setting makes such a
+heading a heading of the document, it is listed like any heading of its kind
+(see [the lists of xnotes](#the-lists-of-xnotes)). The headings of a [file that
+opens with a heading](#a-file-that-opens-with-a-heading) are listed where the
+file is included. For instance, write the following front matter to list only
+the sections and the subsections:
 
 ```text
 ---
@@ -872,25 +948,58 @@ and by its title otherwise. The entries are nested by level. For instance, the
 entries of the subsections of a section form a list inside the entry of that
 section.
 
+**The heading of the table of contents.** By default, the entries stand under
+the title `Contents`, on every output except the recomposed LaTeX. The heading
+of the table of contents has the four settings of the heading of a list of
+xnotes, in the settings of the feature `toc`
+([`TocConfig`](crate::stdlib::features::toc::TocConfig)): `heading_title`
+(`Contents` by default, `null` for no heading), `heading_kind` (`backmatter` by
+default), `heading_labels` and `document_heading` (see [the lists of
+xnotes](#the-lists-of-xnotes)). For instance, the following front matter writes
+the table of contents under the title `Overview`:
+
+```text
+---
+flm:
+  features:
+    pieces: {include: [flm.toc]}
+    toc: {heading_title: Overview}
+---
+```
+
+With `document_heading: true`, the heading of the table of contents is a heading
+of the document that comes before the headings of the content. If its heading
+kind is numbered, it takes its number before them. The table of contents lists
+its own heading like any heading of its kind. The heading is a part of the
+document also when the table of contents is not placed in the output, so the
+numbers of the other headings are the same in both cases.
+
+Some compose templates of the `flm` program show the entries without the title,
+for instance under a label of their own (see [the table of
+contents](crate::guide::command_line#the-table-of-contents) in the command-line
+guide).
+
 The backends place the table of contents as follows:
 
 - In the HTML output, the table of contents is a `<nav>` element that contains
-  nested lists, and each entry is a link to its heading. With the compose
-  template `simple`, the table of contents is placed between the header of the
-  page and the content.
+  its heading and nested lists, and each entry is a link to its heading. With
+  the compose template `simple`, the table of contents is placed before the
+  content, after the header of the page and the abstract.
 - In the text output, the table of contents is printed before the content, after
-  the title, the authors and the date. Each entry is printed as a paragraph of
-  its own at the left margin, so the nesting is visible only through the
-  numbers.
-- In the rendered LaTeX, the table of contents has the title `\contentsname`.
-  Each entry links to its heading and shows the page number of the heading.
-- In the recomposed LaTeX, nothing is written for the table of contents. LaTeX
-  builds its own table of contents where the LaTeX document contains
-  `\tableofcontents`. The recomposed LaTeX passes the keys `toc` and `alt` of
-  each heading to LaTeX through the LaTeX hook `\flmHeading`. By default, this
-  hook lists a starred heading written with `toc=true`, but it does not remove
-  an unstarred heading written with `toc=false` from LaTeX's table of contents
-  (see [the LaTeX hooks](crate::guide::rendering#the-latex-hooks)).
+  the title, the authors, the date and the abstract. Each entry is printed as a
+  paragraph of its own at the left margin, so the nesting is visible only
+  through the numbers.
+- In the rendered LaTeX, the table of contents is written before the content,
+  after the title, the authors, the date and the abstract. Each entry links to
+  its heading and shows the page number of the heading.
+- In the recomposed LaTeX, nothing is written for the table of contents and its
+  heading. LaTeX builds its own table of contents where the LaTeX document
+  contains `\tableofcontents`. The recomposed LaTeX passes the keys `toc` and
+  `alt` of each heading to LaTeX through the LaTeX hook `\flmHeading`. By
+  default, this hook lists a starred heading written with `toc=true`, but it
+  does not remove an unstarred heading written with `toc=false` from LaTeX's
+  table of contents (see [the LaTeX
+  hooks](crate::guide::rendering#the-latex-hooks)).
 
 ## Labels and references
 
@@ -1033,8 +1142,10 @@ that the counter style does not have is reported as the error
 ### A reference to several targets
 
 A `\ref` can refer to several targets, written with commas between them, as in
-`\ref{eq:a,eq:b,eq:c}`. Each target is resolved and linked separately, and the
-reference expands to a list of its targets:
+`\ref{eq:a,eq:b,eq:c}` (see [comma-separated
+arguments](#key-value-arguments-and-comma-separated-arguments)). Each target is
+resolved and linked separately, and the reference expands to a list of its
+targets:
 
 - The numbered targets come first. The numbers of one counter style are written
   together, after the plural form of the word before the number. By default,
@@ -1068,7 +1179,7 @@ the anchor of each reference point
   type, a hyphen and the label, as in `sec-intro` for `\label{sec:intro}`. A
   space in the label becomes `_`, and the characters other than ASCII letters,
   digits, `.` and `-` are encoded
-  ([`label_anchor`](crate::stdlib::features::refs::label_anchor)).
+  ([`identity_anchor`](crate::stdlib::features::refs::identity_anchor)).
 - A heading without a label has an anchor made from its title, after the anchor
   prefix of its heading kind and two hyphens, as in `sec--Introduction`. The
   anchor prefix is `sec` by default
@@ -1081,8 +1192,14 @@ the anchor of each reference point
   on the position. They show that the anchor is not the number of the equation,
   which differs from the position as soon as an unnumbered equation line comes
   before it.
+- A theorem or a footnote without a label has an anchor made from its number:
+  the second theorem has the anchor `theorem-2`, and the third footnote has the
+  anchor `fn-3`. This anchor changes when a theorem or a footnote is added
+  before it. A float that is numbered without a label has such an anchor too,
+  as in `figure-1`. By default, a float is numbered only when it has a label
+  (see [floats](#floats)), and its anchor is then made from the label.
 
-The other reference points, such as theorems and list items, have anchors of
+The other reference points, such as list items, have anchors of
 similar forms ([`AnchorPolicy`](crate::model::aspects::AnchorPolicy)). An anchor
 made from a label depends only on the label, so it does not change when the
 rest of the document changes. Give a label to each construct to which other
@@ -1469,8 +1586,8 @@ the label template is also the reference template:
 ```
 
 A simple label template can be written in the *short form* of LaTeX's
-`enumerate` package: an optional argument that contains no `=` and consists only
-of the characters `[]().:-+*aAiI1`.
+`enumerate` package: an optional argument that consists only of the characters
+`[]().:-+*aAiI1`.
 
 - If the short form contains one of the characters `a`, `A`, `i`, `I` and `1`,
   this character stands for the number of the item, in the number format that
@@ -1501,8 +1618,12 @@ to `itemize` without changing its optional argument.
 
 `\item[…]` gives an item its own item label, its *tag*, which replaces the item
 label of the list. The tag is FLM content, as in `\item[\textbf{Note}]`. The
-optional argument of `\item` also accepts the key `tag`. Use the key for a tag
-that contains `=`, as in `\item[tag={x=1}]`.
+optional argument of `\item` also accepts the key `tag`. Enclose a tag that
+contains a comma or an `=` in braces, as in `\item[{a, b}]` or
+`\item[tag={x=1}]`. Without the braces, the argument is read as a list of keys:
+`\item[a, b]` consists of the keys `a` and `b`, which `\item` does not accept. A
+comma or an `=` in the argument of a command or in a formula needs no further
+braces, as in `\item[\(x=1\)]`.
 
 In a numbered list, an item with a tag has no number, and the following items
 are numbered as if it were absent, as in LaTeX:
@@ -1561,9 +1682,11 @@ FLM reports the following problems with lists:
   as the error `flm.lists.item-outside-list`, and expands to nothing. Outside of
   a list, `\item` is an unknown command.
 - **An unknown key** in the optional argument of a list or of an `\item` is
-  reported as the error `flm.lists.unknown-key`, and ignored. The optional
-  argument of a list is reported in the same way, as a whole, if it contains no
-  `=` and has characters other than those of a short form.
+  reported as the error `flm.key-vals.unknown-key`, as [for any
+  command](#key-value-arguments-and-comma-separated-arguments), and ignored.
+- **An optional argument of a list that is not a short form** is reported as the
+  error `flm.lists.not-a-label-form` if it contains neither a comma nor an `=`, as
+  in `[Step]`. The list has its default item labels.
 - **A short form that contains several of the characters `a`, `A`, `i`, `I` and
   `1`** is reported as the error `flm.lists.bad-label-form`, because it can be
   read in several ways. The list has its default item labels.
@@ -1579,8 +1702,8 @@ FLM reports the following problems with lists:
   [`numbering`](crate::stdlib::features::numbering) feature computes the numbers
   of the items. The items without a tag have no item label.
 
-These errors are reported when a backend converts the list into its output
-format (see [backends, lowering, and
+These errors, except the one for an unknown key, are reported when a backend
+converts the list into its output format (see [backends, lowering, and
 outputs](crate::guide::concepts_overview#backends-lowering-and-outputs)). The
 [`check`](crate::stdlib::CHECK_WORKFLOW) workflow, as in `flm check`, does not
 convert the document into an output format, and therefore does not report them.
@@ -1789,15 +1912,15 @@ backend prints:
 The claim holds in every case.¹ The next sentence goes on.
 
 Footnotes
----------
+=========
 
 ¹ Except the empty one, which we exclude by convention.
 ```
 
-The developer of a program can set another mark and another title for each
-xnote kind ([`XnoteKind`](crate::stdlib::features::xnotes::XnoteKind)). By
-default, the `flm` program marks footnotes with the letters `a`, `b`, `c` in
-place of numbers (see [the program's
+The developer of a program can set another mark and another heading for each
+xnote kind ([`XnoteKind`](crate::stdlib::features::xnotes::XnoteKind); see [the
+lists of xnotes](#the-lists-of-xnotes)). By default, the `flm` program marks
+footnotes with the letters `a`, `b`, `c` in place of numbers (see [the program's
 defaults](crate::guide::command_line#the-programs-defaults)).
 
 ### Writing an xnote
@@ -1849,10 +1972,119 @@ or *in place*
 
 - The xnotes of a listed xnote kind are written as the footnotes are: a mark in
   the running text, and a list of the xnotes after the content of the document,
-  under the title of the xnote kind.
+  under the title of the xnote kind (see [the lists of
+  xnotes](#the-lists-of-xnotes)).
 - An xnote of an in-place xnote kind is printed in brackets at the place where
   it is written. If its content consists of paragraphs, the xnote is a block of
   its own, which ends the paragraph in which it is written.
+
+### The lists of xnotes
+
+The xnotes of each listed xnote kind are shown in the *list* of that xnote kind.
+By default, the lists are placed after the content of the document, in the
+order of the xnote kinds, and each list has a heading, the *title* of the list,
+such as `Footnotes`. A list has entries only if the document contains xnotes of
+its xnote kind.
+
+**Placing the lists in the document.** The command `\printxnotes` places the
+lists in the content of the document, at the place where it is written. It is a
+command of the document only if the program turns it on; with the `flm`
+program, write the setting `print_command` of the feature `xnotes`
+([`XnotesConfig::print_command`](crate::stdlib::features::xnotes::XnotesConfig::print_command)):
+
+```text
+---
+flm: {features: {xnotes: {print_command: true}}}
+---
+\section{Results}
+
+A claim.\footnote{A note.}
+
+\printxnotes
+
+\section{Appendix}
+```
+
+- `\printxnotes` places the list of every listed xnote kind, in the order of the
+  xnote kinds.
+- `\printxnotes[footnote,endnote]` places the lists of the xnote kinds that its
+  optional argument names, separated by commas, in the order written.
+
+A list placed with `\printxnotes` is part of the content of the document, at
+the place of the command. It is not placed after the content, and the compose
+template of the output does not place it. The list contains every xnote of its
+xnote kind in the document, also the xnotes written after the command. An
+xnote kind shown in place has no list: `\printxnotes` places nothing for it,
+also when its argument names that xnote kind. Without the setting
+`print_command`, `\printxnotes` is an unknown command. The recomposed LaTeX
+writes no list of xnotes, so it writes nothing for `\printxnotes`.
+
+Written in an xnote of a listed kind, such as a footnote, `\printxnotes` places
+the lists in the xnote's entry, in the list of the xnote's kind, where the
+content of the xnote is written. Where the list that holds the xnote is not
+written, for instance because the template of the output does not place it,
+the lists placed in its entries are not written either. With
+`document_heading: true`, the heading of such a list is still a heading of the
+document at the place of the command, with its number and its line in the
+table of contents.
+
+**The heading of a list.** Four settings of each xnote kind define the heading
+above its list
+([`XnoteKind::heading_title`](crate::stdlib::features::xnotes::XnoteKind::heading_title)
+and the three fields that follow it). With the `flm` program, write them under
+`xnotes.kinds.<xnote kind>`:
+
+```text
+---
+flm:
+  features:
+    xnotes:
+      kinds:
+        footnote:
+          heading_title: Notes
+          heading_kind: section
+          heading_labels: ['sec:notes']
+          document_heading: true
+---
+```
+
+- `heading_title`: the title of the heading, written in FLM. By default, it is
+  the plural word of the xnote kind, such as `Footnotes`. With `null`, the list
+  has no heading.
+- `heading_kind`: the heading kind of the heading, `backmatter` by default (see
+  [headings](#headings)).
+- `heading_labels`: the labels of the heading, such as `sec:notes`, of a type
+  that the heading kind accepts. None by default.
+- `document_heading`: `false` by default.
+
+With `document_heading: false`, the heading is the title of the list. The title
+is written above the list, only if the list has entries, at the level of its
+heading kind. It has no number and no label, and it is not listed in the table
+of contents, whatever its heading kind: the numbering and the listing of a
+heading kind apply to a heading of the document alone.
+
+With `document_heading: true`, the heading is a *heading of the document* of its
+heading kind, at the place of the list. It is numbered and listed in the table
+of contents as any heading of its kind is, and a reference to one of its labels
+refers to it. It is written also above a list without entries. With these
+settings, the heading `Notes` is a section, and `\ref{sec:notes}` refers to it.
+Placed with `\printxnotes` as in the first example, with numbered sections, it
+receives the number after the section `Results`, and the section `Appendix`
+the number after it.
+
+The headings of the lists of xnotes, of the list of references (see [citation
+entries and the list of
+references](#citation-entries-and-the-list-of-references)) and of the table of
+contents (see [the table of contents](#the-table-of-contents)) are of the
+heading kind `backmatter` by default. A setting of this heading kind therefore
+changes all of them at once. For instance, the following front matter writes
+them at the level 2:
+
+```text
+---
+flm: {features: {headings: {headings: {backmatter: {level: 2}}}}}
+---
+```
 
 ### Errors in xnotes
 
@@ -1870,6 +2102,35 @@ FLM reports the following problems with xnotes:
 - **A numbered xnote kind in a program without the `numbering` feature** is
   reported as the error `flm.xnotes.no-numbering`, once for each xnote kind.
   The xnotes have no number, and a reference to an xnote expands to its label.
+- **A name in the argument of `\printxnotes` that is not the name of an xnote
+  kind** is reported as the error `flm.xnotes.unknown-kind`. The command places
+  the lists of its other names.
+- **A list placed a second time** by a later `\printxnotes` is reported as the
+  error `flm.pieces.shown-twice`. The later command places its other lists.
+- **`\printxnotes` that places a list inside content that the list holds** is
+  reported as the error `flm.xnotes.list-inside-note`, because the list would
+  contain itself. The list of an xnote kind holds the content of the kind's
+  xnotes, and through them every list that they place: the command may not
+  place the list in an xnote of the kind, nor in an xnote of another kind whose
+  list the list holds. The content of an xnote of a listed kind written inside
+  another xnote is held by the list of its own kind alone:
+  `\endnote{\footnote{\printxnotes[endnote]}}` is no error, since the list of
+  endnotes holds only the mark of the footnote. A footnote that places the list
+  of endnotes and an endnote that places the list of footnotes are two errors,
+  one at each command, and each error names the kinds concerned. The list that
+  such a command places is placed nowhere. With `document_heading: true`, the heading
+  of the list is still a heading of the document at the place of the command:
+  it takes its number and its line in the table of contents there. This error
+  is reported when the document is rendered; the `check`
+  workflow (that of `flm check` without `-p`) does not report it, and neither
+  does the recomposed LaTeX, which writes no list.
+- **A setting of the heading of a list that the program cannot apply**, in an
+  xnote kind, in the feature `citations` or in the feature `toc` (the heading of
+  the table of contents), is reported with the path of the setting, such as
+  `xnotes.kinds.footnote.heading_kind`, and the document is not processed: a
+  heading kind that does not exist, labels without `document_heading: true`, a
+  label that does not have the form `type:label`, and a label of a type that the
+  heading kind does not accept.
 
 ## Hyperlinks
 
@@ -1974,17 +2235,20 @@ mathematics](#text-inside-mathematics)).
 ### Citation keys and notes
 
 The mandatory argument of `\cite` contains one or more citation keys, separated
-by commas, as in `\cite{knuth84,lamport94}`.
+by commas, as in `\cite{knuth84,lamport94}` (see [comma-separated
+arguments](#key-value-arguments-and-comma-separated-arguments)).
 
 FLM gives no meaning to a citation key: the program that processes the document
 decides which work a key refers to. With the `flm` program, the part of a key
 before its first colon, its *prefix*, gives the type of the key. By default, the
-`flm` program accepts four key types (see
+`flm` program accepts six key types (see
 [citations](crate::guide::command_line#citations) in the command-line guide):
 
-- A key of the type `arxiv:`, `doi:` or `bib:` contains an identifier after the
-  prefix: an arXiv identifier, a DOI, or the name of a record in a
-  bibliography file, as in `arxiv:1211.1037`, `doi:10.1038/ncomms8669` or
+- A key of the type `arxiv:`, `doi:`, `hexagon:`, `github:` or `bib:` contains an
+  identifier after the prefix: an arXiv identifier, a DOI, a
+  [Hexagon](https://hexagonmath.org/) identifier, a GitHub repository, or the name
+  of a record in a bibliography file, as in `arxiv:1211.1037`,
+  `doi:10.1038/ncomms8669`, `hexagon:2612.04971`, `github:phfaist/flm` or
   `bib:knuth84`. The [typographic substitutions](#typographic-substitutions) do
   not apply to the identifier, and each run of whitespace in it counts as one
   space.
@@ -2086,12 +2350,49 @@ cites two works, the text backend prints:
 
 ```text
 References
-----------
+==========
 
 [1] Knuth, The Art of Computer Programming, 1984
 
 [2] Lamport, 1994
 ```
+
+The heading of the list of references has the four settings of the heading of a
+list of xnotes, in the settings of the feature `citations`: `heading_title`
+(`References` by default), `heading_kind` (`backmatter` by default),
+`heading_labels` and `document_heading` (see [the lists of
+xnotes](#the-lists-of-xnotes)). For instance, the following front matter makes
+the heading `References` a section of the document, listed in the table of
+contents, which `\ref{sec:refs}` refers to:
+
+```text
+---
+flm:
+  features:
+    citations:
+      heading_kind: section
+      heading_labels: ['sec:refs']
+      document_heading: true
+---
+```
+
+The command `\printbibliography`, which takes no argument, places the list of
+references in the content of the document, at the place where it is written. It
+is a command of the document only if the program turns it on; with the `flm`
+program, write `flm: {features: {citations: {print_command: true}}}`
+([`CitationsConfig::print_command`](crate::stdlib::features::citations::CitationsConfig::print_command)).
+The list placed this way is not placed after the content, and the compose
+template of the output does not place it. It contains every work that the
+document cites, also the works cited after the command. A heading of the
+document above the list takes its number at the place of the command: written
+before an appendix, the section `References` of the example above receives the
+number before the appendix's. Without the setting `print_command`,
+`\printbibliography` is an unknown command. With the in-place placement (below),
+`\printbibliography` places nothing. The recomposed LaTeX writes no list of
+references, so it writes nothing for `\printbibliography`. Written in an xnote
+of a listed kind, such as a footnote, `\printbibliography` places the list in
+the xnote's entry, in the list of the xnote's kind; where the list that holds
+the xnote is not written, the list of references is not written either.
 
 The program can also place the citation entries in the citation marks
 ([`CitationPlacement`](crate::stdlib::features::citations::CitationPlacement),
@@ -2135,6 +2436,9 @@ prints it as `[dropped: …]`.
 - **A document that cites works in a program without citation providers** is
   reported once as the error `flm.citations.no-provider`. The works are
   numbered as usual, and no key has a citation entry.
+- **A second `\printbibliography`** is reported as the error
+  `flm.pieces.shown-twice`, and places nothing: the list of references is placed
+  once, by the first command.
 
 ## Defined terms
 
@@ -2605,7 +2909,9 @@ image alone, without a number and without a caption.
 
 The options are key-value pairs separated by commas, as in
 `alt=A plot, width=5cm`. A value that contains a comma is written in braces, as
-in `alt={A plot, before and after}`. Three keys are available:
+in `alt={A plot, before and after}` (see [key-value
+arguments](#key-value-arguments-and-comma-separated-arguments)). Three keys are
+available:
 
 | key | value |
 |---|---|
@@ -2672,12 +2978,9 @@ FLM reports the following problems with images:
 
 - **A mistake in the options** is reported as an error. The option is ignored,
   and the image is written as usual. The errors are:
-  - `flm.graphics.unknown-key` for a key other than `alt`, `width` and
-    `height`;
-  - `flm.graphics.repeated-key` for a key that is written more than once. The
-    first occurrence of the key is used;
+  - `flm.key-vals.unknown-key` for a key other than `alt`, `width` and `height`,
+    as [for any command](#key-value-arguments-and-comma-separated-arguments);
   - `flm.graphics.missing-value` for a key without `=` and a value;
-  - `flm.graphics.missing-key` for a value without a key before the `=`;
   - `flm.graphics.alt-not-text` for an alternative text that contains a command
     or mathematics;
   - `flm.graphics.not-a-length` for a `width` or a `height` that is not a
@@ -2686,18 +2989,16 @@ FLM reports the following problems with images:
     or `tab`, which has no fixed size;
   - `flm.graphics.not-positive` for a `width` or a `height` that is zero or
     negative.
-- **A key that is not plain text** is reported as the error
-  `flm.graphics.unreadable-options`. All the options of the image are ignored.
 - **An empty path** is reported as the error `flm.graphics.empty-path`, and
   `\includegraphics` expands to nothing.
 - **A path that is not plain text**, which can only come from the argument of a
   user definition, is reported as the error
   `flm.graphics.path-not-characters`, and `\includegraphics` expands to nothing.
 
-These problems are found when a backend writes the image to its output. The
-[`check`](crate::stdlib::CHECK_WORKFLOW) workflow, which `flm check` runs,
-writes no output, and therefore does not report them. `flm check -p text`
-reports them (see [checking a
+These problems, except an unknown key, are found when a backend writes the image
+to its output. The [`check`](crate::stdlib::CHECK_WORKFLOW) workflow, which
+`flm check` runs, writes no output, and therefore does not report them.
+`flm check -p text` reports them (see [checking a
 document](crate::guide::command_line#checking-a-document)).
 
 ## Floats
@@ -2837,11 +3138,10 @@ FLM reports the following problems with floats:
   body of the float** does not apply to the float, and is reported as the error
   `flm.lowering.field-not-read`.
 - **A key other than `alt`** in the optional argument of `\caption` is reported
-  as the error `flm.floats.caption-unknown-key`, and is ignored.
+  as the error `flm.key-vals.unknown-key`, as [for any
+  command](#key-value-arguments-and-comma-separated-arguments), and is ignored.
 - **An `alt` without a value** is reported as the error
   `flm.floats.caption-missing-value`, and is ignored.
-- **A second `alt`** in the optional argument of `\caption` is reported as the
-  error `flm.floats.caption-repeated-key`. The first value of `alt` is used.
 - **A footnote, a label or numbered content in the alternative text** of a
   caption is reported as the error `flm.movable.tied-to-place`, and is left as
   written.
@@ -2854,8 +3154,8 @@ FLM reports the following problems with floats:
 - **A reference to a float with neither a number nor a caption** is reported as
   the error `flm.refs.nothing-to-show`, and expands to the label as written.
 
-Except for `flm.refs.label-type-not-accepted`, these problems are found when a
-backend writes the float to its output. The
+Except for `flm.refs.label-type-not-accepted` and `flm.key-vals.unknown-key`, these
+problems are found when a backend writes the float to its output. The
 [`check`](crate::stdlib::CHECK_WORKFLOW) workflow, which `flm check` runs,
 writes no output, and therefore does not report them. `flm check -p text`
 reports them (see [checking a
@@ -2950,12 +3250,14 @@ FLM reports the following problems with verbatim content:
 
 ## The document's title, authors and date
 
-The title, the authors and the date of a document form its *metadata*. They are
-not written in the body of the document. The program that processes the
-document sets them ([`DocMeta`](crate::stdlib::features::metadata::DocMeta)),
-and the [`metadata`](crate::stdlib::features::metadata) feature writes them
-before the content of the document. The `flm` program reads them from the keys
-`title`, `author` and `date` at the top level of the document's front matter
+The title, the authors, the date and the abstract of a document form its
+*metadata*, together with any other key that the author writes about the
+document. They are not written in the body of the document. The program that
+processes the document sets them
+([`DocMeta`](crate::stdlib::features::metadata::DocMeta)), and the
+[`metadata`](crate::stdlib::features::metadata) feature writes them before the
+content of the document. The `flm` program reads them from the keys `title`,
+`author`, `date` and `abstract` at the top level of the document's front matter
 (see the [command-line
 guide](crate::guide::command_line#configuration-files-and-document-front-matter)):
 
@@ -2969,6 +3271,8 @@ author:
     note: Corresponding author
   - Charles Babbage
 date: 1843
+abstract: |
+  A parser reads a text and returns its structure.
 ---
 The content.
 ```
@@ -2989,6 +3293,8 @@ Charles Babbage
 
 1843
 
+A parser reads a text and returns its structure.
+
 The content.
 ```
 
@@ -2999,12 +3305,65 @@ The keys have the following values:
   name of the author, or a map with the key `name` and the optional keys
   `affiliation`, `email` and `note`. The values of `affiliation` and `note` are
   one text or a list of texts. The value of `email` is an email address.
+- `abstract` is one text, which can contain several paragraphs and blocks.
 
-Each text is FLM text, read as inline content. For instance, a title can
-contain formatting and mathematics, as in `The \emph{Art} of \(x^2\)`. An email
-address is plain text. A problem in a text is reported at its place in the
-front matter. A document without metadata has nothing printed before its
-content.
+Each text is FLM text. For instance, a title can contain formatting and
+mathematics, as in `The \emph{Art} of \(x^2\)`. The abstract is read as blocks,
+and every other text as inline content: a paragraph break or a block, such as a
+list, at the top level of such a text is an error. An email address is plain
+text. A problem in a text is reported at its place in the front matter. A
+document without metadata has nothing printed before its content.
+
+The metadata may hold other keys. A key declared in the settings as a *field*
+has a declared form, which the program checks, and its texts may be FLM text.
+Pieces that show values of the metadata before or after the content are declared
+in the settings too. The four keys above and the pieces that show them are the
+default ones, and the settings can change or remove each of them (see [the
+metadata](crate::guide::command_line#the-metadata) in the command-line guide).
+Any other key is kept as written, and nothing is printed for it.
+
+### Showing a value of the metadata: `\metadata`
+
+The command `\metadata{path}` shows a value of the metadata at the place of the
+command. The argument is the path of the value: a key, followed by the steps
+below it, joined by `.`. A step is the key of a map, or the position of an item
+of a list, counted from 0. For the front matter above,
+`\metadata{author.0.affiliation}` shows `Analytical Society`:
+
+```text
+This paper was written at \metadata{author.0.affiliation}.
+```
+
+The command shows the value as follows:
+
+- A text that is FLM text, such as the title, is shown as FLM content, with its
+  formatting and its mathematics.
+- Any other text, a number and a truth value are shown as their characters.
+  For instance, `\metadata{author.0.email}` above shows `ada@example.org`.
+
+The command is inline content, except where its path leads to a text that a
+field declares as blocks, such as the abstract. There, the
+command is a block: it stands between paragraphs and shows the paragraphs of
+the text. Where such a command stands in a place that takes inline content only,
+such as the argument of `\emph`, it is reported as any block written there.
+
+The value is shown as content generated during processing, not as content of the
+document. A label, a footnote or a numbered construct (such as a numbered
+equation) in the value is an error, and a work that the value cites must also be
+cited in the document's content. The command can also be written in a text of the
+metadata, to show another value there.
+
+The command reports the following errors at the command, and then shows
+nothing:
+
+- **A path at which the metadata holds no value**, or the value `null`, is
+  reported as the error `flm.metadata.missing-value`.
+- **A path that leads to a list or a map** is reported as the error
+  `flm.metadata.unsupported-value`. Write the path of one of its items, such as
+  `author.0.name`.
+- **A text of the metadata that shows itself**, through its own `\metadata`
+  command or through other texts, is reported as the error
+  `flm.metadata.cyclic-text`. The texts of the cycle are not shown.
 
 ## Including files
 
@@ -3110,6 +3469,12 @@ inputs. A heading input can be included at one place of a document only. Only a
 program that assembles a whole document from its files can include a heading
 input ([`model::assemble`](crate::model::assemble)). The `flm` program does.
 
+A heading input included in an xnote of a listed kind, such as a footnote, is
+written in the xnote's entry, in the list of the xnote's kind (see
+[xnotes](#xnotes)). Where the list that holds the xnote is not written, the
+heading input is not written either; its heading keeps its number and its line
+in the table of contents.
+
 ### Errors in included files
 
 FLM reports the following problems at the `\input` command. In each case, the
@@ -3199,11 +3564,13 @@ text backend:
 
 ```rust
 # use std::sync::Arc;
-# use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+# use flm_core::core::assembly::make_doc;
+# use flm_core::model::doc::{DocContent, FragmentLayout};
 # use flm_core::core::plan::{Overrides, Plan};
 # use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 # use flm_core::core::run::{Externals, Run, RunOptions};
 # use flm_core::lang::{FlmOrigin, ParseOptions, parse_fragment};
+# use flm_core::model::options::OptionValues;
 # use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
 # use flm_core::techy::source::Source;
 use flm_core::lang::mint::ArgDef;
@@ -3239,7 +3606,7 @@ let markup = "\\hello{World}, \\begin{note}a note\\end{note}, version \\version.
 # )?;
 # let mut content = DocContent::new();
 # content.place(Arc::new(fragment));
-# let doc = Arc::new(Doc::new(content));
+# let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 # let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);
 # let mut run = Run::new(doc, plan, Externals::none())?;
 # run.execute(&RunOptions::new())?;
@@ -3251,21 +3618,25 @@ assert_eq!(output.text, "Hello, World!, [Note: a note], version 1.0.\n");
 A user definition declares its arguments with the same argument kinds as any
 other element ([`ArgStdKind`](crate::lang::mint::ArgStdKind); see the table under
 [macros](#macros)), so it can take an optional argument, a star, a key-value
-group or a verbatim argument exactly as a built-in command does. The arguments a
-use site writes are *already parsed* when they are copied into the template; a
-user definition cannot change how its own arguments were read. A placeholder is
-replaced by the argument's *content*, what the use site wrote between the
-argument's delimiters, and nothing else, regardless of the argument's kind: the
-braces, the brackets or the delimiters of a verbatim argument are the syntax of
-the call, not part of the argument. So `\c{x%y}`, where `\c` declares one
-verbatim argument and has the template `see #1`, gives the text `see x%y`.
+argument or a verbatim argument exactly as a built-in command does. The
+arguments a use site writes are *already parsed* when they are copied into the
+template; a user definition cannot change how its own arguments were read. A
+placeholder is replaced by the argument's *content*, what the use site wrote
+between the argument's delimiters, and nothing else: the braces, the brackets or
+the delimiters of a verbatim argument are the syntax of the call, not part of the
+argument. So `\c{x%y}`, where `\c` declares one verbatim argument and has the
+template `see #1`, gives the text `see x%y`. The two kinds of argument that hold
+several entries are not content: a comma-separated argument is a list, and a
+key-value argument is a map. A template reads each entry on its own (see
+[arguments that are lists or maps](#arguments-that-are-lists-or-maps)), or gives
+all of them to a command (see [lists given to a command](#lists-given-to-a-command)).
 
 ### The template language
 
 A template is ordinary FLM text with one additional character, `#`
 ([`PLACEHOLDER_ESCAPE`](crate::lang::rewrites::userdefs::template::PLACEHOLDER_ESCAPE)),
 which introduces a *placeholder*: a reference to an argument, to the body, or to
-a name whose content an expansion hook computes
+a name whose value the program computes
 ([`template`](crate::lang::rewrites::userdefs::template)).
 
 | written in a template | stands for |
@@ -3274,14 +3645,19 @@ a name whose content an expansion hook computes
 | `#{name}` | the argument declared under that name |
 | `#{12}` | the twelfth argument: the braced form reaches beyond the ninth |
 | `#{body}` | an environment's body ([`BODY_REFERENCE`](crate::lang::rewrites::userdefs::template::BODY_REFERENCE)) |
+| `#{author.0.name}`, `#{options.unit}` | a value below the value of a name, reached through a path (see [references and values](#references-and-values)) |
+| `#[f]{a, b}` | what the function `f` returns for the values of `a` and `b` (see [placeholder functions](#placeholder-functions)) |
 | `##` | a literal `#` |
 
 The library uses the same language where it needs a template itself: a counter
-style's number template writes `#{arabic}`, and a counter's within template
-writes `#{flm.headings.section}` (see [the numbering
-guide](crate::guide::numbering) and [the template language shared by
+style's number template writes `#{arabic}`, a counter's within template
+writes `#{flm.headings.section}`, and a piece of the metadata writes `#{title}`
+(see [the numbering guide](crate::guide::numbering), [the
+metadata](crate::guide::command_line#the-metadata) and [the template language
+shared by
 features](crate::guide::concepts_overview#the-template-language-shared-by-features)).
-There a name stands for a number rather than an argument, and the mechanism is
+There a name stands for a number or for a value of the front matter rather than
+for an argument, and the mechanism is
 this one: the same spelling, the whole template parsed at once, and content
 substituted at each use.
 
@@ -3359,13 +3735,256 @@ error (`flm.verbatim.content-not-characters`) and shows the content written as i
 for a template `\verbcode{#1}` over an ordinary argument, shows `\emph{x}` as
 code.
 
-One further form exists for extensions: `#[…]{ref}` passes a *substitution
-argument* to a placeholder whose content a feature computes; it is not available
-inside verbatim content. The built-in placeholders (numbered, named, and `body`)
-accept none: writing one on them is reported when the registry is built
-([`BadPlaceholder`](crate::lang::rewrites::userdefs::BadPlaceholder)); the
-registry is still built, and each use site of the definition is reported. No
-standard feature computes such a placeholder.
+### References and values
+
+What stands between the braces of a placeholder is a *reference*: a name, then a
+*path* of zero or more steps, joined by `.`. In `#{author.0.name}`, the name is
+`author`, and the steps are `0` and `name`. A step below a list is the position
+of an item, counted from 0, and a step below a map is a key. A name may contain
+dots itself, as `flm.headings.section` does. A reference that is a name as a
+whole is this name. Otherwise, its name is the longest name available to the
+template that the reference begins with, up to a dot, and the rest is the path.
+
+A name stands for a *value*
+([`TemplateValue`](crate::lang::rewrites::userdefs::TemplateValue)). In a user
+definition, the value of an argument is a list for a comma-separated argument, a
+map for a key-value argument, and content for an argument of any other kind and
+for the body. There is no path below content. The fields of the
+[metadata](crate::guide::command_line#the-metadata) and the results of
+[placeholder functions](#placeholder-functions) have values of every type.
+What a placeholder writes depends on the type:
+
+| the value | what the placeholder writes |
+|---|---|
+| absent: an argument left out that has no default value, `null`, or a step that leads to nothing | nothing |
+| content: an argument that is not a list or a map, the body, a default value of such an argument, or a text of the metadata that is written in FLM markup | its nodes |
+| a text | its characters, which are never read as markup |
+| a truth value or a number | its characters: `true`, `2026`, `6.5` |
+| a list or a map | its entries, where the placeholder stands alone as an entry of an argument that is a list (see [lists given to a command](#lists-given-to-a-command)); elsewhere nothing, and the error `flm.userdefs.unwritable-value` is reported |
+
+- **A missing step gives the absent value.** With two authors,
+  `#{author.9.name}` writes nothing. A step that no value of the name can have is
+  an error in the template, reported as a reference to an unknown name is (see
+  [errors in author definitions](#errors-in-author-definitions)). An example is
+  `#{1.name}` in the template of a user definition whose first argument is a
+  mandatory argument, because this argument is content.
+- **A list or a map is not written directly.** A [loop](#loops) writes the items
+  of a list, and a path leads to one value of a map. A command that reads a list
+  can [take its entries](#lists-given-to-a-command). In a piece of the metadata,
+  a placeholder can also stand for a list or a map as a whole, which a command
+  such as `\authorbylines` reads. The error has the identifier
+  `flm.metadata.unsupported-value` there (see [the
+  metadata](crate::guide::command_line#the-metadata)).
+- **An empty text writes nothing.** An argument that receives nothing but an
+  empty text is therefore blank: in `\note{#{remark}}`, where `remark` is an
+  empty text, `\note` receives an empty argument.
+- **Inside a formula**, a number stands as its characters: if the value of `n`
+  is the number 3, the template `x_{#{n}}` gives `\(x_{3}\)`. A text and a truth
+  value are shown literally, as the argument of the command `\text` is (see
+  [text inside mathematics](#text-inside-mathematics)): if the value of `kind`
+  is the text `a_b & c`, the template `x_{#{kind}}` gives a subscript that shows
+  these seven characters, and the formula reads none of them as LaTeX. In the
+  argument of a text command of the formula, as in `\text{#{kind}}`, the
+  characters are written as in any other text. In an argument that is data and
+  not part of the formula, such as the label of `\label`, they are written as
+  they are. In a registry without the feature `math`, which declares `\text`, a
+  text or a truth value inside a formula is the error
+  `flm.userdefs.text-in-formula`, and nothing is written for it.
+- **In the argument of a text command**, content that a placeholder places there,
+  such as an argument or a default value, is content of that text. It is not read
+  again. Take a definition with the template `\text{#1 is \emph{large}}`, used
+  inside a formula with the argument `y_1`. The formula shows the text
+  "y_1 is *large*": the underscore is a character of the text and begins no
+  subscript.
+
+### Arguments that are lists or maps
+
+A user definition can declare a [key-value argument or a comma-separated
+argument](#key-value-arguments-and-comma-separated-arguments). Its template reads
+the entries of such an argument one by one:
+
+```yaml
+flm:
+  features:
+    userdefs:
+      macros:
+        plot:
+          args: [{syntax: key-vals, name: options, keys: [{name: unit}, {name: log}]}, {syntax: comma-list, name: axes}]
+          content: '\Foreach{x}{#{axes}}[join={, }]{\emph{#{x}}}\IfValueT{#{options.unit}}{ in #{options.unit}}\IfBooleanT{#{options.log}}{ (logarithmic)}'
+```
+
+With this front matter, `\plot[unit=km, log]{distance, height}` reads "distance,
+height in km (logarithmic)", and `\plot{time}` reads "time". The names of the axes
+are emphasized. The key `log` switches the last part on. It can also be written
+`log=true`, and with `log=false` the part is left out ([conditionals](#conditionals)).
+
+- **A comma-separated argument is a list.** Each item is content. A
+  [loop](#loops) reads the items, and `#{axes.0}` is the first item. An empty item
+  is left out, so the list of `{}` has no item.
+- **A key-value argument is a map.** `#{options.unit}` is the value of the key
+  `unit`. By default, the value is content, also where it looks like a number, and
+  it is empty content where the use site writes `unit=`. A key
+  written without a value, such as `log`, is `true`. A key that the use site does
+  not write has the absent value. Where the use site writes a key twice, the last
+  one counts.
+- **The definition states which keys the argument accepts.** `keys` lists them, each
+  with its `name`: the argument `options` above accepts the keys `unit` and `log`.
+  With `additional_keys: true`, the argument also accepts every key that `keys` does
+  not list. By default, `additional_keys` is `false` and `keys` lists no key, so an
+  argument declared as `{syntax: key-vals, name: options}` accepts no key. A use
+  site that writes another key is reported with the error
+  `flm.key-vals.unknown-key`: with `\plot[scale=2]{time}`, the key `scale` of
+  `\plot` ([key-value
+  arguments](#key-value-arguments-and-comma-separated-arguments)). Use
+  `additional_keys: true` where the template [gives the whole map to a
+  command](#lists-given-to-a-command), which has keys of its own.
+- **A template reads only the keys that the argument accepts.** A definition whose
+  template contains `#{options.scale}` is refused when the registry is built, with the
+  error `flm.userdefs.bad-placeholder`, unless `options` lists the key `scale` or
+  accepts additional keys.
+- **The value of a key can itself be a list or a map.** For this, the declaration of
+  the argument gives the key a value with the syntax `comma-list` or `key-vals`. For
+  instance, with the argument
+  `{syntax: key-vals, name: options, keys: [{name: styles, value: {syntax: comma-list}}]}`,
+  a use site writes `[styles={dashed, thick}]`, and the template writes the styles with
+  the loop `\Foreach{s}{#{options.styles}}[join={, }]{\emph{#{s}}}`. If a key `size`
+  is declared as `{name: size, value: {syntax: key-vals, keys: [{name: width}]}}`, a use
+  site writes `[size=[width=3]]`, and `#{options.size.width}` is content.
+- **The plain form is content.** A key-value argument declared with
+  `plain_form: true` can also be written as one text without keys, as in
+  `\item[My tag]`. It is then content, as an optional argument is.
+
+### Lists given to a command
+
+Some commands read a list themselves: `\ref` and `\cite` take several labels or
+keys, and `\section` takes options (see [key-value arguments and comma-separated
+arguments](#key-value-arguments-and-comma-separated-arguments)). A template can
+give such a command a whole list or map with one placeholder. A user definition
+can thus pass on all the labels or all the options that its use site writes,
+without naming each of them:
+
+```yaml
+flm:
+  features:
+    headings: {numbering: {up-to-depth: 1}}
+    userdefs:
+      macros:
+        seealso:
+          args: [{syntax: comma-list, name: labels}]
+          content: '(see also \ref{#{labels}})'
+        topic:
+          args: [{syntax: key-vals, name: options, additional_keys: true}, {syntax: mandatory, name: title}]
+          content: '\section[numbered=false, #{options}]{#{title}}'
+```
+
+With this front matter, `\seealso{sec:a, sec:b}` writes
+`(see also \ref{sec:a, sec:b})`, which refers to both sections. `\topic{Notes}`
+writes a heading without a number, and `\topic[numbered, toc=false]{Notes}` one
+that has a number and is not listed in the table of contents. The argument `options`
+is declared with `additional_keys: true`, because the keys that it takes are those of
+`\section`, which `\topic` does not list ([arguments that are lists or
+maps](#arguments-that-are-lists-or-maps)).
+
+The value of an additional key is ordinary content. If the command reads the value of a
+key as a list or a map, the definition that passes the keys on must therefore declare this
+key too, with the same syntax:
+
+```yaml
+flm:
+  features:
+    userdefs:
+      macros:
+        curve:
+          args: [{syntax: key-vals, name: options, keys: [{name: color}, {name: styles, value: {syntax: comma-list}}]}, {syntax: mandatory, name: title}]
+          content: '#{title}:\Foreach{s}{#{options.styles}}{ (#{s})}'
+        mycurve:
+          args: [{syntax: key-vals, name: options, keys: [{name: styles, value: {syntax: comma-list}}], additional_keys: true}, {syntax: mandatory, name: title}]
+          content: '\curve[color=red, #{options}]{#{title}}'
+```
+
+With this front matter, `\mycurve[styles={dashed, thick}]{Speed}` reads "Speed: (dashed)
+(thick)", as with `\curve`. If `\mycurve` did not declare the key `styles`, `\curve` would
+receive one style, and the result would be "Speed: (dashed, thick)", without a report. The
+same holds for a key whose value has the syntax `key-vals`, such as `[size=[width=3]]`: if
+the definition does not declare the key, the command receives a key `width=3` without a
+value in the place of the key `width`. It reports this key with the error
+`flm.key-vals.unknown-key`, unless the value of `size` accepts additional keys.
+
+The rule: where an entry of the list consists of one placeholder, whitespace and
+comments aside, the entries that the value of the placeholder gives take the place
+of this entry.
+
+- **A list gives one entry for each item.** The item is the whole entry, including
+  its commas.
+- **A map gives one entry for each key**: the key alone where its value is `true`,
+  and `key={value}` otherwise. A key with the absent value gives no entry. The items
+  of a comma-separated argument have no keys, so a map there is an error.
+- **The value decides, wherever it comes from.** In a piece of the metadata,
+  `\ref{#{keywords}}` refers to each label of the list `keywords`, and
+  `\section[#[f]{options}]{…}` takes its options from the map that the
+  [function](#placeholder-functions) `f` returns.
+- **A value of any other type is one entry.** An ordinary argument that receives
+  `a,b` is therefore one entry, as in any list. In a piece of the metadata,
+  `\ref{#{related}}` refers to one label for `related: sec:a`, and to each label for
+  a list.
+- **Where there is nothing, there is no entry.** An absent value, and a text or
+  content that is empty or holds only whitespace and comments, gives no entry.
+  `\ref{sec:a, #{more}}` thus refers to `sec:a` alone at a use site that does not
+  write the optional argument `more`.
+- **Other entries can stand beside the placeholder**, as `numbered=false` above. The
+  last entry of a key counts, so an entry before the placeholder is a default, which
+  the use site can change: the template
+  `\includegraphics[width=3cm, #{options}]{#{file}}` gives the image a width of 3 cm
+  where the use site does not write the key `width`.
+- **An entry has the meaning that the command gives it**, as if it were written in the
+  template.
+- **A wrong key is reported for the command that receives it.** `\topic` accepts every
+  key, so `\topic[tco=false]{Notes}` is reported once, for the key `tco` of
+  `\section`. A definition that lists its keys reports a wrong key itself.
+- **The value of a key can itself be a list or a map** where the command declares such
+  a value for the key. Elsewhere, such a value is the error
+  `flm.userdefs.unwritable-value`.
+- **An argument with a plain form** accepts such a placeholder too: in `\item[#{o}]`,
+  the entries of the map `o` are the options of the item. If the value of `o` is
+  content or a text, it is the tag. If there is no entry, the item is the same as
+  `\item[]`: it has its usual number or symbol.
+
+### What a template passes on
+
+An argument that a template gives to a command stands between its delimiters:
+`\textbf{#1}`, `\section[#{options}]{#{title}}`. A placeholder may not be the argument of a
+command without braces. A definition with the template `\textbf#1` is refused when the
+registry is built, with the error `flm.userdefs.bad-placeholder`. In LaTeX, the same
+characters mean something else: `\textbf#1` gives `\textbf` only the first token of the
+argument. The same rule holds for `##`. It does not concern a placeholder that follows a
+command without being its argument, as in `\item #1`. The commands of a formula that FLM
+leaves to LaTeX, such as `\frac`, read no argument in FLM, so `\(\frac#1#2\)` and
+`\(x^#1\)` are accepted.
+
+The arguments of the commands of a template are read when the template is read, before any
+use site gives a value to a placeholder. A mark of the syntax, such as the star of
+`\section*` or the `^` of an argument written `^{…}`, is therefore written in the template
+itself. A placeholder cannot provide it: in `\section#1{#2}`, `#1` is read as the title of
+the heading, and is reported because it has no braces.
+
+Pass a switch on as a key instead. A star is a convenience for the person who types the
+text, and a command that other definitions build on takes its switches as keys:
+`\section*{…}` means the same as `\section[numbered=false]{…}`. The following definition
+passes on all the keys that its use sites write, and has a star of its own:
+
+```yaml
+flm:
+  features:
+    headings: {numbering: {up-to-depth: 1}}
+    userdefs:
+      macros:
+        topic:
+          args: [{syntax: star, name: star}, {syntax: key-vals, name: options, additional_keys: true}, {syntax: mandatory, name: title}]
+          content: '\section[numbered=\IfBooleanTF{#{star}}{false}{true}, #{options}]{#{title}}'
+```
+
+With this front matter, `\topic{Notes}` writes a numbered heading, and `\topic*{Notes}` and
+`\topic[numbered=false]{Notes}` write one without a number.
 
 ### Default values
 
@@ -3386,33 +4005,86 @@ and gets
 A length of 3 m and 3 km.
 ```
 
+The default value of a [key-value or comma-separated
+argument](#arguments-that-are-lists-or-maps) is the text between the delimiters of
+the argument, and is read as the argument is: the default value `unit=m, log` of the
+argument `options` stands for `[unit=m, log]`. As in a use site, a value that
+contains a `]` must stand inside braces, and a key that the argument does not accept is
+the error `flm.key-vals.unknown-key`: the definition is then refused when the registry
+is built. The default value applies only where the
+use site leaves out the whole argument. If the use site writes `[log]`, then `unit`
+has the absent value.
+
 ### Conditionals
 
-A template can ask three different questions about an argument, each written as
-a macro whose first argument is one placeholder. They are easy to confuse, so
-they are listed here side by side
+A template can ask four different questions about a value, each written as a
+macro whose first argument is one placeholder. They are easy to confuse, so they
+are listed here side by side
 ([`ConditionalTest`](crate::lang::rewrites::userdefs::template::ConditionalTest)):
 
-| family | asks | on an absent argument that has a default value |
-|---|---|---|
-| `\IfProvidedT/F/TF`, `\IfBooleanT/F/TF` | did the use site *write* something here? | false: the default value is not what the author wrote |
-| `\IfValueT/F/TF`, `\IfNoValueT/F/TF` | is there anything to substitute? | true: the default value is a value |
-| `\ifblank`, `\notblank` | is what would be substituted empty, or comments only? | tests the default value's own content |
+| family | asks |
+|---|---|
+| `\IfProvidedT/F/TF` | did the use site *write* this argument? |
+| `\IfValueT/F/TF`, and the negation `\IfNoValueT/F/TF` | is there a value? A default value is one |
+| `\IfBooleanT/F/TF` | does the value hold, read as a truth value (`true` or `false`)? |
+| `\ifblank`, and the negation `\notblank` | is there nothing in the value? |
+
+The answers for each value:
+
+| the value | `\IfProvidedTF` | `\IfValueTF` | `\IfBooleanTF` | `\ifblank` |
+|---|---|---|---|---|
+| an argument left out, without a default value | no | no | no | blank |
+| an argument left out, with the default value `true` | no | yes | yes | not blank |
+| a marker written, such as `*` | yes | yes | yes | not blank |
+| an argument written, empty (`[]`, `{}`) | yes | yes | no | blank |
+| an argument written, with the content `true` | yes | yes | yes | not blank |
+| an argument written, with the content `false` | yes | yes | no | not blank |
+| an argument written, with any other content | yes | yes | an error | not blank |
+| `null`, or a missing key or position | an error | no | no | blank |
+| the truth value `false`, or the number 0 | an error | yes | no | not blank |
+| an empty text, an empty list or an empty map | an error | yes | no | blank |
+| the truth value `true`, any other number, any other list or map | an error | yes | yes | not blank |
+| the text `true` | an error | yes | yes | not blank |
+| the text `false` | an error | yes | no | not blank |
+| any other text | an error | yes | an error | not blank |
+
+- **`\IfBooleanT/F/TF` reads the words `true` and `false`** in content and in a
+  text. Whitespace and comments around the word are ignored. Any other content or
+  text, such as `yes`, `0`, whitespace alone, a command or a formula, is the error
+  `flm.userdefs.bad-truth-value` at the use site, and the test does not hold. A key
+  of a key-value argument that switches something can thus be written `log`,
+  `log=true` or `log=false`.
+- **"Is there something in the value?"** is another question, which `\notblank`
+  asks: `\notblank{#1}{Title: #1}{}` writes the title where the argument is
+  written with content.
+- **Content is blank when it is empty or holds only comments.** Whitespace counts
+  as content, so `\m{ }` is not blank while `\m{}` is.
+- **`\IfProvidedT/F/TF` asks about the use site**, so it accepts an argument or
+  `#{body}` only. On any other placeholder, such as one key of an argument, a value
+  of the metadata, a loop variable or a placeholder with a function, it is an error
+  in the template.
+- **The test argument of `\ifblank` and `\notblank`** may hold any content
+  instead of one placeholder.
+- **"The list has an item"** is written with `\IfBooleanT`:
+  `\IfBooleanT{#{keywords}}{Keywords: …}`. In this guide, `keywords` is a field of
+  the metadata that the document declares as a list of texts, with
+  `keywords: {type: array, items: {type: string}}` in the setting `fields` of the
+  feature `metadata` ([declaring a field](crate::guide::command_line#the-metadata)).
 
 The suffix says which branches follow the test: `…T` takes one branch, used when
 the test holds, `…F` one, used when it fails, and `…TF` two, the first for
-success. `\ifblank{test}{blank}{full}` and `\notblank` always take both.
-Whitespace counts as content, so `\m{ }` is not blank while `\m{}` is. The
-fourteen conditionals are listed in
+success. `\ifblank{test}{blank}{full}` and `\notblank{test}{full}{blank}` always
+take both. The fourteen conditionals are listed in
 [`Conditional::ALL`](crate::lang::rewrites::userdefs::template::Conditional::ALL).
 
 A conditional is evaluated where the document is expanded, so nothing of it
 reaches a rendered page. The one output that keeps user definitions rather than
-expanding them, the recomposed LaTeX, keeps the conditionals too, and all
-fourteen can be written there: each becomes the branch its result selects where
-that result cannot change from one use site to the next, or a test of LaTeX's
-own over a value the call carries where it can. The [rendering
-guide](crate::guide::rendering) shows what each becomes.
+expanding them, the recomposed LaTeX, keeps the conditionals too: each becomes
+the branch its result selects where that result cannot change from one use site
+to the next, or a test of LaTeX's own over a value the call carries where it can.
+The few definitions whose blank test LaTeX would answer differently are expanded
+there. The [rendering guide](crate::guide::rendering#conditionals) shows what each
+conditional becomes.
 
 A template for `\greet[title]{name}` reading
 
@@ -3434,6 +4106,175 @@ Hello, Ada! Hello, Dr Ada!
 
 Only the selected branch remains, and placeholders inside it are filled in like
 any others.
+
+### Loops
+
+The macro `\Foreach` of the template language writes its last argument, the
+*body*, once for each item of a list:
+
+```text
+\Foreach{variable}{list}[keys]{body}
+```
+
+For instance, this front matter declares a piece of the metadata that lists the
+authors of the document in one sentence:
+
+```yaml
+author: [{name: Ada}, {name: Bob}, {name: Cy}]
+flm:
+  features:
+    metadata:
+      pieces:
+        by:
+          content: 'By \Foreach{a}{#{author}}[join={, }, join_last={, and }, join_pair={ and }]{#{a.name}}.'
+```
+
+The piece reads "By Ada, Bob, and Cy.". With two authors it reads "By Ada and
+Bob.", and with one author "By Ada.".
+
+**The loop variable** (`a`) is a name of letters, digits and `_` that begins with
+a letter. A letter may be any letter of Unicode. In the body, `#{a}` is the item,
+and `#{a.name}` is a path below it. The loop variable exists in the body only, not
+in the list, in a join text or after the loop. It may not be a name that the
+template already has, such as the name of an argument, nor the variable of a loop
+around this one.
+
+**The list** is exactly one placeholder, with or without a [placeholder
+function](#placeholder-functions). A list gives its items. The absent value gives
+no item, and any other value gives one item, itself: `#{author}` can be looped
+over when the front matter writes a single author, and a map is one item. (An
+author written as a text has no `name`; the body
+`\IfValueTF{#{a.name}}{#{a.name}}{#{a}}` shows both forms.) A user definition
+loops over a comma-separated argument: with the template
+`\Foreach{k}{#{keys}}[join={; }]{\emph{#{k}}}`, the argument `{a, b}` gives "a; b".
+A placeholder whose value is never a list, such as a mandatory argument, the body
+or a key-value argument, is an error in the template. A definition can loop over
+the list that a function makes of such a value.
+
+**The keys** are an optional [key-value
+argument](#key-value-arguments-and-comma-separated-arguments):
+
+| key | what it does |
+|---|---|
+| `join` | the text between two items; empty by default |
+| `join_last` | the text between the last two of three or more items; the text of `join` by default |
+| `join_pair` | the text between the two items of a list of exactly two; the text of `join_last` by default, and otherwise that of `join` |
+| `skip_blank` | written without a value: leaves out each item for which the body writes nothing |
+
+So with `join={, }, join_last={ and }`, two items read "one and two", and three
+items read "one, two and three". A join text is template content, in which every
+placeholder that is available outside the loop may stand. Write it in braces,
+which keep the spaces inside them: the spaces around a value without braces are
+not part of it.
+
+**Items left out.** By default, every item is written, also a blank one, and the
+join texts stand between all of them. With `skip_blank`, an item is left out when
+its copy of the body is empty or holds only comments, once the placeholders are
+replaced and the conditionals have chosen. The join texts follow the items that
+remain. For the list `[logic, '', sets]` in the declared field `keywords` (see
+[Conditionals](#conditionals)):
+
+| the loop | what it writes |
+|---|---|
+| `\Foreach{k}{#{keywords}}[join={, }]{#{k}}` | `logic, , sets` |
+| `\Foreach{k}{#{keywords}}[join={, }, skip_blank]{#{k}}` | `logic, sets` |
+| `\Foreach{k}{#{keywords}}[join={, }, skip_blank]{\emph{#{k}}}` | `logic, , sets`, because `\emph{}` is content |
+| `\Foreach{k}{#{keywords}}[join={, }, skip_blank]{\notblank{#{k}}{\emph{#{k}}}{}}` | `logic, sets`, each emphasized |
+
+Any condition on an item can be written in the body in this way, with a
+conditional that writes nothing for the items to leave out.
+
+**The body** is template content. It may hold a loop of its own, over a path below
+the loop variable for instance:
+
+```text
+\Foreach{a}{#{author}}[join={; }]{#{a.name}\notblank{#{a.affiliation}}{ (\Foreach{b}{#{a.affiliation}}[join={, }]{#{b}})}{}}
+```
+
+This writes `Ada (X, Y); Bob` for an author Ada of the affiliations X and Y and an
+author Bob without one. The copies of the body replace the loop without anything
+around them, so a loop can write the items of a list environment:
+`\begin{itemize}\Foreach{k}{#{keywords}}{\item #{k}}\end{itemize}`.
+
+### Placeholder functions
+
+A *placeholder function* computes a value from other values. The placeholder
+`#[f]{a, b}` applies the function `f` to the values of `a` and `b` and stands for
+what the function returns. A document writes its functions in JavaScript, in the
+settings of the extension `jsuserdefs` (see [functions written in the
+settings](crate::guide::command_line#functions-written-in-the-settings)). An
+extension or a program can register functions of its own
+([`FeatureBuilder::placeholder_function`](crate::core::registry::FeatureBuilder::placeholder_function)).
+For instance:
+
+```yaml
+flm:
+  use: [jsuserdefs]
+  features:
+    jsuserdefs:
+      placeholder_functions:
+        words: 'content => chars_text(content).split(" ")'
+        fullname: '(given, family) => chars_text(given) + " " + chars_text(family).toUpperCase()'
+    userdefs:
+      macros:
+        person:
+          args: [{syntax: mandatory, name: given}, {syntax: mandatory, name: family}]
+          content: '#[fullname]{given, family}'
+        listed:
+          args: [{syntax: mandatory, name: items}]
+          content: '\Foreach{w}{#[words]{items}}[join={, }, join_last={ and }]{\emph{#{w}}}'
+```
+
+With this front matter, `\person{Ada}{Lovelace} likes \listed{one two three}.`
+reads "Ada LOVELACE likes one, two and three.", with the three words emphasized.
+
+A function receives a comma-separated argument as a list, and a key-value argument
+as a map. For instance, with the function
+`sorted: 'list => [...list].sort((a, b) => chars_text(a) < chars_text(b) ? -1 : 1)'`,
+the template `\Foreach{k}{#[sorted]{keys}}[join={, }]{#{k}}` writes the items of the
+comma-separated argument `keys` in alphabetical order.
+
+- **The braces hold references**, separated by commas, and nothing else: not a
+  constant, and not another placeholder. The whitespace around each reference is
+  removed. The function receives their values in the order written. The list may
+  be empty (`#[f]{}`).
+- **The function receives the values and nothing else.** An argument of a user
+  definition reaches it as content, whose characters or commands it can read, or as
+  a list or a map of contents. An argument left out that has no default value
+  reaches it as the absent value. In
+  the heading of a theorem or the lead-in of a defined term, the title or the
+  term reaches it as a node that points to the content of the document, whose
+  characters the function cannot read. The function can return this node, and the
+  content is shown at each place where the result writes it.
+- **The result is a value as any other.** It is written (a text is never read as
+  markup), tested by a conditional, or read by a loop:
+  `\IfBooleanT{#[f]{a}}{…}`, `\Foreach{w}{#[f]{a}}{…}`. A list or a map can also be
+  [given to a command](#lists-given-to-a-command) that reads a list, as in
+  `\ref{#[f]{a}}`. One that stands where it would be written is the error
+  `flm.userdefs.unwritable-value`. The
+  template does not know beforehand what a function returns, so a path below a
+  loop variable over the result is not checked when the registry is built, and a
+  step that the value does not have gives the absent value.
+- **What the bracket means.** A few names of the templates of the features accept
+  data in the bracket: `#[Roman,bare]{number}` in the text written before the title
+  of a heading writes the number in another number format, without the numbers of
+  the parent counters. Where the braces hold one such name alone, the bracket is
+  this data. In every other case, it is the name of a function. The bracket holds
+  one name, and is not available inside verbatim content.
+- **A function that does not exist**, as in `#[nofun]{a}`, is an error in the
+  template (`flm.userdefs.bad-placeholder`).
+- **A function that fails** is reported as an error at the use, with the name of
+  the function and the text of its error
+  (`flm.userdefs.placeholder-function-failed`). In a user definition and in a
+  piece of the metadata, the placeholder then has the absent value, and the rest
+  of the template is written. In the template of a number, a list label, a
+  heading, the heading of a theorem or the lead-in of a term, the whole element is
+  not written, and the error reported for it contains this message: the equation,
+  the list, the heading, the theorem with its statement, or the term definition is
+  missing. Where the template of a number fails, each reference that shows this
+  number is missing too.
+- **The item label of an unnumbered list takes no function.** With a function, the
+  key `label` of an `itemize` is an error.
 
 ### The parsing modes a definition applies in
 
@@ -3534,8 +4375,11 @@ into a defined term or into code (`\href{https://doi.org/#1}{#1}`,
 `\ref{sec:#1}`, `\term[#1]{…}`, `\verbcode{#1}`), needs characters that a use
 supplies, so each of its use sites is written as its expansion there, as for an
 `Always` definition, and nothing is reported. The few other definitions that
-cannot be written as LaTeX definitions are expanded there too; the [rendering
-guide](crate::guide::rendering) lists them. A program may also ask for the use
+cannot be written as LaTeX definitions, such as one whose template holds a loop or
+a placeholder function, or passes its argument to a command that a function of
+`jsuserdefs` computes, are expanded there too; the [rendering
+guide](crate::guide::rendering#when-a-definition-is-written-as-a-latex-definition)
+lists them. A program may also ask for the use
 sites of a `PerPlan` definition to be kept on any output and expanded only when
 they are rendered, by preferring the definition's `instantiate-at-lowering`
 rule ([`instantiate_at_lowering_rule`](crate::stdlib::features::userdefs::instantiate_at_lowering_rule)).
@@ -3551,7 +4395,22 @@ and only the expansion policy `Always` avoids it.
   [`BadPlaceholder`](crate::lang::rewrites::userdefs::BadPlaceholder)), once,
   rather than in every document that uses it. The user definition stays
   registered but has no template, so each of its use sites is kept as its
-  literal text and reported.
+  literal text and reported. The same holds for a path that the value of its name
+  cannot have, a function that does not exist, `\IfProvidedT/F/TF` on a
+  placeholder that is not an argument or the body, a placeholder that is [the
+  argument of a command without braces](#what-a-template-passes-on), and an invalid
+  [loop](#loops) ([`BadForeach`](crate::lang::rewrites::userdefs::BadForeach)).
+- A list or a map that a placeholder would write, or that a command cannot take
+  ([`UnwritableValue`](crate::lang::rewrites::userdefs::UnwritableValue)), a text
+  inside a formula where no feature declares a command for it
+  ([`TextInFormula`](crate::lang::rewrites::userdefs::TextInFormula)) and a
+  [placeholder function](#placeholder-functions) that fails
+  ([`PlaceholderFunctionFailed`](crate::lang::rewrites::userdefs::PlaceholderFunctionFailed))
+  are reported at the use site. Only the placeholder is left out, and the rest of
+  the template is written.
+- Content or a text that `\IfBooleanT/F/TF` tests and that is neither `true` nor
+  `false` ([`BadTruthValue`](crate::lang::rewrites::userdefs::BadTruthValue)) is
+  reported at the use site, and the test does not hold.
 - User definitions that use each other without end stop at a depth limit
   ([`DEFAULT_RECURSION_LIMIT`](crate::lang::rewrites::userdefs::DEFAULT_RECURSION_LIMIT),
   32 nested expansions, which

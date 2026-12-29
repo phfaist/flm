@@ -108,16 +108,16 @@ fn the_text_backend_prints_the_authors_text_for_a_hyperref() {
 fn an_unresolved_hyperref_keeps_its_text_in_an_unresolved_styled_span() {
     let run = run_workflow(&registry(), text::WORKFLOW, &[ONE_OF_EACH], &allow_unresolved());
     let lowered = lowered(&run, TreeId::tree(0));
-    let styles: Vec<Option<SpanStyle>> = lowered
+    let styles: Vec<SpanStyle> = lowered
         .tree
         .root()
         .descendants()
         .filter(|node| element_of(node).name == pres::SPAN)
-        .map(|node| payload_of::<SpanPayload>(&node).and_then(|payload| payload.style))
+        .filter_map(|node| payload_of::<SpanPayload>(&node).and_then(|payload| payload.style))
         .collect();
-    // Two spans: the emphasis inside the resolved link, lowered as the
+    // Two styled spans: the emphasis inside the resolved link, lowered as the
     // ordinary content it is, and the unresolved reference's own.
-    assert_eq!(styles, [Some(SpanStyle::Emphasis), Some(SpanStyle::UnresolvedReference)]);
+    assert_eq!(styles, [SpanStyle::Emphasis, SpanStyle::UnresolvedReference]);
 }
 
 #[test]

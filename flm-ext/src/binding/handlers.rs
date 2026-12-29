@@ -1,8 +1,9 @@
 //! The objects implementing the handler traits for a loaded extension, shared
 //! by the bindings: one per trait ([`BindingStage`], [`BindingExpand`],
-//! [`BindingLower`], [`BindingRewrite`], [`BindingProvider`],
+//! [`BindingLower`], [`BindingRewrite`], [`BindingAssembly`],
+//! [`BindingPieceNode`], [`BindingShowsPieces`], [`BindingProvider`],
 //! [`BindingTemplate`], [`BindingReferenceable`], [`BindingSectioning`],
-//! [`BindingLateInit`], [`BindingFinalizer`]), each found again by its
+//! [`BindingPlaceholderFunction`], [`BindingLateInit`], [`BindingFinalizer`]), each found again by its
 //! registration and its name (or element, or position) in the instance of
 //! whichever thread runs it; a feature's configuration reader
 //! ([`read_settings`]), found by its package and feature; and
@@ -32,18 +33,26 @@ use crate::adapter::handles::{CallTable, Entry, LangEntry};
 use crate::adapter::typed::IntoApi;
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
 use crate::adapter::values::{
-    citation_results_from_value, expansion_from_value, lowering_from_value, read_answer_from_value,
-    restage_from_value, template_description_from_value, template_files_from_value,
+    citation_results_from_value, expansion_from_value, fragment_from_value, lowering_from_value, read_answer_from_value,
+    restage_from_value, template_description_from_value, template_files_from_value, template_value_from_value,
 };
+use crate::adapter::values::template_value_to_value;
+use crate::adapter::builder::RegistryFacade;
+use crate::api::core::assembly::{AssemblyCx, AssemblyDecl, AssemblyOut, AssemblyStage};
 use crate::api::core::data::store::StageOut;
 use crate::api::core::lowering::{Lower, LowerCx, Lowerer, Lowering};
-use crate::api::core::registry::{FeatureBuilder, Finalizer, LateInit};
+use crate::api::core::piece::BuildPieceNode;
+use crate::api::core::registry::{FeatureBuilder, Finalizer, FlmRegistry, LateInit};
 use crate::api::core::run::{RewriteCx, StageCx};
 use crate::api::core::settings::ReadError;
 use crate::api::core::stage::{Needs, RewriteDecl, RewriteStage, Stage, StageDecl};
-use crate::api::lang::rewrites::userdefs::{Expand, ExpandCx, ExpandPolicy, Expander, Expansion};
+use crate::api::lang::rewrites::userdefs::{
+    Expand, ExpandCx, ExpandPolicy, Expander, Expansion, PlaceholderFunction, TemplateValue,
+};
 use crate::api::lang::{BuiltLang, FlmDiagnostics};
 use crate::api::model::aspects::{ContentRef, RefPoint, Referenceable, Sectioning};
+use crate::api::model::doc::Fragment;
+use crate::api::stdlib::backends::pieces::{PieceUse, ShowsPieces};
 use crate::api::stdlib::features::citations::{CitationProvider, CitationRequest, CitationResult, ProviderCx};
 use crate::api::stdlib::features::compose::{TemplateContext, TemplateCx, TemplateDescription, TemplateFile, TemplateModule};
 use crate::api::techy::node::Node;
@@ -204,6 +213,99 @@ impl RewriteStage for BindingRewrite {
     }
 }
 
+/// An assembly stage object a script passed to `b.assembly_stage(…)`: found
+/// again by its package, feature and stage name, in the engine instance of
+/// whichever thread makes the document (the rehearsal), as a
+/// [`BindingStage`] is; its `assemble(cx, out)` is called once for each
+/// document made with the registry.
+///
+/// A failure of the handler (a thrown value, an exceeded limit, an instance
+/// that cannot be created, a stage not found after the rehearsal) is the
+/// handler's failure as [`AssemblyStage`] states it: the Error
+/// `flm.ext.handler-failed` of the document, and the stage adds no tree.
+pub(crate) struct BindingAssembly {
+    /// The registration that declared it: the extension, the package, the
+    /// feature, the configuration.
+    pub registration: Registration,
+    /// The declaration, read once when the stage was declared.
+    pub decl: AssemblyDecl,
+}
+
+impl AssemblyStage for BindingAssembly {
+    fn decl(&self) -> AssemblyDecl {
+        self.decl.clone()
+    }
+
+    fn assemble<'c>(&self, cx: &'c dyn AssemblyCx, out: &'c mut dyn AssemblyOut) -> Result<(), ExtError> {
+        let kind = HandlerKind::Assemble { name: self.decl.name.clone(), cx, out };
+        run_handler(&self.registration, kind, |_, _| Ok(()))
+    }
+}
+
+/// The object that builds the node of a piece that a script declared
+/// (`PieceDecl.tree(name, element, place, node, docs)`): found again by its
+/// package, feature and piece name, in the engine instance of whichever
+/// thread makes the document (the rehearsal); its `build(registry)` is called
+/// once for each document made with the registry.
+///
+/// A failure of the handler (a thrown value, an exceeded limit, an instance
+/// that cannot be created, an object not found after the rehearsal, an answer
+/// that is not a fragment) is the handler's failure as [`BuildPieceNode`]
+/// states it: the Error `flm.ext.handler-failed` of the document, and the
+/// document holds no node of the piece.
+pub(crate) struct BindingPieceNode {
+    /// The registration that declared it: the extension, the package, the
+    /// feature, the configuration.
+    pub registration: Registration,
+    /// The piece's name.
+    pub piece: String,
+}
+
+impl BuildPieceNode for BindingPieceNode {
+    fn build(&self, registry: &dyn FlmRegistry) -> Result<Fragment, ExtError> {
+        let kind = HandlerKind::BuildPieceNode { piece: self.piece.clone(), registry: lent_registry(registry) };
+        run_handler(&self.registration, kind, |table, reply| match reply {
+            #[cfg(any(feature = "quickjs", feature = "wasm"))]
+            Reply::Json(reply) => fragment_from_value(table, &reply),
+            #[cfg(feature = "native")]
+            Reply::Typed(EntryReply::Fragment(fragment)) => (&fragment).into_api(table),
+            #[cfg(feature = "native")]
+            Reply::Typed(_) => other_kind(),
+        })
+    }
+}
+
+/// The object of a command that places pieces, which a script built (`new
+/// PieceCommand(element, command, args, shows)`): found again by its package,
+/// feature and command name, in the engine instance of whichever thread makes
+/// the document (the rehearsal); its `shows(record, registry, use)` is called
+/// once for each use of the command.
+///
+/// A failure of the handler (a thrown value, an exceeded limit, an instance
+/// that cannot be created, an object not found after the rehearsal) is the
+/// handler's failure as [`ShowsPieces`] states it: the Error
+/// `flm.ext.handler-failed` at the use, which shows no piece.
+pub(crate) struct BindingShowsPieces {
+    /// The registration that declared it: the extension, the package, the
+    /// feature, the configuration.
+    pub registration: Registration,
+    /// The command's name, without the backslash.
+    pub command: String,
+}
+
+impl ShowsPieces for BindingShowsPieces {
+    fn shows<'c>(&self, record: Vec<Option<String>>, registry: &'c dyn FlmRegistry, piece_use: &'c mut dyn PieceUse) -> Result<(), ExtError> {
+        let kind = HandlerKind::ShowsPieces { command: self.command.clone(), record, registry: lent_registry(registry), piece_use };
+        run_handler(&self.registration, kind, |_, _| Ok(()))
+    }
+}
+
+/// The registry `registry`, as the call's table holds it: a façade of its own
+/// over the same registry, carrying the same durable table.
+fn lent_registry<'c>(registry: &'c dyn FlmRegistry) -> Box<dyn FlmRegistry + 'c> {
+    Box::new(RegistryFacade { registry: registry.core_registry(Token::new()), durable: registry.durable_table(Token::new()) })
+}
+
 /// A citation provider a script contributed (`b.peer_slot(PROVIDERS_SLOT,
 /// { name, answer_all(requests, cx) })`): found again by its package,
 /// feature and name, in the engine instance of whichever thread runs the
@@ -290,7 +392,7 @@ impl TemplateModule for BindingTemplate {
             #[cfg(any(feature = "quickjs", feature = "wasm"))]
             Reply::Json(reply) => {
                 let who = format!(
-                    "the template module `{}` of the feature `{}` of the package `{}` of the extension `{}`",
+                    "the template module ‘{}’ of the feature ‘{}’ of the package ‘{}’ of the extension ‘{}’",
                     self.name, self.registration.feature, self.registration.package, self.registration.binding.identity().stem
                 );
                 template_description_from_value(&reply, &who)
@@ -468,6 +570,36 @@ impl Sectioning for BindingSectioning {
     }
 }
 
+/// A placeholder function a script registered (`b.placeholder_function(name, docs,
+/// function)`): found again by its package, feature and name, in the engine instance of
+/// whichever thread instantiates the template (the rehearsal). The values cross in their
+/// data form ([`template_value_to_value`]), their content lent into the call's table.
+///
+/// A failure (a thrown value, an exceeded limit, an instance that cannot be created, a
+/// function not found after the rehearsal, an answer that is no value) is the function's
+/// failure as [`PlaceholderFunction`] states it.
+pub(crate) struct BindingPlaceholderFunction {
+    /// The registration that declared it: the extension, the package, the
+    /// feature, the configuration.
+    pub registration: Registration,
+    /// The function's name.
+    pub name: String,
+}
+
+impl PlaceholderFunction for BindingPlaceholderFunction {
+    fn call<'c>(&self, values: &[TemplateValue<'c>]) -> Result<TemplateValue<'c>, ExtError> {
+        let kind = HandlerKind::PlaceholderFunction { name: self.name.clone(), values: values.to_vec() };
+        run_handler(&self.registration, kind, |table, reply| match reply {
+            #[cfg(any(feature = "quickjs", feature = "wasm"))]
+            Reply::Json(reply) => template_value_from_value(table, &reply),
+            #[cfg(feature = "native")]
+            Reply::Typed(EntryReply::TemplateValue(value)) => (&value).into_api(table),
+            #[cfg(feature = "native")]
+            Reply::Typed(_) => other_kind(),
+        })
+    }
+}
+
 /// A late-initialization hook a script registered (`b.late_init(hook)`):
 /// found again by its position among the feature's late-initialization hooks,
 /// in the engine instance of the building thread.
@@ -586,6 +718,34 @@ pub(crate) enum HandlerKind<'c> {
         /// The restage façade.
         rs: &'c mut dyn Restager,
     },
+    /// An assembly stage's `assemble`.
+    Assemble {
+        /// The stage's name.
+        name: String,
+        /// The stage's context.
+        cx: &'c dyn AssemblyCx,
+        /// The stage's output.
+        out: &'c mut dyn AssemblyOut,
+    },
+    /// The `build` of the object that builds a piece's node.
+    BuildPieceNode {
+        /// The piece's name.
+        piece: String,
+        /// The registry with which the document is made.
+        registry: Box<dyn FlmRegistry + 'c>,
+    },
+    /// The `shows` of the object of a command that places pieces, for one
+    /// use.
+    ShowsPieces {
+        /// The command's name, without the backslash.
+        command: String,
+        /// The plain text of each argument of the use.
+        record: Vec<Option<String>>,
+        /// The registry with which the document is made.
+        registry: Box<dyn FlmRegistry + 'c>,
+        /// The use.
+        piece_use: &'c mut dyn PieceUse,
+    },
     /// A citation provider's `answer_all` (or `answer` per request).
     Provider {
         /// The provider's name.
@@ -636,6 +796,13 @@ pub(crate) enum HandlerKind<'c> {
         element: String,
         /// The occurrence.
         node: &'c dyn Node<'c>,
+    },
+    /// A placeholder function.
+    PlaceholderFunction {
+        /// The function's name.
+        name: String,
+        /// The values of the references, in the order written.
+        values: Vec<TemplateValue<'c>>,
     },
     /// A late-initialization hook.
     LateInit {
@@ -726,6 +893,28 @@ impl<'c> HandlerKind<'c> {
                     what,
                 }
             }
+            HandlerKind::Assemble { name, cx, out } => {
+                let cx = table.lend(Entry::AssemblyCx(cx));
+                let out = table.lend(Entry::AssemblyOut(out));
+                let what = format!("the assembly stage `{name}` {owner}");
+                EntryCall { entry: "assemble", args: vec![EntryArg::Text(name), EntryArg::Handle(cx), EntryArg::Handle(out)], what }
+            }
+            HandlerKind::BuildPieceNode { piece, registry } => {
+                let registry = table.lend(Entry::FlmRegistry(registry));
+                let what = format!("the node builder of the piece `{piece}` {owner}");
+                EntryCall { entry: "build_piece_node", args: vec![EntryArg::Text(piece), EntryArg::Handle(registry)], what }
+            }
+            HandlerKind::ShowsPieces { command, record, registry, piece_use } => {
+                let registry = table.lend(Entry::FlmRegistry(registry));
+                let piece_use = table.lend(Entry::PieceUse(piece_use));
+                let record = Value::Array(record.into_iter().map(|text| text.map_or(Value::Null, Value::String)).collect());
+                let what = format!("the command `\\{command}` that places pieces {owner}");
+                EntryCall {
+                    entry: "shows_pieces",
+                    args: vec![EntryArg::Text(command), EntryArg::Json(record), EntryArg::Handle(registry), EntryArg::Handle(piece_use)],
+                    what,
+                }
+            }
             HandlerKind::Provider { name, requests, cx } => {
                 let cx = table.lend(Entry::ProviderCx(cx));
                 let what = format!("the citation provider `{name}` {owner}");
@@ -754,6 +943,11 @@ impl<'c> HandlerKind<'c> {
                 let node = table.lend(Entry::Node(Box::new(node)));
                 let what = format!("`{}` of the aspect `Sectioning` of the element `{element}` {owner}", method.name());
                 EntryCall { entry: method.name(), args: vec![EntryArg::Text(element), EntryArg::Handle(node)], what }
+            }
+            HandlerKind::PlaceholderFunction { name, values } => {
+                let values = Value::Array(values.into_iter().map(|value| template_value_to_value(table, value)).collect());
+                let what = format!("the placeholder function ‘{name}’ {owner}");
+                EntryCall { entry: "placeholder_function", args: vec![EntryArg::Text(name), EntryArg::Json(values)], what }
             }
             HandlerKind::LateInit { index, lang, diags } => {
                 let lang = table.lend(Entry::BuiltLang(LangEntry::Lent(lang)));

@@ -184,12 +184,12 @@ use std::sync::Arc;
 use techy::core::node::NodeRef;
 use techy::error::DiagnosticInfo;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::model::options::Bind;
 use crate::core::lowering::chars_at_lowering;
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::services::Arity;
-use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, ScopedPackageDef, SyntaxDef};
+use crate::lang::mint::{ArgDef, ArgStdKind, ElementDef, KeyValsKey, ScopedPackageDef, SyntaxDef};
 use crate::lang::Flm;
 use crate::model::aspects::{ApartFromText, BlockRole, BlockRoleAspect, ContentRef};
 use crate::model::element::{ElementSpec, element_of};
@@ -226,10 +226,10 @@ pub const FEATURE: &str = "graphics";
 /// settings keys.
 ///
 /// The values of the keys `strategy`, `convert` and `magnification` are maps from the name of an
-/// output to the value for this output. These keys are merged entry by entry
-/// ([`SettingsDecl::merge_entries`]), and have no default entries. Therefore, when a host
-/// combines several sources of settings, a source that sets the entry of one output leaves the
-/// entries of the other outputs unchanged.
+/// output to the value for this output. These keys are collections whose entries are replaced
+/// whole ([`SettingsDecl::collection`], [`Entries::Whole`]), and have no default entries.
+/// Therefore, when a host combines several sources of settings, a source that sets the entry of
+/// one output leaves the entries of the other outputs unchanged.
 fn settings() -> SettingsDecl {
     SettingsDecl::new(FEATURE)
         .config::<GraphicsConfig>(
@@ -251,12 +251,9 @@ fn settings() -> SettingsDecl {
             `content`. `magnification` contains the factors by which the output multiplies the \
             size of raster images and of vector images (`raster` and `vector`, 1 by default).",
         )
-        .merge_entries("strategy", || Ok(serde_json::Value::Object(serde_json::Map::new())))
-        .remove_false("strategy")
-        .merge_entries("convert", || Ok(serde_json::Value::Object(serde_json::Map::new())))
-        .remove_false("convert")
-        .merge_entries("magnification", || Ok(serde_json::Value::Object(serde_json::Map::new())))
-        .remove_false("magnification")
+        .collection("strategy", Entries::Whole, || Ok(serde_json::Value::Object(serde_json::Map::new())))
+        .collection("convert", Entries::Whole, || Ok(serde_json::Value::Object(serde_json::Map::new())))
+        .collection("magnification", Entries::Whole, || Ok(serde_json::Value::Object(serde_json::Map::new())))
 }
 
 /// The name of the element of `\includegraphics`: `flm.graphics.image`. The
@@ -453,7 +450,7 @@ pub(crate) enum ImagePath {
 /// # Errors
 ///
 /// Returns
-/// [`LowerError::PlaceholderCharacters`](crate::core::lowering::LowerError::PlaceholderCharacters)
+/// [`LowerError::NeedsUseSite`](crate::core::lowering::LowerError::NeedsUseSite)
 /// when the path contains a placeholder of a user definition's template. This
 /// happens only when a template is lowered without being expanded, such as
 /// the template of a user definition that the recomposed LaTeX keeps as a
@@ -486,13 +483,30 @@ fn image_spec() -> Arc<ElementSpec> {
     )
 }
 
+/// Returns the kind of the optional argument of `\includegraphics`: a
+/// key-value argument that declares the keys [`ALT_KEY`](options::ALT_KEY),
+/// [`WIDTH_KEY`](options::WIDTH_KEY) and [`HEIGHT_KEY`](options::HEIGHT_KEY).
+fn options_kind() -> ArgStdKind {
+    ArgStdKind::KeyVals {
+        plain_form: false,
+        keys: vec![
+            KeyValsKey::new(options::ALT_KEY).docs("The alternative text of the image."),
+            KeyValsKey::new(options::WIDTH_KEY)
+                .docs("The width of the image, a length such as `5cm`."),
+            KeyValsKey::new(options::HEIGHT_KEY)
+                .docs("The height of the image, a length such as `3cm`."),
+        ],
+        additional_keys: false,
+    }
+}
+
 /// Returns the declarations of the two arguments of `\includegraphics`, in
 /// order: the optional argument [`OPTIONS_ARG`], which contains key-value
 /// pairs, and the mandatory argument [`PATH_ARG`], which contains the path as
 /// raw text up to the matching `}`.
 pub fn arguments() -> Vec<ArgDef> {
     vec![
-        ArgDef::named(OPTIONS_ARG, ArgStdKind::KeyVals).docs(
+        ArgDef::named(OPTIONS_ARG, options_kind()).docs(
             "The options of the image, as key-value pairs, as in `alt=A plot, width=5cm`. The \
              keys are `alt` for the alternative text, and `width` and `height` for the size.",
         ),
@@ -654,7 +668,7 @@ mod tests {
         let args = arguments();
         assert_eq!(args.len(), 2);
         assert_eq!(args[0].name.as_deref(), Some(OPTIONS_ARG));
-        assert_eq!(args[0].kind.identity(), ArgDef::new(ArgStdKind::KeyVals).kind.identity());
+        assert_eq!(args[0].kind.identity(), ArgDef::new(options_kind()).kind.identity());
         assert_eq!(args[1].name.as_deref(), Some(PATH_ARG));
         let braced = ArgDef::new(ArgStdKind::Verbatim { delimiters: Some(('{', '}')) });
         assert_eq!(args[1].kind.identity(), braced.kind.identity());

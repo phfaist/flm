@@ -17,11 +17,11 @@ shares, and how a backend turns that vocabulary into an output.
 
 The chapter covers, in order: a complete example; lowering and how a lowering rule is
 chosen; the presentation vocabulary the rules build with; decorations; elements a backend
-cannot render; the emit, regions and final stages; pieces, the document-level values a
-backend places beside the content; outputs and artifacts; the plain-text backend and the
-layout engine it prints with; the HTML backend; the rendered LaTeX backend, which writes
-resolved content for LuaLaTeX; and the recomposed LaTeX backend, which writes the document
-back as LaTeX source.
+cannot render; the emit, regions and final stages; pieces, the parts of the output that a
+backend places before or after the content; outputs and artifacts; the plain-text backend
+and the layout engine it prints with; the HTML backend; the rendered LaTeX backend, which
+writes resolved content for LuaLaTeX; and the recomposed LaTeX backend, which writes the
+document back as LaTeX source.
 
 ## Terms used on this page
 
@@ -84,11 +84,11 @@ defines it in full.
 - A **synthesized value** is a small tree that a stage builds while a run is under way,
   held outside the document's trees ([synthesized
   values](crate::guide::concepts_overview#synthesized-values)).
-- A **piece** is a document-level synthesized value that a backend places before or after
-  the document's content (the title, the list of footnotes, the bibliography), built once
-  by its builder stage into a table named for the piece and rendered by each backend with
-  its own rules ([`Piece`](crate::core::piece::Piece)). On this page, "piece" means this
-  and nothing else.
+- A **piece** is a part of the output that a backend places before or after the
+  document's content, such as the title, the list of footnotes or the bibliography
+  ([`crate::core::piece`]). The content of a piece is either a synthesized value that a
+  stage of the feature builds, or a tree of the document that the `pieces` feature adds
+  ([Pieces](#pieces)). On this page, "piece" means this and nothing else.
 - A **render** is one run of a plan that produces outputs. A **render option** is a value
   of an option type set on the [plan request](crate::core::plan::PlanRequest) rather than
   on the document ([`Bind::Render`](crate::model::options::Bind::Render)); the render
@@ -117,13 +117,16 @@ For each document, a backend's stages run as follows. The stage names given are 
 the plain-text backend; the other three backends follow the same sequence with stages of
 their own, the HTML backend adds two more (`flm.html.emit-pieces` and
 `flm.html.resolve-definitions`), and the rendered LaTeX backend one more
-(`flm.latex-rendered.emit-pieces`). Steps 1 and 2 do not depend on each other; step 3 reads
-the results of both, and steps 4 and 5 follow in order:
+(`flm.latex-rendered.emit-pieces`). Step 2 reads the results of step 1 when a piece placed
+during the render is a tree of the document; step 3 reads the results of both, and steps 4
+and 5 follow in order:
 
 1. The **lowering stage** (`flm.text.lower`) runs once per document tree and writes the
    lowered trees into `flm.lowered.text` ([Lowering](#lowering)).
-2. The **pieces stage** (`flm.text.pieces`) lowers the pieces the render places into
-   `flm.lowered.text.pieces` ([Pieces](#pieces)).
+2. The **pieces stage** (`flm.text.pieces`) writes the pieces placed during the render
+   into `flm.lowered.text.pieces`: it lowers each piece that is a value, and takes from
+   `flm.lowered.text` the lowered tree of each piece that is a tree of the document
+   ([Pieces](#pieces)).
 3. The **emit stage** (`flm.text.emit`) writes the output's bytes into a table of the
    backend's own, `flm.output.text`.
 4. The **regions stage** (`flm.text.regions`) writes the output's regions into
@@ -144,11 +147,13 @@ reads the printed text.
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::core::assembly::make_doc;
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{FlmOrigin, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_core::techy::source::Source;
@@ -168,7 +173,7 @@ let fragment =
     parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())?;
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
 // The plan of the `text` workflow, and one run of it over that document.
 let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);
@@ -264,8 +269,10 @@ stages nodes. The `Lowerer` offers five groups of methods:
   the backend; [`addr`](crate::core::lowering::Lowerer::addr),
   [`addr_of`](crate::core::lowering::Lowerer::addr_of) and
   [`tree_id`](crate::core::lowering::Lowerer::tree_id) return the addresses that computed
-  data is keyed by; [`placement`](crate::core::lowering::Lowerer::placement) returns the
-  tree the node places, if any; [`layout`](crate::core::lowering::Lowerer::layout),
+  data is keyed by, and [`tree`](crate::core::lowering::Lowerer::tree) the tree whose nodes
+  they name ([Rounds](#rounds));
+  [`placement`](crate::core::lowering::Lowerer::placement) returns the tree the node
+  places, if any; [`layout`](crate::core::lowering::Lowerer::layout),
   [`lang`](crate::core::lowering::Lowerer::lang) and
   [`comment_start`](crate::core::lowering::Lowerer::comment_start) return the region
   layout, the language and the comment prefix the registry was built with.
@@ -418,6 +425,11 @@ one per backend and element, in this order, the **rule selection order**
 4. otherwise a rule marked [`DefaultMark::Everywhere`](crate::core::lowering::DefaultMark::Everywhere);
 5. otherwise the only candidate, if there is exactly one.
 
+The preferences of a plan request come from the caller or from the workflow. A compose
+template can add preferences of its own, which are placed after these in the request ([The
+lowering rules a template
+prefers](crate::guide::extending#templates-and-template-engines)).
+
 Two kinds of rule are never candidates, regardless of the selection order: a rule the
 registry has [set aside](crate::core::registry::RuleEntry::set_aside) (excluded from rule
 selection because a peer declaration it depends on resolved to nothing; see
@@ -428,7 +440,11 @@ the mark states where the rule belongs: such a rule stages that backend's own el
 for its element, nor when the plan request prefers it by name; the preference is reported
 instead (below). A rule marked [`DefaultMark::Never`](crate::core::lowering::DefaultMark::Never)
 is different: that mark restricts precedence and not place, so such a rule is still chosen
-when it is the only candidate.
+when it is the only candidate. For instance, the rule
+[`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE) of the `headings`
+feature, which writes the number and the title of a heading with nothing between them
+([Headings in HTML](#headings-in-html)), is marked `Never` beside the feature's default
+rule, and is used only where a plan request prefers it.
 
 Several candidates with nothing to choose between them fail the plan with
 [`PlanError::RuleContest`](crate::core::plan::PlanError::RuleContest), which lists the
@@ -481,6 +497,34 @@ elements left. Two mistakes of a rule lead there: a `produces` list that omits a
 the rule stages, and `Lowering::Default` returned for an element the backend does not
 write natively.
 
+**What an address names in a later round.** The first round visits a tree of the document,
+or a synthesized value, as the stages read it. Each later round visits the output of the
+round before it, whose nodes are other nodes. The tables hold no data about these nodes:
+they hold the data about the node of the document, or of the value, that each of them was
+lowered from. A node of a later round therefore has the address of the node that it was
+lowered from, which [`Lowerer::addr`](crate::core::lowering::Lowerer::addr) returns, and a
+rule finds the same entries of the tables under it in every round. For instance, a rule
+that lowers a `flm.pres.link` node in the second round, staged by the rule of `\ref` in the
+first, has the address of the `\ref` node. A node that comes from the content of a value
+that a rule [spliced](crate::core::lowering::Lowerer::splice) has the address of a node of
+that value. The lowering of a tree keeps each value that its rules splice, with the tables
+computed for it, until the last round of the tree has ended. Three consequences for a rule:
+
+- The index in an address is an index in the tree that the address names, and not in the
+  tree that the rule visits. A rule that needs the node of an address gets that tree from
+  [`Lowerer::tree`](crate::core::lowering::Lowerer::tree).
+- The tree of an address can be another one than the tree being lowered
+  ([`Lowerer::tree_id`](crate::core::lowering::Lowerer::tree_id)). For instance, the list of
+  notes shows the content of a footnote that is written in another tree, and the nodes of
+  that content keep their addresses there. In the same way, the content of a spliced value is
+  in a later round a part of the tree that the rule was lowering, and its nodes keep their
+  addresses in the value.
+- Where the address is in a value, a rule reads the tables of the value and not those of the
+  document, for each table that is computed tree by tree ("Reading tables inside a value",
+  under [Pieces](#pieces), gives the details). There,
+  [`Lowerer::placement`](crate::core::lowering::Lowerer::placement) returns `None`, since
+  only a node of a tree of the document places a tree. Both hold in every round.
+
 ### When a rule fails
 
 Lowering reports every problem of a document as a diagnostic. It neither panics nor
@@ -521,17 +565,26 @@ reference prints, a [kept
 definition](crate::stdlib::features::userdefs::kept)'s template (a user definition left in
 the tree for the recomposed LaTeX) staged at each use site, a list's own
 label template. Such content is brought up to date and lowered at every place it is shown,
-and every diagnostic its lowering raises is reported at each of those places: an
-unresolved reference in a heading's title is reported where the heading is written, and
-once more at every reference that prints the heading's title.
+and every diagnostic its lowering raises is reported at each of those places. For instance,
+on every output except the recomposed LaTeX, an unresolved reference in a heading's title is
+reported where the heading is written, and once more at every reference that prints the
+title. If the heading has no `alt=`, the unresolved reference is reported once more for the
+heading's alternate title ([`HeadingRule`](crate::stdlib::features::headings::HeadingRule)),
+which is then a copy of the title, and, if the table of contents lists the heading, once
+more for its entry there, whether the render places the table of contents or not.
 
 Each such report keeps the span where the content was written. Every report made while a
 synthesized value is [spliced](crate::core::lowering::Lowerer::splice) gains one frame in
 its traceback ([`Diagnostic::frames`](techy::error::Diagnostic::frames)), titled `a copy of
 this content, shown here`, whose span is the node being lowered when the value is spliced:
-the reference, the use site, or the whole list for its items' labels. When a copy is shown
-inside a copy, the frames run from the innermost outward. A rendered diagnostic lists
-these frames under `Inside:`.
+the reference, the heading itself for its alternate title, the marker of the table of
+contents (`flm.toc.marker`) for the heading's entry, the use site, or the whole list for its
+items' labels. When a copy is shown inside a copy, the frames run from the innermost
+outward. A rendered diagnostic
+([`Diagnostic::render`](techy::error::Diagnostic::render)) lists these frames under
+`Inside:`. The reports of the `flm` program list them too, except a frame whose span is in
+no file and holds no text, such as the marker of the table of contents or the node of a list
+in a tree of its own: the library builds these nodes from no text.
 
 No report is filtered out, including repeated ones. A program that displays the
 diagnostics merges duplicates if it wants to.
@@ -873,9 +926,17 @@ artifact is: its identity, its media type, and the artifacts it refers to.
 | Backend | Regions stage | Regions |
 |---|---|---|
 | `text` | `flm.text.regions` | `content`: the whole printed text, with the pieces laid out in it, because a wrapped line may continue across them |
-| `html` | `flm.html.regions` | `content` (every tree in document order, a tree placed inside another written where it is placed), one region per piece, `styles`, `scripts`, `title` (the words of the page's title: the title piece's words where the render places that piece and it holds content, else the render option `title`), and `lang` when the render options give a language |
-| `latex-rendered` | `flm.latex-rendered.regions` | `content` (the body), one region per piece, and `style-package`, the package name of the style file, which this output always has |
+| `html` | `flm.html.regions` | `content` (the trees of the document's content in document order, without those that the own tree of a piece places; a tree placed inside another is written where it is placed), one region per piece (with the trees that its own tree places), `styles`, `scripts`, `title` (the words of the page's title: the title piece's words where the render places that piece and it holds content, else the render option `title`), and `lang` when the render options give a language |
+| `latex-rendered` | `flm.latex-rendered.regions` | `content` (the body, without the trees that the own tree of a piece places), one region per piece (with the trees that its own tree places), and `style-package`, the package name of the style file, which this output always has |
 | `latex-recomposed` | `flm.latex-recomposed.regions` | `content` (the body), one region per piece, and `style-package` when the output has a style file |
+
+The *content* of a document is its trees without the trees that the pieces have of their
+own ([Pieces](#pieces)). A piece has a region only where it is placed during the render
+and it has something to write: a piece that is a value with no content, and a piece whose
+own tree lowers to nothing, are written nowhere and have no region. For instance, the list
+of the footnotes of a document without footnotes has no region; on the recomposed LaTeX,
+which writes neither the table of contents, nor the lists of xnotes, nor the bibliography,
+these pieces never have a region.
 
 A region is a list of **parts**, each a text the backend wrote in its output format. A
 piece's region also carries the piece's **words**: its displayed characters as plain
@@ -930,14 +991,28 @@ tree. An emitter that writes one output document inserts the placed tree's own l
 form at that node, so that, on plain text, a wrapped line continues across the boundary
 between the two trees.
 
-The plain-text emitter therefore prints, in the document's order, every tree that no other
-tree places, each with the trees it places inserted into it; trees printed at the top level
-are one blank line apart. Trees left over, those that place each other in a cycle, are
-printed afterwards, so that every tree is printed exactly once and the cycle is reported.
+The plain-text emitter therefore prints, in the document's order, every tree of the
+content that no other tree places, each with the trees it places inserted into it; trees
+printed at the top level are one blank line apart. Trees left over, those that place each
+other in a cycle, are printed afterwards, so that every tree is printed exactly once and
+the cycle is reported.
 A placed tree that has no lowered form, and a placement that would print a tree inside
 itself, print nothing and are reported
 ([`MissingSubtree`](crate::stdlib::backends::text::MissingSubtree),
 [`SubtreeCycle`](crate::stdlib::backends::text::SubtreeCycle)).
+
+A tree that a node places is written where that node is written, also when the node is
+written inside the own tree of a piece that is a tree of the document (see
+[Pieces](#pieces) below). Content of the document can be lowered there: the content of a
+note of a listed kind is lowered inside the list of its kind. A tree placed in that
+content belongs to the output of the piece: the plain-text, HTML and rendered-LaTeX
+backends write it inside the piece, at the node, and not at the top level of the content,
+and write it nowhere when the render leaves the piece out. One function gives these trees
+to every backend, from the backend's lowered trees: the trees that the lowered own trees
+of the pieces place, directly or through other placed trees
+([`trees_placed_in_pieces`](crate::stdlib::backends::pieces::trees_placed_in_pieces)). A
+second function gives the trees of the content without them, the trees that a backend
+writes as the content ([`content_trees_outside_pieces`](crate::stdlib::backends::pieces::content_trees_outside_pieces)).
 
 None of the plain-text backend's emit, regions and final stages fails the run. When one of
 them cannot read or write a table its declaration describes, its output is absent and the
@@ -947,38 +1022,85 @@ reason is reported as `flm.text.stage-failed`
 ## Pieces
 
 A piece (see [Terms used on this page](#terms-used-on-this-page); [`crate::core::piece`];
-[pieces](crate::guide::concepts_overview#pieces)) is placed before or after the document's
-content. The standard features offer these pieces: the document's title, authors and date (the `metadata`
-feature), the table of contents (the `toc` feature), the list of each listed kind of
-xnote (the `xnotes` feature), and the bibliography (the `citations` feature). An author does not write a piece where it
-appears: a stage *builds* it once, over the whole document, and the backend *places* it
-before or after the content ([`PiecePlace`](crate::core::piece::PiecePlace)), never at a
-position in a tree.
+[pieces](crate::guide::concepts_overview#pieces)) is a part of the output that a backend
+places before or after the document's content
+([`PiecePlace`](crate::core::piece::PiecePlace)), unless the author places it with a command
+(see **A piece that the author places** below). The standard features offer these pieces:
+the pieces of the document's metadata, which are entries of a setting of the `metadata`
+feature, by default the title, the authors, the date and the abstract
+([`template_pieces`](crate::stdlib::features::metadata::template_pieces)), the table of
+contents (the `toc` feature), the list of each listed kind of xnote (the `xnotes` feature),
+and the bibliography (the `citations` feature).
 
-A piece has three parts:
+**The two forms of a piece.** A piece has one of two forms
+([`PieceForm`](crate::core::piece::PieceForm)):
 
-1. **Its content** is a synthesized value made of document elements (the elements the
-   feature declares, text, references, mathematics), held in a table of value type
-   [`Piece`](crate::core::piece::Piece) named for the piece. A stage of the feature that
-   offers the piece, called its **builder**, runs once per document and writes that table
-   from what it reads. `Piece { content: None }` places nothing and reports nothing.
-2. **Its declaration** is a [`PieceDecl`](crate::core::piece::PieceDecl): the piece's name,
-   its table, its place, and whether a render places it by default. The feature contributes
-   the declaration to the service slot `flm.pieces`
-   ([`SLOT`](crate::stdlib::backends::pieces::SLOT)), which the `pieces` feature declares.
-   The feature contributes it as a peer contribution: a value offered to a service slot
-   that another feature owns, which the registry build drops with one Note when no feature
-   of the registry declares that slot ([`crate::core::services`]). The feature therefore
-   also builds in a registry without the `pieces` feature. The order of the contributions is the order in
-   which two pieces at the same place are placed. [`PieceDecl`](crate::core::piece::PieceDecl)
-   lists what a feature does to offer a piece.
-3. **Its rendering** belongs to each backend. The backend's pieces stage
+- **A value.** A stage of the feature that offers the piece, called its **builder**, runs
+  once per document and writes the piece's content, a synthesized value made of document
+  elements (the elements the feature declares, text, references, mathematics), into a
+  table of value type [`Piece`](crate::core::piece::Piece) named for the piece.
+  `Piece { content: None }` places nothing and reports nothing. The pieces of the metadata
+  are values.
+- **A tree of the document.** The piece's content is a node of the piece's *piece
+  element*, an element that no document writes. When the document is made, the
+  assembly stage `flm.pieces.add-trees` adds this node to the document as a tree of its
+  own: before the author's trees for a piece placed before the content, after them for a
+  piece placed after it ([`trees`](crate::stdlib::backends::pieces::trees)). The tree is
+  a tree of the document in every respect: the rewrite stages run over it, a heading in it
+  is numbered in the document's order, and each backend's lowering stage lowers it with
+  the other trees. The table of contents, the list of each listed kind of xnote and the
+  bibliography are trees, and the tree of the table of contents is the first tree of the
+  walk of the document. The node of each of these pieces is a *marker*
+  ([`marker`](crate::stdlib::backends::pieces::marker)). The marker holds no content, or
+  the heading of the list where the list's heading is a heading of the document (**The
+  heading of a list** in [Xnotes](#xnotes)). A stage of the feature, the list's builder,
+  writes the list once into a table of value type `Piece`. The marker's lowering rule
+  writes a block where the marker stands, holding the marker's content, lowered, then the
+  list read from that table. The recomposed LaTeX is the exception: there, the marker's
+  rule writes nothing and reads no table ([Pieces in the recomposed
+  LaTeX](#pieces-in-the-recomposed-latex)).
+
+The stage `flm.pieces.find-trees` writes the table `flm.pieces.trees`
+([`TREES`](crate::stdlib::backends::pieces::TREES)), which tells which trees hold which
+pieces. It reads them from the top level of each tree, its root and the root's children:
+each node there whose element is the piece element of a piece holds that piece
+([`pieces_of_tree`](crate::stdlib::backends::pieces::pieces_of_tree)). The tree of its
+own that holds a piece is the piece's *own tree*
+([`own_trees`](crate::stdlib::backends::pieces::own_trees)). The **content** of a
+document is its trees without the own trees of the pieces
+([`content_trees`](crate::stdlib::backends::pieces::content_trees)): a backend writes the
+content as the document's content, and each own tree only as its piece. A tree that an own
+tree places is written inside its piece, not in the content
+([`content_trees_outside_pieces`](crate::stdlib::backends::pieces::content_trees_outside_pieces); see [Trees placed inside
+other trees](#trees-placed-inside-other-trees) above).
+
+A piece is declared and rendered as follows:
+
+1. **Its declaration** is a [`PieceDecl`](crate::core::piece::PieceDecl): the piece's
+   name, its form, its place, and whether a render places it by default. The feature
+   contributes the declaration to the service slot `flm.pieces`
+   ([`SLOT`](crate::stdlib::backends::pieces::SLOT)), which the `pieces` feature
+   declares. The feature contributes it as a peer contribution: a value offered to a
+   service slot that another feature owns, which the registry build drops with one Note
+   when no feature of the registry declares that slot ([`crate::core::services`]). The
+   feature therefore also builds in a registry without the `pieces` feature; there, no
+   tree is added for a piece that is a tree of the document. The order of the
+   contributions is the order in which two pieces at the same place are placed.
+   [`PieceDecl`](crate::core::piece::PieceDecl) lists what a feature does to offer a
+   piece.
+2. **Its rendering** belongs to each backend. The backend's pieces stage
    `flm.<backend>.pieces` ([`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage))
-   brings the value up to date, lowers it with the rules the plan selected for that backend
-   ([`lower_value`](crate::stdlib::backends::lowering::lower_value)), and writes the table
-   `flm.lowered.<backend>.pieces`
-   ([`LoweredPieces`](crate::stdlib::backends::pieces::LoweredPieces)); the backend's own
-   stages then write the result and place it.
+   writes the table `flm.lowered.<backend>.pieces`
+   ([`LoweredPieces`](crate::stdlib::backends::pieces::LoweredPieces)) with one entry per
+   piece placed during the render. For a value, it brings the value up to date and lowers
+   it with the rules the plan selected for that backend
+   ([`lower_value`](crate::stdlib::backends::lowering::lower_value)). For a tree of the
+   document, it takes the lowered form of the piece's own tree from the backend's lowered
+   trees (`flm.lowered.<backend>`). A value with no content, a piece whose own tree
+   lowered to nothing, such as the list of the footnotes of a document without footnotes,
+   and a piece whose lowering failed have no entry. The backend's own stages then write
+   each entry and place it, the same way for both forms (see **Where each backend places
+   pieces** below).
 
 Because the content is made of document elements, and never of a string or of one
 backend's own elements, a piece is rendered by the same rules that the feature wrote for
@@ -995,7 +1117,7 @@ the render option
   list, and every piece its `include` lists.
 - On a backend that the option's `backends` lists, it places only those of them that the
   entry for that backend lists. A host sets these entries from what the template it
-  assembles the output with accepts, so that a piece no template places is never built.
+  assembles the output with accepts, so that a piece no template places is not written.
   The `backends` field is not a setting that can be written as data.
 - On a backend that `backends` does not list, it places all of them, except where the
   backend's pieces stage places only the pieces listed for it
@@ -1003,21 +1125,71 @@ the render option
   The recomposed LaTeX's pieces stage does, so by default the recomposed LaTeX places no
   piece.
 
-The pieces stage reads the table of every selected piece, and that read makes the plan
-schedule the piece's builder; a piece left out schedules nothing. A name in `include` or `exclude`
-that no feature declares is reported as `flm.pieces.unknown-piece` (a Warning) and
-ignored.
+A name in `include` or `exclude` that no feature declares is reported as
+`flm.pieces.unknown-piece` (a Warning) and ignored.
 
-**Reading tables inside a piece.** A lowering rule running inside a piece behaves as
-follows:
+**Which pieces a render builds.** The two forms differ here:
+
+- For a value, the pieces stage reads the table of every selected piece, and that read
+  makes the plan schedule the piece's builder. The builder of a value left out of the
+  render is not scheduled, so the value is not built and reports nothing.
+- A tree of the document is lowered in every render, as every tree of the document is,
+  also in a render that leaves the piece out or whose template does not place it. The
+  lowering rule of a marker reads its list's table, so the list's builder runs, and its
+  diagnostics are reported, in every render; the piece is then written nowhere. The
+  recomposed LaTeX, where the marker's rule reads no table, does not build the list.
+
+**A piece that the author places.** A feature can declare a command that places its
+pieces that are trees of the document
+([`piece_command`](crate::stdlib::backends::pieces::piece_command)): `\printxnotes` of
+the `xnotes` feature places lists of xnotes, and `\printbibliography` of the `citations`
+feature places the bibliography. The assembly stage `flm.pieces.add-trees` places, at each
+use of the command, one tree that holds the nodes of the pieces that the use shows, in
+order, and adds no tree of its own for those pieces. A piece placed this way is part of
+the content: each backend writes it at the command, as it writes any placed tree. It has
+no own tree, so it has no entry in `flm.lowered.<backend>.pieces` and no region, and it is
+not among the pieces that a template places; the selection of the render does not apply
+to it. A command written in a note of a listed kind places the piece in the note's entry,
+inside the list of the note's kind: the piece is written in that list's region, and
+nowhere when the render leaves that list out. The selection of the render applies to the
+list that holds the note. A piece is shown once: a later use that shows it again shows its other pieces, and
+`flm.pieces.add-trees` reports the piece shown again as the Error
+[`PieceShownTwice`](crate::stdlib::backends::pieces::PieceShownTwice)
+(`flm.pieces.shown-twice`). A use that shows no piece places no tree.
+
+**Reading tables inside a value.** A lowering rule running inside a value, the content of
+a piece that is a value or the value that a marker's rule writes, behaves as follows:
 
 - It reads the document's document-scope tables (anchors, counters, the label index)
-  unchanged, so a reference inside a piece resolves to a label of the document.
-- It looks a table entry up by the address of the node it lowers, and inside a piece that
-  is an address in the value, which those tables do not hold. A reference point that the
-  value states itself (an item of a list that a builder wrote into the value) therefore
-  has no number and no anchor; the standard rules report it (`flm.run.missing-entry`) and
-  write it without them.
+  unchanged, so a reference inside a value resolves to a label of the document.
+- It reads each table that is computed tree by tree, such as the reference points
+  (`flm.refpoints`) and the resolved references (`flm.refs.resolutions`), as computed for
+  the value: such a table holds the entries of the value's own nodes, and none of the
+  document's.
+- It looks a table entry up by the address of the node it lowers, and inside a value that
+  is, in every round, an address in the value, which the document-scope tables do not hold.
+  A reference point that the
+  value states itself (an item of a list that a builder wrote into the value, a heading or
+  an equation written in a piece's template or in a text of the metadata) therefore has no
+  anchor and, where it copies no point of the document, no number. The standard rules
+  write it without them:
+  - The missing anchor is not reported, since nothing can link to a point inside a value.
+    A heading inside a value keeps `in_toc: true` in its presentation data, as the same
+    heading in the document does (`data-flm-toc="true"` in HTML), and no table of
+    contents lists it.
+  - A numbered point is the Error
+    [`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument)
+    (`flm.numbering.outside-document`), since numbers are assigned over the document's
+    content only. A point that is not numbered (a heading of a kind that is not numbered,
+    an item of an `itemize` list) is written as in the document, with no report.
+  - An xnote inside a value is the Error
+    [`xnotes::OutsideDocument`](crate::stdlib::features::xnotes::OutsideDocument)
+    (`flm.xnotes.outside-document`), and is written without a mark.
+
+  The rules that write FLM's numbers report these Errors: those of the HTML, plain-text
+  and rendered-LaTeX outputs. The recomposed LaTeX reports neither, since LaTeX numbers
+  what it writes there ([Pieces in the recomposed
+  LaTeX](#pieces-in-the-recomposed-latex)).
 - Content of the document that a piece shows is not copied into the value: the value holds
   a node that points at that content (a [content
   pointer](crate::guide::concepts_overview#content-pointers)), and the content is lowered
@@ -1032,16 +1204,19 @@ follows:
 - A value must not state a fact about the document as a whole, such as a labeled reference
   point: bringing such a value up to date is refused, the piece is left out with
   `flm.pieces.lowering-failed` (an Error), and the rest of the document is written.
-- A piece is never placed inside a tree and never places one: a `flm.pres.subtree` node
-  inside a piece writes nothing and is reported (`flm.text.piece-placement`,
-  `flm.html.piece-placement`, `flm.latex-rendered.piece-placement`).
+- A value never places a tree: a `flm.pres.subtree` node inside a piece that is a value
+  writes nothing and is reported (`flm.text.piece-placement`,
+  `flm.html.piece-placement`, `flm.latex-rendered.piece-placement`). The own tree of a
+  piece that is a tree of the document places a tree as any tree does, inside the piece
+  (see [Trees placed inside other trees](#trees-placed-inside-other-trees)).
 
 **Where each backend places pieces.** The plain-text backend prints, in one layout
-document, the pieces placed before the content, then the trees, then the pieces placed
-after the content, one blank line between every two; it records position marks for the
-trees' bytes and none for a piece's bytes. The HTML backend writes each piece's HTML in
+document, the pieces placed before the content, then the trees of the content, then the
+pieces placed after the content, one blank line between every two; it records position
+marks for the bytes of every tree, the own tree of a piece included, and none for the
+bytes of a value. The HTML backend writes each piece's HTML in
 the stage `flm.html.emit-pieces` and makes it a region, which the page places inside
-`<main>`, before or after the trees' HTML, as block-level markup like a tree's ([The
+`<main>`, before or after the content's HTML, as block-level markup like a tree's ([The
 stages, the tables and the artifact](#the-stages-the-tables-and-the-artifact)). The
 rendered LaTeX writes each piece's LaTeX in the stage `flm.latex-rendered.emit-pieces` and
 makes it a region; its final stage places the pieces placed before the content after
@@ -1310,8 +1485,9 @@ the `flm` program carries compiled in, paints those ranges for a terminal (see [
 terminal](crate::guide::command_line#text-for-a-terminal)).
 
 The backend has five stages: three in its `BackendDef` and two that the `TextBackend`
-feature registers beside it. Stages 1 and 2 do not depend on each other; the emit stage
-reads the results of both, and stages 4 and 5 follow it in order:
+feature registers beside it. Stage 2 reads the results of stage 1 when a piece placed
+during the render is a tree of the document; the emit stage reads the results of both, and
+stages 4 and 5 follow it in order:
 
 1. the shared lowering stage
    ([`LoweringStage`](crate::stdlib::backends::lowering::LoweringStage)) for `text`,
@@ -1408,7 +1584,8 @@ runs asking for different widths use two plans.
 
 ```rust
 # use std::sync::Arc;
-# use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+# use flm_core::core::assembly::make_doc;
+# use flm_core::model::doc::{DocContent, FragmentLayout};
 # use flm_core::model::options::OptionValues;
 # use flm_core::core::plan::{Overrides, Plan};
 # use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
@@ -1430,7 +1607,7 @@ use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT, TextRenderOptions};
 #     parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())?;
 # let mut content = DocContent::new();
 # content.place(Arc::new(fragment));
-# let doc = Arc::new(Doc::new(content));
+# let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 // Wrap at twenty columns instead of the default eighty.
 let overrides = Overrides {
     render_options: OptionValues::new()
@@ -1719,14 +1896,18 @@ for every output by the xnote kind's builder,
 [`ListBuilder`](crate::stdlib::features::xnotes::ListBuilder): one entry per xnote of that
 xnote kind, in document order, each holding a [content
 pointer](crate::guide::concepts_overview#content-pointers) to the xnote's content, never a
-copy of it. The xnote kind's list rule,
-[`ListRule`](crate::stdlib::features::xnotes::ListRule), lowers the list into a block
-holding the xnote kind's title as a heading and a labeled list. Each entry's label is the
-xnote's mark text, in superscript form, and its item is the xnote's content: one
-paragraph where the content is inline, its paragraphs and blocks as they are otherwise.
-This backend prints the heading as it prints every block heading of its level, hangs the
-entries at one column as it hangs every labeled list, and indents an entry's second
-paragraph to that column after a blank line. The two examples, as one document:
+copy of it. The node of the piece is the xnote kind's list marker. The marker's rule
+([`marker_rule_name`](crate::stdlib::features::xnotes::marker_rule_name)) stages the
+list's block where the marker stands: the marker's own content, empty unless the heading
+of the list is a heading of the document (**The heading of a list** below), then the
+list, read from its table. The xnote kind's list rule,
+[`ListRule`](crate::stdlib::features::xnotes::ListRule), lowers the list: the title of the
+list, where the heading is a title, then a labeled list. Each entry's label is the xnote's
+mark text, in superscript form, and its item is the xnote's content: one paragraph where
+the content is inline, its paragraphs and blocks as they are otherwise. This backend
+prints the heading as it prints every block heading of its level, hangs the entries at
+one column as it hangs every labeled list, and indents an entry's second paragraph to
+that column after a blank line. The two examples, as one document:
 
 ```text
 The claim holds in every case.\footnote{Except the empty one, which we exclude
@@ -1745,7 +1926,7 @@ The claim holds in every case.¹ The next sentence goes on.
 Two paragraphs.² And on.
 
 Footnotes
----------
+=========
 
 ¹ Except the empty one, which we exclude by convention.
 
@@ -1754,20 +1935,112 @@ Footnotes
   Second paragraph.
 ```
 
-An xnote kind with no title
-([`XnoteKind::without_title`](crate::stdlib::features::xnotes::XnoteKind::without_title))
-prints no heading: a blank line alone separates the list from the content. A title two
-levels or more below the root heading level prints as such a heading prints (`### Notes`
-for a title at level 3 under the default root heading level, 1). A title is FLM text,
-compiled when the registry is built, and a title that is not valid FLM fails the build. It
-is read in the language of a number template with no placeholder available, so a literal
-`#` is written `\#` or `##`, and a placeholder such as `#{n}` fails the build. The entries
-of an unnumbered xnote kind are labeled with its fixed mark, or, for an empty mark, hang at the
-margin. Each xnote kind has a list of its own, in the order of the xnote kinds; a kind shown in
-place, and a kind with no xnote in the document, has none. A render leaves a list out
-through the pieces' render options
+The entries of an unnumbered xnote kind are labeled with its fixed mark, or, for an empty
+mark, hang at the margin. Each xnote kind has a list of its own, in the order of the xnote
+kinds. A kind shown in place has no list. A kind with no xnote in the document has an
+empty list, which writes nothing, unless its heading is a heading of the document (below).
+A render leaves a list out through the pieces' render options
 ([`PiecesRenderOptions::exclude`](crate::stdlib::backends::pieces::PiecesRenderOptions::exclude)
-with the piece's name, `flm.xnotes.list.<kind>`), and its builder is then not scheduled.
+with the piece's name, `flm.xnotes.list.<kind>`). The list is a tree of the document, so
+it is still built, and its problems reported, in such a render, and is written nowhere
+([Pieces](#pieces)).
+
+**The heading of a list.** Four settings of each xnote kind
+([`XnoteKind`](crate::stdlib::features::xnotes::XnoteKind)) define the heading above the
+kind's list. The list of cited works ([Citations](#citations) below) and the table of
+contents ([The table of contents](#the-table-of-contents) below) have the same four
+settings, and the module [`headings::list`](crate::stdlib::features::headings::list)
+describes them in full:
+
+- `heading_title`: the title, as FLM text. By default it is the plural word of the xnote
+  kind, capitalized (`Footnotes`). With no title (`null` in settings data,
+  [`XnoteKind::without_heading`](crate::stdlib::features::xnotes::XnoteKind::without_heading)
+  in Rust), the list has no heading, and a blank line alone separates the list from the
+  content.
+- `heading_kind`: the heading kind of the heading, `backmatter` by default. By default,
+  the heading kind `backmatter` of the `headings` feature has the level 1 and no counter,
+  so its headings are not numbered. It has no command, so no document writes a heading of
+  that kind ([`BACKMATTER`](crate::stdlib::features::headings::BACKMATTER)).
+- `heading_labels`: the labels of the heading, each written `type:label`; none by
+  default.
+- `document_heading`: the form of the heading, `false` by default.
+
+The heading has one of two forms:
+
+- With `document_heading` set to `false`, the heading is the *title of the list*. It is
+  written above the list, when the list has entries, at the level of its heading kind,
+  and its presentation carries the name of the heading kind, as in
+  `data-flm-heading="backmatter"` on the HTML page. The title has no number, no anchor
+  and no label, and no table of contents lists it, whatever its heading kind declares:
+  the numbering and the listing of the heading kind apply to a heading of the document
+  alone. A title two levels or more below the root heading level prints as such a heading
+  prints (`### Notes` for a title at level 3 under the default root heading level, 1).
+- With `document_heading` set to `true`, the heading is a *heading of the document*: the
+  list marker holds a heading node of the heading kind, with the title and the labels
+  ([`heading_node`](crate::stdlib::features::headings::heading_node)), and the list is
+  written without its title. The heading is always present, also above a list with no
+  entry. Its number, its anchor, its labels and its line in the table of contents are
+  those of any heading of its kind, at the place of the list in the document. For
+  instance, with `heading_kind: section` and the sections numbered, the heading of the
+  list of footnotes takes the number after the last section, and a `\ref` to one of its
+  labels shows that number.
+
+The lists of xnotes, the list of cited works and the table of contents have the heading
+kind `backmatter` by default, so a configuration changes all their headings at once
+through that heading kind: the setting `headings: {headings: {backmatter: {level: 2}}}` of
+the `headings` feature gives these headings the level 2.
+
+The four settings are part of the feature's configuration, fixed when the registry is
+built. The title is compiled then, and a title that is not valid FLM fails the build. The
+title is read in the language of a number template with no placeholder available, so a
+literal `#` is written `\#` or `##`, and a placeholder such as `#{n}` fails the build. The
+build also fails, with a
+[`ListHeadingError`](crate::stdlib::features::headings::ListHeadingError), for a label
+given while `document_heading` is `false`, for a label that does not have the form
+`type:label`, and, for a list with a title, for a heading kind that is not declared in the
+`headings` feature, for a registry without that feature, or for a label of a type that
+the heading kind does not accept.
+
+**The lists placed by the author.** With the setting `print_command` of the `xnotes`
+feature on
+([`XnotesConfig::print_command`](crate::stdlib::features::xnotes::XnotesConfig::print_command)),
+an author places lists of xnotes in the document's content with the command
+`\printxnotes`, where the command is written. `\printxnotes` places the list of every
+listed xnote kind, in the order of the kinds; `\printxnotes[footnote,endnote]` places the
+lists of the kinds that its argument names, separated by commas, in the order written. A
+list placed this way is written at the command, as part of the content, and a template
+does not place it: the list has no region and is not among the pieces of the render
+(**A piece that the author places** in [Pieces](#pieces)). The list is the whole list of
+the document, so it also holds the xnotes written after the command. A heading of the
+document above the list takes its number and its line in the table of contents at the
+command. The command reports the following Errors:
+
+- A name that is not the name of an xnote kind is reported as
+  `flm.xnotes.unknown-kind` at the command, which places the lists of its other names.
+- A list that an earlier use of the command placed is reported as
+  `flm.pieces.shown-twice`, and the later use places its other lists.
+- `\printxnotes` that places a list inside content that the list holds would place the
+  list inside itself. The list of an xnote kind holds the content of the kind's xnotes,
+  and through them every list that they place: the command may not place the list in an
+  xnote of the kind, nor in an xnote of another kind whose list the list holds, however
+  many lists lie between. Such a command is reported as `flm.xnotes.list-inside-note`,
+  with the kinds concerned in its data (`kind`, the kind of the list; `note_kind`, the
+  kind of the listed xnote whose content holds the command; `between`, the kinds of the
+  lists in between), and the list is written nowhere. A footnote that places the list of
+  endnotes and an endnote that places the list of footnotes are two such commands, each
+  reported, and neither list is written. A heading of the document above the list still
+  stands at the command, where it takes its number and its line in the table of
+  contents. The builder of the list reports this Error during a render; the `check`
+  workflow, which builds no list, does not report it, and neither does the recomposed
+  LaTeX, which writes no list. The content of an xnote of a listed kind written inside
+  another xnote is held by the list of its own kind alone: the list of the outer xnote's
+  kind holds only its mark, so `\endnote{\footnote{\printxnotes[endnote]}}` is no such
+  command.
+
+A kind shown in place has no list: `\printxnotes` places nothing for it and reports
+nothing, also where its argument names that kind. With the setting `print_command` off,
+`\printxnotes` is not a command of the language, and a document that writes it gets the
+Error of an unknown command.
 
 The content of a listed xnote is lowered once, in the list, as the document's own content;
 where the xnote is written, only its xnote mark is written. Everything inside the content
@@ -1792,7 +2065,7 @@ prints
 A claim.¹
 
 Footnotes
----------
+=========
 
 ¹ Proved in the appendix.²
 
@@ -1923,7 +2196,8 @@ A float ([`floats`](crate::stdlib::features::floats)) is written by its rule
 [`FLOAT_RULE`](crate::stdlib::features::floats::FLOAT_RULE) as a block of role
 `flm.floats.float` holding a block of its content and, where the float is numbered or has
 a caption, a block holding the line under the content, the number in a span of role
-`flm.floats.float.number`. This backend prints them as it prints any blocks: the content's
+`flm.floats.float.number` and the caption's text in a span of role
+`flm.floats.float.text`. This backend prints them as it prints any blocks: the content's
 blocks, then the line under it, one blank line apart, with nothing drawn around them.
 
 ```text
@@ -1978,24 +2252,47 @@ The bound is tight [Knuth, 1984][Lamport, 1994; Thm 4]; see [[dropped: bibliogra
 ```
 
 The **bibliography**, the piece `flm.citations.bibliography`
-([`BIBLIOGRAPHY`](crate::stdlib::features::citations::BIBLIOGRAPHY)), holds one
-synthesized element of that name. Its rule
-([`BibliographyRule`](crate::stdlib::features::citations::BibliographyRule)) stages a
-block of role `flm.citations.bibliography`, with the kind token `citations`, holding a
-heading (the configured title, `References` by default, at the configured level, 2 by
-default, with the heading kind name `citations`, out of any table of contents) and a
-labeled list (kind tokens `numbered`, `citations`, `labeled`) with one entry per cited
-work, in the order of the numbers. An entry's label is a span of role
-`flm.citations.entry.number` holding the number written through the citation counter style (`[1]`,
-or `1` under the superscript form); its item is the citation entry's content as one
-paragraph, or a dropped mark for a citation key with no citation entry; and the entry's
-identifier `citation-<n>` is placed on it (the list payload's `entry_anchors`). The piece
-is placed after the lists of xnotes. Nothing is placed under the in-place placement, or
-where the document cites nothing.
+([`BIBLIOGRAPHY`](crate::stdlib::features::citations::BIBLIOGRAPHY)), is the list of cited
+works. Its builder writes the list, one synthesized element of that name, to a table, and
+the node of the piece, the list marker
+([`LIST_MARKER`](crate::stdlib::features::citations::LIST_MARKER)), stands where the list
+is placed. The rule of the list marker
+([`LIST_MARKER_RULE`](crate::stdlib::features::citations::LIST_MARKER_RULE)) stages a
+block of role `flm.citations.bibliography`, with the kind token `citations`, holding the
+marker's own content, empty unless the heading of the list is a heading of the document,
+then the list, read from its table. The rule of the list element
+([`BibliographyRule`](crate::stdlib::features::citations::BibliographyRule)) lowers the
+list: the title of the list, where the heading is a title, then a labeled list (kind
+tokens `numbered`, `citations`, `labeled`) with one entry per cited work, in the order of
+the numbers. An entry's label is a span of role
+`flm.citations.entry.number` holding the number written through the citation counter
+style (`[1]`, or `1` under the superscript form); its item is the citation entry's content
+as one paragraph, or a dropped mark for a citation key with no citation entry; and the
+entry's identifier `citation-<n>` is placed on it (the list payload's `entry_anchors`).
+The piece is placed after the lists of xnotes. Nothing is placed under the in-place
+placement, or where the document cites nothing and the heading of the list is not a
+heading of the document.
+
+The heading of the list has the four settings of the heading of a list of xnotes, in the
+configuration of the `citations` feature
+([`CitationsConfig`](crate::stdlib::features::citations::CitationsConfig)), with the same
+two forms (**The heading of a list** in [Xnotes](#xnotes) above). Its title is
+`References` by default, and its heading kind `backmatter`. With the setting
+`print_command` of the `citations` feature on
+([`CitationsConfig::print_command`](crate::stdlib::features::citations::CitationsConfig::print_command)),
+an author places the bibliography in the document's content with the command
+`\printbibliography`, which takes no argument. The bibliography is then written at the
+command, as part of the content, and a template does not place it, as for a list of xnotes
+placed with `\printxnotes`. The bibliography holds every work that the document cites,
+also the works cited after the command, and a heading of the document above it takes its
+number and its line in the table of contents at the command. A later use of the command
+places nothing and is reported as `flm.pieces.shown-twice`. Under the in-place placement,
+`\printbibliography` places nothing and reports nothing. With the setting off,
+`\printbibliography` is not a command of the language.
 
 ```text
 References
-----------
+==========
 
 [1] Knuth, The Art of Computer Programming, 1984
 
@@ -2016,30 +2313,50 @@ The **table of contents**, the piece `flm.toc` of the [`toc`](crate::stdlib::fea
 feature ([`PIECE`](crate::stdlib::features::toc::PIECE)), lists the document's headings
 (the [language syntax guide](crate::guide::language_syntax#the-table-of-contents) says
 which, and how a render asks for it). It is off by default, and it is placed before the
-content, after the metadata's pieces. Its content holds three synthesized elements: the
-root `flm.toc`, holding one list `flm.toc.list`, whose entries `flm.toc.entry` each hold
-the entry's title and, where the heading has listed sub-headings, a list of them. The
-feature's general rules ([`toc::rules`](crate::stdlib::features::toc::rules)), the same
-on every backend, stage:
+content, after the metadata's pieces. The piece is a tree of the document
+([Pieces](#pieces)), whose node is the marker `flm.toc.marker`
+([`MARKER`](crate::stdlib::features::toc::MARKER)). The list that the feature builds holds
+three synthesized elements: the root `flm.toc`, holding one list `flm.toc.list`, whose
+entries `flm.toc.entry` each hold the entry's title and, where the heading has listed
+sub-headings, a list of them. The feature's general rules
+([`toc::rules`](crate::stdlib::features::toc::rules)), the same on every backend but the
+recomposed LaTeX, stage:
 
-- the root as a `block` of role `flm.toc`, with the kind token `toc` and the document
-  role `toc`;
+- the marker as a `block` of role `flm.toc`, with the kind token `toc` and the document
+  role `toc`, which holds the marker's content, then the root;
+- the root as the title of the table of contents, a `block-heading` named after its
+  heading kind, then the list;
 - each list as a `list` with the kind tokens `unnumbered` and `toc`, and an empty label
   for every entry;
 - each entry as a `link` of link kind `toc` to the heading's anchor, holding the heading's
   number (where it has one) in a span of role `flm.toc.entry.number`, a space, and the
-  entry's title; then the list of sub-entries, where there is one. The number is the
-  heading's number alone, without the word and the delimiters a reference writes (`1.2`,
-  not `§ 1.2`). An entry whose heading has no anchor (in a registry without the `refs`
-  feature) holds the same content without the link.
+  entry's title in a span of role `flm.toc.entry.title`; then the list of sub-entries,
+  where there is one. The number is the heading's number alone, without the word and the
+  delimiters a reference writes (`1.2`, not `§ 1.2`). An entry whose heading has no anchor
+  (in a registry without the `refs` feature) holds the same content without the link.
 
-This backend prints the root's list as every list whose labels are all empty: one entry
-per paragraph, at the left margin, the entries one blank line apart. A nested list is
-printed the same way, after the entry that holds it, so the nesting shows only through
-the numbers. For `\section{One}`, `\subsection{Two}` and `\section{Three}` under
-numbering:
+The heading of the table of contents has the four settings and the two forms of **The
+heading of a list** in [Xnotes](#xnotes) above, in the feature's configuration
+([`TocConfig`](crate::stdlib::features::toc::TocConfig)): its title is `Contents` and its
+heading kind `backmatter` by default. With `document_heading` set to `true`, the marker
+holds the heading, which stands before the content, and the root is written without a
+title. The feature has a second rule for the root, `flm.toc.lower.untitled`
+([`UNTITLED_RULE`](crate::stdlib::features::toc::UNTITLED_RULE)), which stages the list
+without the title. It applies only where the plan request prefers it ([Choosing a rule per
+backend](#choosing-a-rule-per-backend)), such as for a compose template that shows the
+table of contents under a label of its own. A heading of the document stands in the block
+under this rule too.
+
+This backend prints the title as every heading of its level, and the root's list as every
+list whose labels are all empty: one entry per paragraph, at the left margin, the entries
+one blank line apart. A nested list is printed the same way, after the entry that holds it,
+so the nesting shows only through the numbers. For `\section{One}`, `\subsection{Two}` and
+`\section{Three}` under numbering:
 
 ```text
+Contents
+========
+
 1 One
 
 1.1 Two
@@ -2109,9 +2426,11 @@ No other node gets a style mark. A superscript or subscript span gets none, sinc
 emitter already writes its text in Unicode superscript or subscript forms.
 
 The style marks differ from the position marks in one respect: they are recorded inside
-pieces too (the title, the list of notes, the bibliography, the table of contents), so a
-piece shows the same styles as the document's content. A position mark addresses a node of
-a document tree, which a piece is not part of; a style mark needs no address.
+every piece, so a piece shows the same styles as the document's content. A position mark
+addresses a node of a document tree: it is recorded inside a piece that is a tree of the
+document (the table of contents, the list of notes, the bibliography), and not inside a
+value (the title, the abstract), which is not part of any tree; a style mark needs no
+address.
 
 The emitter prints the label of a list entry and a decoration (a run-in heading, a theorem's
 heading) as one piece of flattened text. The styled nodes inside that text still get style
@@ -2142,9 +2461,12 @@ rule (a whole number), `href` for a link, `bytes` (the byte range, as two number
 `start` and `end` (the line and column range, written `line:col`). The line and the column
 count as those of the position marks, which the projection holds in the list `marks` in
 the same form: both from 0, the column in display columns. A position mark's entry also
-holds `addr`, its lowered node's address in its display form (`tree#0/5`); an extension's
-stage that reads the lowered trees `flm.lowered.text` gets the node itself with their
-method `node_at`.
+holds `addr`, the address of its lowered node, written as `lowered:tree#0/13`: the word
+`lowered`, the document tree, and the index of the node in the lowered form of this tree.
+The nodes of a lowered tree are numbered separately from the nodes of the document's tree:
+`tree#0/13`, as the data of other tables writes it, is the address of a node of the
+document's tree. An extension's stage that reads the lowered trees `flm.lowered.text` gets
+the node itself with their method `node_at`.
 
 ### The depth limit and the worker thread
 
@@ -2758,8 +3080,9 @@ A heading set on a line of its own (`flm.pres.block-heading`) is written as `<h1
 ([`heading_depth`](crate::stdlib::backends::pres::heading_depth)). A heading's level is
 a number counted from zero, smaller for outer headings; the root heading level says which
 level the page writes as its first-level heading. The five heading kinds of the standard
-package, `section` to `subparagraph`, are levels 1 to 5, and a host may declare kinds of
-its own, deeper ones and a kind at level 0 above the sections
+package that have a command, `section` to `subparagraph`, are levels 1 to 5, the heading
+kind `backmatter` of the headings of the lists and of the table of contents is level 1, and
+a host may declare kinds of its own, deeper ones and a kind at level 0 above the sections
 ([`HeadingsConfig`](crate::stdlib::features::headings::HeadingsConfig)). Under the default
 root, a section is `<h1>`; with a root of 0, a chapter kind declared at level 0 is `<h1>`
 and a section `<h2>`; with a root of 2, the subsections of one section are the page's
@@ -2774,7 +3097,10 @@ report it, because the root heading level is a render option.
 
 Three attributes are written on every heading, regardless of its tag: `data-flm-heading`, the
 name of its heading kind (`section`); `data-flm-level`, its own level; and `data-flm-toc`,
-`true` or `false`, whether it is listed in a table of contents. A heading of a run-in kind
+`true` or `false`, whether it is listed in a table of contents. A heading inside a
+synthesized value, such as one written in a piece's template, carries the value its
+heading kind and its options give, but no table of contents lists it ([Reading tables
+inside a piece](#pieces)). A heading of a run-in kind
 (below) carries the same attributes, and its anchor as `id`, on the `<span>` that holds its
 title.
 
@@ -2786,9 +3112,11 @@ level. The mapping chooses the tag and nothing else: the attributes are the same
 stylesheet or a script that selects `[data-flm-heading="section"]` works with any tag, and
 a heading above the root is reported regardless of its tag. A mapped tag that is not a valid tag
 name is reported as `flm.html.invalid-name`, and the heading is written with the tag of its
-level. The title above a list of xnotes ([Xnotes in HTML](#xnotes-in-html) below) is a
-heading of the heading kind `xnotes` for every xnote kind, so mapping `xnotes` to `h3`
-writes every such title as `<h3>`.
+level. The title above a list of xnotes, above the list of cited works or above the table of
+contents ([Xnotes in HTML](#xnotes-in-html), [Citations in HTML](#citations-in-html) and
+[The table of contents in HTML](#the-table-of-contents-in-html) below) is named after the
+list's heading kind, `backmatter` by default, so mapping `backmatter` to `h3` writes
+every such title as `<h3>`, with every heading of that kind.
 
 The heading's `id` is its **anchor**
 ([`ANCHORS`](crate::stdlib::features::refs::ANCHORS)), computed for every backend by the
@@ -2826,8 +3154,11 @@ receives the stop after it. A host or an extension that needs headings written
 differently registers a lowering rule or a stage of its own ([lowering
 rules](crate::guide::extending#lowering-rules)).
 
-**Numbered headings.** A numbered heading carries its number inside the heading, before
-the title. What precedes the title is written by the heading kind's title number format
+**The title and the number of a heading.** The title of every heading, a run-in heading
+and the title of a list of notes, of the list of cited works or of the table of contents
+included, is a `<span>` with the class of the role `flm.heading.title`. A numbered heading
+carries its number inside the heading, before the title. What precedes the title is written
+by the heading kind's title number format
 ([`HeadingDecl::title_number_format`](crate::stdlib::features::headings::HeadingDecl::title_number_format),
 `#{number}. ` by default); in it, the number alone is a `<span>` with the class of the role
 `flm.heading.number`, and the rest is ordinary text:
@@ -2835,7 +3166,8 @@ the title. What precedes the title is written by the heading kind's title number
 ```html
 <h1 class="flm-pres-block--heading" id="sec-intro" data-flm-heading="section"
   data-flm-level="1" data-flm-toc="true"><span
-  class="flm-pres-span flm-heading-number">1</span>. Introduction</h1>
+  class="flm-pres-span flm-heading-number">1</span>. <span
+  class="flm-pres-span flm-heading-title">Introduction</span></h1>
 ```
 
 (The page writes this on one line; it is broken here to fit.) The number is part of the
@@ -2846,6 +3178,20 @@ headings after it continue from the last number given; it is still listed in a t
 contents (`data-flm-toc="true"`) unless it also says `toc=false`. Whether headings are
 numbered at all is decided by the document: every heading counter is off unless the
 document turns it on (the [numbering guide](crate::guide::numbering)).
+
+Where the plan request prefers the rule
+[`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE) for the `html`
+backend, the title number format is not written, and the element holds the two spans alone:
+
+```html
+<h1 class="flm-pres-block--heading" id="sec-intro" data-flm-heading="section"
+  data-flm-level="1" data-flm-toc="true"><span
+  class="flm-pres-span flm-heading-number">1</span><span
+  class="flm-pres-span flm-heading-title">Introduction</span></h1>
+```
+
+A compose template that prefers this rule joins the number and the title itself, for
+instance with a stylesheet that sets the number in a column of its own.
 
 ### References in HTML
 
@@ -2922,10 +3268,10 @@ class and then the name of its theorem kind. Its heading is the run-in decoratio
 start of its first paragraph, of role `flm.theorems.theorem.heading`, holding the name in a span of role `flm.theorems.name` and
 the title in a span of role `flm.theorems.title`, joined as the theorem class's heading
 template says; the stop after the heading is written by the backend, as for a run-in
-heading:
+heading. A theorem written with `\label{thm:a}` gives:
 
 ```html
-<div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
+<div class="flm-pres-block flm-theorems-theorem" id="thm-a" data-flm-kind="theoremlike theorem">
   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
 </div>
 ```
@@ -2936,7 +3282,7 @@ decoration (`flm.pres.deco.final`) at the end of the last paragraph:
 
 ```html
 <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
+  <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#thm-a" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 </div>
 ```
 
@@ -3147,13 +3493,15 @@ tokens, and the anchor of its reference point as its `id`. Its content is a `<di
 `flm.floats.float.content`. The line under the content, written when the float is numbered
 or has a caption, is a block of role `flm.floats.float.caption`, written as a
 `<figcaption>` and placed last in the `<figure>` regardless of the order in the source; its one
-paragraph holds the number in a span of role `flm.floats.float.number`:
+paragraph holds the number in a span of role `flm.floats.float.number` and the caption's
+text in a span of role `flm.floats.float.text`. A figure written with
+`\label{figure:photo}` gives:
 
 ```html
-<figure class="flm-pres-block flm-floats-float" id="figure-2" data-flm-kind="figure numbered">
+<figure class="flm-pres-block flm-floats-float" id="figure-photo" data-flm-kind="figure numbered">
   <div class="flm-pres-block flm-floats-float-content"><img class="flm-pres-block flm-pres-image" src="b.png"></div>
   <figcaption class="flm-pres-block flm-floats-float-caption" data-flm-kind="figure numbered">
-    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;2</span>: A photo</p>
+    <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;2</span>: <span class="flm-pres-span flm-floats-float-text">A photo</span></p>
   </figcaption>
 </figure>
 ```
@@ -3199,9 +3547,10 @@ every reference point without a label. A mark style that a host configures is us
 too: the mark style `[#{arabic}]` writes `<sup …><a …>[1]</a></sup>`.
 
 **The list** of an xnote kind is placed after the trees, inside `<main>` (see
-[`Piece`](crate::core::piece::Piece)). It is a block of the document role `doc-endnotes` carrying the kind
-tokens `xnotes` and the kind's name, holding the title as a block heading and a labeled
-list whose entries carry the xnotes' identifiers. The last paragraph of each entry ends,
+[`Piece`](crate::core::piece::Piece)), or at the command `\printxnotes` that places it.
+It is a block of the document role `doc-endnotes` carrying the kind tokens `xnotes` and
+the kind's name, holding the heading of the list as a block heading and a labeled list
+whose entries carry the xnotes' identifiers. The last paragraph of each entry ends,
 after a space, with the link back to the mark: its document role is `doc-backlink`, its
 accessible name is `Back to ` followed by the xnote's name as a reference writes it, and
 its text is the kind's [`backlink`](crate::stdlib::features::xnotes::XnoteKind::backlink)
@@ -3211,7 +3560,7 @@ back's name uses its usual word. A list of footnotes with two entries:
 
 ```html
 <div class="flm-pres-block flm-xnotes-footnote-list" role="doc-endnotes" data-flm-kind="xnotes footnote">
-  <h2 class="flm-pres-block--heading" data-flm-heading="xnotes" data-flm-level="2" data-flm-toc="false">Footnotes</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">Footnotes</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered xnotes footnote labeled">
     <li id="fn-1"><span class="flm-pres-list-label"><sup class="flm-pres-span flm-xnotes-entry-mark" data-flm-style="superscript">1</sup></span>
       <p class="flm-pres-par">Except the empty one, which we exclude by convention. <a class="flm-pres-link" href="#fnref--1yuhk" role="doc-backlink" aria-label="Back to Footnote 1" data-flm-kind="xnote-back">↩</a></p>
@@ -3228,18 +3577,22 @@ The kind token `labeled` lays the list out as every labeled list is laid out ([T
 stylesheets this backend ships](#the-stylesheets-this-backend-ships) below). The list of an unnumbered kind carries
 `unnumbered` instead of `numbered`, and its labels are the kind's fixed mark. An entry
 whose content ends with a list has its link back in a paragraph of its own after that
-list; a kind whose `backlink` text is empty writes no link back. The title is written
-with the tag of its level, or with the tag that the render option
-[`heading_tags`](crate::stdlib::backends::html::HtmlRenderOptions::heading_tags) maps
-`xnotes` to ([Headings in HTML](#headings-in-html) above).
+list; a kind whose `backlink` text is empty writes no link back. The heading of the list,
+the title of the list or a heading of the document (**The heading of a list** in
+[Xnotes](#xnotes) above), carries the name of its heading kind, `backmatter` by default,
+in `data-flm-heading`. It is written with the tag of its level, or with the tag that the
+render option
+[`heading_tags`](crate::stdlib::backends::html::HtmlRenderOptions::heading_tags) maps its
+heading kind to ([Headings in HTML](#headings-in-html) above).
 
 **An xnote shown in place** whose content is inline is one span at the place where the
 xnote is written. The span carries the xnote's identifier, the document role
 `doc-footnote` and the kind tokens, and holds the mark's `<sup>` with no link (the xnote
-is right there) and no bracket text:
+is right there), then the content in a `<span>` of role `flm.xnotes.xnote.content`, and no
+bracket text:
 
 ```html
-…every case. <span class="flm-pres-span flm-xnotes-xnote-inplace" id="fn-1" role="doc-footnote" data-flm-kind="xnotes footnote"><sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript">1</sup>Except the empty one, which we exclude by convention.</span> The next…
+…every case. <span class="flm-pres-span flm-xnotes-xnote-inplace" id="fn-1" role="doc-footnote" data-flm-kind="xnotes footnote"><sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript">1</sup><span class="flm-pres-span flm-xnotes-xnote-content">Except the empty one, which we exclude by convention.</span></span> The next…
 ```
 
 An xnote shown in place whose content holds paragraphs is a block: it stands between the
@@ -3292,29 +3645,33 @@ assemble a page of its own around the HTML of the trees.
 The table of contents ([`toc`](crate::stdlib::features::toc); [The table of
 contents](#the-table-of-contents) under the plain-text backend above) is written on the
 page with the same presentation elements as on every other output, each written as its
-row of the HTML contract says. Three rows decide its markup:
+row of the HTML contract says. Four rows decide its markup:
 
-- The root is a block of role `flm.toc`, which the contract's tag table writes as a
-  `<nav>` ([`BLOCK_TAGS`](crate::stdlib::backends::html::conventions::BLOCK_TAGS)), carrying the
-  document role `doc-toc`, the document role that the digital-publishing roles define for a
-  table of contents.
+- The table of contents is a block of role `flm.toc`, which the contract's tag table writes
+  as a `<nav>` ([`BLOCK_TAGS`](crate::stdlib::backends::html::conventions::BLOCK_TAGS)),
+  carrying the document role `doc-toc`, the document role that the digital-publishing roles
+  define for a table of contents.
+- Its title is a heading element of the level of its heading kind, `<h1>` by default, without
+  an `id` ([Headings in HTML](#headings-in-html) above).
 - Each list is a `<ul>` with the kind tokens `unnumbered` and `toc`. Its labels are empty,
   so no label span is written.
 - Each entry is an `<li>` holding a link to its heading's anchor, of link kind `toc`; inside
   the link stand the number, in a `<span>` of role `flm.toc.entry.number`, a space, and the
-  title. The list of sub-entries follows the link, inside the same `<li>`. The `<li>`
-  carries the level of its heading as `data-flm-level`, the attribute the heading itself
-  carries, so that one selector, such as `[data-flm-level="1"]`, matches the headings of
-  level 1 in the content and their entries in the table of contents.
+  title, in a `<span>` of role `flm.toc.entry.title`. The list of sub-entries follows the
+  link, inside the same `<li>`. The `<li>` carries the level of its heading as
+  `data-flm-level`, the attribute the heading itself carries, so that one selector, such as
+  `[data-flm-level="1"]`, matches the headings of level 1 in the content and their entries
+  in the table of contents.
 
 For `\section{One}` and `\subsection{Two}` under numbering:
 
 ```html
 <nav class="flm-pres-block flm-toc" role="doc-toc" data-flm-kind="toc">
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">Contents</span></h1>
   <ul class="flm-pres-list" data-flm-kind="unnumbered toc">
-    <li data-flm-level="1"><a class="flm-pres-link" href="#sec--One" data-flm-kind="toc"><span class="flm-pres-span flm-toc-entry-number">1</span> One</a>
+    <li data-flm-level="1"><a class="flm-pres-link" href="#sec--One" data-flm-kind="toc"><span class="flm-pres-span flm-toc-entry-number">1</span> <span class="flm-pres-span flm-toc-entry-title">One</span></a>
       <ul class="flm-pres-list" data-flm-kind="unnumbered toc">
-        <li data-flm-level="2"><a class="flm-pres-link" href="#sec--Two" data-flm-kind="toc"><span class="flm-pres-span flm-toc-entry-number">1.1</span> Two</a></li>
+        <li data-flm-level="2"><a class="flm-pres-link" href="#sec--Two" data-flm-kind="toc"><span class="flm-pres-span flm-toc-entry-number">1.1</span> <span class="flm-pres-span flm-toc-entry-title">Two</span></a></li>
       </ul>
     </li>
   </ul>
@@ -3328,18 +3685,18 @@ content without the link. A reference or an xnote mark inside a title is written
 HTML contract](#the-html-contract) above). The anchors are the headings' own (`#sec--One` is the anchor that the
 `headings` feature derives from the title `One`).
 
-On the page assembled by the library, the table of contents is placed inside `<main>`
-before the trees, after the metadata's pieces, as every piece placed before the content
-is ([Pieces](#pieces)). A compose template of a host places it where it chooses: the
-program's compose template `simple` places it inside `<main>`, between the page's header
-and the content, inside the `<div id="flm-region-flm.toc">` that wraps every piece.
+On the page assembled by the library, the table of contents is placed inside `<main>` before
+the trees, after the metadata's pieces, as every piece placed before the content is
+([Pieces](#pieces)). A compose template of a host places it where it chooses: the program's
+compose template `simple` places it inside `<main>`, before the content, after the page's
+header and the abstract, inside the `<div id="flm-region-flm.toc">` that wraps every piece.
 
 **The stylesheet** `flm.toc.style` ([`toc::html`](crate::stdlib::features::toc::html))
-belongs to the `toc` feature and is required by the feature's general rule of the root, so a page
-without a table of contents does not carry it. It removes the list markers and the lists'
-own margins and padding, indents each nested list by one step, and leaves a space below
-the table; the space after an entry's number is the text the entry writes, not a rule of
-the stylesheet. Its custom properties:
+belongs to the `toc` feature and is required by the feature's two rules of the root, so a
+page without a table of contents does not carry it. It removes the list markers and the
+lists' own margins and padding, indents each nested list by one step, and leaves a space
+below the table; the space after an entry's number is the text the entry writes, not a
+rule of the stylesheet. Its custom properties:
 
 | property | default | what it changes |
 |---|---|---|
@@ -3396,14 +3753,17 @@ A citation mark inside content that a reference shows again, such as a heading t
 by a `\ref`, is inside the reference's link; its numbers, which are links inside that
 link, are written as their text ([How each element is written](#how-each-element-is-written) above).
 
-The list of cited works is placed after the lists of xnotes: a `<div>` of the document role
-`doc-bibliography` holding the title as a heading and a labeled list whose entries carry
-the works' identifiers. The entries carry no document role, since the
-digital-publishing role once defined for a bibliography entry is deprecated:
+The list of cited works is placed after the lists of xnotes, or at the command
+`\printbibliography` that places it: a `<div>` of the document role `doc-bibliography`
+holding the heading of the list and a labeled list whose entries carry the works'
+identifiers. The heading carries the name of its heading kind, `backmatter` by default,
+as the heading of a list of xnotes does ([Xnotes in HTML](#xnotes-in-html) above). The
+entries carry no document role, since the digital-publishing role once defined for a
+bibliography entry is deprecated:
 
 ```html
 <div class="flm-pres-block flm-citations-bibliography" role="doc-bibliography" data-flm-kind="citations">
-  <h2 class="flm-pres-block--heading" data-flm-heading="citations" data-flm-level="2" data-flm-toc="false">References</h2>
+  <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">References</span></h1>
   <ol class="flm-pres-list" data-flm-kind="numbered citations labeled">
     <li id="citation-1"><span class="flm-pres-list-label"><span class="flm-pres-span flm-citations-entry-number">[1]</span></span>
       <p class="flm-pres-par">D. Knuth, <em class="flm-pres-span" data-flm-style="emph">The Art of Computer Programming</em>, 1984</p>
@@ -3413,15 +3773,23 @@ digital-publishing role once defined for a bibliography entry is deprecated:
 ```
 
 **The stylesheet** `flm.citations.style` belongs to the `citations` feature and is
-required by the rules of `\cite` and `\R` for this backend, so a page with no citation
-does not carry it. It keeps a raised citation mark from moving its line away from the
-line above, and nothing more; a mark wraps where text wraps. The raising itself is done by
-the core stylesheet, for every span of the superscript display style. Its one custom
-property:
+required by the rules of `\cite`, of `\R` and of the list of cited works for this
+backend, so a page with no citation does not carry it. It has two rules:
+
+- It keeps a raised citation mark from moving its line away from the line above; a mark
+  wraps where text wraps. The raising itself is done by the core stylesheet, for every
+  span of the superscript display style.
+- It leaves a space above the list of cited works, which sets the list apart from what
+  comes before it on the page. The list's heading is the first child of the list's block
+  and takes no space above it, as the stylesheet `flm.html.style.headings` sets for every
+  heading that is the first child of its container.
+
+Its custom properties:
 
 | property | default | what it changes |
 |---|---|---|
 | `--flm-citations-raised-line-height` | `0` | the line height of a raised citation mark, which keeps its line from moving away from the line above |
+| `--flm-citations-list-space` | `2em` | the space above the list of cited works |
 
 ### Verbatim content in HTML
 
@@ -3849,7 +4217,8 @@ two stages of the [pieces](crate::core::piece::Piece), the definitions stage and
 2. `flm.html.pieces`: the shared pieces stage, set up for this backend, writes the
    lowered pieces into `flm.lowered.html.pieces`.
 3. `flm.html.emit` ([`HtmlEmitStage`](crate::stdlib::backends::html::HtmlEmitStage)),
-   once per tree, writes that tree's HTML into the table `flm.output.html`
+   once per tree of the document's content (the own tree of a piece is written as its
+   piece, in step 4), writes that tree's HTML into the table `flm.output.html`
    ([`HtmlFragments`](crate::stdlib::backends::html::HtmlFragments)) as an
    [`HtmlFragment`](crate::stdlib::backends::html::HtmlFragment): the HTML as a list of
    **segments** (bytes, or another tree placed at that point) together with the
@@ -3873,8 +4242,9 @@ two stages of the [pieces](crate::core::piece::Piece), the definitions stage and
    document, makes the page's [output regions](crate::core::region::Regions) and writes
    them into the table `flm.output.html.regions`
    ([`REGIONS`](crate::stdlib::backends::html::REGIONS)): the content, with each placed
-   tree written where it was placed; each piece; the stylesheets and the scripts, one part
-   per element written for a definition; the words of the page's title; and the language.
+   tree written where it was placed; each piece, with each tree that its own tree places
+   written there; the stylesheets and the scripts, one part per element written for a
+   definition; the words of the page's title; and the language.
 7. `flm.html.final.singlefile`
    ([`HtmlFinalStage`](crate::stdlib::backends::html::HtmlFinalStage)), once per
    document, is the backend's final stage. It assembles the page from the regions and
@@ -3898,8 +4268,8 @@ The page that the final stage assembles is a complete HTML document, made of:
   option `title`;
 - `<body>`, holding `<main class="flm-content" id="flm-content">` and then the scripts the
   document requires. `<main>` holds the pieces placed before the content, the trees' HTML
-  in document order (a placed tree written where it was placed), and the pieces placed
-  after the content.
+  in document order, and the pieces placed after the content; a placed tree is written
+  where it was placed, also inside a piece.
 
 A page is something a person can open in a browser and a validator can check. An embedder
 that wants only the HTML of the content reads the tables `flm.output.html`,
@@ -3928,7 +4298,8 @@ The conditions this backend reports:
   thread](crate::lang::guard::on_worker_thread);
 - `flm.html.missing-subtree` and `flm.html.subtree-cycle`, from the regions stage, for a
   placed tree that has no HTML or that is already being written;
-- `flm.html.piece-placement`, from the pieces' emit stage, for a piece that places a tree;
+- `flm.html.piece-placement`, from the pieces' emit stage, for a piece that is a value and
+  places a tree;
 - `flm.html.unknown-requirement`, `flm.html.unknown-definition` and
   `flm.html.definition-not-inlinable` ([Style and script definitions](#style-and-script-definitions) below);
 - `flm.html.stage-failed`, when a stage of this backend cannot read or write a table it
@@ -4175,19 +4546,21 @@ pieces](#style-identifiers-and-definition-pieces)):
   content ([Floats in HTML](#floats-in-html) above);
 - the `cells` feature's `flm.cells.style`: a table's rules and its cells (below);
 - the `citations` feature's `flm.citations.style`: a raised citation mark kept from moving
-  its line ([Citations in HTML](#citations-in-html) above);
-- the `metadata` feature's `flm.metadata.style`: the document's title large and bold, and the
-  authors and the date indented under the title, the authors one below the other, an
+  its line, and the space above the list of cited works ([Citations in
+  HTML](#citations-in-html) above);
+- the `metadata` feature's `flm.metadata.style`: the document's title large and bold, and
+  the authors and the date indented under the title, the authors one below the other, an
   author's affiliations, email address and notes smaller than the name, wherever the page
-  places them, whatever the compose template. Its custom properties are
-  `--flm-metadata-title-size` (`2rem`), `--flm-metadata-title-line-height` (`1.3em`) and
-  `--flm-metadata-title-space-below` (`0.8em`) for the title; `--flm-metadata-line-size`
-  (`1.1rem`), `--flm-metadata-line-height` (`1.3`), `--flm-metadata-line-indent` (`2em`) and
+  places them, whatever the compose template. The stylesheet sets no look for the abstract
+  and for the other pieces of the metadata, whose paragraphs are those of the content. Its
+  custom properties are `--flm-metadata-title-size` (`2rem`),
+  `--flm-metadata-title-line-height` (`1.3em`) and `--flm-metadata-title-space-below`
+  (`0.8em`) for the title; `--flm-metadata-line-size` (`1.1rem`),
+  `--flm-metadata-line-height` (`1.3`), `--flm-metadata-line-indent` (`2em`) and
   `--flm-metadata-line-space` (`0.5em`, the space above the authors and above the date, and
-  between two authors) for the authors and the date; and
-  `--flm-metadata-author-detail-size` (`0.85em`) for an author's affiliations, email address
-  and notes.
-  The rule under the header that holds them on the default page is the compose template's.
+  between two authors) for the authors and the date; and `--flm-metadata-author-detail-size`
+  (`0.85em`) for an author's affiliations, email address and notes. The rule under the
+  header that holds them on the default page is the compose template's.
 
 [`stdlib::add_features`](crate::stdlib::add_features) adds these features before the
 backends, so their stylesheets are registered first and are written first in a page's
@@ -4395,7 +4768,7 @@ plans.
 | `run_in_stop` | `.` | the stop written after a run-in heading's title; the empty text writes none |
 | `definitions` | empty | what the host puts in place of a definition's declared content ([Style and script definitions](#style-and-script-definitions) above) |
 | `required_definitions` | empty | the identifiers of the definitions the host requires for the page as a whole, beside those the content requires; each is written once in the page |
-| `heading_tags` | empty | the tag of the headings of each listed heading kind ([Headings in HTML](#headings-in-html) above); the name `xnotes` gives the tag of the title above a list of xnotes |
+| `heading_tags` | empty | the tag of the headings of each listed heading kind ([Headings in HTML](#headings-in-html) above); the title above a list of xnotes, above the list of cited works or above the table of contents is named after the list's heading kind, `backmatter` by default |
 | `root_heading_level` | 1 | the heading level written as `<h1>`; each deeper level one tag deeper, down to `<h6>`; a heading above it is an Error and is written as `<h1>` ([Headings in HTML](#headings-in-html) above) |
 
 One more render option of this backend is not among these settings keys:
@@ -4422,11 +4795,13 @@ together with this one is refused when the plan is built.
 ```rust
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html;
 use flm_core::stdlib::backends::latex_recomposed;
 use flm_core::stdlib::backends::text::TEXT_DOCUMENT;
@@ -4465,12 +4840,12 @@ let fragment =
     parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())?;
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none())?;
+let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), Arc::new(plan), Externals::none())?;
 run.execute(&RunOptions::new())?;
 let set = run.table(html::DOCUMENT)?.expect("written");
 let page = std::str::from_utf8(set.entry().unwrap().as_bytes().unwrap()).unwrap();
 assert!(page.starts_with("<!DOCTYPE html>"));
-assert!(page.contains("<h1 class=\"flm-pres-block--heading\" id=\"sec-sums\" data-flm-heading=\"section\" data-flm-level=\"1\" data-flm-toc=\"true\">Sums</h1>"));
+assert!(page.contains("<h1 class=\"flm-pres-block--heading\" id=\"sec-sums\" data-flm-heading=\"section\" data-flm-level=\"1\" data-flm-toc=\"true\"><span class=\"flm-pres-span flm-heading-title\">Sums</span></h1>"));
 assert!(page.contains("<a class=\"flm-pres-link\" href=\"#sec-sums\" data-flm-kind=\"ref\">Sums</a>"));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -4662,7 +5037,7 @@ command's line, and is never broken across lines. Its values are of five sorts:
   `kinds={theoremlike theorem}`.
 - **Content** (a heading's alternate title, a list entry's label, an image's alternative
   text) is lowered like any other content and written as LaTeX, always in braces:
-  `alternate={\flmxSpan[role=flm.heading.number]{2}. Short \flmxSpan[style=emph]{title}}`.
+  `alternate={\flmxSpan[role=flm.heading.number]{2}. \flmxSpan[role=flm.heading.title]{Short \flmxSpan[style=emph]{title}}}`.
 - **Text computed by the emitter** (a heading's `plain` and `number`) is written as
   escaped document text, in braces: `plain={3.1. Salt \& pepper}`.
 - An **address** (`href`) is written in braces, with `#`, `%` and `\` escaped and `~`
@@ -4828,14 +5203,14 @@ own; a template that needs deeper lists defines `flmxList` otherwise.
 ### Headings in the rendered LaTeX
 
 A heading ([`headings`](crate::stdlib::features::headings)) is written
-`\flmxHeading[…]{<title>}` on a line of its own. FLM numbers the heading itself: the
-number stands in the title, in a span of role `flm.heading.number`, followed by the rest of
-the kind's title template, and no LaTeX counter is stepped (`\section` and `secnumdepth`
-play no part). From the headings golden test:
+`\flmxHeading[…]{<title>}` on a line of its own. FLM numbers the heading itself, and no
+LaTeX counter is stepped (`\section` and `secnumdepth` play no part): the argument holds the
+number in a span of role `flm.heading.number`, the rest of the kind's title template, and
+the title in a span of role `flm.heading.title`. From the headings golden test:
 
 ```latex
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec-alt, number={2}, plain={2. Short title}, alternate={\flmxSpan[role=flm.heading.number]{2}. Short \flmxSpan[style=emph]{title}}]{\flmxSpan[role=flm.heading.number]{2}.
-A long and \flmxSpan[style=emph]{fancy} title}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec-alt, number={2}, plain={2. Short title}, alternate={\flmxSpan[role=flm.heading.number]{2}. \flmxSpan[role=flm.heading.title]{Short \flmxSpan[style=emph]{title}}}]{\flmxSpan[role=flm.heading.number]{2}.
+\flmxSpan[role=flm.heading.title]{A long and \flmxSpan[style=emph]{fancy} title}}
 ```
 
 Its keys:
@@ -4850,8 +5225,9 @@ Its keys:
   delimiters around it (`2`, `3.1`), where the document numbered the heading; it also
   stands in the title;
 - `plain`: the characters of the alternate title as plain text, the number included, with
-  runs of white space collapsed; always written, empty for an empty title; a bookmark and
-  the name that `\nameref` prints read it;
+  runs of white space collapsed; one space stands between the number and the title where
+  nothing stands between their two spans; always written, empty for an empty title; a
+  bookmark and the name that `\nameref` prints read it;
 - `alternate`: the *alternate title*, as content: the title as it is shown away from the
   heading, in a running head for instance. FLM composes it as it composes the title, the
   number included, from the alternative title where the author wrote `alt=` on the
@@ -4861,7 +5237,11 @@ Its keys:
 
 A template lays out the number and the title separately either from the keys (with
 `\flmxKey{number}`, the span of role `flm.heading.number` registered to write nothing) or
-by registering that span's role.
+by registering the roles of the two spans. Where the plan request prefers the rule
+[`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE) for this backend,
+the title and the alternate title hold the two spans with nothing between them, and the
+template joins them. The key `plain`, which a PDF bookmark and `\nameref` show, holds one
+space between the number and the title (`2 Short title`).
 
 **A run-in heading.** A heading kind configured as run in is written inside a run-in
 decoration at the start of the next paragraph, as `\flmxRuninHeading`, with the same keys
@@ -4869,8 +5249,8 @@ and the key `stop`, the punctuation after the title (the render option `run_in_s
 `.` by default, left out where the title already ends in sentence punctuation):
 
 ```latex
-\flmxDecoRunin[role=flm.heading.runin, stop={.}]{\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, number={a}, plain={a. A run-in title}, alternate={\flmxSpan[role=flm.heading.number]{a}. A run-in title}, stop={.}]{\flmxSpan[role=flm.heading.number]{a}.
-A run-in title}}Text after it, see \flmxLink[kind=ref, href={\#sec-a}, target=sec-a]{§ a}.
+\flmxDecoRunin[role=flm.heading.runin, stop={.}]{\flmxRuninHeading[kind=paragraph, level=4, toc=true, anchor=sec-a, number={a}, plain={a. A run-in title}, alternate={\flmxSpan[role=flm.heading.number]{a}. \flmxSpan[role=flm.heading.title]{A run-in title}}, stop={.}]{\flmxSpan[role=flm.heading.number]{a}.
+\flmxSpan[role=flm.heading.title]{A run-in title}}}Text after it, see \flmxLink[kind=ref, href={\#sec-a}, target=sec-a]{§ a}.
 ```
 
 **FLM's part of a heading.** Where a heading's title is typeset, the style file places
@@ -4960,9 +5340,12 @@ and `\markright{#1}` at level 1, and sets no mark at the other levels;
 `\flmxDefineRunningHeadDefault{}` sets no running head at all. A template therefore changes
 the look of a heading without changing its running head, and the other way around.
 
-The span of role `flm.heading.number` is written as it stands by default (the title
-template supplies the separator after it); a template changes it with
-`\flmxDefineSpan{flm.heading.number}{…}`.
+The spans of roles `flm.heading.number` and `flm.heading.title` are written as they stand by
+default; a template changes them with `\flmxDefineSpan{flm.heading.number}{…}` and
+`\flmxDefineSpan{flm.heading.title}{…}`. The title template of the heading kind supplies what
+stands between the two spans, for instance `. `. Where the plan request prefers the rule
+[`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE) for this backend,
+nothing stands between them.
 
 ### Links, the table of contents and page numbers in the rendered LaTeX
 
@@ -5015,23 +5398,25 @@ the style file is loaded, or with `\hypersetup` in the same hook. A template tha
 
 **The table of contents.** FLM builds the table of contents itself, as the piece `flm.toc`
 of the [`toc`](crate::stdlib::features::toc) feature; nothing of LaTeX's own
-table-of-contents machinery is used. It is a block of role `flm.toc` and kind token `toc`
-holding nested lists of kind tokens `unnumbered toc`, one entry per listed heading; an
-entry holds a link of kind `toc` to the heading, whose content is the heading's number in
-a span of role `flm.toc.entry.number`, a space and the title. From the table-of-contents
-golden test:
+table-of-contents machinery is used, neither `\tableofcontents` nor the title
+`\contentsname`. It is a block of role `flm.toc` and kind token `toc` holding its title,
+`Contents` by default, and nested lists of kind tokens `unnumbered toc`, one entry per
+listed heading; an entry holds a link of kind `toc` to the heading, whose content is the
+heading's number in a span of role `flm.toc.entry.number`, a space and the title in a span
+of role `flm.toc.entry.title`. From the table-of-contents golden test:
 
 ```latex
 \begin{flmxBlock}[role=flm.toc, kinds={toc}, doc-role=toc]
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Contents}, alternate={\flmxSpan[role=flm.heading.title]{Contents}}]{\flmxSpan[role=flm.heading.title]{Contents}}
 \begin{flmxList}[kinds={unnumbered toc}, depth=1]
 \flmxItem
 \flmxLink[kind=toc, href={\#sec--Introduction}, target=sec--Introduction, shows-target=true]{\flmxSpan[role=flm.toc.entry.number]{1}
-Introduction}
+\flmxSpan[role=flm.toc.entry.title]{Introduction}}
 
 \begin{flmxList}[kinds={unnumbered toc}, depth=2]
 \flmxItem
 \flmxLink[kind=toc, href={\#sec--Background}, target=sec--Background, shows-target=true]{\flmxSpan[role=flm.toc.entry.number]{1.1}
-Background}
+\flmxSpan[role=flm.toc.entry.title]{Background}}
 ```
 
 The `depth` key of every list counts the nesting of lists from 1 at the outermost list. The
@@ -5039,16 +5424,20 @@ toc feature's definition piece defines:
 
 | role or kind | default |
 |---|---|
-| block role `flm.toc` | the title `\contentsname` as an unnumbered heading of level 0, then the lists |
+| block role `flm.toc` | a block of paragraphs, in which the title and the lists keep their own looks |
 | list kind token `toc` | one paragraph per entry, without a marker, indented by `\flmxTocIndent` (1.5em) for each level of depth past the first |
 | link kind `toc` | the title linked to the heading, a dotted leader, and the heading's page number, unlinked, flush right: `\hyperref[flmx:<target>]{#1}\nobreak\dotfill\nobreak\pageref*{flmx:<target>}` |
 | span role `flm.toc.entry.number` | the number followed by `\enspace` |
+| span role `flm.toc.entry.title` | the title as it stands |
 
-A heading without an anchor is listed without a link. A template changes the look with
+A heading without an anchor is listed without a link. The title is an unnumbered heading of
+the heading kind `backmatter` by default. A template gives it the look registered for its
+heading kind or for its level ([Headings in the rendered
+LaTeX](#headings-in-the-rendered-latex)). A template changes the look of the rest with
 `\flmxDefineBlock{flm.toc}{…}{…}`, `\flmxDefineList{toc}{…}{…}`,
 `\flmxDefineItem{toc}{…}`, `\flmxDefineLink{toc}{…}` (in which `\flmxKey{target}` is the
-heading's anchor), `\flmxDefineSpan{flm.toc.entry.number}{…}`, and the length
-`\flmxTocIndent`.
+heading's anchor), `\flmxDefineSpan{flm.toc.entry.number}{…}`,
+`\flmxDefineSpan{flm.toc.entry.title}{…}`, and the length `\flmxTocIndent`.
 
 **Page numbers.** Page numbers are the one fact FLM does not know. They reach the output
 through `\pageref` on the labels that every anchor writes. LaTeX therefore needs a second
@@ -5082,8 +5471,8 @@ source is written after the line's tag and its `\\`. From the mathematics golden
 
 ```latex
 \begin{equation*}\flmxTarget{eq-a}
-E = mc^2 \quad \text{where \(c\) is the speed of light}
-\tag*{(1)}\end{equation*}
+E = mc^2 \quad \text{where \(c\) is the speed of light}\tag*{(1)}
+\end{equation*}
 ...
 \begin{align*}\flmxTarget{eq-b}
 a &= b  \tag*{(2)}\\\flmxTarget{eq--4oomy}
@@ -5118,16 +5507,21 @@ every backend; the backend adds no policy of its own.
 **A kind collected in a list** (the placement `List`, the default of the standard
 `footnote` kind): the note's mark in the text is a superscript span of role
 `flm.xnotes.xnote.mark` holding a link of kind `xnote` to the note; the notes are the
-piece `flm.xnotes.<kind>.list`, placed after the content: a block of role
-`flm.xnotes.<kind>.list` and kind tokens `xnotes` and the kind's name, holding the kind's
-title as an unnumbered heading and a labeled list, each entry's label a superscript span
-of role `flm.xnotes.entry.mark`. From the golden test:
+piece `flm.xnotes.list.<kind>`, placed after the content or at the command `\printxnotes`
+that places it: a block of role `flm.xnotes.<kind>.list` and kind tokens `xnotes` and the
+kind's name, holding the heading of the list and a labeled list, each entry's label a
+superscript span of role `flm.xnotes.entry.mark`. By default, the heading is the kind's
+title, an unnumbered heading of the heading kind `backmatter` (**The heading of a list**
+in [Xnotes](#xnotes) above). A template gives it the look registered for its heading kind
+or for its level ([Headings in the rendered LaTeX](#headings-in-the-rendered-latex)), so
+that `\flmxDefineHeading{backmatter}{…}` changes the headings of the lists of notes, of the
+bibliography and of the table of contents alone. From the golden test:
 
 ```latex
 The claim holds in every case.\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote 1}]{1}}
 ...
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=2, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{1}}, anchor=fn-1]
 Except the empty one, which we exclude by convention.
@@ -5434,10 +5828,10 @@ the backend's own link definitions; neither feature has a definition piece. An u
 reference is a span of style `unresolved-reference` ([Decorations and the marks of what
 could not be written](#decorations-and-the-marks-of-what-could-not-be-written)).
 
-### The title, the authors and the date in the rendered LaTeX
+### The title, the authors, the date and the abstract in the rendered LaTeX
 
-The [`metadata`](crate::stdlib::features::metadata) feature places three pieces before
-the content, each a block of kind token `metadata` and of the role of what it shows:
+By default, the [`metadata`](crate::stdlib::features::metadata) feature places four pieces
+before the content, each a block of kind token `metadata` and of the role of what it shows:
 
 ```latex
 \begin{flmxBlock}[role=flm.metadata.title, kinds={metadata}]
@@ -5458,6 +5852,10 @@ Lovelace}}
 \begin{flmxBlock}[role=flm.metadata.date, kinds={metadata}]
 September 2026
 \end{flmxBlock}
+
+\begin{flmxBlock}[role=flm.metadata.abstract, kinds={metadata}]
+We describe a markup language.
+\end{flmxBlock}
 ```
 
 Each author is a group of lines (`flmxLines`): the name, each affiliation, the email
@@ -5465,15 +5863,24 @@ address (a link to `mailto:` and the address) and each note, each on a line of i
 span of its role, `flm.metadata.author.name`, `flm.metadata.author.affiliation`,
 `flm.metadata.author.email` and `flm.metadata.author.note`.
 
-The metadata feature's definition piece sets them as LaTeX's `\maketitle` sets a title block,
-with its spacing: every line centered; the title (`flm.metadata.title`) in `\LARGE\bfseries`
-after 2em of space, then 1.5em; the authors (`flm.metadata.author`) in `\large`, one below the
-other, .5em apart, then 1em; the date (`flm.metadata.date`) in `\normalsize`, then 1.5em; each
-author's name as it stands, and the affiliations, the email address and the notes in
-`\normalsize`. Inside the authors block, the begin code sets the lines of an author centered,
-as the block's other lines, with `\flmxDefineLinesDefault` and `\flmxDefineLineDefault`. A
-template registers each role with `\flmxDefineBlock` and `\flmxDefineSpan`; the kind token
-`metadata` is reached only where a role has no registration.
+The metadata feature's definition piece sets the title, the authors and the date as LaTeX's
+`\maketitle` sets a title block, with its spacing: every line centered; the title
+(`flm.metadata.title`) in `\LARGE\bfseries` after 2em of space, then 1.5em; the authors
+(`flm.metadata.author`) in `\large`, one below the other, .5em apart, then 1em; the date
+(`flm.metadata.date`) in `\normalsize`, then 1.5em; each author's name as it stands, and the
+affiliations, the email address and the notes in `\normalsize`. Inside the authors block,
+the begin code sets the lines of an author centered, as the block's other lines, with
+`\flmxDefineLinesDefault` and `\flmxDefineLineDefault`. A template registers each role with
+`\flmxDefineBlock` and `\flmxDefineSpan`; the kind token `metadata` is reached only where a
+role has no registration.
+
+Any other piece declared in the feature's setting `pieces`
+([`template_pieces`](crate::stdlib::features::metadata::template_pieces)) is a block of kind
+token `metadata` too, whose role is the piece's name (`flm.metadata.keywords`). The
+definition piece registers neither the role of the abstract nor the role of such a piece:
+their paragraphs are set as those of the content. A template that sets one of them
+differently registers its role with `\flmxDefineBlock`, as the program's templates do for
+the abstract.
 
 ### Defined terms in the rendered LaTeX
 
@@ -5505,15 +5912,16 @@ kind's. Its heading is a run-in decoration of role `flm.theorems.theorem.heading
 start of the first paragraph, the kind's word and number in a span of role
 `flm.theorems.name`, the title in a span of role `flm.theorems.title`; a class with a
 closing mark (the shipped class `prooflike`) ends the last paragraph with the mark in a
-final decoration of role `flm.theorems.theorem.closing-mark`:
+final decoration of role `flm.theorems.theorem.closing-mark`. A theorem written with
+`\label{thm:a}` and its proof give:
 
 ```latex
-\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=theorem-1]
+\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=thm-a]
 \flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Theorem 1} (\flmxSpan[role=flm.theorems.title]{My
 theorem})}The square root of two is irrational.
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.theorems.theorem, kinds={prooflike proof}]
-\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#theorem-1}, target=theorem-1]{Theorem 1}})}We
+\flmxDecoRunin[role=flm.theorems.theorem.heading, stop={.}]{\flmxSpan[role=flm.theorems.name]{Proof} (\flmxSpan[role=flm.theorems.title]{\flmxLink[kind=ref, href={\#thm-a}, target=thm-a]{Theorem 1}})}We
 argue by contradiction.\flmxDecoFinal[role=flm.theorems.theorem.closing-mark]{□}
 \end{flmxBlock}
 ```
@@ -5603,15 +6011,17 @@ A float ([`floats`](crate::stdlib::features::floats)) is a block of role
 type the document configures) and `numbered` or `unnumbered`. It holds the content in a
 block of role `flm.floats.float.content` and, where the float is numbered or has a
 caption, the line under the content in a block of role `flm.floats.float.caption` (with the
-same kind tokens), whose number is in a span of role `flm.floats.float.number`:
+same kind tokens), whose number is in a span of role `flm.floats.float.number` and whose
+caption text is in a span of role `flm.floats.float.text`. A figure written with
+`\label{figure:plot}` gives:
 
 ```latex
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-plot]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[width=4.5cm, height=3cm, alt={A plot}, display=block]{figures/plot.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-\flmxSpan[role=flm.floats.float.number]{Figure 1}: A plot.
+\flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A plot.}
 \end{flmxBlock}
 \end{flmxBlock}
 ```
@@ -5619,10 +6029,11 @@ same kind tokens), whose number is in a span of role `flm.floats.float.number`:
 The floats feature's definition piece registers the kind tokens `figure` and `table` as
 LaTeX's `figure` and `table` environments, placed `[htbp]`, their content centered; the
 content as it stands; the caption a paragraph in `\small`,
-`\abovecaptionskip` below the content; the number in `\bfseries`. A float of a type the
-document configures has no registration and is written with the block's default, where it
-stands. LaTeX's own `\caption` is not used: FLM writes the number and the caption, and
-LaTeX's list of figures does not see them. A template registers a type with
+`\abovecaptionskip` below the content; the number in `\bfseries`, the caption's text as it
+stands. A float of a type the document configures has no registration and is written with
+the block's default, where it stands. LaTeX's own `\caption` is not used: FLM writes the
+number and the caption, and LaTeX's list of figures does not see them. A template registers
+a type with
 `\flmxDefineBlock{<type>}{…}{…}` (for instance
 `\flmxDefineBlock{video}{\begin{figure}[htbp]\centering}{\end{figure}}`), every float
 with the role `flm.floats.float`, and the parts with their roles.
@@ -5640,10 +6051,14 @@ before the mark in a span of role `flm.citations.word`:
 As shown in \flmxSpan[role=flm.citations.word]{ref. }\flmxSpan[role=flm.citations.mark, kinds={standalone}]{[\flmxLink[kind=cite, href={\#citation-3}, target=citation-3, doc-role=biblioref]{3}]}
 ```
 
-The list of cited works is a block of role `flm.citations.bibliography` (kind token
-`citations`) holding its title as an unnumbered heading and a labeled list whose kind
+The list of cited works, placed after the lists of xnotes or at the command
+`\printbibliography` that places it, is a block of role `flm.citations.bibliography`
+(kind token `citations`) holding the heading of the list and a labeled list whose kind
 tokens include `citations`, each entry's label a span of role
-`flm.citations.entry.number`. The defaults: the space, the word and the entry's number as
+`flm.citations.entry.number`. By default, the heading is the title `References`, an
+unnumbered heading of the heading kind `backmatter`, as for a list of xnotes ([Xnotes in
+the rendered LaTeX](#xnotes-in-the-rendered-latex) above). The defaults: the space, the
+word and the entry's number as
 they stand; the list of cited works as a block of paragraphs; the link of kind `cite` as the default link, in the color `flmxCiteColor`. The
 mark's span is not registered: the span's default sets it as it stands, or raised under
 the style `superscript`; registering its role replaces that look. A template registers
@@ -5696,7 +6111,7 @@ The beginning of a style file, from the headings golden test:
 
 ```latex
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.7938e330}
+\ProvidesPackage{flmx.02e1c94f}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -5822,17 +6237,18 @@ chooses the pieces placed beside the content.
 For each document, the backend's stages run as follows:
 
 1. the shared lowering stage writes the lowered trees into `flm.lowered.latex-rendered`;
-   the shared pieces stage lowers every piece the render places (every piece by default)
-   into `flm.lowered.latex-rendered.pieces`;
-2. the emit stage `flm.latex-rendered.emit`, once per tree, writes each lowered tree's
-   LaTeX into `flm.output.latex-rendered`
+   the shared pieces stage writes every piece placed during the render (every piece by
+   default), lowered, into `flm.lowered.latex-rendered.pieces`;
+2. the emit stage `flm.latex-rendered.emit`, once per tree of the document's content,
+   writes each lowered tree's LaTeX into `flm.output.latex-rendered`
    ([`OUTPUT_TABLE`](crate::stdlib::backends::latex_rendered::OUTPUT_TABLE)), together
    with the identifiers it requires and the definitions it staged;
    `flm.latex-rendered.emit-pieces` writes each piece's LaTeX and its words into
    `flm.output.latex-rendered.pieces`
    ([`PIECES_TABLE`](crate::stdlib::backends::latex_rendered::PIECES_TABLE));
 3. the regions stage `flm.latex-rendered.regions` writes each tree placed inside another
-   where it is placed, resolves every requirement, assembles the style file and names it,
+   where it is placed, in the content or in a piece, resolves every requirement, assembles
+   the style file and names it,
    and writes the regions `content`, one region per piece and `style-package` (the style
    file's package name) into `flm.output.latex-rendered.regions`
    ([`REGIONS`](crate::stdlib::backends::latex_rendered::REGIONS)), and the style file
@@ -5848,18 +6264,18 @@ The final stage writes a fixed skeleton, a complete document of the class `artic
 the headings golden test:
 
 ```latex
-% flm: latex-rendered; style file flmx.7938e330.sty
+% flm: latex-rendered; style file flmx.02e1c94f.sty
 \documentclass{article}
-\usepackage{flmx.7938e330}
+\usepackage{flmx.02e1c94f}
 \begin{document}
-\flmxHeading[kind=chapter, level=0, toc=true, anchor=sec--Opening, number={1}, plain={1. Opening}, alternate={\flmxSpan[role=flm.heading.number]{1}. Opening}]{\flmxSpan[role=flm.heading.number]{1}.
-Opening}
+\flmxHeading[kind=chapter, level=0, toc=true, anchor=sec--Opening, number={1}, plain={1. Opening}, alternate={\flmxSpan[role=flm.heading.number]{1}. \flmxSpan[role=flm.heading.title]{Opening}}]{\flmxSpan[role=flm.heading.number]{1}.
+\flmxSpan[role=flm.heading.title]{Opening}}
 ...
 \end{document}
 ```
 
-The pieces placed before the content (the title, the authors, the date, the table of
-contents) stand after `\begin{document}`, and the pieces placed after it (the lists of
+The pieces placed before the content (the title, the authors, the date, the abstract, the
+table of contents) stand after `\begin{document}`, and the pieces placed after it (the lists of
 notes, the bibliography) before `\end{document}`, each in the order of the piece slot. A
 host assembles the same regions through a template of its own instead ([Regions and the
 final stage](#regions-and-the-final-stage)).
@@ -5875,24 +6291,31 @@ limit, as the HTML emitter does: a tree nested too deeply is the Error
 `flm.latex-rendered.style-path` (the program's naming of files gave the style file a path
 that is not a bare file name ending in `.sty`; the file is then named `<stem>.<hash>.sty`),
 `flm.latex-rendered.missing-subtree`, `flm.latex-rendered.subtree-cycle` and
-`flm.latex-rendered.piece-placement` (a tree placed where it cannot be written), besides
+`flm.latex-rendered.piece-placement` (a tree placed in a piece that is a value), besides
 the two of the requirements above. Every one is an Error.
 
 ### Compose templates for the rendered LaTeX, and compiling
 
-The `flm` program ships compose templates for the `latex-rendered` output, which `flm
-render --help` lists under the option `-t`. The template `article` is a complete document:
-the class and its options from the template's settings, the style file loaded by its
-package name, the pieces placed before the content, the content, and the pieces placed
-after it. The default, `simple`, is a complete document of the class `article`, with the
-class options from the template's settings and the same other parts as the template
-`article`. It also sets the page's geometry, its fonts and its colors from the template's
-settings. For a LaTeX file of one's own that loads the style file and includes the
-content, `-t none` gives the content alone.
+The `flm` program ships compose templates for the `latex-rendered` output, which `flm render
+--help` lists under the option `-t`. The template `article` is a complete document: the
+class and its options from the template's settings, the style file loaded by its package
+name, the pieces placed before the content, the content, and the pieces placed after it. The
+default, `simple`, is a complete document of the class `article`, with the class options
+from the template's settings and the same other parts as the template `article`. It also
+sets the page's geometry, its fonts and its colors from the template's settings. The
+template `technical-record` is a complete document for a technical record or a report ([The
+technical-record template](crate::guide::command_line#the-technical-record-template)). For a
+LaTeX file of one's own that loads the style file, `-t none` gives the parts with nothing
+around them: the pieces placed before the content (the title, the authors, the date and the
+abstract), the content, and the pieces placed after it (such as the list of footnotes).
+To leave the title, the authors, the date and the abstract to that LaTeX file, exclude their
+pieces: `-t none -O 'pieces.exclude=[flm.metadata.title, flm.metadata.author,
+flm.metadata.date, flm.metadata.abstract]'`.
 
 The `article` template is written in the template engine `minijinja` with delimiters that
 do not collide with LaTeX's braces: statements stand between `<<*` and `*>>`, values between
-`<<<` and `>>>`, comments between `<<!--` and `-->>`:
+`<<<` and `>>>`, comments between `<<!--` and `-->>`. Without the code for its other
+settings and for the look of the abstract, it is:
 
 ```latex
 <<!-- flm latex-rendered: the article template -->>
@@ -5909,7 +6332,7 @@ do not collide with LaTeX's braces: statements stand between `<<*` and `*>>`, va
 \end{document}
 ```
 
-Its settings are `documentclass` (`article` by default) and `classoptions` (empty by
+Among its settings are `documentclass` (`article` by default) and `classoptions` (empty by
 default), set under the output's name and the template's name: `-O
 'compose.template_config={latex-rendered: {article: {documentclass: report}}}'`. A
 template of one's own registers its looks after the line `\usepackage{…}` ([Registering a
@@ -6127,10 +6550,12 @@ payload, never from the author's spelling of the call:
   name; LaTeX ignores that space;
 - an optional argument is written `[…]` where its content is made of text without `]`, raw
   nodes without `]`, and brace groups, and `[{…}]` as soon as it holds anything else (a
-  `]`, or a command whose bytes the emitter does not inspect), so that a `]` inside it
-  cannot end the argument. LaTeX reads an optional argument that is one brace group as the
-  group's content. For instance, a `\ref`'s options are written `[S,cap={Figure}]`, and
-  `[{cap={\emph{z}}}]` once a value holds a command.
+  `]`, a command whose bytes the emitter does not inspect, or a parameter of the LaTeX
+  definition that holds the argument, for which a call may pass a `]`), so that a `]` inside
+  it cannot end the argument. LaTeX reads an optional argument that is one brace group as
+  the group's content. For instance, a `\ref`'s options are written `[S,cap={Figure}]`, and
+  `[{cap={\emph{z}}}]` once a value holds a command; `\item[#1]` in the template of a [user
+  definition](#user-definitions-in-the-recomposed-latex) is written `\item[{#1}]`.
 
 The bytes inside every argument are the document's own.
 
@@ -6162,14 +6587,19 @@ written as one brace group. For instance:
 gives) is written in the same way as the `ref=` key of `enumitem`, beside `label=` where
 the two templates differ. Where they are the same, `label=` alone is written.
 
-Two templates are reported and their key is not written:
+Three templates are reported and their key is not written:
 
 - a template that writes a number format for which `enumitem` has no command, such as
   `#{fnsymbol}` (`flm.lists.no-enumitem-format`);
 - a template that writes a number format inside verbatim content, such as
   `label={\verbtext|x#{arabic}|}` (`flm.lists.number-read-as-characters`): the characters
   of verbatim content are read when the LaTeX is written, while the `enumitem` command is
-  LaTeX run later, as each label is set.
+  LaTeX run later, as each label is set;
+- a template that writes a number format and applies a [placeholder
+  function](crate::guide::language_syntax#placeholder-functions), to the number as in
+  `label={#[boxed]{arabic})}` or to anything else (`flm.lists.no-enumitem-function`): FLM
+  calls the function, and LaTeX computes the number later. A template that applies a
+  function and writes no number format is written with what the function returns.
 
 **The labels that a list kind declares for each depth are not written.** `itemize` and
 `enumerate` are LaTeX's own environments, and LaTeX sets their labels, as it makes every
@@ -6227,8 +6657,10 @@ xnote kind handed to a command that a package defines (an `endnote` kind handed 
 
 **Placement and lists.** The command is the same for every placement of the xnote kind:
 an xnote kind that the other outputs show in place is also handed to `\footnote` by default, and
-setting it differently is done by redefining its command. No list of xnotes is written:
-LaTeX sets and numbers each note itself.
+setting it differently is done by redefining its command. No list of xnotes is written,
+neither after the content nor at a command `\printxnotes`, and no heading of a list,
+also where the heading is a heading of the document: LaTeX sets and numbers each note
+itself.
 
 **Numbers.** The numbers LaTeX prints agree with the numbers FLM computes for an xnote kind
 whose LaTeX command counts its notes as FLM does, such as `footnote` handed to `\footnote`,
@@ -6240,9 +6672,10 @@ both counting in document order. Two cases differ:
 - an xnote in a list's own label template is set by LaTeX beside every item's label, and
   again inside every `\ref` to an item that prints the label template (every `\ref` to an
   item of a list without its own reference template, since `enumitem`'s `ref=` defaults to
-  `label=`). The other outputs write no xnote mark there and report the missing table entry
-  (`flm.run.missing-entry`) at each item, so every later note of that counter has a higher
-  number in the PDF than the number FLM computes for it.
+  `label=`). The other outputs write no xnote mark there and report the xnote at each item
+  ([`OutsideDocument`](crate::stdlib::features::xnotes::OutsideDocument)), so every later
+  note of that counter has a higher number in the PDF than the number FLM computes for
+  it.
 
 **An xnote inside another xnote** is written as a command inside the other's argument, its
 labels included, and LaTeX numbers it as FLM does, after the note that holds it. LaTeX's own
@@ -7123,8 +7556,9 @@ A citation in a heading's title then contributes to the heading's PDF bookmark w
 in a PDF string" and writes the note and the keys into the bookmark, where the hooks
 contribute nothing.
 
-**The bibliography is LaTeX's.** No bibliography is written: the list of the cited works
-and its citation entries lower to nothing on this backend. The list is made by LaTeX
+**The bibliography is LaTeX's.** No bibliography is written: the list of the cited works,
+its heading and its citation entries lower to nothing on this backend, after the content
+as at a command `\printbibliography`. The list is made by LaTeX
 (`thebibliography`, BibTeX, `biblatex`) from the author's database. The check that every
 cited key has a citation entry still runs, so a citation key that no citation provider
 supplies is an Error on this backend too.
@@ -7136,25 +7570,42 @@ pieces to place on it
 ([`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions),
 [`PiecesStage::placing_only_named`](crate::stdlib::backends::pieces::PiecesStage::placing_only_named)),
 because where a piece belongs in a LaTeX document (a title in `\title`) is for the LaTeX
-file around the recomposed LaTeX to decide. Each piece listed there is lowered
-by the backend's pieces stage, written by the regions stage as an output region of its own,
-and left out of the entry artifact by the final stage; the caller places it, for instance
-in a template of the LaTeX file. The
-`metadata` feature's rules for this backend
-([`metadata::latex`](crate::stdlib::features::metadata::latex))
-write the title and the date as their recomposed content, and the authors joined by LaTeX's
+file around the recomposed LaTeX to decide. Each piece listed there is lowered by the
+backend's pieces stage, written by the regions stage as an output region of its own, and
+left out of the entry artifact by the final stage; the caller places it, for instance in a
+template of the LaTeX file. The `metadata` feature's rules for this backend
+([`metadata::latex`](crate::stdlib::features::metadata::latex)) write the content of each
+piece of the metadata back as LaTeX, each paragraph as the backend writes a paragraph of the
+document
+([`TemplatePieceLatexRule`](crate::stdlib::features::metadata::latex::TemplatePieceLatexRule)).
+The title and the date are then their recomposed content. The authors are joined by LaTeX's
 `\and`, each author its name's recomposed content, `\thanks{…}` for each note, then each
-affiliation and the email address after `\\` (`Ada Lovelace\thanks{Corresponding author}
-\\ University of X \and Grace Hopper`), which is what a LaTeX document hands to `\title`,
-`\author` and `\date`.
+affiliation and the email address after `\\` (`Ada Lovelace\thanks{Corresponding author} \\
+University of X \and Grace Hopper`). These three are what a LaTeX document hands to
+`\title`, `\author` and `\date`. The blocks that the command `\metadata` shows are written
+back as LaTeX in the same way as the content of a piece.
+
+The content of a piece is written on this output as any content is: a numbered construct
+(an equation, a theorem of a numbered kind), an xnote and a citation inside a piece are
+written as their LaTeX commands, and LaTeX numbers them where the LaTeX file places the
+piece. Later numbers of the same counter in the PDF then differ from the numbers FLM
+computes, which count the document's content only. Nothing is reported on this output: its
+rules write LaTeX commands and read no number of FLM, and the backend also writes kept
+user definitions as synthesized values, where a report would flag valid documents. The
+HTML, plain-text and rendered-LaTeX outputs report such a numbered construct and such an
+xnote (**Reading tables inside a value** in [Pieces](#pieces)).
 
 The table of contents is LaTeX's own on this output. LaTeX builds it from the headings it
 typesets, where the LaTeX file asks for one with `\tableofcontents`; the recomposed LaTeX
 hands each heading's `toc` and `alt` to LaTeX through the heading hook ([The LaTeX
 hooks](#the-latex-hooks) below). The `toc` feature's piece `flm.toc` writes nothing on this
-backend: where a render lists it for this backend, its three elements are lowered by
-rules that write nothing ([`toc::latex`](crate::stdlib::features::toc::latex)), and the
-recomposed LaTeX is the same as without it.
+backend, neither the entries nor the heading of the table of contents: the rule of its
+marker writes nothing ([`toc::latex`](crate::stdlib::features::toc::latex)), and the
+recomposed LaTeX is the same where a render lists the piece for this backend. The lists of
+xnotes and the bibliography, which are trees of the document like the table of contents,
+write nothing either: the rules of their markers write no list on this backend. The own
+trees of all these pieces lower to nothing and have no region, also where a render lists
+them; a list that the author places with a command writes nothing at the command.
 
 ### The LaTeX hooks
 
@@ -7518,10 +7969,19 @@ type, so that any label text an author wrote is carried through LaTeX's auxiliar
 ([`SafeLabels`](crate::stdlib::features::refs::SafeLabels)). The document-scope stage
 `flm.refs.safe-labels` allocates the safe labels, and the rules read them through the table
 [`flm.labels.safe`](crate::stdlib::features::refs::SAFE_LABELS), which holds both
-directions of the correspondence. Every rule that writes labels, except the `refs`
+directions of the correspondence and, for each label of a reference point and for the target
+of each reference, what is written for it. Every rule that writes labels, except the `refs`
 feature's own reference rule, reads that table optionally: in a registry without the `refs`
 feature, where nothing allocates safe labels, each writes the labels as the document wrote
 them, inside the `\flmLabels` group as with the feature.
+
+One safe label is allocated for each *identity* of a label, the value by which labels are
+compared ([reference points, labels and
+anchors](crate::guide::concepts_overview#reference-points-labels-and-anchors)). By default,
+two labels with the same text have the same identity. If a feature supplies another rule, for
+instance one that makes labels local to a source, then `\label{eq:x}` in two sources gets two
+safe labels, and each `\ref{eq:x}` is written with the safe label of the equation to which it
+refers.
 
 A label is mentioned in two ways only:
 
@@ -7604,7 +8064,15 @@ Then the style file requests `zref-clever` and declares what the package needs: 
 type of each float type and theorem kind (`\zcRefTypeSetup`), and the counter mapping of a
 theorem kind's environment (`\zcsetup{countertype=…}`). Otherwise nothing is requested and
 nothing is declared for your commands: you load the package that defines them, for instance
-through `extra_packages`, and give it the names it prints. With the label hooks off, a proof's
+through `extra_packages`, and give it the names it prints. The same holds for telling apart
+the theorem kinds that share a counter, which the counter mapping does for `zref-clever`: a
+package that names a target by the counter it steps needs that mapping from you. For
+instance, with the render option `resolved_proof_refs` on, `cleveref` under the LaTeX
+kernel's first aid for it (in TeX Live 2025) records the shared counter `flmtheorem` as the
+type of every theorem counting in it, and a reference to one prints `??` for its name; one
+line per theorem kind in your preamble,
+`\AddToHook{env/lemma/begin}{\crefalias{flmtheorem}{lemma}}` for the kind `lemma`, makes the
+type the kind. With the label hooks off, a proof's
 resolved back-reference is written with the same command as a reference without options
 (`\flmProofTitle{\cref{ref2}}`). The default `\flmHeading` uses `zref-clever` whatever these
 options say, and its warning is described in [The LaTeX
@@ -7629,6 +8097,12 @@ the document takes. A target such as `x%y` or `u\v` therefore never reaches the 
 characters. A target that a use site gives and that the document also mentions is written
 under the document's safe label.
 
+A template can also contain a reference with a fixed target whose identity depends on where
+the definition is used, such as `\ref{eq:x}` under a rule that makes the labels of equations
+local to their source. Each use site of the definition is then expanded too, and its
+reference is written under the safe label of the label to which it refers there. The standard
+rule never requires this.
+
 **Validation runs anyway.** The recomposed LaTeX does not depend on whether a reference
 resolves, but the run reports an unresolved reference anyway: the `latex-recomposed`
 workflow, like every rendering workflow, demands the validation collection
@@ -7640,7 +8114,10 @@ references and the label check run as under the
 changes two things:
 
 - `safe_label_types` marks a label type as written raw: `sec:intro` is written as written,
-  and no safe label is allocated for it. A label not written `type:label` has no label type,
+  and no safe label is allocated for it. If a feature supplies a rule that gives the
+  identities of labels a scope, the [text
+  form](crate::stdlib::features::refs::LabelIdentity#the-text-form) of the identity is
+  written, such as `:ch1.flm:eq:x`. A label not written `type:label` has no label type,
   so this option cannot select it: it is given a safe label from the same counter, keyed by
   its text, and written like any other, so that the recomposed LaTeX compiles and a
   reference to it resolves; the malformed label is reported by the label check, which every
@@ -7794,7 +8271,7 @@ parsing modes it is defined for
 #### When a definition is written as a LaTeX definition
 
 A user definition is written into the style file as one LaTeX definition, and each use site
-as a call of it, except in the five cases below, where each use site is written as its
+as a call of it, except in the cases below, where each use site is written as its
 expansion and nothing is reported. In the LaTeX definition, each placeholder of the template
 (a `#1` or a `#{name}` that refers to an argument) becomes a LaTeX parameter, which LaTeX
 replaces at each call by what the call passes. The template's content is lowered through
@@ -7804,7 +8281,7 @@ too), and each placeholder is written as the LaTeX parameter of its argument's v
 `#2`; a named placeholder `#{greeting}` by the number of the argument it refers to).
 
 Each use site is **instantiated**, that is, written as its expansion, as the `text` backend
-prints it, in five cases:
+prints it, in these cases:
 
 - **The template reads an argument's characters.** A parameter works wherever the template
   sets the argument as content (`see #1`, `\emph{#1}`, `\ifblank{#1}{…}{…}`). A template
@@ -7815,33 +8292,94 @@ prints it, in five cases:
   the template is lowered
   ([`chars_at_lowering`](crate::core::lowering::chars_at_lowering)); nothing inspects the
   template's shape, so a command that a later feature adds behaves the same way.
+- **The template contains a reference whose target depends on the place of use.** Under a
+  rule for the identities of labels that makes a label local to a place, for instance to a
+  source, a fixed target such as `\ref{eq:x}` refers to a different label in each source that
+  uses the definition ([`TargetIdentity::AtUse`](crate::stdlib::features::refs::TargetIdentity::AtUse)).
+  The rule that writes the reference finds this as the template is lowered. This never
+  happens under the standard rule, by which labels are compared as written.
 - **A specials definition** (a character sequence written without a backslash) is not a
   LaTeX command, so there is nothing for LaTeX to define.
 - **A definition marked always expanded** (the expansion policy `always`) is expanded
   because its author asked for it.
+- **A definition with a terminated argument** (an argument that ends at a fixed
+  terminator, declared with the structured syntax `terminated` or with one of the codes `u`,
+  `U`, `f` and `F`) is not written as a LaTeX definition.
 - **A definition the registry build refused** has no template to write; the refusal was
   reported when it happened.
-- **A definition that uses a definition of the three previous cases** is written expanded
-  with it.
+- **The template, or a default value, reads an entry of a list or of a map**, that is, of a
+  comma-separated argument or of a key-value argument (`#{keys.0}`, `#{options.unit}`; see
+  [arguments that are lists or
+  maps](crate::guide::language_syntax#arguments-that-are-lists-or-maps)). FLM reads the
+  entries of each use, and a call passes content to LaTeX. This includes a template that gives
+  the whole list or map to a command, as in `\ref{#{keys}}`. The question whether the argument
+  is written (`\IfProvidedTF{#{options}}{…}{…}`) reads no entry, and does not prevent a LaTeX
+  definition.
+- **The template, or a default value, holds a loop** (`\Foreach`). FLM repeats the loop's
+  body for each item of a list, and a call passes content to LaTeX, not a list.
+- **The template, or a default value, applies a placeholder function** (`#[f]{a}`). FLM
+  calls the function with the values of one use, and LaTeX has no such function.
+- **The template of an environment asks whether the body is blank** (`\ifblank`,
+  `\notblank` or `\IfBooleanTF` about `#{body}`). LaTeX removes the whitespace at both
+  ends of a body that it passes as an argument, so it would answer "blank" for a body of
+  whitespace, which FLM counts as content. A truth test is treated as a blank test here.
+- **The template asks whether an argument is blank, or reads it with `\IfBooleanTF`, and
+  the default value of the argument holds a conditional** (outside any group or command), or
+  refers there to an argument whose default value holds one. FLM counts the conditional as content, whichever branch it
+  selects, and the call would pass the selected branch alone, which may be empty.
+- **The template, or a default value, passes one of its placeholders to an `always`
+  definition that reads what it receives**, in an argument or in the body. FLM expands this
+  use inside the LaTeX definition that it writes, where the placeholder is a LaTeX parameter
+  without content (described below).
+- **A definition that uses a definition of one of the previous cases** is written expanded
+  with it, with three exceptions. A use of a definition marked always expanded is written
+  into the LaTeX definition as its expansion, except in the previous case. So is a use of a
+  definition of the first two cases, unless this use needs the characters of a placeholder
+  itself, or a target that depends on the place of use.
 
-The last four cases are decided once, when the registry is built; a host can ask a
+All but the first two cases are decided once, when the registry is built; a host can ask a
 definition why
 ([`UserDefinition::recomposable`](crate::lang::rewrites::userdefs::UserDefinition::recomposable),
 which returns the reason as a
-[`NotRecomposable`](crate::lang::rewrites::userdefs::NotRecomposable)). One further shape
-exists only for code that extends the library: a template holding a placeholder that is
-neither an argument nor the body, whose content only that code's expansion hook computes.
-No definition that a document declares can have it.
+[`NotRecomposable`](crate::lang::rewrites::userdefs::NotRecomposable)). Two further cases
+exist only for code that extends the library, and no definition of the feature `userdefs`
+that a document declares can be one of them: a template holding a placeholder that is
+neither an argument nor the body, whose value only that code's expansion hook computes; and
+an argument read by a parser of a feature that gives the definition no shape
+([`DefinitionShape::NoShape`](crate::lang::mint::DefinitionShape::NoShape)).
+
+**An `always` definition in the template of another definition.** An `always` definition
+*reads what it receives* in the following cases:
+
+- An extension computes its expansion, as it does for the definitions of `jsuserdefs`
+  ([functions written in the
+  settings](crate::guide::command_line#functions-written-in-the-settings)) and for the
+  commands of the extension `phfpack`, such as `\ket`.
+- Its template, or a default value, applies a placeholder function, a loop, or a test of
+  content (`\ifblank`, `\notblank` or `\IfBooleanT/F/TF`) to one of its placeholders.
+- Its template, or a default value, reads an entry of a comma-separated argument or of a
+  key-value argument.
+- Its template, or a default value, passes one of its placeholders to another definition that
+  reads what it receives, and that is `always` or is itself written expanded.
+
+For example, let `\initials` be a macro of `jsuserdefs`. A macro with the template
+`Dr. \initials{#1}` is written expanded at each use, so that the function of `\initials`
+receives the argument of each use. A macro with the template `#1 (\initials{Bob Noyce})` is
+written as a LaTeX definition, because its use of `\initials` holds no placeholder and has
+the same expansion for every use of the macro. Likewise, a use of an `always` definition that
+only sets its arguments as content, such as one with the template `\emph{#1}`, does not
+prevent a LaTeX definition.
 
 Every other definition is written as a LaTeX definition, regardless of what it holds:
 
-- arguments of every shape that can be declared, at any position: a `{…}` group, an
-  optional `[…]` group, a characters-only group, a key-value group, a verbatim argument, a
-  `*` marker, and a tack-on argument, which absorbs the field macros (such as `\label`)
+- arguments of every standard kind except a terminated argument, at any position: a `{…}`
+  group, an optional `[…]` group, a characters-only group, a verbatim argument, a `*`
+  marker, a key-value argument or a comma-separated argument without an entry that the
+  template reads, and a tack-on argument, which absorbs the field macros (such as `\label`)
   written at its position in the call
   ([fields](crate::guide::concepts_overview#fields-data-a-construct-reads)) and which the
   template cannot refer to (below);
-- every conditional and every declared default;
+- every conditional and every declared default, but for the blank tests above;
 - an environment's template, regardless of what it does with its body: set it between two halves,
   wrap it, repeat it, or drop it;
 - any number of arguments (past nine, the call packs them into one group, below);
@@ -7861,13 +8399,13 @@ Where the document writes `\around[see]{Knuth}`, the recomposed LaTeX writes
 ```
 
 This is the **canonical call**: the definition's name ([The names of recomposed
-definitions](#the-names-of-recomposed-definitions)), then one pair of braces per argument,
-in the order the arguments are declared, and nothing else. Every call of every user
-definition is written this way: no square brackets, no star, no argument left out. FLM has
-already read the document, so every argument's value is known when the LaTeX is written,
-and LaTeX has nothing left to work out: a call ends at its last closing brace, LaTeX looks
-ahead for nothing, and a `[` or a `*` written after a call is printed as written. The call
-is less recognizable than what the author typed.
+definitions](#the-names-of-recomposed-definitions)), then one pair of braces per argument
+whose value is content, in the order the arguments are declared, and nothing else. Every
+call of every user definition is written this way: no square brackets, no star, no argument
+left out. FLM has already read the document, so every argument's value is known when the
+LaTeX is written, and LaTeX has nothing left to work out: a call ends at its last closing
+brace, LaTeX looks ahead for nothing, and a `[` or a `*` written after a call is printed as
+written. The call is less recognizable than what the author typed.
 
 - **An argument left out is written out.** Where the definition declares a default for an
   argument, the call writes the default where the use site omitted the argument (the `{p.}`
@@ -7883,16 +8421,16 @@ is less recognizable than what the author typed.
   worked out from what this call wrote, then written as an ordinary group. A default holding
   a conditional is also decided here, so the style file's definition takes plain groups and
   holds no default at all.
-- **Every argument becomes one pair of braces**, regardless of its shape in the document. A
-  **key-value argument** (`\kv[width=3,align=left]{…}`) is written as its content, keys
-  included: `\flmUDkv{width=3,align=left}{…}`. FLM never reads the keys separately, and
-  parses a key-value argument as it parses an optional one. A **verbatim argument**
-  (`\code|a_b|`, `\code{a_b}`, whichever delimiters were chosen) is written as its
-  characters, escaped as text inside the argument's group: `\flmUDcode{a\_b}`. The
-  delimiters belong to the use site's syntax. The definition is therefore an ordinary
-  expandable macro, and LaTeX's verbatim argument specifier `v` is never used. Where the
-  template puts the argument inside verbatim content (`\verbcode{#1}`), the use sites are
-  expanded instead (above).
+- **Every argument whose value is content becomes one pair of braces**, regardless of its
+  shape in the document.
+  A **verbatim argument** (`\code|a_b|`, `\code{a_b}`, whichever delimiters were chosen)
+  is written as its characters, escaped as text inside the argument's group:
+  `\flmUDcode{a\_b}`. The delimiters belong to the use site's syntax. The definition is
+  therefore an ordinary expandable macro, and LaTeX's verbatim argument specifier `v` is
+  never used. Where the template puts the argument inside verbatim content
+  (`\verbcode{#1}`), the use sites are expanded instead (above). A **key-value argument**
+  and a **comma-separated argument** have no pair of braces, since the template does not
+  read them.
 - **A question about whether an argument was written adds a flag.** If the template asks
   `\IfProvidedTF{#1}{…}{…}` ("did the writer write this argument?"), the call carries the
   answer as a *flag*: `{\BooleanTrue}` where the use site wrote the argument,
@@ -7901,8 +8439,8 @@ is less recognizable than what the author typed.
   with LaTeX's `\IfBooleanTF`. A definition of two arguments that asks about the first is
   called `\flmUDmymacro{Hello}{Albert}{\BooleanFalse}`.
 
-An **effective argument** is one brace group of a call: one per declared argument, plus
-one per question. Values and flags count together.
+An **effective argument** is one brace group of a call: one per declared argument whose value
+is content, plus one per question. Values and flags count together.
 
 **More than nine effective arguments.** A LaTeX macro body can refer to nine parameters,
 `#1` to `#9`, and no more, and values and flags count together against that limit (a
@@ -7915,8 +8453,9 @@ around each, in the same order:
 ```
 
 The definition then takes that one group, and its body reads effective argument *n* with
-`\flmArg{<n>}{#1}`, a command the style file defines for this purpose, beside two tests
-(`\flmIfArgTF` for a flag, `\flmIfArgBlankTF` for a blank test):
+`\flmArg{<n>}{#1}`, a command the style file defines for this purpose, beside three tests
+(`\flmIfArgTF` for a flag, `\flmIfArgBlankTF` for a blank test, `\flmIfArgTrueTF` for a
+truth test):
 
 ```latex
 \providecommand\flmUDbig[1]{[\flmArg{1}{#1}|\flmArg{7}{#1}|\flmArg{12}{#1}]}
@@ -8152,38 +8691,76 @@ makes both definitions robust.
 
 A template may ask about its own arguments with the fourteen conditional macros of the
 template language (`\IfNoValueTF`, `\IfValueTF`, `\IfBooleanTF`, `\IfProvidedTF`,
-`\ifblank`, `\notblank` and their one-branch forms). Every one of them can be written, and
-which of three forms each takes is decided once, when the style file is written:
+`\ifblank`, `\notblank` and their one-branch forms). Every one of them can be written,
+except in a definition whose blank test LaTeX would answer differently, which is written
+expanded ([above](#when-a-definition-is-written-as-a-latex-definition)). Which of four forms
+each takes is decided once, when the style file is written:
 
 | what the template asks | what the style file holds |
 |---|---|
-| anything whose answer cannot change from one use site to the next: a question about a mandatory argument, which is always written; a question about an argument with a declared default, which always has a value; a test whose argument is not a single placeholder | the branch the answer selects, and nothing else |
-| whether an argument was *written*: `\IfProvidedTF` and `\IfBooleanTF` about any argument, and `\IfNoValueTF` or `\IfValueTF` about one without a declared default, where the two questions are the same | LaTeX's `\IfBooleanTF` over that argument's flag, the branches exchanged where the question is the opposite one |
-| `\ifblank`, `\notblank` about an argument's content | `\flmIfBlankTF` over the argument's value, a command the style file defines for this purpose; `\notblank` is the same test with its branches exchanged |
+| anything whose answer cannot change from one use site to the next: `\IfProvidedTF`, `\IfNoValueTF` or `\IfValueTF` about a mandatory argument, which is always written, or about the body; `\IfNoValueTF` or `\IfValueTF` about an argument with a declared default, which always has a value; one of these three or `\IfBooleanTF` where the test argument is not a single placeholder; `\ifblank` or `\notblank` where the test argument holds content beside its placeholders, or nothing | the branch the answer selects, and nothing else |
+| whether an argument was *written*: `\IfProvidedTF` about an argument that may be left out; `\IfNoValueTF` or `\IfValueTF` about one without a declared default, where the two questions are the same; `\IfBooleanTF` about a marker such as `*` without a declared default, since the test holds for a marker that is written | LaTeX's `\IfBooleanTF` over that argument's flag, the branches exchanged where the question is the opposite one |
+| whether an argument is *blank*: `\ifblank` and `\notblank` | `\flmIfBlankTF` over the argument's value, a command the style file defines for this purpose; for `\notblank`, with the branches exchanged |
+| whether an argument is *true*: `\IfBooleanTF` about any other argument | `\flmIfTrueTF` over the argument's value, another command of the style file |
+
+For instance, `\IfBooleanTF{#1}{yes}{no}` is written `\IfBooleanTF{#2}{yes}{no}` where the
+one argument of the definition is a `*` marker, whose flag is the second group of the call,
+and `\flmIfTrueTF{#1}{yes}{no}` where it is a mandatory argument.
 
 A `*` marker is an argument like any other here: its value group holds the `*` the writer
-wrote (FLM substitutes that `*` for a placeholder of the argument), and a question about it reads
-its flag.
+wrote (FLM substitutes that `*` for a placeholder of the argument).
 
 In a definition whose arguments are packed into one group, the same answers are written
-with the style file's own tests: `\flmIfArgTF{<n>}{#1}{…}{…}` for a flag and
-`\flmIfArgBlankTF{<n>}{#1}{…}{…}` for a blank test, both referring to the argument by its
-number in the group. LaTeX's `\IfBooleanTF` and the plain blank test cannot be given one
-part of a group: written that way, a test either stops the compilation or selects the wrong
-branch. A blank test over several arguments lists them together:
+with the style file's own tests: `\flmIfArgTF{<n>}{#1}{…}{…}` for a flag,
+`\flmIfArgBlankTF{<n>}{#1}{…}{…}` for a blank test and `\flmIfArgTrueTF{<n>}{#1}{…}{…}` for a
+truth test, all referring to the argument by its number in the group. LaTeX's `\IfBooleanTF`
+and the plain tests cannot be given one part of a group: written that way, a test either
+stops the compilation or selects the wrong branch. A blank test over several arguments lists them together:
 `\flmIfArgBlankTF{1,6}{#1}{…}{…}`. `\flmIfArgBlankTF` calls `\flmIfBlankTF` on what it reads,
 so the two answer the same way; the style file of a document with a packed definition
 therefore holds `\flmIfBlankTF` too, whether or not a definition asks a blank test.
 
-**The blank test means the same on both sides.** FLM calls content blank when it is empty
-or holds nothing but comments, and counts whitespace as content, so a single space is not
-blank. `\flmIfBlankTF` is true only for an argument holding no token at all. These agree
-because of how TeX reads an argument: a comment character discards the rest of the line and
-the line end with it, and the spaces at the start of the next line are skipped, so a comment
-never becomes a token. Both sides answer the same way for each of these six cases: nothing
-(blank); one space (not blank); a comment alone (blank); a comment followed by text (not
-blank); a comment followed by whitespace (blank, since FLM counts the whitespace after a
-comment as part of the comment); whitespace followed by a comment (not blank).
+**The blank test.** FLM calls content blank when it is empty or holds nothing but
+comments, and counts whitespace as content, so a single space is not blank.
+`\flmIfBlankTF` is true only for an argument holding no token at all. The two answers agree
+for the content that a use site writes in an argument, because of how TeX reads an argument:
+a comment character discards the rest of the line and the line end with it, and the spaces
+at the start of the next line are skipped, so a comment never becomes a token. Both sides
+answer the same way for each of these six cases: nothing (blank); one space (not blank); a
+comment alone (blank); a comment followed by text (not blank); a comment followed by
+whitespace (blank, since FLM counts the whitespace after a comment as part of the comment);
+whitespace followed by a comment (not blank).
+
+LaTeX's test reads the tokens that a call passes, and FLM's test reads the content of the
+argument after it has evaluated the placeholders and the conditionals of the template in
+which the use is written. The two answers differ in three cases, which are not reported:
+
+- The template of one definition uses another definition, and the argument of this use holds
+  only conditionals, or only placeholders of a definition whose arguments are packed into one
+  group. Where these give nothing, FLM answers *blank*. LaTeX answers *not blank*, because
+  the argument holds the tokens of the test. An example is `\inner{\IfValueT{#1}{#1}}` in the
+  template of `\outer`, for a use of `\outer` without its argument.
+- The argument holds content that writes no LaTeX token, such as a default value that holds
+  only a use of an `always` definition whose template is empty. FLM answers *not blank* and
+  LaTeX *blank*.
+- The template of an environment passes the body as the argument of another definition
+  (`\inner{#{body}}`), and the body holds only whitespace. FLM answers *not blank*. LaTeX
+  answers *blank*, because it removes the whitespace at both ends of the body.
+
+**The truth test.** `\IfBooleanTF` reads an argument as the word `true` or `false`.
+`\flmIfTrueTF` takes the second branch for an empty argument and for the word `false`, and the
+first branch for any other argument, spaces ignored. FLM and LaTeX thus agree for an
+empty argument, for `true` and for `false`, also where the template of one definition passes the
+argument on to another. For another text, FLM reports the error
+`flm.userdefs.bad-truth-value` at the use site, and the LaTeX document still holds the call.
+
+FLM makes this check for each use whose arguments hold no placeholder, whether the use is
+written in the document or in a template. As with the three differences of the blank test, one
+case is not reported in this output: a use that is written in the template of another definition
+and holds a placeholder of that template. An example is `\inner{#1}` in the template of `\outer`,
+for the use `\outer{maybe}`, where `\inner` tests its argument. LaTeX replaces the placeholder
+there, so FLM does not read the value `maybe`. `\flmIfTrueTF` takes the first branch for it, where
+the other outputs report `flm.userdefs.bad-truth-value` and take the second.
 
 #### Definitions that use themselves
 
@@ -8215,6 +8792,11 @@ rules.
   mathematics mode alone (`\calN` for `\mathcal{N}`), and a definition used both in text and
   inside mathematics, are each defined once.
 - A use site of any other definition is written as its expansion.
+- A number that a placeholder writes stands in the formula as its characters: the template
+  `x_{#{result}}` gives `x_{3}` for the result 3. A text or a truth value stands in a use of
+  the command `\text` around its characters, and each backend writes this use as it writes a
+  `\text` of an author. In this output, the result `a_b & c` therefore gives
+  `x_{\text{a\_b \& c}}`.
 
 #### Definitions inside moving arguments
 
@@ -8336,7 +8918,8 @@ keeps the environment `flmVerbatimText`.
 Besides the validation stages that every rendering workflow runs (the workflow demands
 [`flm.validated`](crate::stdlib::VALIDATED)), a plan for this backend schedules:
 
-- `flm.blocks.raw`, the stage that marks the trees as raw;
+- `flm.blocks.raw`, the rewrite stage that keeps the trees raw, and reports the unknown
+  keys of the key-value arguments;
 - `flm.refs.safe-labels`, which allocates the safe labels;
 - the backend's five stages: `flm.latex-recomposed.lower`, `flm.latex-recomposed.pieces`
   (the pieces the render options list), `flm.latex-recomposed.emit`,
@@ -8347,8 +8930,9 @@ Besides the validation stages that every rendering workflow runs (the workflow d
 
 **The emit stage**
 ([`LatexRecomposedEmitStage`](crate::stdlib::backends::latex_recomposed::LatexRecomposedEmitStage))
-runs once per tree. It walks the tree's lowered form, writes every byte through the
-family's typed sink, and writes three tables:
+runs once per tree of the document's content; the own tree of a piece is written as its
+piece, by the regions stage. It walks the tree's lowered form, writes every byte through
+the family's typed sink, and writes three tables:
 
 - `flm.output.latex-recomposed`: per tree, a
   [`LatexFragment`](crate::stdlib::backends::latex_recomposed::LatexFragment) holding the
@@ -8365,10 +8949,11 @@ requirement identifier of the trees and of the pieces through the family's two s
 slots, assembles the style file into the backend's own table
 `flm.output.latex-recomposed.style`, and writes the output regions into
 `flm.output.latex-recomposed.regions`: the body, each piece, and the style file's package
-name. The body is the recomposed LaTeX of every tree in document order, each followed by the
-comment line `%%`; a tree placed inside another tree is written at its place and not again.
-The comment line ends a tree's last line whether or not the tree ended with a newline, so two
-trees never run into one line, and no line ending is added that the author did not write.
+name. The body is the recomposed LaTeX of every tree of the content in document order,
+each followed by the comment line `%%`; a tree placed inside another tree is written at
+its place and not again. The comment line ends a tree's last line whether or not the tree
+ended with a newline, so two trees never run into one line, and no line ending is added
+that the author did not write.
 
 **The final stage**
 ([`LatexRecomposedFinalStage`](crate::stdlib::backends::latex_recomposed::LatexRecomposedFinalStage))
@@ -8544,7 +9129,7 @@ switches of the LaTeX hooks](#the-switches-of-the-latex-hooks)).
 | `style_file` | `LatexRecomposedRenderOptions` | `WhenNeeded` | whether a style file that holds nothing is written |
 | `drop_math_labels_without_refs` | `LatexRecomposedRenderOptions` | off | in a registry without the `refs` feature, the labels of an equation line not written at all; no effect where that feature is loaded |
 | `resolved_proof_refs` | `LatexRecomposedRenderOptions` | off | a proof's back-reference written as written, over `phfthm`, or resolved into the proof title hook, `\flmProofTitle{\flmRef{ref1}}`, over `amsthm` alone |
-| `safe_label_types` | `RefsRecomposeOptions` | none | label types written as written instead of under a safe label |
+| `safe_label_types` | `RefsRecomposeOptions` | none | label types whose labels are written as the [text form](crate::stdlib::features::refs::LabelIdentity#the-text-form) of their identities (under the standard rule, the label itself, such as `sec:intro`) instead of as safe labels |
 | `protect` | `RefsRecomposeOptions` | off | `\NoCaseChange{\protect …}` around every reference, of either kind |
 | `surround_display_math` | `MathRecomposeOptions` | empty | LaTeX written before and after every displayed formula (every display-math environment and every `\[…\]` group) |
 | `emit_flm_math_environment_macro` | `MathRecomposeOptions` | off | every display-math environment written as `\flmMathEnvironment` |
@@ -8812,7 +9397,9 @@ and in their reference documentation, with what you must then provide:
 - **`safe_label_types` set to `Raw`. You own this.** Labels of that label type are written as
   the document wrote them, instead of under a generated safe label. You must provide labels
   LaTeX can carry: a label holding a character LaTeX treats specially cannot be read back
-  from the auxiliary file, which is the reason safe labels exist.
+  from the auxiliary file, which is the reason safe labels exist. If a feature supplies a rule
+  that gives the identities of these labels a scope, the scope is written too, and LaTeX must
+  be able to carry it as well.
 - **`protect` on. You own this** only in that the wrapper it writes, `\NoCaseChange`, belongs
   to the `textcase` package. The style file requests `textcase`, so the option needs nothing
   from you unless you also list `textcase` in `skip_packages`.
@@ -8832,11 +9419,13 @@ with [`PlanError::Unsatisfiable`](crate::core::plan::PlanError::Unsatisfiable):
 ```rust
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::latex_recomposed;
 use flm_core::stdlib::backends::text::{self, TEXT_DOCUMENT, TEXT_OUTPUT};
 use flm_core::stdlib::{self, StdlibConfig};
@@ -8853,7 +9442,7 @@ let source = Arc::new(
 let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())?;
 let mut content = DocContent::new();
 content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 
 // The text plan: structured trees, references resolved.
 let text_plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none())?);

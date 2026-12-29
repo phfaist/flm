@@ -1,10 +1,13 @@
 // What the Help tab and the help browser make of the index of the help pages: the search,
-// the history of the pages and the searches shown, the pages a link leads to, and the links
-// of a problem's Related line, from the constructs at its place. Every path comes from the
-// index, from a page or from a link's address; nothing here makes one or reads its form, and nothing
-// touches the page, so that the tests can run each case.
+// the places of the history of the pages and the searches shown (a `History` of
+// `history.ts`), the pages a link leads to, and the links of a problem's Related line, from
+// the constructs at its place. Every path comes from the index, from a page or from a link's
+// address; nothing here makes one or reads its form, and nothing touches the page, so that
+// the tests can run each case.
 
 import type { Construct, IndexEntry } from '../../shared/help';
+import type { History } from './history';
+import { current } from './history';
 
 /** The kinds of the pages of the registry's internal names, listed only on demand. */
 const INTERNAL_KINDS: readonly string[] = ['namespace-index', 'namespace', 'entity'];
@@ -56,62 +59,21 @@ export function search(pages: readonly IndexEntry[], query: string, internal: bo
 /** A place of the history: a help page, by its path, or the results of a search, by its text. */
 export type Visit = { page: string } | { search: string };
 
-/** The places shown, in order, and the one shown now (`at`, `-1` before the first). */
-export interface History {
-  visits: readonly Visit[];
-  at: number;
-}
-
-export const NO_HISTORY: History = { visits: [], at: -1 };
-
-/** The place shown, or `null` before the first. */
-export function current(history: History): Visit | null {
-  return history.visits[history.at] ?? null;
-}
-
 /** The path of the page shown, or `null` before the first and while the results of a search are shown. */
-export function currentPage(history: History): string | null {
+export function currentPage(history: History<Visit>): string | null {
   const shown = current(history);
   return shown !== null && 'page' in shown ? shown.page : null;
 }
 
 /** The text of the search whose results are shown, or `''` while a page is shown. */
-export function currentSearch(history: History): string {
+export function currentSearch(history: History<Visit>): string {
   const shown = current(history);
   return shown !== null && 'search' in shown ? shown.search : '';
 }
 
-function same(a: Visit | null, b: Visit): boolean {
-  if (a === null) return false;
+/** Whether `a` and `b` are the same place: the same page, or the same search. */
+export function sameVisit(a: Visit, b: Visit): boolean {
   return 'page' in a ? 'page' in b && a.page === b.page : 'search' in b && a.search === b.search;
-}
-
-/**
- * The history once the place `next` is shown: the places after the one shown are dropped,
- * and `next` follows it, unless it is the place shown.
- */
-export function visit(history: History, next: Visit): History {
-  if (same(current(history), next)) return history;
-  const visits = [...history.visits.slice(0, history.at + 1), next];
-  return { visits, at: visits.length - 1 };
-}
-
-export function canGoBack(history: History): boolean {
-  return history.at > 0;
-}
-
-export function canGoForward(history: History): boolean {
-  return history.at < history.visits.length - 1;
-}
-
-/** The history once Back is taken: the place before the one shown. */
-export function back(history: History): History {
-  return canGoBack(history) ? { ...history, at: history.at - 1 } : history;
-}
-
-/** The history once Forward is taken: the place after the one shown. */
-export function forward(history: History): History {
-  return canGoForward(history) ? { ...history, at: history.at + 1 } : history;
 }
 
 // --- links and paths ----------------------------------------------------------------------

@@ -1,5 +1,6 @@
-//! The parser of a characters-only group, the argument shape of `\label{…}`
-//! and `\ref{…}`: [`FlmCharsGroupArgumentParser`].
+//! The parser of a characters-only group, the argument shape of `\label{…}`:
+//! [`FlmCharsGroupArgumentParser`]; and the parser of a list of items read as
+//! characters, the argument shape of `\ref{…}`.
 //!
 //! A **characters-only group** is a mandatory `{…}` argument whose content is
 //! read as plain characters: a backslash or a tilde is an ordinary character
@@ -28,7 +29,7 @@
 //!   by default) starts a comment, which contributes no character.
 //! - Nested `{…}` groups are recognized, and a nested group's interior is read
 //!   under the state the argument itself was parsed under, with every command
-//!   available again: `\cite{manual:{a \emph{b}}}` reads `\emph{b}` as a
+//!   available again: `\label{sec:{a \emph{b}}}` reads `\emph{b}` as a
 //!   command. The delimiters of mathematics, which belong to another group
 //!   class, are ordinary characters at the first level.
 //! - The forbidden characters of the parsing settings are still refused and
@@ -36,23 +37,35 @@
 //!   [`FlmParsing::token_rules_overrides`](crate::lang::FlmParsing::token_rules_overrides)).
 //! - Under the [`Template`](crate::lang::RestrictedInterior::Template) policy of
 //!   a template parse, the command syntax of a placeholder stays enabled, so a
-//!   placeholder (`\ref{#1}`, `\label{sec:#{name}}`) is a node of the
+//!   placeholder (`\label{#1}`, `\label{sec:#{name}}`) is a node of the
 //!   argument's content. In a document parse, `#` is an ordinary character.
 //!
 //! [`read_chars`](crate::lang::text::read_chars) reads the content back as
 //! characters, and returns a placeholder as a segment of its own.
+//!
+//! # A list of items read as characters
+//!
+//! A comma-separated argument can have items that are plain characters
+//! ([`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList) with
+//! `chars`), as the targets of `\ref{eq:a,eq:b}` are. Its reader runs techy's
+//! list parser under the same state as the interior of a characters-only
+//! group. One point differs from the group: a nested `{…}` group in an item is
+//! read under that state too, and so as plain characters.
 
 use std::fmt;
 use std::sync::Arc;
 
 use techy::core::constructs::{
     scan_argument_noise, stage_pre_space, ArgumentParser, ChildStateSpec, ConstructParserResult,
-    GroupChildState, InvocationChildState, MissingMandatoryArgument, ParseContext,
-    ParsedArgumentNodes,
+    GroupChildState, InvocationChildState, KeyValsArgumentParser, MissingMandatoryArgument,
+    ParseContext, ParsedArgumentNodes,
 };
 use techy::core::node::ContentNodes;
 use techy::core::specs::ArgumentSpec;
 use techy::core::token::{TokenEdge, TokenKind};
+use techy::serialize::{
+    DeserializeContext, DeserializeError, SerialValue, SerializeContext, SerializeError,
+};
 
 use crate::lang::flm::{Flm, FlmGroupType};
 
@@ -143,5 +156,71 @@ impl ArgumentParser<Flm> for FlmCharsGroupArgumentParser {
     /// instead of silently skipped.
     fn can_match_empty(&self) -> bool {
         false
+    }
+}
+
+/// The parser of a comma-separated argument whose items are read as plain
+/// characters: techy's list parser, run under the state that the
+/// [restricted-interior policy](crate::lang::RestrictedInterior) derives for
+/// the interior of a characters-only group
+/// ([`RestrictedInterior::chars_group_delta`](crate::lang::RestrictedInterior::chars_group_delta)).
+///
+/// The state applies to the whole argument: to the whitespace and comments
+/// before the opening delimiter, to the items, and to every group nested in
+/// an item. techy's list parser reads its interior under the state of its
+/// argument and takes no state for nested groups, so a nested group cannot be
+/// read under the argument's own state, as the nested group of a
+/// characters-only group is.
+///
+/// Declare an argument of this shape with
+/// [`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList) and
+/// `chars`; its reader places the list under an opaque wrapper.
+pub(crate) struct FlmCharsListArgumentParser {
+    list: KeyValsArgumentParser<Flm>,
+}
+
+impl FlmCharsListArgumentParser {
+    /// Returns the parser that reads `list` under the characters-only state.
+    pub(crate) fn new(list: KeyValsArgumentParser<Flm>) -> FlmCharsListArgumentParser {
+        FlmCharsListArgumentParser { list }
+    }
+}
+
+impl fmt::Debug for FlmCharsListArgumentParser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FlmCharsListArgumentParser").field("list", &self.list).finish()
+    }
+}
+
+impl ArgumentParser<Flm> for FlmCharsListArgumentParser {
+    fn parse_argument(
+        &self,
+        cx: &mut ParseContext<'_, '_, Flm>,
+        spec: &ArgumentSpec<Flm>,
+    ) -> ConstructParserResult<Flm, Option<ParsedArgumentNodes<Flm>>> {
+        let outer = Arc::clone(&cx.state);
+        let delta = outer.ext().restricted_interior.chars_group_delta(&outer, FlmGroupType::Content);
+        let state = cx.derive_state(&delta)?;
+        cx.with_parsing_state(state, |cx| self.list.parse_argument(cx, spec))
+    }
+
+    fn can_match_empty(&self) -> bool {
+        self.list.can_match_empty()
+    }
+
+    fn serialize_nested_argument_spec(
+        &self,
+        argument_spec: &Arc<ArgumentSpec<Flm>>,
+        cx: &mut SerializeContext<'_, Flm>,
+    ) -> Result<Option<SerialValue>, SerializeError> {
+        self.list.serialize_nested_argument_spec(argument_spec, cx)
+    }
+
+    fn deserialize_nested_argument_spec(
+        &self,
+        value: &SerialValue,
+        cx: &mut DeserializeContext<'_, Flm>,
+    ) -> Result<Arc<ArgumentSpec<Flm>>, DeserializeError> {
+        self.list.deserialize_nested_argument_spec(value, cx)
     }
 }

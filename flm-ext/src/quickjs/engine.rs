@@ -340,7 +340,8 @@ impl Engine {
     /// every module of the static import graph), the resolver closed, the
     /// modules evaluated, the queued jobs run; then, when the extension
     /// defines its packages, its default export called through
-    /// `define(stem, main)` and the queued jobs run again.
+    /// `define(stem, main)` and the queued jobs run again. The extension's code
+    /// runs inside the frame of the load ([`binding::run_load`]), in both modes.
     ///
     /// `files` is the files mode (the extension's files; `extension.modules`
     /// then holds the main module alone); `None` is the recorded mode.
@@ -430,7 +431,9 @@ impl Engine {
             memory_reached: &memory_reached,
         };
         let mut files_back = None;
-        let made = context.with(|ctx| {
+        // The evaluation of the modules and the default export, with the jobs
+        // they queue, are the load: one call, with a handle table of its own.
+        let made = binding::run_load(extension.id, || context.with(|ctx| {
             let creating = Running::Creating(stem);
             let fail = |error: rquickjs::Error, prefix: &str| {
                 let caught = Err::<(), _>(error).catch(&ctx).err();
@@ -518,7 +521,7 @@ impl Engine {
                 None
             };
             Ok((Persistent::save(&ctx, namespace), defined))
-        });
+        }));
         drop(budget);
         let (prelude, defined) = made?;
         let recorded = state.borrow().recorded().clone();
@@ -747,7 +750,10 @@ fn drain_jobs(
     limits: &Limits<'_>,
     running: Running<'_>,
 ) -> Result<(), (Vec<String>, serde_json::Value)> {
-    while ctx.execute_pending_job() {}
+    // `Ctx::drain_jobs` stops at a job that throws; the jobs behind it run all
+    // the same. What the job threw (a callback of `queueMicrotask`) is dropped;
+    // a rejected promise is read from the tracker, a limit from `limits`.
+    while ctx.drain_jobs().is_err() {}
     if let Some(why) = limits.interrupted.take() {
         let (detail, data) = interrupt_failure(why, running, limits.time_budget);
         return Err((vec![detail], data));
@@ -880,7 +886,7 @@ fn render_failure<'js>(
 
 /// Whether `caught` is a thrown `null`: what QuickJS throws when it runs out
 /// of memory so close to the limit that it cannot allocate its
-/// `InternalError` either (`quickjs.c:8446` in rquickjs-sys 0.14.0, "out of
+/// `InternalError` either (`quickjs.c:8693` in rquickjs-sys 0.15.0, "out of
 /// memory: throw JS_NULL to avoid recursing"). It is read as the limit only
 /// when the instance's allocator refused an allocation during the call
 /// ([`memory`](super::memory)); a script's own `throw null` is an ordinary
@@ -1213,7 +1219,7 @@ pub fn eval_for_test(host: &JsHost, package: &TestPackage, source: &str) -> Resu
             feature: String::new(),
             settings: Arc::new(serde_json::Value::Null),
         };
-        let frame = Frame { call: table.call(), registration, table: &mut table };
+        let frame = Frame::of_handler(registration, &mut table);
         frames::enter(frame, || {
             let previous = engine.start_budget(&Scope::none());
             let result = engine.prelude(ctx).and_then(|namespace| {

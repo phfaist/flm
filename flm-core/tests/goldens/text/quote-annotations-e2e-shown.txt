@@ -64,7 +64,7 @@ A formula \(x = y \text{ where [PhF] y is marked}\) in the text.
 A user definition’s template: [PhF: check this].
 
 Footnotes
----------
+=========
 
 ¹ Holding [PhF] a passage, [a remark], and [PhF: a comment
 

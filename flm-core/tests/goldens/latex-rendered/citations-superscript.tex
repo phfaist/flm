@@ -1,7 +1,7 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.30facfe7.sty
+% flm: latex-rendered; style file flmx.76ab6211.sty
 \documentclass{article}
-\usepackage{flmx.30facfe7}
+\usepackage{flmx.76ab6211}
 \begin{document}
 Codes of this family are well studied\flmxSpan[style=superscript, role=flm.citations.mark, kinds={attached}]{\flmxLink[kind=cite, href={\#citation-1}, target=citation-1, doc-role=biblioref]{1}–\flmxLink[kind=cite, href={\#citation-3}, target=citation-3, doc-role=biblioref]{3}}.
 The bound is tight\flmxSpan[style=superscript, role=flm.citations.mark, kinds={attached}]{\flmxLink[kind=cite, href={\#citation-3}, target=citation-3, doc-role=biblioref]{3},\flmxLink[kind=cite, href={\#citation-1}, target=citation-1, doc-role=biblioref]{1};
@@ -9,7 +9,7 @@ Thm 4}. As shown in \flmxSpan[role=flm.citations.word]{refs. }\flmxSpan[role=fl
 (see, for instance, \flmxSpan[role=flm.citations.mark, kinds={standalone}]{\flmxLink[kind=cite, href={\#citation-2}, target=citation-2, doc-role=biblioref]{2},\flmxLink[kind=cite, href={\#citation-3}, target=citation-3, doc-role=biblioref]{3}}).
 
 \begin{flmxBlock}[role=flm.citations.bibliography, kinds={citations}, doc-role=bibliography]
-\flmxHeading[kind=citations, level=2, toc=false, plain={References}, alternate={References}]{References}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={References}, alternate={\flmxSpan[role=flm.heading.title]{References}}]{\flmxSpan[role=flm.heading.title]{References}}
 \begin{flmxList}[kinds={numbered citations labeled}, depth=1]
 \flmxItem[label={\flmxSpan[role=flm.citations.entry.number]{1}}, anchor=citation-1]
 D. Knuth, \flmxSpan[style=emph]{The Art of Computer Programming}, 1984
@@ -23,9 +23,9 @@ P. Shor, Scheme for reducing decoherence, 1995
 \end{flmxBlock}
 
 \end{document}
-% ===== latex-rendered:style flmx.30facfe7.sty =====
+% ===== latex-rendered:style flmx.76ab6211.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.30facfe7}
+\ProvidesPackage{flmx.76ab6211}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -455,11 +455,12 @@ P. Shor, Scheme for reducing decoherence, 1995
 %     target=citation-1, doc-role=biblioref]{1}]}
 % Under the superscript form, the mark carries the style superscript.
 % The list of cited works is a block of role flm.citations.bibliography
-% (kind token citations) holding its title as an unnumbered heading and a
+% (kind token citations) holding the heading of the list (by default its
+% title, an unnumbered heading of the heading kind backmatter) and a
 % labeled list, each item's label a span of role flm.citations.entry.number:
 %   \begin{flmxBlock}[role=flm.citations.bibliography, kinds={citations},
 %     doc-role=bibliography]
-%   \flmxHeading[kind=citations, level=2, toc=false, plain={References}, alternate={References}]{References}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={References}, alternate={\flmxSpan[role=flm.heading.title]{References}}]{\flmxSpan[role=flm.heading.title]{References}}
 %   \begin{flmxList}[kinds={numbered citations labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[role=flm.citations.entry.number]{[1]}}, anchor=citation-1]
 %   D. Knuth, The Art of Computer Programming, 1984
@@ -520,7 +521,8 @@ P. Shor, Scheme for reducing decoherence, 1995
 %   number    the heading's number as plain text, where the document numbered
 %             it (it also stands in the title);
 %   plain     the alternate title's characters as plain text, the number
-%             included;
+%             included, with one space between the number and the title where
+%             nothing stands between their two spans;
 %   alternate the alternate title: the title as it is shown away from the
 %             heading, composed as the title is, the number included, from
 %             the author's alt text where there is one, else from the title.

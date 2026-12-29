@@ -13,7 +13,7 @@
 //! (`const MODULE = module(…)`) when a function or a constructor forwards to
 //! it; then the items in source
 //! order: a handle class per façade trait and opaque type, registered under
-//! its kind; a class per data struct (its fields held under a trailing
+//! its kind, an associated function that is not a constructor a static method; a class per data struct (its fields held under a trailing
 //! underscore exactly when a method bears the field's name, `toJSON()`
 //! answering the fields in declaration order); a frozen object of tokens per
 //! unit enum, of static constructors per data enum; a constant per `const`,
@@ -28,9 +28,11 @@
 //! `src/quickjs/js/hand/`, one file per module that needs any
 //! (`core/registry` is `core-registry.js`), each part introduced by a marker
 //! line, `// @hand export <Name>` or `// @hand method <Class>.<method>`
-//! (`<Class>.constructor` for a constructor). A marker's text, up to the next
-//! marker, is emitted in place of the generated export or method; the import
-//! lines before the first marker are copied into the stub.
+//! (the class of a list sequence with members of its own is an export;
+//! `<Class>.constructor` for a constructor `new`; a constructor of another
+//! name keeps it, its text a JavaScript constructor). A marker's text, up to
+//! the next marker, is emitted in place of the generated export or method;
+//! the import lines before the first marker are copied into the stub.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -91,16 +93,25 @@ pub fn fragment_file(path: &str) -> String {
     format!("{HAND_DIR}/{}.js", path.replace('/', "-"))
 }
 
-/// Reads the fragment files of every module the hand list names, and checks
-/// the markers against the hand list and the inventory.
+/// What is written by hand, as `(module, item)`: the entries of the hand list,
+/// and the class of each list sequence that has members of its own.
+fn hand_items() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let lists = mapping::LISTS.iter().filter(|list| !list.members.is_empty()).map(|list| (list.module, list.class()));
+    mapping::HAND_WRITTEN.iter().map(|hand| (hand.module, hand.item)).chain(lists)
+}
+
+/// Reads the fragment files of every module that has an item written by hand
+/// (an entry of the hand list, or the class of a list sequence that has
+/// members of its own), and checks the markers against these items and the
+/// inventory.
 ///
 /// # Panics
 ///
-/// On a marker naming no item of the surface, and on an entry of the hand
-/// list without its marker.
+/// On a marker naming no item of the surface or none of these items, and on
+/// one of these items without its marker.
 pub fn read_fragments(crate_root: &Path, inventory: &Inventory) -> BTreeMap<String, Fragments> {
     let mut out: BTreeMap<String, Fragments> = BTreeMap::new();
-    let mut paths: Vec<&str> = mapping::HAND_WRITTEN.iter().map(|hand| hand.module).collect();
+    let mut paths: Vec<&str> = hand_items().map(|(module, _)| module).collect();
     paths.sort_unstable();
     paths.dedup();
     for path in paths {
@@ -113,19 +124,19 @@ pub fn read_fragments(crate_root: &Path, inventory: &Inventory) -> BTreeMap<Stri
                 let article = if kind == "export" { "an" } else { "a" };
                 panic!("the marker `@hand {kind} {shown}` of `{file}` must name {article} {kind} of the surface");
             }
-            if !mapping::HAND_WRITTEN.iter().any(|hand| hand.module == path && hand.item == item) {
-                panic!("the marker `@hand {kind} {shown}` of `{file}` must have an entry in `HAND_WRITTEN` of `tests/api_surface/mapping.rs`");
+            if !hand_items().any(|hand| hand == (path, item.as_str())) {
+                panic!("the marker `@hand {kind} {shown}` of `{file}` must have an entry in `HAND_WRITTEN` or, for the class of a list sequence, `members` in `LISTS` (`tests/api_surface/mapping.rs`)");
             }
         }
         out.insert(path.to_string(), fragments);
     }
-    for hand in mapping::HAND_WRITTEN {
-        let fragments = &out[hand.module];
-        if fragments.part(hand.item).is_none() {
-            let (kind, what) = if hand.item.contains('.') { ("method", "the method") } else { ("export", "the export") };
+    for (module, item) in hand_items() {
+        let fragments = &out[module];
+        if fragments.part(item).is_none() {
+            let (kind, what) = if item.contains('.') { ("method", "the method") } else { ("export", "the export") };
             panic!(
-                "{what} `{}` of `flm:{}` is listed in `HAND_WRITTEN` and must have a marker `@hand {kind} {}` in `{}`",
-                hand.item, hand.module, hand.item, fragments.file
+                "{what} `{}` of `flm:{}` is written by hand (`HAND_WRITTEN`, or a sequence of `LISTS` with `members`) and must have a marker `@hand {kind} {}` in `{}`",
+                item, module, item, fragments.file
             );
         }
     }
@@ -141,7 +152,10 @@ fn names_item(inventory: &Inventory, path: &str, item: &str) -> bool {
             let method = if method == "constructor" { "new" } else { method };
             module.items.iter().any(|candidate| candidate.name == class && methods(candidate).iter().any(|function| function.name == method))
         }
-        None => module.items.iter().any(|candidate| candidate.name == item),
+        None => {
+            module.items.iter().any(|candidate| candidate.name == item)
+                || mapping::LISTS.iter().any(|list| list.module == path && list.class() == item)
+        }
     }
 }
 
@@ -291,12 +305,12 @@ pub fn defined_elsewhere(inventory: &Inventory, path: &str, item: &Item) -> Opti
 }
 
 /// Whether `module` forwards to its own token: it has a free function or an
-/// opaque type's constructor that is dispatched.
+/// opaque type's associated function that is dispatched.
 fn uses_token(module: &Module) -> bool {
     module.items.iter().any(|item| match (&item.class, &item.kind) {
         (ItemClass::Function, _) => true,
         (ItemClass::OpaqueType, ItemKind::Type { methods, .. }) => {
-            methods.iter().any(|method| method.is_constructor() && !mapping::is_excluded(&item.name, &method.name))
+            methods.iter().any(|method| method.is_associated() && !mapping::is_excluded(&item.name, &method.name))
         }
         _ => false,
     })
@@ -422,7 +436,7 @@ fn emit_module(
     }
     for list in mapping::LISTS.iter().filter(|list| list.module == module.path) {
         out.push('\n');
-        out.push_str(&list_class(list));
+        out.push_str(&list_class(list, fragments));
         exports.push(list.class().to_string());
     }
     (out, exports)
@@ -460,7 +474,15 @@ fn emit_item(module: &Module, item: &Item, fragments: &Fragments, constants: &[(
         }
         (ItemClass::Function, ItemKind::Function(function)) => {
             let params = param_names(function);
-            format!("{doc}export function {0}({params}) {{ return call(MODULE, \"{0}\", [{params}]); }}\n", function.name)
+            match function.params.iter().find(|param| mapping::is_rehearsable(&param.ty)) {
+                // A function that takes the builder sends nothing in a
+                // rehearsal, as the builder's own methods do.
+                Some(builder) => format!(
+                    "{doc}export function {0}({params}) {{ if ({1}._token !== null) return call(MODULE, \"{0}\", [{params}]); }}\n",
+                    function.name, builder.name
+                ),
+                None => format!("{doc}export function {0}({params}) {{ return call(MODULE, \"{0}\", [{params}]); }}\n", function.name),
+            }
         }
         _ => String::new(),
     }
@@ -491,9 +513,12 @@ fn enum_object(name: &str) -> Option<String> {
 }
 
 /// The class of a list sequence, registered under its kind: a `Sequence`
-/// whose `get(i)` asks for the item at an index.
-fn list_class(list: &mapping::ListRow) -> String {
+/// whose `get(i)` asks for the item at an index, or its fragment.
+fn list_class(list: &mapping::ListRow, fragments: &Fragments) -> String {
     let doc = comment(list.doc, "");
+    if let Some(class) = fragments.part(list.class()) {
+        return format!("{doc}{class}\n");
+    }
     format!(
         "{doc}export class {0} extends Sequence {{\n  get(i) {{ return call(this, \"get\", [i]); }}\n}}\nregister_class(\"{1}\", {0});\n",
         list.class(),
@@ -511,15 +536,18 @@ fn handle_class(item: &Item, fragments: &Fragments) -> String {
             continue;
         }
         if mapping::is_hand_written(&item.name, &method.name) {
-            let key = if method.is_constructor() { format!("{}.constructor", item.name) } else { format!("{}.{}", item.name, method.name) };
+            // A constructor named `new` is `Class.constructor`; another
+            // keeps its Rust name, its text a JavaScript constructor.
+            let key = if method.name == "new" { format!("{}.constructor", item.name) } else { format!("{}.{}", item.name, method.name) };
             let text = fragments.part(&key).expect("the fragments were checked against the hand list");
             let _ = writeln!(body, "{text}");
             continue;
         }
         body.push_str(&comment(&method.doc, "  "));
         let params = param_names(method);
-        if method.is_constructor() {
-            let _ = writeln!(body, "  constructor({params}) {{ return call(MODULE, \"{}::{}\", [{params}]); }}", item.name, method.name);
+        if method.is_associated() {
+            let member = if method.is_constructor(&item.name) { "constructor".to_string() } else { format!("static {}", method.name) };
+            let _ = writeln!(body, "  {member}({params}) {{ return call(MODULE, \"{}::{}\", [{params}]); }}", item.name, method.name);
         } else if matches!(kind.receiver, Receiver::Pulled(_)) {
             // A traversal's method sends, last, the number of the items its
             // group holds and has not handed over (`Traversal._release()`).
@@ -609,7 +637,7 @@ fn data_class(item: &Item, fragments: &Fragments, module: &str) -> String {
         let _ = writeln!(out, "    this.{} = {value};", holder(item, &field.name));
     }
     out.push_str("  }\n");
-    for method in methods.iter().filter(|method| !method.is_constructor()) {
+    for method in methods.iter().filter(|method| !method.is_associated()) {
         if mapping::is_hand_written(&item.name, &method.name) {
             let text = fragments.part(&format!("{}.{}", item.name, method.name)).expect("the fragments were checked against the hand list");
             let _ = writeln!(out, "{text}");

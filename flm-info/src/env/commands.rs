@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use flm_core::lang::FlmEvent;
 use flm_core::lang::mint::{
-    ArgDef, ArgLayout, ArgStdKind, BodyDef, BodyLayout, CallableKind, ElementDef, ScopedPackageDef,
-    SyntaxDef, TackOnField,
+    ArgDef, ArgLayout, ArgStdKind, BodyDef, BodyLayout, CallableKind, ElementDef, KeyValsKey,
+    ScopedPackageDef, SyntaxDef, TackOnField,
 };
 use flm_core::model::element::ElementSpec;
 use serde::Serialize;
@@ -68,11 +68,12 @@ impl Environment {
             .into_iter()
             .map(|site| {
                 let def = site.declaration();
-                let (part, field) = match &site {
-                    flm_core::core::registry::ScopedPackageUse::Body { .. } => (String::from("body"), None),
+                let (part, field, key) = match &site {
+                    flm_core::core::registry::ScopedPackageUse::Body { .. } => (String::from("body"), None, None),
                     flm_core::core::registry::ScopedPackageUse::Argument(argument) => (
-                        argument_label(argument.arg, argument.index),
+                        argument_label(argument.argument_name(), argument.index),
                         argument.field.map(|field| field.name.clone()),
+                        argument.key.map(|key| key.name.clone()),
                     ),
                 };
                 UseSiteView {
@@ -82,6 +83,7 @@ impl Environment {
                     within: site.within().map(|package| package.name.to_string()),
                     field,
                     part,
+                    key,
                 }
             })
             .collect()
@@ -89,7 +91,7 @@ impl Environment {
 
     /// The view of the declaration `def`, held by the scoped package `within` if any.
     pub(crate) fn command_view(&self, def: &ElementDef, within: Option<&ScopedPackageDef>) -> CommandView {
-        let synthesized = matches!(def.syntax, SyntaxDef::Synthesized);
+        let synthesized = def.syntax.kind().is_none();
         CommandView {
             feature: def.owner.to_string(),
             names: def.names.iter().map(ToString::to_string).collect(),
@@ -140,9 +142,9 @@ fn aspect_name(type_name: &str) -> &str {
 
 /// How a place names an argument: its name, or `#N` (its position, counting from 1) for an
 /// argument without a name.
-fn argument_label(arg: &ArgDef, index: usize) -> String {
-    match &arg.name {
-        Some(name) => name.clone(),
+fn argument_label(name: Option<&str>, index: usize) -> String {
+    match name {
+        Some(name) => name.to_string(),
         None => format!("#{}", index + 1),
     }
 }
@@ -172,6 +174,7 @@ fn argument_view(arg: &ArgDef) -> ArgumentView {
         opaque_wrapper: arg.opaque_wrapper,
         movable: arg.movable,
         fields: arg.kind.tack_on_fields().unwrap_or_default().iter().map(field_view).collect(),
+        keys: arg.kind.key_vals_keys().unwrap_or_default().iter().map(key_view).collect(),
     }
 }
 
@@ -198,8 +201,10 @@ fn written_form(arg: &ArgDef) -> String {
 /// `name` (see [`written_form`]):
 ///
 /// - a group whose use site writes braces (mandatory, braced only, read as characters, in
-///   any of the pairs, verbatim between any pair) as `{name}`;
-/// - an optional group in brackets (in any of the pairs, of key-value pairs) as `[name]`;
+///   any of the pairs, verbatim between any pair, a mandatory list of items separated by
+///   commas, the value of a key) as `{name}`;
+/// - an optional group in brackets (in any of the pairs, of key-value pairs, an optional
+///   list of items separated by commas) as `[name]`;
 /// - a marker as its characters (`*`, `!`, `\big`);
 /// - a group between a prescribed pair, mandatory or optional, and a verbatim argument
 ///   between a prescribed pair, as `<open>name<close>`;
@@ -215,8 +220,13 @@ fn written_from_kind(kind: &ArgStdKind, name: &str) -> String {
         | ArgStdKind::AnyDelimitedGroup
         | ArgStdKind::BracedOnly
         | ArgStdKind::CharsGroup
+        | ArgStdKind::KeyValue
+        | ArgStdKind::CommaList { optional: false, .. }
         | ArgStdKind::Verbatim { delimiters: None } => format!("{{{name}}}"),
-        ArgStdKind::Optional | ArgStdKind::OptionalAnyDelimitedGroup | ArgStdKind::KeyVals => {
+        ArgStdKind::Optional
+        | ArgStdKind::OptionalAnyDelimitedGroup
+        | ArgStdKind::KeyVals { .. }
+        | ArgStdKind::CommaList { optional: true, .. } => {
             format!("[{name}]")
         }
         ArgStdKind::Star => String::from("*"),
@@ -276,6 +286,15 @@ fn field_view(field: &TackOnField) -> FieldView {
     }
 }
 
+fn key_view(key: &KeyValsKey) -> KeyView {
+    KeyView {
+        name: key.name.clone(),
+        docs: key.docs.clone(),
+        summary: summary_of(&key.docs).to_string(),
+        value: argument_view(&key.value),
+    }
+}
+
 fn body_view(body: &BodyDef) -> BodyView {
     BodyView {
         layout: body.layout,
@@ -297,8 +316,9 @@ pub struct CommandsView {
     pub environments: Vec<CommandView>,
     /// The special character sequences, recognized wherever they appear (`~`, `---`).
     pub specials: Vec<CommandView>,
-    /// The declarations without syntax: element values that only a stage creates, which
-    /// an author never writes.
+    /// The declarations without syntax: element values that only a stage or a program
+    /// creates, which an author never writes; those of nodes that take arguments list
+    /// them.
     pub synthesized: Vec<CommandView>,
 }
 
@@ -363,7 +383,8 @@ pub struct CommandView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub available_in: Vec<UseSiteView>,
     /// Whether the declaration has no syntax: its element value is created only by a
-    /// stage, and an author never writes it.
+    /// stage or a program, and an author never writes it. Such a declaration lists the
+    /// arguments its nodes take, if any.
     #[serde(skip_serializing_if = "is_false")]
     pub synthesized: bool,
 }
@@ -430,6 +451,11 @@ pub struct ArgumentView {
     /// For a tack-on argument, the fields that may be written after the command.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<FieldView>,
+    /// For a key-value argument, the keys that it declares, in the order declared. Whether it
+    /// accepts other keys is the parameter `additional_keys` of its
+    /// [`syntax`](ArgumentView::syntax).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<KeyView>,
 }
 
 /// One tack-on field: a macro written directly after a command (such as `\label` after
@@ -449,6 +475,23 @@ pub struct FieldView {
     pub summary: String,
     /// Its arguments, in the order they are written.
     pub arguments: Vec<ArgumentView>,
+}
+
+/// One key of a key-value argument (such as `width` in `[width=3cm]`), with the
+/// declaration of its value.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct KeyView {
+    /// The key's name, as it is written before the `=`.
+    pub name: String,
+    /// Its documentation text.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub docs: String,
+    /// The first paragraph of [`docs`](KeyView::docs).
+    #[serde(skip_serializing_if = "is_empty")]
+    pub summary: String,
+    /// Its value, declared as an argument: the form it is written in after the `=`, and
+    /// how its content is read and laid out.
+    pub value: ArgumentView,
 }
 
 /// The body of an environment.
@@ -541,6 +584,10 @@ pub struct UseSiteView {
     /// `body` for an environment's body; otherwise the argument's name, or `#N` (its
     /// position, counting from 1) for an argument without a name.
     pub part: String,
+    /// For the value of a key of a key-value argument, the key's name; `part` is then the
+    /// key-value argument.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[cfg(test)]
@@ -561,7 +608,9 @@ mod tests {
     fn a_standard_kind_is_written_as_its_kind_says() {
         let cases = [
             (ArgStdKind::Mandatory, "{x}"),
-            (ArgStdKind::KeyVals, "[x]"),
+            (ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: false }, "[x]"),
+            (ArgStdKind::CommaList { optional: false, chars: true }, "{x}"),
+            (ArgStdKind::CommaList { optional: true, chars: false }, "[x]"),
             (ArgStdKind::Marker { marker: String::from("!") }, "!"),
             (ArgStdKind::Verbatim { delimiters: None }, "{x}"),
             (ArgStdKind::Verbatim { delimiters: Some(('{', '}')) }, "{x}"),

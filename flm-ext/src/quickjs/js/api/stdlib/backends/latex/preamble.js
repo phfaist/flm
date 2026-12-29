@@ -45,6 +45,9 @@ export const MATH_ENVIRONMENT = "flm.latex.def.math-environment";
 // Mirrors `IF_BLANK`: the identifier of one of the family's own pieces.
 export const IF_BLANK = "flm.latex.def.ifblank";
 
+// Mirrors `IF_TRUE`: the identifier of one of the family's own pieces.
+export const IF_TRUE = "flm.latex.def.iftrue";
+
 // Mirrors `USER_ARGS`: the identifier of one of the family's own pieces.
 export const USER_ARGS = "flm.latex.def.userargs";
 

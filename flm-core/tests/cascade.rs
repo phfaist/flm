@@ -11,16 +11,16 @@ use std::sync::Arc;
 use flm_core::core::registry::{
     BuildError, FeatureBuilder, FeatureInfo, FlmFeature, PackageEntry, PackageError, PackageFactory,
 };
-use flm_core::core::settings::{Mark, PackageSettings, SettingsDecl};
-use flm_core::core::settings::cascade::{Cascade, CascadeOrigin, Problem, Reach, SettingValue, Warning};
+use flm_core::core::settings::{Entries, Mark, PackageSettings, ReadError, SettingsDecl};
+use flm_core::core::settings::cascade::{Cascade, CascadeOrigin, KeyInEffect, Problem, Reach, SettingValue, Warning};
 use flm_core::model::names::Name;
 use flm_core::model::options::DataValue;
 use flm_core::stdlib::backends::html::HtmlRenderOptions;
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 use flm_core::stdlib::backends::text::TextRenderOptions;
-use flm_core::stdlib::features::compose::{ComposeFeature, ComposeOptions};
+use flm_core::stdlib::features::compose::{ComposeFeature, ComposeOptions, declare_template_settings};
 use flm_core::stdlib::features::numbering::NumberingOptions;
-use flm_core::stdlib::features::xnotes::XnotesConfig;
+use flm_core::stdlib::features::xnotes::{XnoteKind, XnotesConfig};
 use flm_core::stdlib;
 use serde_json::{Map, Value};
 
@@ -140,6 +140,67 @@ fn a_problem_is_placed_at_the_value_at_fault() {
     let problems = settings.read(&[&factory]).unwrap_err().errors;
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].origin, Some(Document(4)));
+}
+
+/// A feature `dotted` whose key `entries` combines maps key by key at two levels, and whose
+/// reader refuses the text `faulty`, at the place where it stands, and a map with a key
+/// `faulty`, at the map.
+struct Dotted;
+
+impl FlmFeature for Dotted {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("dotted", "Dotted")
+    }
+
+    fn register(&self, _b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        Ok(())
+    }
+
+    fn settings(&self) -> Option<SettingsDecl> {
+        fn faulty(value: &Value, path: &str) -> Option<String> {
+            match value {
+                Value::Object(map) if map.contains_key("faulty") => Some(path.to_string()),
+                Value::Object(map) => map.iter().find_map(|(name, value)| faulty(value, &format!("{path}.{name}"))),
+                _ => (value == "faulty").then(|| path.to_string()),
+            }
+        }
+        let marks = ["merge-object-key-values"];
+        let entry = serde_json::json!({ "type": "object", "x-flm-marks": marks });
+        let entries = serde_json::json!({ "type": "object", "x-flm-marks": marks, "additionalProperties": entry });
+        let schema = serde_json::json!({ "type": "object", "properties": { "entries": entries } });
+        let read = |data: Value| match faulty(&data["entries"], "entries") {
+            Some(path) => Err(ReadError { path, detail: String::from("refused") }),
+            None => Ok(data),
+        };
+        Some(SettingsDecl::new("dotted").config_data_read(schema, "Entries.", Arc::new(read)).unwrap())
+    }
+}
+
+/// The name of an entry can hold a dot, as the name of a placeholder function does by
+/// convention (`myext.fullname`): the problem of the entry `m.f` is placed where this entry is
+/// written, beside an entry `m` of another source, and so is the problem of a key below it.
+#[test]
+fn a_problem_of_an_entry_whose_name_holds_a_dot_is_placed_at_this_entry() {
+    let factory =
+        PackageFactory::new("dotted", |_| Ok(PackageEntry::new("dotted").feature(Arc::new(Dotted)))).unwrap();
+    let placed = |package: Value, document: Value| {
+        let mut settings = Settings::new();
+        settings.set("dotted", "entries", package, Package("a.yaml", 2));
+        settings.set("dotted", "entries", document, Document(4));
+        let problems = settings.read(&[&factory]).unwrap_err().errors;
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        problems[0].origin.clone()
+    };
+    let beside = serde_json::json!({ "m": { "f": "x" } });
+    assert_eq!(placed(serde_json::json!({ "m.f": { "k": "faulty" } }), beside.clone()), Some(Package("a.yaml", 2)));
+    assert_eq!(placed(serde_json::json!({ "m.f": { "k.l": "faulty" } }), beside), Some(Package("a.yaml", 2)));
+    // The entry `m.f` of the package, two keys of which the document writes.
+    let document = serde_json::json!({ "m.f": { "k": "x", "l": "x" } });
+    assert_eq!(placed(serde_json::json!({ "m.f": { "k.l": "faulty" } }), document), Some(Package("a.yaml", 2)));
+    // A problem of the map `m` (`entries.m`) is not one of its entry with the empty name (`entries.m.`).
+    let of_the_map = placed(serde_json::json!({ "m": { "": "x" } }), serde_json::json!({ "m": { "faulty": "x" } }));
+    let of_the_entry = placed(serde_json::json!({ "m": { "": "faulty" } }), serde_json::json!({ "m": { "k": "x" } }));
+    assert_eq!([of_the_map, of_the_entry], [Some(Document(4)), Some(Package("a.yaml", 2))]);
 }
 
 #[test]
@@ -289,10 +350,11 @@ fn the_parsing_settings_combine_key_by_key() {
 }
 
 /// A package of one feature, `feature`, whose settings are declared from data with the
-/// one key `key`, merged entry by entry over the default entries `std` gives it: read
-/// through it, the combined value of the key is kept as written.
+/// one key `key`, a collection over the default entries `std` gives it, with the marks
+/// `std` sets on its entries: read through it, the combined value of the key is kept as
+/// written.
 fn mirror(feature: &'static str, key: &'static str) -> PackageFactory {
-    struct Mirror(&'static str, &'static str, Map<String, Value>);
+    struct Mirror(&'static str, &'static str, Map<String, Value>, Value);
     impl FlmFeature for Mirror {
         fn info(&self) -> FeatureInfo {
             FeatureInfo::new(self.0, "Mirror")
@@ -304,13 +366,19 @@ fn mirror(feature: &'static str, key: &'static str) -> PackageFactory {
             let marks = ["merge-object-key-values", "remove-key-when-value-is-false"];
             let schema = serde_json::json!({
                 "type": "object",
-                "properties": { self.1: { "x-flm-marks": marks, "default": self.2 } },
+                "properties": {
+                    self.1: { "x-flm-marks": marks, "default": self.2, "additionalProperties": self.3 },
+                },
             });
             Some(SettingsDecl::new(self.0).config_data(schema, "Mirror.").unwrap())
         }
     }
-    let defaults = factory().unwrap().settings(feature).unwrap().default_entries(key).unwrap().clone();
-    let feature = Arc::new(Mirror(feature, key, defaults));
+    let decl = factory().unwrap().settings(feature).unwrap().clone();
+    let defaults = decl.default_entries(key).unwrap().clone();
+    let entry_marks: Vec<&str> =
+        decl.marks_at(&format!("{key}.*")).flat_map(|marked| marked.marks.iter().map(|mark| mark.name())).collect();
+    let entries = serde_json::json!({ "x-flm-marks": entry_marks });
+    let feature = Arc::new(Mirror(feature, key, defaults, entries));
     PackageFactory::new("mirror", move |_| Ok(PackageEntry::new("mirror").feature(feature.clone()))).unwrap()
 }
 
@@ -329,26 +397,29 @@ fn entries_of(
     Ok(config.0[key].as_object().unwrap().clone().into_iter().collect())
 }
 
-/// For each key merged entry by entry: its feature, its name, and an entry it accepts.
-fn merged_keys() -> Vec<(&'static str, &'static str, Value)> {
+/// For each collection of named entries: its feature, its name, the form of its entries,
+/// and an entry it accepts.
+fn merged_keys() -> Vec<(&'static str, &'static str, Entries, Value)> {
     let words = serde_json::json!({ "base": { "one": "aside", "other": "asides" } });
     vec![
-        ("userdefs", "macros", serde_json::json!({ "content": "x" })),
-        ("userdefs", "environments", serde_json::json!({ "content": "x" })),
-        ("userdefs", "specials", serde_json::json!({ "content": "x" })),
-        ("xnotes", "kinds", serde_json::json!({ "words": words.clone() })),
-        ("theorems", "classes", serde_json::json!({ "numbered": true, "shared_counter": false, "heading": "bold", "closing_mark": null, "relation_ref": false })),
-        ("theorems", "kinds", serde_json::json!({ "class": "theoremlike", "words": words, "expects_proof": false })),
-        ("floats", "types", serde_json::json!({ "handlers": ["includegraphics"] })),
-        ("quote", "environments", serde_json::json!({ "sections": ["lines"], "bare": "lines" })),
-        ("lists", "environments", serde_json::json!({ "numbered": false, "labels": ["-"], "ref_labels": ["-"], "nesting": "bare" })),
-        ("headings", "headings", serde_json::json!({ "level": 1 })),
-        ("headings", "commands", serde_json::json!({ "heading": "section" })),
-        ("annotations", "annotators", serde_json::json!({})),
-        ("numbering", "styles", serde_json::json!({ "ranges": false })),
-        ("graphics", "strategy", serde_json::json!("copy")),
-        ("graphics", "convert", serde_json::json!([{ "from": "pdf", "to": "png" }])),
-        ("graphics", "magnification", serde_json::json!({ "raster": 1.5 })),
+        ("userdefs", "macros", Entries::Whole, serde_json::json!({ "content": "x" })),
+        ("userdefs", "environments", Entries::Whole, serde_json::json!({ "content": "x" })),
+        ("userdefs", "specials", Entries::Whole, serde_json::json!({ "content": "x" })),
+        ("xnotes", "kinds", Entries::Records, serde_json::json!({ "words": words.clone() })),
+        ("theorems", "classes", Entries::Records, serde_json::json!({ "numbered": true, "shared_counter": false, "heading": "bold", "closing_mark": null, "relation_ref": false })),
+        ("theorems", "kinds", Entries::Records, serde_json::json!({ "class": "theoremlike", "words": words, "expects_proof": false })),
+        ("floats", "types", Entries::Records, serde_json::json!({ "handlers": ["includegraphics"] })),
+        ("quote", "environments", Entries::Records, serde_json::json!({ "sections": ["lines"], "bare": "lines" })),
+        ("lists", "environments", Entries::Records, serde_json::json!({ "numbered": false, "labels": ["-"], "ref_labels": ["-"], "nesting": "bare" })),
+        ("headings", "headings", Entries::Records, serde_json::json!({ "level": 1 })),
+        ("headings", "commands", Entries::Records, serde_json::json!({ "heading": "section" })),
+        ("annotations", "annotators", Entries::Records, serde_json::json!({})),
+        ("numbering", "styles", Entries::Records, serde_json::json!({ "ranges": false })),
+        ("graphics", "strategy", Entries::Whole, serde_json::json!("copy")),
+        ("graphics", "convert", Entries::Whole, serde_json::json!([{ "from": "pdf", "to": "png" }])),
+        ("graphics", "magnification", Entries::Whole, serde_json::json!({ "raster": 1.5 })),
+        ("metadata", "fields", Entries::Whole, serde_json::json!({ "type": "string" })),
+        ("metadata", "pieces", Entries::Records, serde_json::json!({ "content": "#{title}" })),
     ]
 }
 
@@ -361,8 +432,10 @@ fn a_key_merged_entry_by_entry_is_combined_one_entry_at_a_time() {
         .filter_map(|feature| feature.settings.as_ref())
         .map(|decl| decl.marks().iter().filter(|mark| mark.has(Mark::MergeObjectKeyValues)).count())
         .sum();
-    assert_eq!(marked, merged_keys().len(), "every key merged entry by entry is tested");
-    for (feature, key, entry) in merged_keys() {
+    // A collection of records has the mark on the collection and on its entries.
+    let expected: usize = merged_keys().iter().map(|(.., form, _)| if *form == Entries::Records { 2 } else { 1 }).sum();
+    assert_eq!(marked, expected, "every key merged entry by entry is tested");
+    for (feature, key, form, entry) in merged_keys() {
         let defaults: Vec<String> =
             factory.settings(feature).unwrap().default_entries(key).unwrap().keys().cloned().collect();
         let map = |pairs: &[(&str, Value)]| {
@@ -381,16 +454,74 @@ fn a_key_merged_entry_by_entry_is_combined_one_entry_at_a_time() {
         expected.extend(["new-a".to_string(), "new-b".to_string()]);
         expected.retain(|name| *name != removed);
         assert_eq!(names, expected, "{feature}.{key}: the defaults first, then the packages' in order");
-        // The entry the front matter replaced is its data, whole.
+        // The entry the front matter replaced is its data, whole, or for a record its data
+        // over the default entry of its name.
         let value = &combined.iter().find(|(name, _)| *name == replaced).unwrap().1;
-        assert_eq!(value, &entry, "{feature}.{key}");
-        // Two peers giving one entry two values: one problem, for that entry.
+        let default = factory.settings(feature).unwrap().default_entries(key).unwrap().get(&replaced);
+        let expected = match (form, default, &entry) {
+            (Entries::Records, Some(Value::Object(lower)), Value::Object(written)) => {
+                let mut fields = lower.clone();
+                fields.extend(written.clone());
+                Value::Object(fields)
+            }
+            _ => entry.clone(),
+        };
+        assert_eq!(value, &expected, "{feature}.{key}");
+        // Two peers, one giving an entry and the other removing it: one problem, for that
+        // entry.
         let mut peers = Settings::new();
         peers.set(feature, key, map(&[("new-a", entry.clone())]), Package("a.yaml", 2));
-        peers.set(feature, key, map(&[("new-a", Value::Null)]), Package("c.yaml", 4));
+        peers.set(feature, key, map(&[("new-a", Value::Bool(false))]), Package("c.yaml", 4));
         let problems = entries_of(&peers, feature, key).unwrap_err();
         assert_eq!(problems.len(), 1, "{feature}.{key}: {problems:?}");
     }
+}
+
+/// The xnote kind `footnote` that `settings` give, read through `std`, if they keep it.
+fn footnote_of(settings: &Settings) -> Option<XnoteKind> {
+    let factory = factory().unwrap();
+    let read = settings.read(&[&factory]).unwrap_or_else(|failure| panic!("{:?}", failure.errors));
+    let config = read.packages[factory.name()].config::<XnotesConfig>("xnotes").unwrap();
+    config.kinds.iter().find(|kind| kind.name.as_str() == "footnote").cloned()
+}
+
+#[test]
+fn a_source_that_writes_one_field_of_a_record_keeps_the_others() {
+    let mut settings = Settings::new();
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": { "commands": ["fn"] } }), Package("a.yaml", 2));
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": { "heading_title": "Notes" } }), Document(3));
+    // The front matter's field, the package's, and every other field of the feature's
+    // default entry.
+    let mut expected = XnotesConfig::default().kinds[0].clone();
+    assert_eq!(expected.name.as_str(), "footnote");
+    expected.commands = vec![String::from("fn")];
+    expected.heading_title = Some(String::from("Notes"));
+    assert_eq!(footnote_of(&settings), Some(expected));
+}
+
+#[test]
+fn false_removes_a_record_where_the_highest_source_writes_it() {
+    let mut settings = Settings::new();
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": { "commands": ["fn"] } }), Package("a.yaml", 2));
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": false }), Document(3));
+    assert_eq!(footnote_of(&settings), None);
+    // A field written over a lower `false`: the entry is the default entry with that field.
+    let mut settings = Settings::new();
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": false }), Package("a.yaml", 2));
+    settings.set("xnotes", "kinds", serde_json::json!({ "footnote": { "heading_title": "Notes" } }), Document(3));
+    let mut expected = XnotesConfig::default().kinds[0].clone();
+    expected.heading_title = Some(String::from("Notes"));
+    assert_eq!(footnote_of(&settings), Some(expected));
+}
+
+#[test]
+fn an_entry_of_a_collection_of_whole_entries_is_replaced_whole() {
+    let mut settings = Settings::new();
+    let lower = serde_json::json!({ "hi": { "content": "x", "args": ["m"] } });
+    settings.set("userdefs", "macros", lower, Package("a.yaml", 2));
+    settings.set("userdefs", "macros", serde_json::json!({ "hi": { "content": "y" } }), Document(3));
+    let combined = entries_of(&settings, "userdefs", "macros").unwrap();
+    assert_eq!(combined, [(String::from("hi"), serde_json::json!({ "content": "y" }))]);
 }
 
 #[test]
@@ -692,6 +823,215 @@ fn a_path_is_resolved_by_the_origin_s_own_rule() {
     assert_eq!(files, ["p/one.txt", "q/two.txt", "three.txt"]);
 }
 
+/// A feature `sources` whose key `source` is the path of a file, or a map
+/// whose `file` alone is one.
+struct Sources;
+
+impl FlmFeature for Sources {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("sources", "Sources")
+    }
+
+    fn register(&self, _b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        Ok(())
+    }
+
+    fn settings(&self) -> Option<SettingsDecl> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "source": {
+                    "anyOf": [
+                        { "type": "string", "x-flm-marks": ["path"] },
+                        {
+                            "type": "object",
+                            "properties": { "file": { "type": "string", "x-flm-marks": ["path"] }, "title": {} },
+                        },
+                    ],
+                },
+            },
+        });
+        Some(SettingsDecl::new("sources").config_data(schema, "Sources.").unwrap())
+    }
+}
+
+#[test]
+fn a_path_mark_of_one_alternative_does_not_reach_a_value_of_another_type() {
+    let factory =
+        PackageFactory::new("sources", |_| Ok(PackageEntry::new("sources").feature(Arc::new(Sources)))).unwrap();
+    let source = |value: Value| {
+        let mut settings = Settings::new();
+        settings.set("sources", "source", value, Package("pkg/a.yaml", 2));
+        let read = settings.read(&[&factory]).unwrap();
+        read.packages[factory.name()].config::<DataValue>("sources").unwrap().0["source"].clone()
+    };
+    assert_eq!(source(Value::from("a.txt")), "pkg/a.txt");
+    assert_eq!(
+        source(serde_json::json!({ "file": "a.txt", "title": "b.txt" })),
+        serde_json::json!({ "file": "pkg/a.txt", "title": "b.txt" })
+    );
+}
+
+/// The schema of a map of files or the path of one file: the map is combined key by key
+/// over the default entry `d`, and every text is a path.
+fn choice() -> Value {
+    serde_json::json!({
+        "anyOf": [
+            { "type": "string", "x-flm-marks": ["path"] },
+            {
+                "type": "object",
+                "x-flm-marks": ["merge-object-key-values"],
+                "default": { "d": "default" },
+                "additionalProperties": { "type": "string", "x-flm-marks": ["path"] },
+            },
+        ],
+    })
+}
+
+/// A feature `choices` whose key `choice` has the schema [`choice`], through a definition.
+struct Choices;
+
+impl FlmFeature for Choices {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("choices", "Choices")
+    }
+
+    fn register(&self, _b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        Ok(())
+    }
+
+    fn settings(&self) -> Option<SettingsDecl> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "choice": { "$ref": "#/$defs/Choice" } },
+            "$defs": { "Choice": choice() },
+        });
+        Some(SettingsDecl::new("choices").config_data(schema, "Choices.").unwrap())
+    }
+}
+
+fn choices_factory() -> PackageFactory {
+    PackageFactory::new("choices", |_| Ok(PackageEntry::new("choices").feature(Arc::new(Choices)))).unwrap()
+}
+
+/// The settings that write each value of `writes` for `choices.choice`, with the packages
+/// that each package reaches.
+fn choices(reaches: &[(&str, &[&str])], writes: &[(Value, TestOrigin)]) -> Settings {
+    let mut settings = Settings::with_reach(reach(reaches));
+    for (value, origin) in writes {
+        settings.set("choices", "choice", value.clone(), origin.clone());
+    }
+    settings
+}
+
+/// The value in effect of `choices.choice`, which reading the settings accepts.
+fn chosen(settings: &Settings) -> KeyInEffect<TestOrigin> {
+    let factory = choices_factory();
+    settings.read(&[&factory]).unwrap_or_else(|failure| panic!("{:?}", failure.errors));
+    settings.in_effect(&[&factory])["choices"].keys["choice"].clone()
+}
+
+/// The place decided whole that contains `path` below `choices.choice`: its depth and the
+/// origin of its value.
+fn choice_decided_at(settings: &Settings, path: &[&str]) -> Option<(usize, Option<TestOrigin>)> {
+    let factory = choices_factory();
+    settings.decided_at(factory.settings("choices"), "choices", "choice", path).map(|at| (at.depth, at.origin))
+}
+
+#[test]
+fn maps_at_a_place_that_admits_a_text_too_are_combined_over_the_default_entries() {
+    let settings = choices(&[], &[
+        (serde_json::json!({ "a": "a", "b": "b" }), Package("p/a.yaml", 1)),
+        (serde_json::json!({ "b": "c" }), Document(2)),
+    ]);
+    assert_eq!(chosen(&settings).value, serde_json::json!({ "d": "default", "a": "p/a", "b": "c" }));
+    assert_eq!(choice_decided_at(&settings, &[]), None);
+    assert_eq!(choice_decided_at(&settings, &["a"]), Some((1, Some(Package("p/a.yaml", 1)))));
+}
+
+#[test]
+fn a_text_of_the_highest_source_replaces_every_map_below_it() {
+    let settings = choices(&[], &[
+        (serde_json::json!({ "a": "a" }), Defaults),
+        (Value::from("one"), Package("p/a.yaml", 1)),
+    ]);
+    let in_effect = chosen(&settings);
+    // The path of the text is resolved by its own origin.
+    assert_eq!((in_effect.value, in_effect.origin), (Value::from("p/one"), Package("p/a.yaml", 1)));
+    assert!(in_effect.entry_origins.is_empty());
+    for path in [&[] as &[&str], &["a"]] {
+        assert_eq!(choice_decided_at(&settings, path), Some((0, Some(Package("p/a.yaml", 1)))));
+    }
+}
+
+#[test]
+fn maps_above_a_text_are_combined_from_no_entry() {
+    let settings = choices(&[], &[
+        (serde_json::json!({ "a": "a" }), Defaults),
+        (Value::from("one"), Package("p/a.yaml", 1)),
+        (serde_json::json!({ "b": "b" }), Document(2)),
+        (serde_json::json!({ "c": "c" }), CommandLine(1)),
+    ]);
+    assert_eq!(chosen(&settings).value, serde_json::json!({ "b": "b", "c": "c" }));
+    assert_eq!(choice_decided_at(&settings, &["b"]), Some((1, Some(Document(2)))));
+    // What the text replaces is not in effect below the place either.
+    assert_eq!(choice_decided_at(&settings, &["a"]), Some((1, None)));
+    // In a rank whose sources are not packages, the order written decides.
+    let written = |values: [Value; 2]| chosen(&choices(&[], &values.map(|value| (value, CommandLine(1))))).value;
+    let map = serde_json::json!({ "a": "a" });
+    assert_eq!(written([Value::from("one"), map.clone()]), map);
+    assert_eq!(written([map, Value::from("one")]), "one");
+}
+
+#[test]
+fn peers_at_a_place_that_admits_a_text_or_a_map_must_agree_on_the_form() {
+    let (a, b, c) = (Package("a.yaml", 1), Package("b.yaml", 2), Package("c.yaml", 3));
+    let map = |name: &str, value: &str| Value::Object(Map::from_iter([(name.to_string(), Value::from(value))]));
+    let problems = |settings: &Settings| {
+        settings.read(&[&choices_factory()]).map_or_else(|failure| failure.errors, |_| Vec::new())
+    };
+    // Two maps are compared key by key.
+    let settings = choices(&[], &[(map("a", "x"), a.clone()), (map("b", "y"), b.clone())]);
+    assert_eq!(chosen(&settings).value, serde_json::json!({ "d": "default", "a": "x", "b": "y" }));
+    assert_eq!(problems(&choices(&[], &[(map("a", "x"), a.clone()), (map("a", "y"), b.clone())])).len(), 1);
+    // Two texts must be equal.
+    let settings = choices(&[], &[(Value::from("x"), a.clone()), (Value::from("x"), b.clone())]);
+    assert_eq!(chosen(&settings).value, "x");
+    assert_eq!(problems(&choices(&[], &[(Value::from("x"), a.clone()), (Value::from("y"), b.clone())])).len(), 1);
+    // A map and a text disagree, in either order, and the problem gives both origins.
+    let (text, entry) = ((Value::from("x"), a.clone()), (map("b", "y"), b.clone()));
+    for writes in [[text.clone(), entry.clone()], [entry.clone(), text.clone()]] {
+        let found = problems(&choices(&[], &writes));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!([&a, &b].iter().all(|origin| found[0].detail.contains(&origin.to_string())), "{}", found[0].detail);
+        // A higher source settles the disagreement, and replaces both values.
+        let [first, second] = writes;
+        let above = choices(&[], &[first.clone(), second.clone(), (map("c", "z"), Document(4))]);
+        assert_eq!(chosen(&above).value, map("c", "z"));
+        // So does a package that reaches both; one that reaches the text's package alone
+        // stays a peer of the map's.
+        let third = (map("c", "z"), c.clone());
+        let writes = [first, second, third];
+        assert_eq!(chosen(&choices(&[("c.yaml", &["a.yaml", "b.yaml"])], &writes)).value, map("c", "z"));
+        let beside = chosen(&choices(&[("c.yaml", &["a.yaml"])], &writes)).value;
+        assert_eq!(beside, serde_json::json!({ "b": "y", "c": "z" }));
+    }
+    // Between two packages of which one reaches the other, the text and the map replace
+    // each other.
+    let writes = [text, entry];
+    assert_eq!(chosen(&choices(&[("a.yaml", &["b.yaml"])], &writes)).value, "x");
+    assert_eq!(chosen(&choices(&[("b.yaml", &["a.yaml"])], &writes)).value, map("b", "y"));
+}
+
+#[test]
+fn a_value_of_a_type_that_a_place_admits_beside_a_map_does_not_open_it_to_others() {
+    let writes = [(Value::from("one"), Defaults), (Value::from(3), Document(3))];
+    let settings = choices(&[], &writes);
+    let factory = choices_factory();
+    let problems = settings.read(&[&factory]).unwrap_err().errors;
+    assert_eq!(problems.iter().map(|problem| &problem.origin).collect::<Vec<_>>(), [&Some(Document(3))]);
+}
+
 #[test]
 fn the_settings_in_effect_hold_a_merged_key_s_combined_value_with_each_entry_s_origin() {
     let factory = factory().unwrap();
@@ -786,13 +1126,13 @@ fn compose_factory(decl: fn(SettingsDecl) -> SettingsDecl) -> PackageFactory {
     struct Compose(fn(SettingsDecl) -> SettingsDecl);
     impl FlmFeature for Compose {
         fn info(&self) -> FeatureInfo {
-            ComposeFeature::new().info()
+            ComposeFeature::new("std").info()
         }
         fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
-            ComposeFeature::new().register(b)
+            ComposeFeature::new("std").register(b)
         }
         fn settings(&self) -> Option<SettingsDecl> {
-            ComposeFeature::new().settings().map(self.0)
+            ComposeFeature::new("std").settings().map(self.0)
         }
     }
     let feature = Arc::new(Compose(decl));
@@ -858,4 +1198,45 @@ fn peers_that_disagree_on_a_setting_of_a_compose_template_are_a_problem_for_that
     let in_effect = settings.in_effect(&[&factory]);
     let base = &in_effect["compose"].keys["template_config"].value["html"]["base"];
     assert_eq!(base["logo"], Value::from("a.svg"));
+}
+
+#[test]
+fn the_paths_a_package_writes_in_a_map_of_a_compose_template_s_settings_are_resolved_against_it() {
+    // A map of files merged entry by entry, its node marked `path` and typed `object`: the
+    // mark applies to the map by its type, and covers every text of each entry.
+    let factory = compose_factory(|decl| {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "object",
+                    "additionalProperties": { "type": ["string", "boolean"] },
+                    "x-flm-marks": ["merge-object-key-values", "remove-key-when-value-is-false", "path"],
+                },
+            },
+        });
+        declare_template_settings(decl, "html", "base", schema).unwrap()
+    });
+    let mut settings = Settings::new();
+    let written = |files: Value| serde_json::json!({ "html": { "base": { "files": files } } });
+    settings.set("compose", "template_config", written(serde_json::json!({ "one": "one.tex" })), Package("p/a.yaml", 2));
+    settings.set("compose", "template_config", written(serde_json::json!({ "two": "two.tex" })), Package("q/b.yaml", 3));
+    settings.set("compose", "template_config", written(serde_json::json!({ "three": "three.tex" })), Document(4));
+    let base = template_settings(&settings, &factory, "base");
+    // Each entry by its own origin; the front matter's is left as written.
+    assert_eq!(base["files"], serde_json::json!({ "one": "p/one.tex", "two": "q/two.tex", "three": "three.tex" }));
+}
+
+#[test]
+fn a_setting_of_a_compose_template_written_as_a_text_or_a_map_combines_by_the_schema_of_the_template() {
+    let factory = compose_factory(|decl| {
+        let schema = serde_json::json!({ "type": "object", "properties": { "files": choice() } });
+        declare_template_settings(decl, "html", "base", schema).unwrap()
+    });
+    let written = |files: Value| serde_json::json!({ "html": { "base": { "files": files } } });
+    let mut settings = Settings::new();
+    settings.set("compose", "template_config", written(Value::from("one.tex")), Package("p/a.yaml", 2));
+    assert_eq!(template_settings(&settings, &factory, "base")["files"], "p/one.tex");
+    settings.set("compose", "template_config", written(serde_json::json!({ "two": "two.tex" })), Document(4));
+    assert_eq!(template_settings(&settings, &factory, "base")["files"], serde_json::json!({ "two": "two.tex" }));
 }

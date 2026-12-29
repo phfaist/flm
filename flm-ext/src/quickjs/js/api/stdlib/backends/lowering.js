@@ -26,7 +26,8 @@ export class LoweredTrees extends Handle {
   // rounds of lowering ran over it, at least one.
   rounds(id) { return call(this, "rounds", [id]); }
   // Mirrors `LoweredAddr::resolve`: the node at the address `addr` of a lowered tree, looked up in
-  // these trees.
+  // these trees; an address such as `lowered:tree#0/13` counts the nodes of the lowered tree, which
+  // are numbered separately from the nodes of the document's tree.
   node_at(addr) { return call(this, "node_at", [addr]); }
 }
 register_class("lowered_trees", LoweredTrees);

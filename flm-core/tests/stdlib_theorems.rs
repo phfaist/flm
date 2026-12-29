@@ -23,9 +23,10 @@ use flm_core::model::element::element_value;
 use flm_core::stdlib::features::numbering::{
     CounterStyleDecl, NumberTemplate, NumberingConfig, PluralWords, PrefixWords,
 };
+use flm_core::stdlib::features::refpoints::REFPOINTS;
 use flm_core::stdlib::features::refs::{ANCHORS, LABELS};
 use flm_core::stdlib::features::theorems::{
-    DEFAULT_CLOSING_MARK, DEFAULT_HEADING, DEFAULT_LABEL_TYPES, TheoremClass, TheoremElement,
+    DEFAULT_CLOSING_MARK, DEFAULT_HEADING, DEFAULT_LABEL_TYPES, POINT_KIND, TheoremClass, TheoremElement,
     TheoremKind, TheoremsConfig, TitleReading, has_noproofref, title_reading,
 };
 use flm_core::stdlib::backends::{html, text};
@@ -98,8 +99,26 @@ fn identifiers_but_missing_proof(run: &Run) -> Vec<String> {
 fn anchor_of(run: &Run, label: &str) -> Option<String> {
     let labels = run.table(LABELS).expect("declared").expect("written");
     let anchors = run.table(ANCHORS).expect("declared").expect("written");
-    let point = labels.by_label.get(&Label::parse(label).expect("a label"))?;
+    let point = labels.by_label.get(&Label::parse(label).expect("a label").into())?;
     anchors.id(*point).map(String::from)
+}
+
+/// The anchor of every theorem of a document of one tree, proofs included,
+/// in the order the theorems are written.
+fn theorem_anchors(run: &Run) -> Vec<Option<String>> {
+    let points = run.table(REFPOINTS).expect("declared").expect("written");
+    let anchors = run.table(ANCHORS).expect("declared").expect("written");
+    points
+        .records()
+        .iter()
+        .filter(|record| record.point.kind.as_str() == POINT_KIND)
+        .map(|record| anchors.id(record.id).map(String::from))
+        .collect()
+}
+
+/// `anchors` as the value `theorem_anchors` returns.
+fn some(anchors: &[&str]) -> Vec<Option<String>> {
+    anchors.iter().map(|anchor| Some(anchor.to_string())).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -344,13 +363,15 @@ fn a_proof_reads_a_back_reference_from_its_title() {
 }
 
 #[test]
-fn the_numbered_kinds_share_one_counter_and_anchor_on_their_number() {
+fn the_numbered_kinds_share_one_counter_and_anchor_on_their_label_or_their_number() {
+    // Without a label, a theorem is anchored on its environment's name and
+    // its number; a proof has no anchor.
     let run = check_with(
         &std(),
-        "\\begin{theorem}\\label{thm:a}A.\\end{theorem}\n\n\
-         \\begin{lemma}\\label{lem:b}B.\\end{lemma}\n\n\
-         \\begin{definition}\\label{def:c}C.\\end{definition}\n\n\
-         \\begin{remark}\\label{rem:d}D.\\end{remark}\n\n\
+        "\\begin{theorem}A.\\end{theorem}\n\n\
+         \\begin{lemma}B.\\end{lemma}\n\n\
+         \\begin{definition}C.\\end{definition}\n\n\
+         \\begin{remark}D.\\end{remark}\n\n\
          \\begin{proof}Q.\\end{proof}\n",
     );
     assert_eq!(
@@ -359,10 +380,31 @@ fn the_numbered_kinds_share_one_counter_and_anchor_on_their_number() {
         "{}",
         run.diagnostics().render_all()
     );
-    assert_eq!(anchor_of(&run, "thm:a").as_deref(), Some("theorem-1"));
-    assert_eq!(anchor_of(&run, "lem:b").as_deref(), Some("lemma-2"));
-    assert_eq!(anchor_of(&run, "def:c").as_deref(), Some("definition-3"));
-    assert_eq!(anchor_of(&run, "rem:d").as_deref(), Some("remark-4"));
+    let mut expected = some(&["theorem-1", "lemma-2", "definition-3", "remark-4"]);
+    expected.push(None);
+    assert_eq!(theorem_anchors(&run), expected);
+    // With a label, a theorem is anchored on its first label, whatever its
+    // number: the second theorem and the lemma are the third and the fourth
+    // of the counter.
+    let run = check_with(
+        &std(),
+        "\\begin{theorem}A.\\end{theorem}\n\n\
+         \\begin{lemma}B.\\end{lemma}\n\n\
+         \\begin{theorem}\\label{thm:c}\\label{thm:other}C.\\end{theorem}\n\n\
+         \\begin{lemma}\\label{lem:d}D.\\end{lemma}\n\n\
+         \\begin{remark}E.\\end{remark}\n",
+    );
+    assert_eq!(
+        identifiers_but_missing_proof(&run),
+        Vec::<String>::new(),
+        "{}",
+        run.diagnostics().render_all()
+    );
+    assert_eq!(
+        theorem_anchors(&run),
+        some(&["theorem-1", "lemma-2", "thm-c", "lem-d", "remark-5"])
+    );
+    assert_eq!(anchor_of(&run, "thm:other").as_deref(), Some("thm-c"));
 }
 
 #[test]
@@ -373,10 +415,10 @@ fn a_class_without_a_shared_counter_gives_each_kind_its_own_sequence() {
         .kind("problem", TheoremKind::from_word("exerciselike", "problem"));
     let run = check_with(
         &with_config(config),
-        "\\begin{exercise}\\label{x:a}A.\\end{exercise}\n\n\
-         \\begin{theorem}\\label{thm:b}B.\\end{theorem}\n\n\
-         \\begin{problem}\\label{x:c}C.\\end{problem}\n\n\
-         \\begin{exercise}\\label{x:d}D.\\end{exercise}\n",
+        "\\begin{exercise}A.\\end{exercise}\n\n\
+         \\begin{theorem}B.\\end{theorem}\n\n\
+         \\begin{problem}C.\\end{problem}\n\n\
+         \\begin{exercise}D.\\end{exercise}\n",
     );
     assert_eq!(
         identifiers_but_missing_proof(&run),
@@ -384,10 +426,10 @@ fn a_class_without_a_shared_counter_gives_each_kind_its_own_sequence() {
         "{}",
         run.diagnostics().render_all()
     );
-    assert_eq!(anchor_of(&run, "x:a").as_deref(), Some("exercise-1"));
-    assert_eq!(anchor_of(&run, "thm:b").as_deref(), Some("theorem-1"));
-    assert_eq!(anchor_of(&run, "x:c").as_deref(), Some("problem-1"));
-    assert_eq!(anchor_of(&run, "x:d").as_deref(), Some("exercise-2"));
+    assert_eq!(
+        theorem_anchors(&run),
+        some(&["exercise-1", "theorem-1", "problem-1", "exercise-2"])
+    );
 }
 
 /// The kind `theorem` in a class of its own, counting on its own, beside the
@@ -410,10 +452,22 @@ fn the_kind_theorem_counts_on_its_own_beside_kinds_sharing_the_counter() {
     let registry = with_config(theorems_on_their_own());
     let run = check_with(&registry, ON_THEIR_OWN);
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
-    assert_eq!(anchor_of(&run, "thm:a").as_deref(), Some("theorem-1"));
-    assert_eq!(anchor_of(&run, "lem:b").as_deref(), Some("lemma-1"));
-    assert_eq!(anchor_of(&run, "thm:c").as_deref(), Some("theorem-2"));
-    assert_eq!(anchor_of(&run, "prop:d").as_deref(), Some("proposition-2"));
+    assert_eq!(theorem_anchors(&run), some(&["thm-a", "lem-b", "thm-c", "prop-d"]));
+    // The same theorems without their labels are anchored on their numbers.
+    let unlabeled = "\\begin{theorem}A.\\end{theorem}\n\n\\begin{lemma}\\noproofref B.\\end{lemma}\n\n\
+                     \\begin{theorem}C.\\end{theorem}\n\n\
+                     \\begin{proposition}\\noproofref D.\\end{proposition}\n";
+    let run = check_with(&registry, unlabeled);
+    assert_eq!(
+        identifiers_but_missing_proof(&run),
+        Vec::<String>::new(),
+        "{}",
+        run.diagnostics().render_all()
+    );
+    assert_eq!(
+        theorem_anchors(&run),
+        some(&["theorem-1", "lemma-1", "theorem-2", "proposition-2"])
+    );
     let run = render_with(&registry, ON_THEIR_OWN);
     assert_eq!(identifiers(&run), Vec::<String>::new(), "{}", run.diagnostics().render_all());
     assert_eq!(
@@ -512,7 +566,7 @@ fn the_heading_opens_the_first_paragraph_and_the_mark_closes_the_last() {
         "\"theoremlike\"",
         "\"lemma\"",
         "\"prooflike\"",
-        "\"lemma-1\"",
+        "\"lem-a\"",
         "\"flm.theorems.name\"",
         "\"flm.theorems.title\"",
         "flm.pres.deco.runin",
@@ -616,7 +670,7 @@ fn a_back_reference_shows_the_statement_it_proves() {
     );
     // The reference is a link to the theorem's anchor.
     let lowered = format!("{:?}", common::lowering::lowered_projection(&run));
-    assert!(lowered.contains("\"#theorem-1\""), "{lowered}");
+    assert!(lowered.contains("\"#thm-a\""), "{lowered}");
     assert!(lowered.contains("flm.pres.link"), "{lowered}");
     // Nothing declares the label: the references feature's Error, the label's
     // text shown.
@@ -696,7 +750,9 @@ fn numbered_within_sections_the_heading_and_the_anchor_follow() {
     let printed = printed(&run);
     assert!(printed.contains("Lemma\u{a0}2.3. C."), "{printed}");
     assert!(printed.contains("See Lemma\u{a0}2.3."), "{printed}");
-    assert_eq!(anchor_of(&run, "lem:c").as_deref(), Some("lemma-2-3"));
+    // The unlabeled theorem and remark are anchored on their numbers, which
+    // begin with the section's; the labeled lemma is anchored on its label.
+    assert_eq!(theorem_anchors(&run), some(&["theorem-2-1", "remark-2-2", "lem-c"]));
 }
 
 #[test]
@@ -730,7 +786,7 @@ fn a_kinds_own_counter_numbered_within_sections_is_named_by_its_kind() {
     assert!(printed.contains("Theorem\u{a0}2.1. A."), "{printed}");
     assert!(printed.contains("Lemma\u{a0}1. B."), "{printed}");
     assert!(printed.contains("See Theorem\u{a0}2.1; Lemma\u{a0}1."), "{printed}");
-    assert_eq!(anchor_of(&run, "thm:a").as_deref(), Some("theorem-2-1"));
+    assert_eq!(anchor_of(&run, "thm:a").as_deref(), Some("thm-a"));
 }
 
 #[test]

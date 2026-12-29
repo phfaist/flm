@@ -6,15 +6,21 @@
 //!    `flm.output.latex-rendered` ([`RenderedFragments`]): the LaTeX as
 //!    segments (bytes, or another tree placed there), the requirement
 //!    identifiers (the tree's lowering requirements and the emitter's) and the
-//!    definitions the tree staged.
+//!    definitions the tree staged. The own tree of a piece
+//!    ([`own_trees`]) is not emitted here.
 //! 2. The **pieces** the render places are lowered by the shared pieces stage
-//!    (every piece placed by default) and written by
+//!    (every piece placed by default; the own tree of a piece that is a tree
+//!    of the document is taken in its lowered form) and written by
 //!    `flm.latex-rendered.emit-pieces` ([`LatexRenderedEmitPiecesStage`]) into
 //!    `flm.output.latex-rendered.pieces` ([`RenderedPieces`]), each with its
 //!    words.
 //! 3. The **regions stage** `flm.latex-rendered.regions`
-//!    ([`LatexRenderedRegionsStage`]) writes each tree placed in another where
-//!    it is placed, resolves every requirement ([`resolve`]), assembles the
+//!    ([`LatexRenderedRegionsStage`]) writes the trees of the content
+//!    ([`content_trees_outside_pieces`]) and the pieces, each tree placed in
+//!    another where it is placed: a tree that the own tree of a piece places
+//!    is written in the piece's region, and
+//!    nowhere when the render leaves the piece out. It resolves every
+//!    requirement ([`resolve`]), assembles the
 //!    style file ([`super::style`]), names it through the program's naming of
 //!    files, and writes the regions `content`, one per piece, and
 //!    `style-package` into `flm.output.latex-rendered.regions` ([`REGIONS`]),
@@ -64,8 +70,10 @@ use crate::stdlib::backends::latex::style::content_hash;
 use crate::stdlib::backends::latex::{
     LatexPackageDef, LatexPreambleDef, PackageRequest, packages, preamble,
 };
-use crate::stdlib::backends::lowering::{LoweringStage, NAMER_SLOT, lowered_table};
-use crate::stdlib::backends::pieces::lowered_pieces_table;
+use crate::stdlib::backends::lowering::{LoweredTrees, LoweringStage, NAMER_SLOT, lowered_table};
+use crate::stdlib::backends::pieces::{
+    PieceTrees, TREES, content_trees_outside_pieces, lowered_pieces_table, own_trees,
+};
 
 use super::contract::CORE_CHUNK;
 use super::emit::{NOWHERE_LABEL, StagedDefinition, emit_tree};
@@ -206,7 +214,10 @@ pub struct RenderedPiece {
     pub name: Name,
     /// Where the document places it.
     pub place: PiecePlace,
-    /// Its LaTeX; a piece places no tree, so its segments are bytes only.
+    /// Its LaTeX. The segments of a piece that is a value are bytes only,
+    /// since a value places no tree; those of the own tree of a piece also
+    /// hold the trees that the own tree places, which the regions stage
+    /// writes there.
     pub fragment: RenderedFragment,
     /// Its words: the plain text of its lowered tree, white space collapsed
     /// ([`piece_words`](crate::core::region::piece_words)).
@@ -446,13 +457,15 @@ pub struct SubtreeCycle {
     pub tree: String,
 }
 
-/// The error that is reported when a piece places a document tree (id
-/// `flm.latex-rendered.piece-placement`).
+/// The error that is reported when a piece that is a value places a document
+/// tree (id `flm.latex-rendered.piece-placement`).
 ///
-/// A [piece](crate::core::piece::Piece) is a document-level value placed
-/// beside the content of the document, such as the title or a list of notes.
-/// A piece may not contain a `flm.pres.subtree` node, which places a document
-/// tree (see [`MissingSubtree`]).
+/// A [piece](crate::core::piece) is a part of the output placed beside the
+/// content of the document, such as the title or a list of notes. A piece
+/// that is a value, such as the title, may not contain a `flm.pres.subtree`
+/// node, which places a document tree (see [`MissingSubtree`]). The own tree
+/// of a piece that is a tree of the document places a tree as any tree does,
+/// in the piece's region.
 ///
 /// Reported by the stage [`LatexRenderedEmitPiecesStage`] at the position of
 /// the node. Nothing is written at the position of the node, and the rest of
@@ -464,7 +477,7 @@ pub struct SubtreeCycle {
                ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The name of the piece, e.g. `flm.toc`.
+    /// The name of the piece, e.g. `flm.metadata.title`.
     pub piece: String,
     /// The identifier of the tree that the node places.
     pub tree: String,
@@ -624,7 +637,9 @@ pub fn resolve<'s>(
 // --- the emit stages ----------------------------------------------------------------------
 
 /// The emit stage, `flm.latex-rendered.emit` ([`EMIT_STAGE`]): one lowered
-/// tree's LaTeX into [`RenderedFragments`], once per tree.
+/// tree's LaTeX into [`RenderedFragments`], once per tree. It writes nothing
+/// for the own tree of a piece ([`own_trees`]), which the pieces stages
+/// write.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LatexRenderedEmitStage;
 
@@ -639,11 +654,17 @@ impl Stage for LatexRenderedEmitStage {
     fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
         Needs::new()
             .reads(lowered_table(&BackendName::from(BACKEND)))
+            .reads(TREES)
             .option::<LatexRenderedRenderOptions>()
     }
 
     fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
         let Some(id) = cx.tree_id() else { return };
+        match cx.get(TREES) {
+            Ok(Some(pieces)) if own_trees(cx, pieces).contains(&id) => return,
+            Ok(_) => {}
+            Err(error) => return stage_failed(out, EMIT_STAGE, error),
+        }
         let trees = match cx.get(lowered_table(&BackendName::from(BACKEND))) {
             Ok(Some(trees)) => trees,
             Ok(None) => return,
@@ -675,7 +696,9 @@ impl Stage for LatexRenderedEmitStage {
 
 /// The stage `flm.latex-rendered.emit-pieces` ([`EMIT_PIECES_STAGE`]): each
 /// lowered piece's LaTeX into [`RenderedPieces`], once per document. A
-/// `flm.pres.subtree` node inside a piece writes nothing and is reported as
+/// `flm.pres.subtree` node inside the own tree of a piece is kept as the
+/// segment of the tree it places, which the regions stage writes there;
+/// inside a piece that is a value, it writes nothing and is reported as
 /// [`PiecePlacement`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LatexRenderedEmitPiecesStage;
@@ -714,10 +737,20 @@ impl Stage for LatexRenderedEmitPiecesStage {
             for segment in emitted.segments {
                 match segment {
                     LatexSegment::Latex(latex) => segments.push(LatexSegment::Latex(latex)),
-                    LatexSegment::Tree(tree) => out.diags.push(Diagnostic::error(
-                        PiecePlacement { piece: piece.name.to_string(), tree: tree.to_string() },
-                        placed_at.next().unwrap_or_else(here),
-                    )),
+                    LatexSegment::Tree(tree) => {
+                        let at = placed_at.next();
+                        if piece.own_tree.is_some() {
+                            // The own tree of a piece places a tree as any
+                            // tree does: the regions stage writes it here.
+                            segments.push(LatexSegment::Tree(tree));
+                        } else {
+                            // A value places no tree: the node writes nothing.
+                            out.diags.push(Diagnostic::error(
+                                PiecePlacement { piece: piece.name.to_string(), tree: tree.to_string() },
+                                at.unwrap_or_else(here),
+                            ));
+                        }
+                    }
                 }
             }
             let mut requires = emitted.requires;
@@ -766,13 +799,25 @@ fn write_tree(
     }
     entered.push(id);
     written.done.insert(id);
-    for segment in &fragment.segments {
+    write_segments(fragments, &fragment.segments, out, entered, written);
+    entered.pop();
+}
+
+/// Writes `segments` into `out`, each tree they place written where it is
+/// placed ([`write_tree`]). `entered` holds the trees being written.
+fn write_segments(
+    fragments: &RenderedFragments,
+    segments: &[LatexSegment],
+    out: &mut String,
+    entered: &mut Vec<TreeId>,
+    written: &mut Written,
+) {
+    for segment in segments {
         match segment {
             LatexSegment::Latex(latex) => out.push_str(latex),
             LatexSegment::Tree(tree) => write_tree(fragments, *tree, out, entered, written),
         }
     }
-    entered.pop();
 }
 
 /// Returns the path of the style file whose identity is `id` and whose name
@@ -825,6 +870,8 @@ impl Stage for LatexRenderedRegionsStage {
         Needs::new()
             .reads(OUTPUT_TABLE)
             .reads(PIECES_TABLE)
+            .reads(TREES)
+            .reads(lowered_table(&BackendName::from(BACKEND)))
             .option::<LatexRenderedRenderOptions>()
     }
 
@@ -844,9 +891,24 @@ impl Stage for LatexRenderedRegionsStage {
             Ok(options) => options,
             Err(error) => return stage_failed(out, REGIONS_STAGE, error),
         };
+        let no_trees = PieceTrees::default();
+        let piece_trees = match cx.get(TREES) {
+            Ok(Some(trees)) => trees,
+            Ok(None) => &no_trees,
+            Err(error) => return stage_failed(out, REGIONS_STAGE, error),
+        };
+        let no_lowered = LoweredTrees::default();
+        let lowered = match cx.get(lowered_table(&BackendName::from(BACKEND))) {
+            Ok(Some(lowered)) => lowered,
+            Ok(None) => &no_lowered,
+            Err(error) => return stage_failed(out, REGIONS_STAGE, error),
+        };
 
-        // The content: the trees in document order, a tree placed in another
-        // written where it is placed and not again in its own right.
+        // The content: the trees of the content in document order, a tree
+        // placed in another written where it is placed and not again in its
+        // own right. A tree that a piece's own tree places is written inside
+        // that piece's region, or nowhere when the render leaves the piece
+        // out.
         let placed: BTreeSet<TreeId> = fragments
             .trees
             .values()
@@ -858,7 +920,7 @@ impl Stage for LatexRenderedRegionsStage {
             .collect();
         let mut content = String::new();
         let mut written = Written::default();
-        let order: Vec<TreeId> = cx.trees().map(|(id, _)| id).collect();
+        let order = content_trees_outside_pieces(cx, piece_trees, lowered);
         for id in order.iter().copied() {
             if !placed.contains(&id) && fragments.trees.contains_key(&id) {
                 write_tree(fragments, id, &mut content, &mut Vec::new(), &mut written);
@@ -872,6 +934,17 @@ impl Stage for LatexRenderedRegionsStage {
                 write_tree(fragments, id, &mut content, &mut Vec::new(), &mut written);
             }
         }
+        // Each piece, with the trees that its own tree places written where
+        // they are placed, as in the content.
+        let piece_latex: Vec<String> = pieces
+            .pieces
+            .iter()
+            .map(|piece| {
+                let mut latex = String::new();
+                write_segments(fragments, &piece.fragment.segments, &mut latex, &mut Vec::new(), &mut written);
+                latex
+            })
+            .collect();
         for tree in written.missing {
             out.diags.push(Diagnostic::error(MissingSubtree { tree: tree.to_string() }, here()));
         }
@@ -922,13 +995,8 @@ impl Stage for LatexRenderedRegionsStage {
 
         let mut regions = Regions::new(ArtifactId::new(ARTIFACT_OWNER, DOCUMENT_ARTIFACT), MEDIA_TYPE);
         regions.regions.push(Region::new(CONTENT, vec![content]));
-        for piece in &pieces.pieces {
-            regions.regions.push(Region::piece(
-                piece.name.clone(),
-                piece.place,
-                vec![piece.fragment.latex()],
-                piece.words.clone(),
-            ));
+        for (piece, latex) in pieces.pieces.iter().zip(piece_latex) {
+            regions.regions.push(Region::piece(piece.name.clone(), piece.place, vec![latex], piece.words.clone()));
         }
         regions.regions.push(Region::new(STYLE_PACKAGE, vec![name]));
         regions.refs.push(style_id);

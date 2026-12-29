@@ -1,38 +1,35 @@
 //! The list of the xnotes of one xnote kind: its declarations, which
-//! [`contribute_kind`](super::contribute_kind) makes for every kind; its
-//! title, compiled when the registry is built; and its general lowering rule,
-//! [`ListRule`].
+//! [`contribute_kind`](super::contribute_kind) makes for every kind, and its
+//! general lowering rule, [`ListRule`].
 //!
-//! The list is a piece: a document-level [synthesized
-//! value](crate::guide::concepts_overview#synthesized-values) that a backend
-//! places beside the document's content ([`Piece`]). The kind's builder
-//! ([`ListBuilder`](super::ListBuilder)) writes it into the kind's table
-//! `flm.xnotes.list.<kind>`, and each backend lowers it with its rules and
-//! places it after the content. This module holds the rule that lowers the
-//! list element `flm.xnotes.<kind>.list` into presentation elements.
+//! The list is a document-level [synthesized
+//! value](crate::guide::concepts_overview#synthesized-values) ([`Piece`]). The
+//! kind's builder ([`ListBuilder`](super::ListBuilder)) writes it into the
+//! kind's table `flm.xnotes.list.<kind>`, and the rule of the kind's list
+//! marker ([`marker_rule_name`](super::marker_rule_name)) splices it where the marker
+//! stands in the document. This module holds the rule that lowers the list
+//! element `flm.xnotes.<kind>.list` into presentation elements.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use techy::core::node::{BuildId, NodeRef, NodeTree};
+use techy::core::node::{BuildId, NodeRef};
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
 };
 use crate::core::piece::{Piece, PieceDecl, PiecePlace};
-use crate::core::registry::{BuildError, FeatureBuilder, LateInit, LateInitError};
-use crate::lang::rewrites::userdefs::template::{PlaceholderVocabulary, TemplateLanguage};
-use crate::lang::{BuiltLang, Flm, FlmDiagnostics};
+use crate::core::registry::{BuildError, FeatureBuilder};
+use crate::lang::Flm;
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name, RuleName};
 use crate::stdlib::backends::lowering::ContentPointer;
 use crate::stdlib::backends::pieces;
 use crate::stdlib::backends::pres::{
-    self, BlockPayload, DocRole, HeadingPayload, ListPayload, SpanPayload, SpanStyle, ITEM_SLOT,
+    self, BlockPayload, HeadingPayload, ListPayload, SpanPayload, SpanStyle, ITEM_SLOT,
     LABEL_SLOT, LIST_LABELED, LIST_NUMBERED, LIST_UNNUMBERED,
 };
-use crate::stdlib::features::numbering::{
-    compile_text, instantiate_fixed, Counters, COUNTERS,
-};
+use crate::stdlib::features::headings::ListHeading;
+use crate::stdlib::features::numbering::{Counters, COUNTERS};
 use crate::stdlib::features::refs::{self, ANCHORS};
 
 use super::config::XnoteKind;
@@ -50,22 +47,16 @@ pub fn list_rule_name(kind: &str) -> RuleName {
     RuleName::from(format!("{}.lower.default", list_element_name(kind)))
 }
 
-/// The heading name under which every list of xnotes stages its title,
-/// `xnotes`: a backend's options that map heading names (such as the HTML
-/// render option
-/// [`heading_tags`](crate::stdlib::backends::html::HtmlRenderOptions::heading_tags))
-/// map it as they map the name of a heading kind ([`HeadingPayload::name`]).
-pub const TITLE_HEADING: &str = KIND_XNOTES;
-
 /// Makes the declarations of the list of the xnote kind `kind`, on behalf of
-/// the feature that `b` registers (the piece table, the builder stage that
-/// writes it, the piece's declaration, the list's title and its general
-/// lowering rule), with the peer declarations the rule needs, and returns the
-/// rule, which a backend's own rule of the list calls
+/// the feature that `b` registers (the table of the list, the builder stage
+/// that writes it and its general lowering rule, which stages the title of
+/// the list from `heading`), with the peer declarations the rule needs, and
+/// returns the rule, which a backend's own rule of the list calls
 /// ([`ListRule::lower_list`]).
 pub(super) fn declare_list(
     b: &mut FeatureBuilder<'_>,
     kind: &Arc<XnoteKind>,
+    heading: &Arc<ListHeading>,
 ) -> Result<Arc<ListRule>, BuildError> {
     let name = kind.name.as_str();
     b.table_named::<Piece>(
@@ -76,20 +67,8 @@ pub(super) fn declare_list(
         ),
     )?;
     b.stage(Arc::new(ListBuilder::new(Arc::clone(kind))))?;
-    // The pieces feature owns the slot, and may be absent: the list is then
-    // placed by no backend.
-    b.peer_slot(
-        pieces::SLOT,
-        Arc::new(PieceDecl::new(
-            piece_name(name),
-            PiecePlace::AfterContent,
-            format!("the list of the `{name}` xnotes, after the document's content"),
-        )),
-    )?;
-    let title = Arc::new(Title { kind: Arc::clone(kind), compiled: OnceLock::new() });
-    b.late_init(Arc::new(CompileTitle { title: Arc::clone(&title) }))?;
     declare_peers(b)?;
-    let rule = Arc::new(ListRule { title });
+    let rule = Arc::new(ListRule { heading: Arc::clone(heading) });
     b.lowering_rule(
         LoweringRule::new(
             list_rule_name(name),
@@ -99,9 +78,8 @@ pub(super) fn declare_list(
             DefaultMark::Everywhere,
         )
         .docs(format!(
-            "the list of the `{name}` xnotes lowers to a `flm.pres.block` holding the title as a \
-             `flm.pres.block-heading` and a labeled `flm.pres.list`, one entry per xnote, its \
-             mark as the label"
+            "the list of the `{name}` xnotes lowers to the title as a `flm.pres.block-heading` \
+             and a labeled `flm.pres.list`, one entry per xnote, its mark as the label"
         )),
     )?;
     Ok(rule)
@@ -120,11 +98,28 @@ pub(super) fn list_decl() -> LoweringDecl {
         .reads_opt(XNOTES)
         .reads_opt(COUNTERS)
         .reads_opt(ANCHORS)
-        .produces(pres::BLOCK)
         .produces(pres::BLOCK_HEADING)
         .produces(pres::LIST)
         .produces(pres::SPAN)
         .produces(pres::PAR)
+}
+
+/// Declares the piece of the xnote kind `kind`, a kind shown in place, on
+/// behalf of the feature that `b` registers: a value read from the kind's
+/// table `flm.xnotes.list.<kind>`, placed after the content, which the kind's
+/// builder leaves empty, since such a kind has no list. No backend places
+/// it, and naming it in a render's selection of pieces is valid.
+pub(super) fn declare_in_place_piece(b: &mut FeatureBuilder<'_>, kind: &XnoteKind) -> Result<(), BuildError> {
+    let name = kind.name.as_str();
+    // The pieces feature owns the slot, and may be absent.
+    b.peer_slot(
+        pieces::SLOT,
+        Arc::new(PieceDecl::new(
+            piece_name(name),
+            PiecePlace::AfterContent,
+            format!("the list of the `{name}` xnotes, which are shown in place: always empty"),
+        )),
+    )
 }
 
 /// Makes, for the feature that `b` registers, the peer declarations
@@ -167,54 +162,6 @@ pub(super) fn declare_peers(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError
     b.peer_element::<ListPayload>(pres::LIST, "the entries of a list of xnotes")
 }
 
-/// The title of the list of one xnote kind, compiled once when the registry
-/// is built: FLM text, in the language of a counter style's number template,
-/// with no placeholder available.
-struct Title {
-    kind: Arc<XnoteKind>,
-    compiled: OnceLock<Option<Arc<NodeTree<Flm>>>>,
-}
-
-impl std::fmt::Debug for Title {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Title").field("kind", &self.kind.name).finish_non_exhaustive()
-    }
-}
-
-/// The late-initialization hook (a build hook that runs once the language is
-/// built) that compiles an xnote kind's title: a title that is not valid FLM,
-/// or that writes a `#` placeholder, fails the build, as a kind's mark
-/// does.
-// A kind's configured text is read one way, as its mark is, and a mistake in it
-// is reported once, when the registry is built, and not for every document.
-struct CompileTitle {
-    title: Arc<Title>,
-}
-
-impl LateInit for CompileTitle {
-    fn late_init(&self, lang: &BuiltLang, _diags: &mut FlmDiagnostics) -> Result<(), LateInitError> {
-        let kind = &self.title.kind;
-        let compiled = match &kind.title {
-            None => None,
-            Some(text) => {
-                let failed = |error: &dyn std::fmt::Display| {
-                    LateInitError::new(format!("the title `{text}` of the xnote kind `{}`: {error}", kind.name))
-                };
-                let language = TemplateLanguage::new(lang).map_err(|errors| {
-                    failed(&errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))
-                })?;
-                let what = format!("the title of the xnote kind `{}`", kind.name);
-                let template = compile_text(text, &what, &PlaceholderVocabulary::new(0), lang, &language)
-                    .map_err(|error| failed(&error))?;
-                Some(instantiate_fixed(&template).map_err(|error| failed(&error))?)
-            }
-        };
-        // One hook per registration of the kind, run once.
-        let _ = self.title.compiled.set(compiled);
-        Ok(())
-    }
-}
-
 /// The general lowering rule of the list element of an xnote kind,
 /// `flm.xnotes.<kind>.list.lower.default` ([`list_rule_name`]), registered
 /// for every xnote kind by [`contribute_kind`](super::contribute_kind) and
@@ -223,24 +170,30 @@ impl LateInit for CompileTitle {
 /// adds the links back to the marks, and the `latex-recomposed` backend
 /// [`ListLatexRule`](super::latex::ListLatexRule), which writes nothing.
 ///
-/// It stages
+/// It stages the heading, then the list, in this order; the rule of the
+/// kind's list marker places them in the block of the list
+/// ([`marker_rule_name`](super::marker_rule_name)):
 ///
 /// ```text
-/// flm.pres.block { role: flm.xnotes.<kind>.list, kinds: [xnotes, <kind>], doc_role: Endnotes }
-///   ├ flm.pres.block-heading { name: xnotes, level: <the kind's title level>, in_toc: false }
-///   │   ├ body ⇒ the kind's title
-///   │   └ alternate ⇒ the kind's title
-///   └ flm.pres.list { kinds: [numbered | unnumbered, xnotes, <kind>, labeled],
-///                     entry_anchors: [<each xnote's anchor>] }
-///       per entry:  label ⇒ flm.pres.span { style: Superscript, role: flm.xnotes.entry.mark }
-///                             holding the xnote's mark text
-///                   item  ⇒ the entry's content
+/// flm.pres.block-heading { name: <the heading kind>, level: <the heading kind's level>, in_toc: false }
+///   ├ body ⇒ flm.pres.span { role: flm.heading.title } holding the kind's title
+///   └ alternate ⇒ the same title, in a span of the same role
+/// flm.pres.list { kinds: [numbered | unnumbered, xnotes, <kind>, labeled],
+///                 entry_anchors: [<each xnote's anchor>] }
+///   per entry:  label ⇒ flm.pres.span { style: Superscript, role: flm.xnotes.entry.mark }
+///                         holding the xnote's mark text
+///               item  ⇒ the entry's content
 /// ```
 ///
-/// - The heading is staged for a kind with a [`title`](XnoteKind::title), at
-///   its [`title_level`](XnoteKind::title_level), under the heading name
-///   [`TITLE_HEADING`] and out of any table of contents; no heading is staged
-///   for a kind with no title.
+/// - The heading is the title of the list
+///   ([`ListHeading`](crate::stdlib::features::headings::ListHeading)): it is
+///   staged for a kind with a [`heading_title`](XnoteKind::heading_title),
+///   named after its [`heading_kind`](XnoteKind::heading_kind), at the level
+///   of that heading kind, out of any table of contents, with no number and
+///   no anchor. No heading is staged for a kind with no title, nor for a kind
+///   whose heading is a heading of the document
+///   ([`document_heading`](XnoteKind::document_heading)), which the kind's
+///   list marker holds.
 /// - The list carries the kind token `numbered` for a numbered kind,
 ///   `unnumbered` otherwise, and `labeled`: every entry carries its label, so
 ///   an entry whose mark is empty shows none.
@@ -273,7 +226,7 @@ impl LateInit for CompileTitle {
 /// table of xnotes, no entry has a label or an anchor.
 #[derive(Debug)]
 pub struct ListRule {
-    title: Arc<Title>,
+    heading: Arc<ListHeading>,
 }
 
 /// What is appended at the end of the last paragraph of each entry: the
@@ -387,33 +340,9 @@ impl ListRule {
         };
         let list = lw.pres_slots_with(cx, &ElementName::from(pres::LIST), payload, slots)?;
         let mut children = Vec::with_capacity(2);
-        if let Some(title) = self.title.compiled.get().cloned().flatten() {
-            let body = lw.splice(cx, &title)?;
-            // The title is shown away from the heading as it is at the
-            // heading: its alternate title is the same value, spliced again.
-            let alternate = lw.splice(cx, &title)?;
-            let heading = HeadingPayload {
-                name: Name::from(TITLE_HEADING),
-                level: kind.title_level,
-                in_toc: false,
-                anchor: None,
-                number: None,
-            };
-            children.push(lw.pres_slots_with(
-                cx,
-                &ElementName::from(pres::BLOCK_HEADING),
-                heading,
-                vec![(pres::BODY_SLOT.to_string(), body), (pres::ALTERNATE_SLOT.to_string(), alternate)],
-            )?);
-        }
+        children.extend(self.heading.stage_title(cx, lw)?);
         children.push(list);
-        let block = BlockPayload {
-            role: Some(Name::from(list_element_name(kind.name.as_str()).as_str())),
-            kinds: vec![Name::from(KIND_XNOTES), kind.name.clone()],
-            anchor: None,
-            doc_role: Some(DocRole::Endnotes),
-        };
-        Ok(Lowering::Emit(vec![lw.pres_with(cx, &ElementName::from(pres::BLOCK), block, children)?]))
+        Ok(Lowering::Emit(children))
     }
 }
 

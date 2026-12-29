@@ -89,7 +89,7 @@ use crate::core::plan::PlanCx;
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::core::run::StageCx;
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
-use crate::lang::{Flm, FlmDiagnostic, FlmOrigin, FlmSpan, nowhere};
+use crate::lang::{Flm, FlmDiagnostic, FlmOrigin, nowhere, written_origin};
 use crate::model::addr::NodeAddr;
 use crate::stdlib::backends::pres::{I48F16, Length, LengthUnit};
 use crate::stdlib::features::index::ELEMENT_INDEX;
@@ -620,31 +620,6 @@ pub(super) fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToS
     ));
 }
 
-/// Returns the origin that the graphics resolver and the inspector receive for
-/// the image at `span`.
-///
-/// This is the origin of the first source that has a canonical path, starting
-/// from the source of `span` and following each expansion back to the place
-/// where it was triggered. For an image written in the template of a user
-/// definition, this is the source in which the call of the definition is
-/// written. If no source on this chain has a canonical path, returns the
-/// origin of the source of `span`.
-// A source that the expansion of a user definition produces has no file of its
-// own, so the host is given the file in which the author wrote the use site.
-fn request_origin(span: &FlmSpan) -> FlmOrigin {
-    let own = span.source().origin().clone();
-    let mut span = span.clone();
-    loop {
-        if span.source().origin().canonical_path().is_some() {
-            return span.source().origin().clone();
-        }
-        let Some(triggered) = span.source().provenance().triggered_at().cloned() else {
-            return own;
-        };
-        span = triggered;
-    }
-}
-
 /// The reason why the inspect stage ignores the inspected information of an
 /// image. Each variant corresponds to one error condition.
 enum Refusal {
@@ -730,7 +705,9 @@ fn record_of(
     services: &Services<'_>,
     diags: &mut Vec<FlmDiagnostic>,
 ) -> GraphicsRecord {
-    let origin = request_origin(node.span());
+    // An image in the template of a user definition is looked up from the file in
+    // which the author wrote the use site.
+    let origin = written_origin(node.span());
     let mut record = GraphicsRecord { path, origin, file: None, inspected: None };
     if names_scheme(&record.path) {
         return record;

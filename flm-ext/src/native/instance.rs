@@ -18,9 +18,9 @@
 //! No JSON value is built for an entry's arguments but the configuration, or
 //! read from its reply but the reports of `packages`. Each request and each
 //! lending the guest makes meanwhile runs on the call's frame, which the
-//! state's loaded extension finds (`guest::abi::in_frame`), and its `console`
-//! output goes where the state's loaded extension says. At the outermost
-//! level, an instance a panic poisoned is dropped.
+//! state's loaded extension finds (`guest::abi::typed`, `guest::abi::in_frame`),
+//! and its `console` output goes where the state's loaded extension says. At
+//! the outermost level, an instance a panic poisoned is dropped.
 //!
 //! # Dropping an instance
 //!
@@ -34,8 +34,8 @@
 //! thread's end. So [`NativeInstance`]'s `Drop` takes those objects out of
 //! the state and drops them while the instance's own state is current. A request one of them
 //! sends is then answered for this extension, never for the extension whose
-//! state was current; one that needs a running handler call (an API method,
-//! the lending of a handler object) is refused, since no handler call of this
+//! state was current; one that needs a running call (an API method,
+//! the lending of a handler object) is refused, since no call of this
 //! extension runs on the thread at that moment (the frames' invariant 2,
 //! [`crate::binding::frames`]). At the thread's end (this module's
 //! thread-local being destroyed) the objects drop under a fresh state of no
@@ -55,7 +55,7 @@ use std::sync::{Arc, Weak};
 use flm_core::progress::Scope;
 use serde_json::json;
 
-use crate::binding::{inner_data, Binding, EntryArg, Instance, Registered, Reply};
+use crate::binding::{inner_data, run_load, Binding, EntryArg, Instance, Registered, Reply};
 use crate::engine::ExtensionIdentity;
 use crate::guest::entry::{self, EntryReply};
 use crate::guest::state::{self, Loaded, State};
@@ -106,8 +106,7 @@ pub(crate) struct NativeInstance {
 impl NativeInstance {
     /// Creates an instance of `extension` on this thread: a fresh guest state
     /// of the loaded extension (its identity, its load's number and where
-    /// its console output goes), then its entry `define(stem)` called
-    /// (outside any handler call).
+    /// its console output goes), then its entry `define(stem)` called.
     ///
     /// # Errors
     ///
@@ -126,7 +125,8 @@ impl NativeInstance {
     }
 
     /// Calls the load entry `entry` (`define`, `packages`) with `args`, as
-    /// [`Instance::call_entry`] calls a handler's entry, and answers the
+    /// [`Instance::call_entry`] calls a handler's entry, inside a frame of the
+    /// load ([`run_load`]), and answers the
     /// guest's reply; the guest's own error is answered as the entry's
     /// failure, "the entry `packages` of the extension `S` must answer without
     /// an error: DETAIL".
@@ -141,7 +141,7 @@ impl NativeInstance {
         args: &[EntryArg<'_>],
     ) -> Result<EntryReply, ExtError> {
         let what = extension.load_entry(entry);
-        self.answer(extension, entry, args, &what)?.map_err(|error| ExtError::Handler {
+        run_load(extension.id, || self.answer(extension, entry, args, &what))?.map_err(|error| ExtError::Handler {
             detail: format!("{what} must answer without an error: {error}"),
             data: inner_data(&error),
         })

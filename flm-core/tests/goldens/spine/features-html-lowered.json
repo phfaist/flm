@@ -3,13 +3,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Introduction"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Introduction"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Introduction"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Introduction"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -33,13 +49,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Formatting"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Formatting"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Formatting"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Formatting"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -123,13 +155,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Math"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Math"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Math"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Math"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -290,13 +338,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Verbatim"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Verbatim"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Verbatim"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Verbatim"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -395,13 +459,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Definitions"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Definitions"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Definitions"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Definitions"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -425,13 +505,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "References"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "References"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "References"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "References"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },
@@ -499,13 +595,29 @@
     "elem": "flm.pres.block-heading",
     "body": [
       {
-        "chars": "Unnumbered"
+        "elem": "flm.pres.span",
+        "body": [
+          {
+            "chars": "Unnumbered"
+          }
+        ],
+        "payload": {
+          "role": "flm.heading.title"
+        }
       }
     ],
     "slots": {
       "alternate": [
         {
-          "chars": "Unnumbered"
+          "elem": "flm.pres.span",
+          "body": [
+            {
+              "chars": "Unnumbered"
+            }
+          ],
+          "payload": {
+            "role": "flm.heading.title"
+          }
         }
       ]
     },

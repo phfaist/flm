@@ -191,6 +191,101 @@ fn a_presentation_tree_written_by_the_guest_is_read_by_the_host() {
 }
 
 #[test]
+fn value_pieces_written_by_the_guest_are_read_by_the_host() {
+    use guest::lang::copy::{ArgumentPieces, CommandPiece, FieldPiece, SynthesizedPiece, UnwrittenPiece, ValuePiece, WrittenPiece};
+    let mut table = CallTable::new(1);
+    let node = guest_node(&lend_root(&mut table, &tree("abc")));
+    let unwritten = UnwrittenPiece {
+        owner: "ex".to_string(),
+        element: "ex.aside".to_string(),
+        key: "aside".to_string(),
+        at: Some(node),
+        arguments: vec![
+            None,
+            Some(ArgumentPieces::Content(vec![ValuePiece::Text("z".to_string())])),
+            Some(ArgumentPieces::Fields(vec![FieldPiece {
+                name: "label".to_string(),
+                arguments: vec![Some(vec![WrittenPiece::Text("sec:a".to_string())])],
+            }])),
+        ],
+    };
+    let pieces = vec![
+        ValuePiece::Node(node),
+        ValuePiece::Text("x".to_string()),
+        ValuePiece::Synthesized(SynthesizedPiece {
+            element: "ex.entry".to_string(),
+            slot: "body".to_string(),
+            at: Some(node),
+            body: vec![ValuePiece::Text("y".to_string())],
+            payload: Some(json!({ "k": 1 })),
+        }),
+        ValuePiece::Command(CommandPiece {
+            name: "emph".to_string(),
+            at: None,
+            arguments: vec![None, Some(vec![ValuePiece::Node(node)])],
+        }),
+        ValuePiece::Unwritten(unwritten.clone()),
+    ];
+    for piece in &pieces {
+        round_trip(piece);
+    }
+    let mut read: Vec<api::lang::copy::ValuePiece<'_>> = pieces
+        .iter()
+        .map(|piece| host::value_piece_from_value(&mut table, &piece.to_value()).expect("the host reads the guest's piece"))
+        .collect();
+    use api::lang::copy::ValuePiece as Host;
+    assert!(matches!(&read[0], Host::Node(_)));
+    assert!(matches!(&read[1], Host::Text(text) if text == "x"));
+    match &read[2] {
+        Host::Synthesized(piece) => {
+            assert_eq!((piece.element.as_str(), piece.slot.as_str(), piece.at.is_some()), ("ex.entry", "body", true));
+            assert_eq!((piece.body.len(), piece.payload.clone()), (1, Some(json!({ "k": 1 }))));
+        }
+        _ => panic!("a synthesized piece"),
+    }
+    match &read[3] {
+        Host::Command(piece) => {
+            assert_eq!((piece.name.as_str(), piece.at.is_none()), ("emph", true));
+            assert!(matches!(piece.arguments.as_slice(), [None, Some(nodes)] if nodes.len() == 1));
+        }
+        _ => panic!("a command piece"),
+    }
+    use api::lang::copy::{ArgumentPieces as HostArgument, WrittenPiece as HostWritten};
+    let Some(Host::Unwritten(piece)) = read.pop() else { panic!("an unwritten piece") };
+    assert_eq!(
+        (piece.owner.as_str(), piece.element.as_str(), piece.key.as_str(), piece.at.is_some()),
+        ("ex", "ex.aside", "aside", true)
+    );
+    match piece.arguments.as_slice() {
+        [None, Some(HostArgument::Content(content)), Some(HostArgument::Fields(fields))] => {
+            assert!(matches!(content.as_slice(), [Host::Text(text)] if text == "z"));
+            let [field] = fields.as_slice() else { panic!("one field") };
+            let [Some(written)] = field.arguments.as_slice() else { panic!("one argument of the field") };
+            assert_eq!(field.name, "label");
+            assert!(matches!(written.as_slice(), [HostWritten::Text(text)] if text == "sec:a"));
+        }
+        _ => panic!("no argument, an argument of content and an argument of fields"),
+    }
+    // The direction of an answer: the host writes the piece it read, and the
+    // guest reads it.
+    let written = host::unwritten_piece_to_value(&mut table, piece);
+    let back: UnwrittenPiece = read_back(&written);
+    assert_eq!((&back.owner, &back.element, &back.key, back.at.is_some()), (&unwritten.owner, &unwritten.element, &unwritten.key, true));
+    assert_eq!(back.arguments, unwritten.arguments);
+    // The fields the host takes as absent: no `at`, `body`, `payload` or
+    // `arguments`.
+    let bare = json!({ "synthesized": { "element": "ex.entry", "slot": "body" } });
+    assert!(matches!(
+        host::value_piece_from_value(&mut table, &bare).expect("read"),
+        Host::Synthesized(piece) if piece.at.is_none() && piece.body.is_empty() && piece.payload.is_none()
+    ));
+    let bare = ValuePiece::from_value(&bare).expect("the guest reads the bare form");
+    assert!(matches!(bare, ValuePiece::Synthesized(piece) if piece.at.is_none() && piece.body.is_empty() && piece.payload.is_none()));
+    let error = host::value_piece_from_value(&mut table, &json!({ "texts": "x" })).err().expect("not a piece");
+    assert_eq!(error.kind(), "value");
+}
+
+#[test]
 fn a_diagnostic_written_by_the_guest_is_read_by_the_host() {
     use guest::techy::error::Diagnostic;
     let mut table = CallTable::new(1);
@@ -225,6 +320,9 @@ fn a_point_identifier_and_a_counter_record_written_by_the_host_are_read_by_the_g
     let point = flm_core::model::aspects::PointId { addr, index: 2 };
     let read: guest::model::aspects::PointId = read_back(&host::point_id_to_value(&point));
     assert_eq!(read.index, 2);
+    let site = api::stdlib::features::refs::SiteId { addr, index: 2 };
+    let read: guest::stdlib::features::refs::SiteId = read_back(&host::site_id_to_value(&site));
+    assert_eq!(read.index, 2);
     let record = api::stdlib::features::numbering::CounterRecord {
         counter: "equation".to_string(),
         value: vec![1, -2],
@@ -250,6 +348,35 @@ fn a_number_segment_in_the_hosts_shape_is_read_by_the_guest() {
 }
 
 #[test]
+fn a_resolution_written_by_the_host_is_read_by_the_guest() {
+    use api::model::aspects::{Label, NumberSource};
+    use api::stdlib::features::refs::{PointDisplay, Resolution as Api};
+    use guest::stdlib::features::refs::Resolution;
+    let mut table = CallTable::new(1);
+    let parsed = tree("abc");
+    let point = flm_core::model::aspects::PointId { addr: NodeAddr { tree: TreeId::tree(0), node: parsed.root().id() }, index: 0 };
+    let number = NumberSource {
+        counter: "enumerate".into(),
+        instances: vec![root(&parsed)],
+        style: "arabic".into(),
+        advance: vec![0],
+        number_format: Some("(#)".to_string()),
+    };
+    let display = PointDisplay { number: Some(number), content: Some(shared(&parsed)) };
+    let written = host::resolution_to_value(&mut table, Api::Resolved { point: Some(point), href: "#a".to_string(), display });
+    let Resolution::Resolved { point, href, display } = read_back(&written) else { panic!("resolved: {written}") };
+    assert_eq!((point.map(|point| point.index), href.as_str(), display.content.is_some()), (Some(0), "#a", true));
+    let number = display.number.expect("a number source");
+    assert_eq!((number.counter.as_str(), number.instances.len(), number.advance.as_slice()), ("enumerate", 1, &[0][..]));
+    let external = Api::Resolved { point: None, href: "b.html#b".to_string(), display: PointDisplay { number: None, content: None } };
+    let written = host::resolution_to_value(&mut table, external);
+    assert!(matches!(read_back::<Resolution>(&written), Resolution::Resolved { point: None, .. }));
+    let target = Label::new("sec", "none");
+    let written = host::resolution_to_value(&mut table, Api::Unresolved { target: target.clone() });
+    assert_eq!(read_back::<Resolution>(&written), Resolution::Unresolved { target });
+}
+
+#[test]
 fn a_table_written_by_the_host_is_read_by_the_guest() {
     use guest::core::data::table::TableValue;
     let mut table = CallTable::new(1);
@@ -262,7 +389,10 @@ fn a_table_written_by_the_host_is_read_by_the_guest() {
         ("trees", HandleKind::TreesTable),
         ("lowered", HandleKind::LoweredTrees),
         ("counters", HandleKind::Counters),
+        ("refpoints", HandleKind::RefPoints),
         ("anchors", HandleKind::Anchors),
+        ("resolutions", HandleKind::RefResolutions),
+        ("metadata", HandleKind::ParsedMetadata),
     ] {
         read_back::<TableValue>(&json!({ key: handle_of_kind(kind) }));
     }
@@ -452,9 +582,9 @@ fn an_argument_s_and_a_body_s_events_cross_both_ways() {
 
 #[test]
 fn an_argument_crosses_both_ways_as_data_a_helper_s_included() {
-    use api::lang::mint::{ArgDef as HostArg, ArgStdKind as HostKind, TackOnField as HostField};
+    use api::lang::mint::{ArgDef as HostArg, ArgStdKind as HostKind, KeyValsKey as HostKey, TackOnField as HostField};
     use api::stdlib::features::refs;
-    use guest::lang::mint::{ArgDef, ArgStdKind, TackOnField};
+    use guest::lang::mint::{ArgDef, ArgStdKind, KeyValsKey, TackOnField};
     let written = host::arg_def_to_value(&host_arg("{", "x").blocks());
     let read: ArgDef = read_back(&written);
     assert_eq!(read.code(), Some("{"));
@@ -475,6 +605,30 @@ fn an_argument_crosses_both_ways_as_data_a_helper_s_included() {
     assert_eq!(read_back::<ArgDef>(&host::arg_def_to_value(&host_declared)), declared);
     let args = host::arg_defs_from_value(&json!([declared.to_value()])).expect("the host reads the guest's tack-on argument");
     assert_eq!(args, [host_declared]);
+    // So do a key-value argument, whose keys hold arguments, and a
+    // comma-separated argument. The host leaves the default declaration of a
+    // key's value out, and the guest writes it.
+    let host_keys = vec![
+        HostKey::new("alt").value(HostArg::new(HostKind::KeyValue).movable()).docs("the short title"),
+        HostKey::new("draft"),
+    ];
+    let host_declared = [
+        HostArg::named("options", HostKind::KeyVals { plain_form: true, keys: host_keys, additional_keys: true }),
+        HostArg::named("keys", HostKind::CommaList { optional: true, chars: true }),
+    ];
+    let keys = vec![
+        KeyValsKey::new("alt").value(ArgDef::new(ArgStdKind::KeyValue).movable()).docs("the short title"),
+        KeyValsKey::new("draft"),
+    ];
+    let declared = [
+        ArgDef::named("options", ArgStdKind::KeyVals { plain_form: true, keys, additional_keys: true }),
+        ArgDef::named("keys", ArgStdKind::CommaList { optional: true, chars: true }),
+    ];
+    for (host_declared, declared) in host_declared.iter().zip(&declared) {
+        assert_eq!(ArgDef::from_value(&host::arg_def_to_value(host_declared)).as_ref(), Ok(declared));
+        let args = host::arg_defs_from_value(&json!([declared.to_value()])).expect("the host reads the guest's argument");
+        assert_eq!(args, std::slice::from_ref(host_declared));
+    }
     // A helper's argument, a tack-on argument, crosses the same way.
     let helper = refs::label_fields_arg();
     let read: ArgDef = read_back(&host::arg_def_to_value(&helper));
@@ -538,6 +692,7 @@ fn a_syntax_written_by_the_guest_is_read_by_the_host() {
         SyntaxDef::Environment { args: vec![ArgDef::optional("o")], body: api::lang::mint::BodyDef::new() },
         SyntaxDef::Specials { trigger: "~".to_string(), args: vec![] },
         SyntaxDef::Synthesized,
+        SyntaxDef::Unwritten { key: "aside".to_string(), args: vec![ArgDef::mandatory("text")] },
     ];
     for syntax in syntaxes {
         let written = syntax.to_value();
@@ -549,6 +704,9 @@ fn a_syntax_written_by_the_guest_is_read_by_the_host() {
                 | (SyntaxDef::Environment { .. }, api::lang::mint::SyntaxDef::Environment { .. })
                 | (SyntaxDef::Specials { .. }, api::lang::mint::SyntaxDef::Specials { .. })
                 | (SyntaxDef::Synthesized, api::lang::mint::SyntaxDef::Synthesized)
+        ) || matches!(
+            (&syntax, &read),
+            (SyntaxDef::Unwritten { key, .. }, api::lang::mint::SyntaxDef::Unwritten { key: read_key, .. }) if key == read_key
         );
         assert!(same, "the host reads `{written}` as the guest wrote it");
     }

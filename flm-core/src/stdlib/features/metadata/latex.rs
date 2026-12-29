@@ -1,13 +1,13 @@
-//! The lowering rules of the metadata's pieces on the `latex-recomposed` backend: the
-//! title, the authors and the date written back as the LaTeX text that a LaTeX
+//! The lowering rules of the metadata on the `latex-recomposed` backend: each piece written
+//! back as LaTeX, so that the title, the authors and the date are the LaTeX text that a LaTeX
 //! document passes to `\title`, `\author` and `\date`.
 //!
-//! - The title and the date are their content, written back as LaTeX
-//!   ([`MetaTextLatexRule`]): `On \emph{flexible} markup`.
-//! - The authors are each author as a LaTeX author types one in `\author` with the
-//!   standard classes, the authors joined by LaTeX's `\and` ([`AuthorLatexRule`]).
-//!   An author ([`EntryLatexRule`]) is the name, then `\thanks{…}` for each note,
-//!   then each affiliation and the email address, each on a line of its own after
+//! - A piece, and the blocks that `\metadata` shows, are their content, written back as LaTeX
+//!   ([`TemplatePieceLatexRule`]). The title is `On \emph{flexible} markup`.
+//! - The authors that the command `\authorbylines` shows are each author as a LaTeX author
+//!   types one in `\author` with the standard classes, the authors joined by LaTeX's `\and`
+//!   ([`BylinesLatexRule`]). An author ([`EntryLatexRule`]) is the name, then `\thanks{…}` for
+//!   each note, then each affiliation and the email address, each on a line of its own after
 //!   `\\`:
 //!
 //!   ```latex
@@ -30,6 +30,7 @@
 //! without the LaTeX features still builds, with the rules set aside (excluded from
 //! rule selection).
 
+use std::fmt;
 use std::sync::Arc;
 
 use techy::core::node::{BuildId, NodeRef};
@@ -44,8 +45,10 @@ use crate::stdlib::backends::latex::construct::{ARG_SLOT, MACRO};
 use crate::stdlib::backends::latex::{LatexArgShape, LatexMacroPayload};
 use crate::stdlib::backends::latex_recomposed::BACKEND;
 
+use super::bylines::{lower_authors, AuthorElements, BYLINES};
+use super::parse::PARSED;
 use super::rules::{each_child, email_of, inline_content};
-use super::{AUTHOR, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_ENTRY, AUTHOR_NAME, AUTHOR_NOTE, DATE, TITLE};
+use super::{AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_ENTRY, AUTHOR_NAME, AUTHOR_NOTE};
 
 /// The command that ends a line of an author, `\\`, without its backslash.
 const LINE_BREAK: &str = "\\";
@@ -64,9 +67,8 @@ fn command(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, name: &str) -> Result<Bui
     lw.pres_slots_with(cx, &ElementName::from(MACRO), LatexMacroPayload::new(name, []), Vec::new())
 }
 
-/// The lowering rule of the title, of the date, of an author's name and of an
-/// affiliation on the `latex-recomposed` backend: the content, written back as
-/// LaTeX.
+/// The lowering rule of an author's name and of an affiliation on the `latex-recomposed`
+/// backend: the content, written back as LaTeX.
 #[derive(Debug, Default)]
 pub struct MetaTextLatexRule;
 
@@ -81,29 +83,47 @@ impl Lower for MetaTextLatexRule {
     }
 }
 
-/// The lowering rule of the authors on the `latex-recomposed` backend: each
-/// author, lowered through its rule ([`EntryLatexRule`]), the authors joined by
-/// ` \and `.
-#[derive(Debug, Default)]
-pub struct AuthorLatexRule;
+/// Returns the nodes of the authors `authors`, joined by ` \and `.
+fn joined_by_and(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    authors: Vec<Vec<BuildId>>,
+) -> Result<Vec<BuildId>, LowerError> {
+    let mut joined = Vec::new();
+    for author in authors {
+        if !joined.is_empty() {
+            joined.push(lw.text(cx, " ")?);
+            joined.push(command(cx, lw, "and")?);
+            joined.push(lw.text(cx, " ")?);
+        }
+        joined.extend(author);
+    }
+    Ok(joined)
+}
 
-impl Lower for AuthorLatexRule {
+/// The lowering rule of the command `\authorbylines` ([`bylines`](super::bylines)) on the
+/// `latex-recomposed` backend: each author of the value that the argument refers to, lowered
+/// through its rule ([`EntryLatexRule`]), the authors joined by ` \and `. It reads the table
+/// of parsed texts [`PARSED`].
+pub struct BylinesLatexRule {
+    elements: AuthorElements,
+}
+
+impl fmt::Debug for BylinesLatexRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BylinesLatexRule").finish_non_exhaustive()
+    }
+}
+
+impl Lower for BylinesLatexRule {
     fn lower(
         &self,
         node: NodeRef<'_, Flm>,
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
-        let mut joined = Vec::new();
-        for one in each_child(&node)? {
-            if !joined.is_empty() {
-                joined.push(lw.text(cx, " ")?);
-                joined.push(command(cx, lw, "and")?);
-                joined.push(lw.text(cx, " ")?);
-            }
-            joined.extend(lw.lower_nodes(cx, one)?);
-        }
-        Ok(Lowering::Emit(joined))
+        let authors = lower_authors(&self.elements, &node, cx, lw)?;
+        Ok(Lowering::Emit(joined_by_and(cx, lw, authors)?))
     }
 }
 
@@ -179,6 +199,58 @@ impl Lower for EmailLatexRule {
     }
 }
 
+/// The lowering rule of a piece
+/// ([`template_pieces`](super::template_pieces)), and of the blocks that `\metadata` shows
+/// ([`SHOW_BLOCKS`](super::show::SHOW_BLOCKS)), on the `latex-recomposed` backend: the
+/// content, written back as LaTeX, each paragraph as the backend writes a paragraph of the
+/// document.
+#[derive(Debug, Default)]
+pub struct TemplatePieceLatexRule;
+
+impl Lower for TemplatePieceLatexRule {
+    fn lower(
+        &self,
+        node: NodeRef<'_, Flm>,
+        cx: &mut LowerCx<'_>,
+        lw: &mut dyn Lowerer,
+    ) -> Result<Lowering, LowerError> {
+        Ok(Lowering::Emit(lw.lower_children(cx, &node)?))
+    }
+}
+
+/// Registers the rule of the element `element` on the `latex-recomposed` backend that
+/// writes its content back as LaTeX ([`TemplatePieceLatexRule`]): the element of a piece, and
+/// the element around the blocks that `\metadata` shows.
+/// [`register`] makes the peer declaration of the backend.
+pub(super) fn register_content_rule(b: &mut FeatureBuilder<'_>, element: &str) -> Result<(), BuildError> {
+    b.lowering_rule(
+        LoweringRule::new(
+            latex_rule_name(element),
+            element,
+            LoweringDecl::new(),
+            Arc::new(TemplatePieceLatexRule),
+            DefaultMark::OnBackends(vec![BACKEND.into()]),
+        )
+        .docs(format!("on the recomposed LaTeX, `{element}` is its content, written back as LaTeX")),
+    )
+}
+
+/// Registers the rule of the command `\authorbylines` on the `latex-recomposed` backend
+/// ([`BylinesLatexRule`]). [`register`] makes the peer declarations of the backend and of the
+/// macro construct.
+pub(super) fn register_bylines_rule(b: &mut FeatureBuilder<'_>, elements: AuthorElements) -> Result<(), BuildError> {
+    b.lowering_rule(
+        LoweringRule::new(
+            latex_rule_name(BYLINES),
+            BYLINES,
+            LoweringDecl::new().reads(PARSED).produces(MACRO),
+            Arc::new(BylinesLatexRule { elements }),
+            DefaultMark::OnBackends(vec![BACKEND.into()]),
+        )
+        .docs("on the recomposed LaTeX, `\\authorbylines` is each author of its value, joined by `\\and`"),
+    )
+}
+
 /// Registers the rules, with the peer declarations of the backend and of the macro
 /// construct they need.
 pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
@@ -192,7 +264,7 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
          and `\\thanks`",
     )?;
     let on_backend = || DefaultMark::OnBackends(vec![BACKEND.into()]);
-    for element in [TITLE, DATE, AUTHOR_NAME, AUTHOR_AFFILIATION] {
+    for element in [AUTHOR_NAME, AUTHOR_AFFILIATION] {
         b.lowering_rule(
             LoweringRule::new(
                 latex_rule_name(element),
@@ -204,8 +276,7 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
             .docs(format!("on the recomposed LaTeX, `{element}` is its content, written back as LaTeX")),
         )?;
     }
-    let rules: [(&str, Arc<dyn Lower>, &str); 4] = [
-        (AUTHOR, Arc::new(AuthorLatexRule), "on the recomposed LaTeX, the authors are each author, joined by `\\and`"),
+    let rules: [(&str, Arc<dyn Lower>, &str); 3] = [
         (
             AUTHOR_ENTRY,
             Arc::new(EntryLatexRule),

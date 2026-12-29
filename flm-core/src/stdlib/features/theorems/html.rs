@@ -23,10 +23,10 @@
 //! word and number in a span of role `flm.theorems.name` and the title in a span of role `flm.theorems.title`,
 //! joined as the theorem class's heading template says. The backend writes its
 //! run-in stop (the render option `run_in_stop`, a period by default) after
-//! the heading:
+//! the heading. A theorem written with `\label{thm:a}` gives:
 //!
 //! ```html
-//! <div class="flm-pres-block flm-theorems-theorem" id="theorem-1" data-flm-kind="theoremlike theorem">
+//! <div class="flm-pres-block flm-theorems-theorem" id="thm-a" data-flm-kind="theoremlike theorem">
 //!   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Theorem&#xA0;1</span> (<span class="flm-pres-span flm-theorems-title">My theorem</span>).</span>The square root of two is irrational.</p>
 //! </div>
 //! ```
@@ -38,7 +38,7 @@
 //!
 //! ```html
 //! <div class="flm-pres-block flm-theorems-theorem" data-flm-kind="prooflike proof">
-//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#theorem-1" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
+//!   <p class="flm-pres-par"><span class="flm-pres-deco-runin flm-theorems-theorem-heading"><span class="flm-pres-span flm-theorems-name">Proof</span> (<span class="flm-pres-span flm-theorems-title"><a class="flm-pres-link" href="#thm-a" data-flm-kind="ref">Theorem&#xA0;1</a></span>).</span>We argue by contradiction.<span class="flm-pres-deco-final flm-theorems-theorem-closing--mark">□</span></p>
 //! </div>
 //! ```
 //!

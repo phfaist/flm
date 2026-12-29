@@ -110,7 +110,7 @@ export default function (ext) {
                   shapes.push(latex.LatexArgShape.Optional);
                   slots.push([latex.ARG_SLOT, lw.lower_arg_named(cx, node, "title")]);
                 }
-                const labels = refs.label_uses(node).map(use => refs.stage_label(cx, lw, use.text, use.label));
+                const labels = refs.label_uses(node).map((use, i) => refs.stage_label(cx, lw, { addr: lw.addr(), index: 0 }, i, use.text));
                 slots.push([BODY_SLOT, [refs.stage_label_group(cx, lw, labels, false), lw.lower_body(cx, node)]]);
                 return Lowering.Emit([lw.pres_slots(cx, latex.ENVIRONMENT, new latex.LatexEnvironmentPayload("exercise", shapes), slots)]);
             } },

@@ -81,6 +81,7 @@ fn a_listed_footnote_in_a_cell_is_its_mark_and_an_entry_of_the_list() {
 fn an_in_place_footnote_in_a_cell_is_the_note_command() {
     let xnotes = XnotesConfig {
         kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)],
+        ..XnotesConfig::empty()
     };
     let registry = common::stdlib::registry(global().xnotes(xnotes));
     let run = render(&registry, &[NOTE_IN_A_CELL], &Overrides::none());

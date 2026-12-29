@@ -1,7 +1,7 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.62c545d7.sty
+% flm: latex-rendered; style file flmx.af08f06f.sty
 \documentclass{article}
-\usepackage{flmx.62c545d7}
+\usepackage{flmx.af08f06f}
 \begin{document}
 \begin{flmxBlock}[role=flm.floats.float, kinds={figure unnumbered}]
 \begin{flmxBlock}[role=flm.floats.float.content]
@@ -13,10 +13,10 @@
 \flmxImage[display=block]{b.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure unnumbered}]
-A photo
+\flmxSpan[role=flm.floats.float.text]{A photo}
 \end{flmxBlock}
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-c]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[display=block]{c.png}
 \end{flmxBlock}
@@ -24,20 +24,20 @@ A photo
 \flmxSpan[role=flm.floats.float.number]{Figure 1}
 \end{flmxBlock}
 \end{flmxBlock}
-\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-2]
+\begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-d]
 \begin{flmxBlock}[role=flm.floats.float.content]
 \flmxImage[alt={A plot}, display=block]{d.png}
 \end{flmxBlock}
 \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-\flmxSpan[role=flm.floats.float.number]{Figure 2}: Last
+\flmxSpan[role=flm.floats.float.number]{Figure 2}: \flmxSpan[role=flm.floats.float.text]{Last}
 \end{flmxBlock}
 \end{flmxBlock}
 
-See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1} and \flmxLink[kind=ref, href={\#figure-2}, target=figure-2]{Fig. 2}.
+See \flmxLink[kind=ref, href={\#figure-c}, target=figure-c]{Fig. 1} and \flmxLink[kind=ref, href={\#figure-d}, target=figure-d]{Fig. 2}.
 \end{document}
-% ===== latex-rendered:style flmx.62c545d7.sty =====
+% ===== latex-rendered:style flmx.af08f06f.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.62c545d7}
+\ProvidesPackage{flmx.af08f06f}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -463,13 +463,14 @@ See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1} and \flmxLi
 % a block of role flm.floats.float.content and, where the float is numbered
 % or has a caption, the line under the content in a block of role
 % flm.floats.float.caption (same kind tokens), its number in a span of role
-% flm.floats.float.number:
-%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-1]
+% flm.floats.float.number and the caption's text in a span of role
+% flm.floats.float.text:
+%   \begin{flmxBlock}[role=flm.floats.float, kinds={figure numbered}, anchor=figure-photo]
 %   \begin{flmxBlock}[role=flm.floats.float.content]
 %   \flmxImage[...]{...}
 %   \end{flmxBlock}
 %   \begin{flmxBlock}[role=flm.floats.float.caption, kinds={figure numbered}]
-%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: A photo
+%   \flmxSpan[role=flm.floats.float.number]{Figure 1}: \flmxSpan[role=flm.floats.float.text]{A photo}
 %   \end{flmxBlock}
 %   \end{flmxBlock}
 %
@@ -479,7 +480,8 @@ See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1} and \flmxLi
 %   the content    as it stands;
 %   the caption    a paragraph in \small, \abovecaptionskip below the
 %                  content;
-%   the number     in \bfseries.
+%   the number     in \bfseries;
+%   the text       as it stands.
 % A float of a type the document configures has no registration: it is
 % written with the block's default, where it stands. LaTeX's own \caption
 % is not used: FLM writes the number and the caption itself, and LaTeX's
@@ -492,6 +494,7 @@ See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1} and \flmxLi
 %   \flmxDefineBlock{flm.floats.float.content}{<begin code>}{<end code>}
 %   \flmxDefineBlock{flm.floats.float.caption}{<begin code>}{<end code>}
 %   \flmxDefineSpan{flm.floats.float.number}{<code over #1>}
+%   \flmxDefineSpan{flm.floats.float.text}{<code over #1>}
 % for instance \flmxDefineBlock{video}{\begin{figure}[htbp]\centering}%
 % {\end{figure}} for a configured type video.
 
@@ -509,6 +512,7 @@ See \flmxLink[kind=ref, href={\#figure-1}, target=figure-1]{Fig. 1} and \flmxLi
   {\par}
 \flmxDefineSpan{flm.floats.float.number}%
   {\textbf{#1}}
+\flmxDefineSpan{flm.floats.float.text}{#1}
 % flm.latex.def.flmx.links
 % flm.latex.def.flmx.links -- links.
 %

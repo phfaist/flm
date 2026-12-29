@@ -53,7 +53,7 @@
 //!   (below);
 //! - writes as LaTeX the [pieces](crate::core::piece) that the render request
 //!   places
-//!   (the document-level values such as the title, read from the lowered
+//!   (the parts of the output such as the title, read from the lowered
 //!   pieces table `flm.lowered.latex-recomposed.pieces`), each as a tree is
 //!   written;
 //! - reads the three tables of the emit stage and resolves every requirement
@@ -268,7 +268,7 @@ use crate::stdlib::backends::latex::{
 };
 use crate::core::region::{CONTENT, Region, Regions, STYLE_PACKAGE};
 use crate::stdlib::backends::lowering::{LoweringStage, NAMER_SLOT, lowered_table};
-use crate::stdlib::backends::pieces::lowered_pieces_table;
+use crate::stdlib::backends::pieces::{PieceTrees, TREES, content_trees, lowered_pieces_table, own_trees};
 
 use super::emit::{LatexFragment, NOWHERE_LABEL, emit_tree};
 use super::feature::{BACKEND, LatexRecomposedRenderOptions, StyleFile};
@@ -423,6 +423,7 @@ impl Table for LatexPackages {
         self.ids.extend(piece.ids);
     }
 
+    /// Serializes the table as the list of the requirement identifiers.
     fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
         names(self.ids.iter())
     }
@@ -1005,12 +1006,15 @@ fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToString) {
 /// writes the three tables [`OUTPUT_TABLE`], [`PACKAGES_TABLE`] and
 /// [`PREAMBLE_TABLE`] (see the module documentation).
 ///
-/// It reads the lowered-trees table `flm.lowered.latex-recomposed` and the
-/// render options ([`LatexRecomposedRenderOptions`]). To the requirements that
-/// the emitter recorded it adds those of the tree's lowering rules, then
-/// splits them into definition pieces and the other identifiers. When the
-/// emitter returns no LaTeX for the tree, the stage writes nothing for that
-/// tree, and the emitter's diagnostics say why.
+/// It reads the lowered-trees table `flm.lowered.latex-recomposed`, the table
+/// of the trees of the pieces ([`TREES`]) and the render options
+/// ([`LatexRecomposedRenderOptions`]). To the requirements that the emitter
+/// recorded it adds those of the tree's lowering rules, then splits them into
+/// definition pieces and the other identifiers. When the emitter returns no
+/// LaTeX for the tree, the stage writes nothing for that tree, and the
+/// emitter's diagnostics say why. It writes nothing for the own tree of a
+/// piece ([`own_trees`]): the regions stage writes it as its piece, when the
+/// render places the piece.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LatexRecomposedEmitStage;
 
@@ -1030,11 +1034,17 @@ impl Stage for LatexRecomposedEmitStage {
     fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
         Needs::new()
             .reads(lowered_table(&BackendName::from(BACKEND)))
+            .reads(TREES)
             .option::<LatexRecomposedRenderOptions>()
     }
 
     fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
         let Some(id) = cx.tree_id() else { return };
+        match cx.get(TREES) {
+            Ok(Some(pieces)) if own_trees(cx, pieces).contains(&id) => return,
+            Ok(_) => {}
+            Err(error) => return stage_failed(out, EMIT_STAGE, error),
+        }
         let trees = match cx.get(lowered_table(&BackendName::from(BACKEND))) {
             Ok(Some(trees)) => trees,
             Ok(None) => return,
@@ -1108,6 +1118,7 @@ impl Stage for LatexRecomposedRegionsStage {
             .reads(PACKAGES_TABLE)
             .reads(PREAMBLE_TABLE)
             .reads(lowered_pieces_table(&BackendName::from(BACKEND)))
+            .reads(TREES)
             .option::<LatexRecomposedRenderOptions>()
     }
 
@@ -1153,6 +1164,12 @@ impl Stage for LatexRecomposedRegionsStage {
         };
         let options = match cx.option::<LatexRecomposedRenderOptions>() {
             Ok(options) => options,
+            Err(error) => return stage_failed(out, REGIONS_STAGE, error),
+        };
+        let no_trees = PieceTrees::default();
+        let piece_trees = match cx.get(TREES) {
+            Ok(Some(trees)) => trees,
+            Ok(None) => &no_trees,
             Err(error) => return stage_failed(out, REGIONS_STAGE, error),
         };
         let services = cx.services_all();
@@ -1206,13 +1223,13 @@ impl Stage for LatexRecomposedRegionsStage {
             ));
         }
 
-        // The trees in document order: the recomposed LaTeX, and the fold of what
-        // they declared. A tree placed in another is written where it is
-        // placed, and not again in its own right.
+        // The trees of the content in document order: the recomposed LaTeX, and
+        // the fold of what they declared. A tree placed in another is written
+        // where it is placed, and not again in its own right.
         let placed: BTreeSet<TreeId> =
             fragments.trees.values().flat_map(|fragment| fragment.placed.iter().map(|(_, tree)| *tree)).collect();
         let mut body = String::new();
-        for (id, _) in cx.trees() {
+        for id in content_trees(cx, piece_trees) {
             if placed.contains(&id) {
                 continue;
             }

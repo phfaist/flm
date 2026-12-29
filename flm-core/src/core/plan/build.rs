@@ -66,6 +66,8 @@
 //!   capability of a table that a stage running after the rewrite stages writes:
 //!   every rewrite stage runs before any table is computed;
 //! - a stage that requires a collection, which can only be demanded;
+//! - a stage that reads a table that the stage itself writes, as a required or
+//!   as an optional read ([`PlanError::ReadsOwnTable`]);
 //! - a stage that requires a capability that scheduling the stage itself would
 //!   rule out ([`PlanError::SelfExclusion`]);
 //! - a needed capability with no provider left, or with several and nothing to
@@ -143,8 +145,10 @@ use crate::core::data::table::{TableId, TableRef};
 /// something ("the plan request for workflow `html` demands …"; "the plan
 /// request demands …" for a request built by hand), and as an opening "for
 /// workflow `html`, " where the sentence is about a stage, a backend or the
-/// plan. The request of a workflow also holds the caller's overrides, so the
-/// subject is the request made for the workflow, not the workflow itself.
+/// plan. The request of a workflow also holds the caller's overrides, and it can
+/// hold the lowering rules that a compose template prefers
+/// ([`check_and_prefer_rules`](crate::stdlib::features::compose::check_and_prefer_rules)),
+/// so the subject is the request made for the workflow, not the workflow itself.
 /// `RenderOption` carries the name inside its [`OptionError`].
 /// `UnknownWorkflow` and `UnknownOutput` hold the name of the workflow they
 /// are about.
@@ -289,6 +293,30 @@ pub enum PlanError {
         /// built by hand ([`PlanRequest::workflow`]).
         workflow: Option<WorkflowName>,
     },
+    /// A stage declares a read of a table that the stage itself writes.
+    ///
+    /// A stage reads the tables as they are before it runs, so neither a required
+    /// read nor an optional one could give it the table that it writes. The check
+    /// runs over every registered stage, scheduled or not.
+    ///
+    /// Two stages of a backend declare the reads of the lowering rules selected for
+    /// the backend: the lowering stage and the pieces stage. This error therefore
+    /// also results from a selected rule that reads a table which one of these two
+    /// stages writes for the same backend:
+    ///
+    /// - the table of lowered trees, `flm.lowered.<backend>`: the error gives the
+    ///   lowering stage;
+    /// - the table of lowered pieces, `flm.lowered.<backend>.pieces`: the error
+    ///   gives the pieces stage.
+    ReadsOwnTable {
+        /// The stage.
+        stage: StageName,
+        /// The table; the first one in name order when there are several.
+        table: CapName,
+        /// The workflow the plan request was made from, or `None` for a request
+        /// built by hand ([`PlanRequest::workflow`]).
+        workflow: Option<WorkflowName>,
+    },
     /// A stage requires a capability that scheduling the stage itself would
     /// rule out.
     ///
@@ -301,7 +329,8 @@ pub enum PlanError {
     /// scheduling the stage would rule out every provider of what it requires.
     /// The check runs over every registered stage, scheduled or not. Requiring
     /// exactly a capability the stage itself declares as provided is allowed:
-    /// the stage satisfies that requirement itself.
+    /// the stage satisfies that requirement itself. A declared read of a table
+    /// that the stage writes is refused as [`ReadsOwnTable`](PlanError::ReadsOwnTable).
     SelfExclusion {
         /// The stage.
         stage: StageName,
@@ -473,8 +502,10 @@ fn join<'a>(names: impl IntoIterator<Item = &'a Name>) -> String {
 /// request for workflow `w`" when the request was made from the workflow `w`
 /// ([`PlanRequest::workflow`]), and "the plan request" for a request built by
 /// hand. The request of a workflow merges the workflow's fields with the
-/// caller's overrides, so what it asks for may come from either. The messages of [`PlanError`] and of the preference variants of [`PlanWarning`], and those of the
-/// run's diagnostics built from those warnings, take their subject from here.
+/// caller's overrides, and a host can add the lowering rules that a compose
+/// template prefers, so what it asks for may come from any of these. The messages
+/// of [`PlanError`] and of the preference variants of [`PlanWarning`], and those of
+/// the run's diagnostics built from those warnings, take their subject from here.
 pub(crate) fn request_subject(workflow: Option<&str>) -> String {
     match workflow {
         Some(workflow) => format!("the plan request for workflow `{workflow}`"),
@@ -575,6 +606,17 @@ impl fmt::Display for PlanError {
                      can only be demanded in a plan request, not required by a stage",
                     opening(workflow)
                 )
+            }
+            PlanError::ReadsOwnTable { stage, table, workflow } => {
+                write!(
+                    f,
+                    "Misconfigured stage ‘{stage}’: the stage may not both read and write the \
+                     table ‘{table}’"
+                )?;
+                match workflow {
+                    Some(workflow) => write!(f, " [in workflow ‘{workflow}’]"),
+                    None => Ok(()),
+                }
             }
             PlanError::SelfExclusion { stage, requires, provides, workflow } => write!(
                 f,
@@ -703,7 +745,8 @@ impl std::error::Error for PlanError {}
 /// rule that belongs to
 /// other backends, or a stage that provider selection had to rule out. The plan
 /// is still built, without that preference, and the plan keeps one warning per
-/// such preference, because the caller asked for something it did not get.
+/// such preference, because the request asked for something that the plan does not
+/// provide.
 /// The plan also keeps one [`UncheckedOutput`](PlanWarning::UncheckedOutput)
 /// per backend that takes part and feature whose selected rules declare that
 /// backend in
@@ -1098,6 +1141,20 @@ impl Plan {
             };
             let plan = resolve_needs(reg, entry.idx, &entry.decl, needs, &request.workflow)?;
             manifests.insert(entry.idx, plan);
+        }
+
+        // A stage may not read a table that it writes, as a required or as an
+        // optional read: it reads the tables as they are before it runs, so the
+        // read could give it no value. The check runs over every registered stage.
+        for (idx, plan) in &manifests {
+            let own = plan.reads.names().into_iter().find(|name| plan.writes.get(name).is_some());
+            if let Some(table) = own {
+                return Err(PlanError::ReadsOwnTable {
+                    stage: reg.stage(*idx).name.clone(),
+                    table,
+                    workflow: request.workflow.clone(),
+                });
+            }
         }
 
         // A stage may not require what its own scheduling would rule out. The

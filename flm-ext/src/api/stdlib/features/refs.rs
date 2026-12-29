@@ -1,6 +1,9 @@
 //! Mirrors [`flm_core::stdlib::features::refs`]: the names of the
-//! references feature and the parts a referenceable construct of an
-//! extension declares and lowers its labels with.
+//! references feature, the parts a referenceable construct of an extension
+//! declares and lowers its labels with, the two tables of the feature
+//! that a stage and a rule ask by an address: the anchors ([`Anchors`]) and
+//! the resolutions of the references ([`RefResolutions`]), and what the two
+//! stages of a rule for the identities of labels read and write.
 //!
 //! A construct that carries reference points declares the `\label{…}` fields
 //! written after it with [`label_fields_arg`], reads them back on an
@@ -17,6 +20,92 @@
 //! [`LowerCx`] and [`Lowerer`], answer the call's own [`Staged`] nodes, and
 //! fail with [`ExtError`]; the table names are `&str` constants.
 //!
+//! The data forms of the resolutions across a JSON binding: a site's
+//! identifier `{ addr: { tree, node }, index }`, the form of a point's; a
+//! resolution `{ resolved: { point, href, display } }` or `{ unresolved: {
+//! target } }`, its point `null` for a reference into an external index, and
+//! its display `{ number, content }`, each `null` where there is none: the
+//! number source in the form that a reference point gives it, and the content
+//! as a tree. The index of a site counts the targets of a `\ref` that have
+//! the form `type:label`, and a `\ref` without such a target has no site. A
+//! tool that shows each reference of a document asks for the resolution of
+//! its node:
+//!
+//! ```js
+//! const { resolutions } = cx.get(REF_RESOLUTIONS);
+//! for (const { addr } of cx.walk().elements(["flm.ref"])) {
+//!   const resolution = resolutions.site({ addr, index: 0 });
+//!   if (!resolution) continue;
+//!   const { resolved, unresolved } = resolution;
+//!   if (resolved) hrefs.push(resolved.href);
+//!   else missing.push(unresolved.target.ref_label);
+//! }
+//! ```
+//!
+//! # A rule for the identities of labels
+//!
+//! Two mentions of a label are the same label when their identities are equal.
+//! A feature of an extension can decide the identities, as a feature of a
+//! program does: it registers one stage that writes the table
+//! [`LABEL_IDENTITIES`] and one that writes the table [`TARGET_IDENTITIES`],
+//! and the plan request prefers the two stages. The [module documentation of
+//! `flm-core`](flm_core::stdlib::features::refs::identities#supplying-another-rule)
+//! states what the two stages must respect. Both run once for each tree.
+//!
+//! The stage for the labels pushes one item for each reference point that has
+//! labels, and the stage for the targets one item for each reference site. The
+//! items are data, in these forms:
+//!
+//! ```text
+//! item of the labels   = { point: POINT, identities: [IDENTITY, …] }
+//! item of the targets  = { site: SITE, target: { identity: IDENTITY } | "at_use" }
+//! IDENTITY             = { scope: TEXT | null, label: { ref_type, ref_label } }
+//! POINT, SITE          = { addr: { tree, node }, index }
+//! ```
+//!
+//! `identities` holds one identity for each label of the point, in the order
+//! of [`RefPoint::labels`](crate::api::model::aspects::RefPoint::labels). An
+//! identity is a [`LabelIdentity`], whose `scope` may be left out when there is
+//! none, and a target a [`TargetIdentity`]. The value `"at_use"` is the variant
+//! `AtUse`, for a target whose identity depends on where a user definition is
+//! used. Code in Rust writes the two types in this form with their `to_value`
+//! ([`JsonForm`](crate::adapter::values::JsonForm)).
+//!
+//! The stage for the labels reads the table of the reference points
+//! ([`RefPoints`](crate::api::stdlib::features::refpoints::RefPoints)), and the
+//! stage for the targets asks each node for its targets with [`site_targets`].
+//! The function [`written_origin`](crate::api::lang::written_origin) tells in
+//! which source a node is written. For instance, a rule can make each equation
+//! label local to the source in which it is written. Both stages of this rule
+//! then use the canonical path of that source as the scope of the identities
+//! of equation labels. The stage for the targets is the following:
+//!
+//! ```js
+//! run(cx, out) {
+//!   for (const node of cx.my_tree().root().descendants()) {
+//!     site_targets(node).forEach((label, index) => {
+//!       const { canonical_path, is_definition } = written_origin(node);
+//!       const local = label.ref_type === "eq";
+//!       const identity = { scope: local ? canonical_path : null, label };
+//!       out.table(TARGET_IDENTITIES).push({
+//!         site: { addr: cx.addr_of(node), index },
+//!         target: local && is_definition ? "at_use" : { identity },
+//!       });
+//!     });
+//!   }
+//! }
+//! ```
+//!
+//! A stage reads the two tables and the table [`LABELS`] as data
+//! ([`TableValue::Projection`](crate::api::core::data::table::TableValue::Projection)),
+//! in which an identity is written in its [text
+//! form](flm_core::stdlib::features::refs::LabelIdentity#the-text-form): `eq:x`,
+//! or `:SCOPE:eq:x` with a scope. In the table [`TARGET_IDENTITIES`], a target
+//! whose identity depends on the use, which a stage writes as `"at_use"`, reads
+//! as the text `at-use`.
+//!
+//! # What is left out
+//!
 //! Left out, each with the reason:
 //!
 //! - `label_uses_in`: no construct reads labels outside the fields argument;
@@ -26,30 +115,57 @@
 //!   across a JSON binding (an absent value and a value that is absent are
 //!   both `null`); the [`Anchors`] façade's `id` answers what a construct
 //!   needs.
+//! - `PointDisplay::project`: the display's JSON projection, which a table's
+//!   projection writes; [`PointDisplay`] has a data form of its own.
 //! - `label_field`, `label_package`, `field_text`, `label_use`,
-//!   `split_targets`, `ref_targets`, `ref_display_options`,
+//!   `ref_targets`, `ref_display_options`,
 //!   `hyperref_target`, `reference_targets`, `ref_element`, `ref_args`,
 //!   `hyperref_element`, `hyperref_args`: the parts of `\ref` and
 //!   `\hyperref` themselves, which an extension does not declare again.
 //! - `stage_spelling`, `stage_ref_options`, `stage_reference`,
 //!   `stage_hyperref`, `stage_labels_with_display_text`,
-//!   `reference_type_words`, `stage_reference_type_setup`, `label_spelling`,
+//!   `reference_type_words`, `stage_reference_type_setup`,
 //!   `target_spelling`, `read_target_at_lowering`: the parts of the `\ref`
 //!   and `\hyperref` rules; [`stage_label`] and [`stage_label_group`] are the
 //!   two a construct calls.
+//! - `LabelIdentities`, `TargetIdentities`: a stage writes the two tables by
+//!   items and reads them as data.
+//! - `TARGET_PLACES`, `TargetPlaces`, `target_identity`: the identity of a
+//!   target in content that is shown again, which the library's own stages and
+//!   rules read.
+//! - `identity_anchor`: the anchors stage forms the anchors itself.
 //! - the stages' names and the condition types: nothing an extension
 //!   declares.
 
+use std::fmt;
+use std::sync::Arc;
+
 use flm_core::core::lowering::{LowerCx as CoreLowerCx, LowerError, Lowerer as CoreLowerer};
+use flm_core::model::aspects::Referencing;
+use flm_core::model::element::element_of;
 use flm_core::stdlib::features::refs as core_refs;
 use flm_core::techy::core::node::BuildId;
 
+pub use flm_core::stdlib::features::refs::SiteId;
+
+/// Mirrors [`LabelIdentity`],
+/// the identity of a label. Nothing differs: it is plain data, re-exported;
+/// the [module documentation](self#a-rule-for-the-identities-of-labels) gives
+/// its data form.
+pub use flm_core::stdlib::features::refs::LabelIdentity;
+
+/// Mirrors [`TargetIdentity`],
+/// what the stage for the targets answers for a reference site. Nothing
+/// differs: it is plain data, re-exported; the
+/// [module documentation](self#a-rule-for-the-identities-of-labels) gives its
+/// data form.
+pub use flm_core::stdlib::features::refs::TargetIdentity;
+
 use crate::api::core::lowering::{LowerCx, Lowerer, Staged};
 use crate::api::lang::mint::ArgDef;
-use crate::api::model::aspects::{Label, MalformedLabel};
-use crate::api::techy::node::{Node, Span};
-use crate::adapter::tables::PointsCore;
-use crate::api::model::aspects::PointId;
+use crate::api::model::aspects::{Label, MalformedLabel, NumberSource, PointId};
+use crate::api::techy::node::{Node, Span, Tree};
+use crate::adapter::tables::{resolution_from_core, PointsCore, RowTrees, SitesCore};
 use crate::runtime::ExtError;
 use crate::sealed::{Sealed, Token};
 
@@ -75,6 +191,18 @@ pub const LABELS: &str = core_refs::LABELS.name();
 /// the table of the resolved references, `flm.refs.resolutions`. What
 /// differs: the name alone.
 pub const REF_RESOLUTIONS: &str = core_refs::REF_RESOLUTIONS.name();
+
+/// Mirrors [`LABEL_IDENTITIES`](flm_core::stdlib::features::refs::LABEL_IDENTITIES):
+/// the table of the identities of the labels of the reference points,
+/// `flm.refs.label-identities`, which a stage of an extension may write. What
+/// differs: the name alone.
+pub const LABEL_IDENTITIES: &str = core_refs::LABEL_IDENTITIES.name();
+
+/// Mirrors [`TARGET_IDENTITIES`](flm_core::stdlib::features::refs::TARGET_IDENTITIES):
+/// the table of the identities of the targets of the reference sites,
+/// `flm.refs.target-identities`, which a stage of an extension may write. What
+/// differs: the name alone.
+pub const TARGET_IDENTITIES: &str = core_refs::TARGET_IDENTITIES.name();
 
 /// Mirrors [`FIELDS_ARG`](flm_core::stdlib::features::refs::FIELDS_ARG):
 /// the name of the argument [`label_fields_arg`] declares, `fields`. Nothing
@@ -177,6 +305,19 @@ pub fn point_labels(uses: &[LabelUse]) -> (Vec<Label>, Vec<MalformedLabel>) {
     (labels, malformed)
 }
 
+// --- the targets of a construct ----------------------------------------------------------------
+
+/// Mirrors [`Referencing::sites`],
+/// asked of the element of `node`: the targets of the reference sites of the
+/// node, in order; none for a node that refers to nothing. What differs: a
+/// function over the node, which answers the target of each site alone. The
+/// index of a target in the list is the index of its site ([`SiteId`]).
+pub fn site_targets(node: &dyn Node<'_>) -> Vec<Label> {
+    let node = node.core_node_ref(Token::new());
+    let sites = element_of(&node).aspect::<dyn Referencing>().map(|aspect| aspect.sites(&node));
+    sites.unwrap_or_default().into_iter().map(|site| site.target).collect()
+}
+
 // --- the recomposed LaTeX ----------------------------------------------------------------------
 
 /// Stages through `flm-core`'s part `f`, as the call of `lw`.
@@ -190,20 +331,36 @@ fn stage(
 }
 
 /// Mirrors [`stage_label`](flm_core::stdlib::features::refs::stage_label):
-/// stages the `\label{…}` of one label use on the recomposed LaTeX backend,
-/// its spelling the one the table [`SAFE_LABELS`] holds for it. The rule
-/// must read [`SAFE_LABELS`] (optionally) and produce `flm.pres.latex.macro`
-/// and `flm.pres.latex.raw`. What differs: the label is owned, and the node
-/// is the call's own staged node.
+/// stages the `\label{…}` of one label of a reference point on the
+/// recomposed LaTeX backend, its spelling the one the table [`SAFE_LABELS`]
+/// records for it. The rule must read [`SAFE_LABELS`] (optionally) and produce
+/// `flm.pres.latex.macro` and `flm.pres.latex.raw`. What differs: the staged
+/// node is the call's own; and across a JSON binding, the reference point is
+/// read back from its data form `{ addr: { tree, node }, index }`, its address
+/// in the frozen tree that it names, a tree of the document or a synthesized
+/// value, in every round alike.
+///
+/// `mention` says which label of the point is written, counted from 0: first
+/// the labels that the construct computed, then the labels written on it, in
+/// order. For a construct that computes no label, it is the index of the label
+/// use in the list that [`label_uses`] answers. `written` is the text of the
+/// label use, which is written where the table holds nothing for the point.
 ///
 /// # Errors
 ///
 /// `cx` is not the call's context ([`ExtError::Argument`]), or `flm-core`'s
 /// refusal ([`ExtError::Core`]): the rule does not declare the read or the
 /// constructs.
-pub fn stage_label(cx: &mut dyn LowerCx, lw: &mut dyn Lowerer, text: &str, label: Option<Label>) -> Result<Staged, ExtError> {
-    let staged =
-        stage("stage_label", cx, lw, |cx, lw| core_refs::stage_label(cx, lw, text, label.as_ref()).map(|id| vec![id]))?;
+pub fn stage_label(
+    cx: &mut dyn LowerCx,
+    lw: &mut dyn Lowerer,
+    point: PointId,
+    mention: usize,
+    written: &str,
+) -> Result<Staged, ExtError> {
+    let staged = stage("stage_label", cx, lw, |cx, lw| {
+        core_refs::stage_label(cx, lw, point, mention, written).map(|id| vec![id])
+    })?;
     staged.into_iter().next().ok_or_else(|| ExtError::Argument {
         method: "stage_label".to_string(),
         detail: "the label was not staged".to_string(),
@@ -244,9 +401,10 @@ pub fn stage_label_group(
 ///
 /// What differs: [`id`](Anchors::id) alone (`lookup` is left out, see the
 /// module's text). Across a JSON binding a point is read back from its data
-/// form `{ addr: { tree, node }, index }` against the trees the reader can
-/// see: in a rule, the tree being lowered; in a stage, the trees of the
-/// document. The trait is sealed: the adapter alone implements it.
+/// form `{ addr: { tree, node }, index }`, its address in the frozen tree
+/// that it names, a tree of the document or a synthesized value, for a stage
+/// and for a rule in every round alike. The trait is sealed: the adapter
+/// alone implements it.
 pub trait Anchors: Sealed + PointsCore {
     /// Mirrors [`Anchors::id`](flm_core::stdlib::features::refs::Anchors::id):
     /// the anchor of `point`, or `None` both for a point the stage never saw
@@ -255,4 +413,138 @@ pub trait Anchors: Sealed + PointsCore {
     fn id(&self, point: PointId) -> Option<String>;
 }
 
-fn _object_safe(_: &dyn Anchors) {}
+// --- the resolutions table ---------------------------------------------------------------------
+
+/// Mirrors [`RefResolutions`](flm_core::stdlib::features::refs::RefResolutions):
+/// the table of the references resolved against the document's labels and the
+/// external index, as a stage's context or a rule's lowerer answers it for
+/// [`REF_RESOLUTIONS`]
+/// ([`TableValue::Resolutions`](crate::api::core::data::table::TableValue::Resolutions)).
+///
+/// What differs: `flm-core`'s map of the sites is the sequence
+/// [`sites`](RefResolutions::sites), which a stage alone reads: a rule asks
+/// for one site at a time with [`site`](RefResolutions::site). Across a JSON
+/// binding a site is read back from its data form `{ addr: { tree, node },
+/// index }`, its address in the frozen tree that it names, a tree of the
+/// document or a synthesized value, for a stage and for a rule in every round
+/// alike. The trait is sealed: the adapter alone implements it.
+pub trait RefResolutions: Sealed + SitesCore {
+    /// Mirrors [`RefResolutions::site`](flm_core::stdlib::features::refs::RefResolutions::site):
+    /// the resolution of the reference site `site`, or `None` for an address
+    /// that no reference site has. What differs: the resolution is the
+    /// mirror's [`Resolution`], owned; the instances of the number source of
+    /// its display ([`NumberSource::instances`]) are nodes of the frozen tree
+    /// of [`Resolution::Resolved::point`].
+    fn site<'s>(&self, site: SiteId) -> Option<Resolution<'s>>;
+
+    /// Mirrors [`RefResolutions::sites`](flm_core::stdlib::features::refs::RefResolutions::sites),
+    /// the map of the sites: every reference site with its resolution, in the
+    /// order of the sites' identifiers, the order of the map. What differs: the
+    /// sequence [`SiteResolutions`], which shares the table.
+    ///
+    /// # Errors
+    ///
+    /// The reader is a rule ([`ExtError::Argument`]).
+    fn sites(&self) -> Result<SiteResolutions, ExtError>;
+}
+
+/// Mirrors [`Resolution`](flm_core::stdlib::features::refs::Resolution): what
+/// a reference resolved to, with the variants of `flm-core` by their names.
+/// What differs: the display is the mirror's [`PointDisplay`].
+pub enum Resolution<'t> {
+    /// The target was found: the anchor to link to and what the reference may
+    /// show.
+    Resolved {
+        /// The reference point in this document, or `None` for a target of an
+        /// external index.
+        point: Option<PointId>,
+        /// The address the reference links to: `#` and the point's anchor for
+        /// a point of this document, the address the external index gives
+        /// otherwise.
+        href: String,
+        /// The number source of the point, and the content a reference shows
+        /// when the point has no number.
+        display: PointDisplay<'t>,
+    },
+    /// The target was not found; the reference shows the label.
+    Unresolved {
+        /// The label written.
+        target: Label,
+    },
+}
+
+/// Mirrors [`PointDisplay`](flm_core::stdlib::features::refs::PointDisplay):
+/// the two things a reference to a point may show. What differs: the number
+/// source is the mirror's [`NumberSource`], whose instances are nodes, and
+/// the content is the extension API's tree.
+pub struct PointDisplay<'t> {
+    /// Where the point's number comes from, or `None` for a point that is not
+    /// numbered.
+    pub number: Option<NumberSource<'t>>,
+    /// The content a reference shows when the point has no number; `None`
+    /// where the point gives none or its content is empty.
+    pub content: Option<Box<dyn Tree>>,
+}
+
+/// No flm-core counterpart: the reference sites of a document, each with its
+/// resolution, as [`RefResolutions::sites`] answers them, where `flm-core`
+/// has a map.
+///
+/// The sites share the table: a resolution is made when it is read. Across a
+/// binding, a [sequence](crate::api#the-mapping-rules): one handle, whose
+/// length crosses with it, from which the extension reads a pair of a site
+/// and its resolution by its index or iterates the pairs, as often as it
+/// needs.
+pub struct SiteResolutions {
+    table: Arc<core_refs::RefResolutions>,
+    sites: Vec<SiteId>,
+    trees: RowTrees,
+}
+
+impl SiteResolutions {
+    /// The sequence of the rows of `table`, in the order of its map; `trees`
+    /// holds the tree of each point that a row names.
+    pub(crate) fn new(table: Arc<core_refs::RefResolutions>, trees: RowTrees) -> SiteResolutions {
+        let sites = table.sites.keys().copied().collect();
+        SiteResolutions { table, sites, trees }
+    }
+
+    /// The number of sites.
+    pub fn len(&self) -> usize {
+        self.sites.len()
+    }
+
+    /// Whether the document has no reference site.
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+
+    /// The site at the index `i` with its resolution, or `None` past the last
+    /// site.
+    pub fn get<'s>(&self, i: usize) -> Option<(SiteId, Resolution<'s>)> {
+        let site = *self.sites.get(i)?;
+        let resolution = self.table.site(site)?;
+        Some((site, resolution_from_core(resolution, |id| self.trees.get(&id).cloned())))
+    }
+
+    /// The sites with their resolutions, in order.
+    pub fn iter<'s>(&self) -> impl Iterator<Item = (SiteId, Resolution<'s>)> + use<'_, 's> {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
+
+    /// The sites from the index `from` that a binding's pull answers, at most
+    /// `max` of them; none from the end on. A resolution holds short texts
+    /// and handles, so the bound `_bytes` on the JSON text of a group of data
+    /// does not limit a group of resolutions.
+    pub(crate) fn group<'s>(&self, from: usize, max: usize, _bytes: usize) -> Vec<(SiteId, Resolution<'s>)> {
+        (from..self.len()).take(max).filter_map(|i| self.get(i)).collect()
+    }
+}
+
+impl fmt::Debug for SiteResolutions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SiteResolutions").field("len", &self.sites.len()).finish()
+    }
+}
+
+fn _object_safe(_: &dyn Anchors, _: &dyn RefResolutions) {}

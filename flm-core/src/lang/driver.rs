@@ -27,7 +27,9 @@
 //!   language, or the state that
 //!   [`ParseOptions::standard_state`](crate::lang::ParseOptions::standard_state)
 //!   sets for one parse. [`FlmEvent::ExitMathContext`] is resolved as techy's
-//!   preset resolves it.
+//!   preset resolves it, and restores the rules and the mode of the standard
+//!   state where no text encloses the mathematics, as in the template of a user
+//!   definition for math mode.
 //! - The driver stores the input resolver ([`InputResolver`]) that the
 //!   embedding program provides. The parser of the `\input` command uses the
 //!   input resolver to read the included file; see [`crate::lang::input`].
@@ -42,7 +44,7 @@ use techy::core::{ParseDriver, ParsingState, ParsingStateDelta, ParsingStateStac
 use techy::error::{DiagnosticData, DiagnosticInfo, Diagnostics, ParseError, Recovery};
 use techy::latexlike::{
     exit_math_context_delta, make_paragraph_break_node, math_group_interior_delta, LatexlikeLang,
-    LatexlikeParseDriver, ParagraphBreakStyle,
+    LatexlikeMode, LatexlikeParseDriver, ParagraphBreakStyle,
 };
 use techy::source::{Source, SourceSpan};
 
@@ -375,7 +377,9 @@ impl ParseDriver<Flm> for FlmDriver {
     ///
     /// - [`FlmEvent::ExitMathContext`]: the change that restores the innermost
     ///   enclosing parsing state that is not in math mode, for instance at the
-    ///   argument of `\text`, as techy's preset computes it.
+    ///   argument of `\text`, as techy's preset computes it. Where every
+    ///   enclosing state is in math mode, the change that restores the mode and
+    ///   the tokenizer rules of the standard state.
     /// - [`FlmEvent::StandardScope`]: one scope operation, which replaces the
     ///   scope stack by that of the standard state.
     /// - [`FlmEvent::StandardState`]: the change that gives the state the
@@ -400,14 +404,7 @@ impl ParseDriver<Flm> for FlmDriver {
         event: &FlmEvent,
         stack: &ParsingStateStack<Flm>,
     ) -> Result<Option<ParsingStateDelta<Flm>>, ParseError<FlmOrigin>> {
-        let standard = &self.standard_state;
-        let delta = match event {
-            FlmEvent::ExitMathContext => exit_math_context_delta(stack),
-            FlmEvent::StandardScope => ParsingStateDelta::new()
-                .scope_op(ScopeOp::ReplaceStack(standard.scopes().providers().to_vec())),
-            FlmEvent::StandardState => standard_state_delta(standard, stack),
-        };
-        Ok(Some(delta))
+        Ok(Some(state_event_delta(event, stack, &self.standard_state)))
     }
 
     /// Returns the change of parsing state that the parser applies inside a
@@ -423,6 +420,67 @@ impl ParseDriver<Flm> for FlmDriver {
         rule: &Arc<GroupRule<Flm>>,
     ) -> Option<ParsingStateDelta<Flm>> {
         math_group_interior_delta(base, rule)
+    }
+}
+
+/// Returns the change of parsing state that `event` resolves to at a place whose
+/// enclosing states are `stack`, the innermost first, in a parse with the standard state
+/// `standard`. See [`FlmDriver::resolve_state_event`].
+fn state_event_delta(
+    event: &FlmEvent,
+    stack: &ParsingStateStack<Flm>,
+    standard: &Arc<ParsingState<Flm>>,
+) -> ParsingStateDelta<Flm> {
+    match event {
+        FlmEvent::ExitMathContext => leave_math_delta(stack, standard),
+        FlmEvent::StandardScope => ParsingStateDelta::new()
+            .scope_op(ScopeOp::ReplaceStack(standard.scopes().providers().to_vec())),
+        FlmEvent::StandardState => standard_state_delta(standard, stack),
+    }
+}
+
+/// Returns the state that a parse derives from the innermost state of `stack` with the change
+/// `delta`, the change that an argument declares, at a place whose enclosing states are `stack`.
+/// `standard` is the standard state of the parse.
+///
+/// The [instantiation](mod@crate::lang::rewrites::userdefs::instantiate) of a
+/// template calls it for an argument that no parse read. A parse makes the
+/// changes of the events and the other changes of `delta` in this order, too.
+///
+/// # Errors
+///
+/// The text of the error with which the state refuses the change, such as a scope operation
+/// that does not apply to it.
+pub(crate) fn derived_outside_parse(
+    stack: &ParsingStateStack<Flm>,
+    delta: &ParsingStateDelta<Flm>,
+    standard: &Arc<ParsingState<Flm>>,
+) -> Result<Arc<ParsingState<Flm>>, String> {
+    let mut state = Arc::clone(stack.iter().next().unwrap_or(standard));
+    let own = ParsingStateDelta { events: Vec::new(), ..delta.clone() };
+    let events = delta.events.iter().map(|event| state_event_delta(event, stack, standard));
+    for change in events.chain([own]) {
+        state = Arc::new(state.derived(&change).map_err(|error| error.to_string())?);
+    }
+    Ok(state)
+}
+
+/// Returns the change that [`FlmEvent::ExitMathContext`] resolves to at a place
+/// whose enclosing states are `stack`: the change that restores the mode and the
+/// tokenizer rules of the innermost state of `stack` that is not in math mode, or
+/// those of `standard`, the standard state of the parse, where every state of
+/// `stack` is in math mode.
+///
+/// The [instantiation](mod@crate::lang::rewrites::userdefs::instantiate) of a
+/// template calls it too, for a text command that no parse read.
+pub(crate) fn leave_math_delta(
+    stack: &ParsingStateStack<Flm>,
+    standard: &Arc<ParsingState<Flm>>,
+) -> ParsingStateDelta<Flm> {
+    if stack.iter().any(|state| !state.mode().is_math()) {
+        exit_math_context_delta(stack)
+    } else {
+        exit_math_context_delta(&ParsingStateStack::from_states(vec![Arc::clone(standard)]))
     }
 }
 

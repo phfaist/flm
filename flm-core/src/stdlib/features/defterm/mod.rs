@@ -128,8 +128,8 @@
 //!
 //! # Interactions with other features
 //!
-//! The feature reads the references feature's anchors and resolutions tables
-//! optionally, and declares them through peer declarations
+//! The feature reads the references feature's anchors, resolutions and
+//! identities tables optionally, and declares them through peer declarations
 //! ([`PeerName`](crate::core::registry::PeerName)); it declares the same way
 //! the argument role that the references feature gives the argument of the
 //! `\label` field ([`DEFINED_LABEL_ARG_ROLE`](refs::DEFINED_LABEL_ARG_ROLE)).
@@ -299,9 +299,9 @@ impl FlmFeature for Defterm {
             lead_in::TERM_POINTER,
             "The term of a term definition, shown in the definition's lead-in.",
         )?;
-        // The two tables belong to the references feature, which may be
-        // absent: the rules read them optionally, and write a definition with
-        // no anchor and a term link as its text.
+        // These tables belong to the references feature, which may be absent:
+        // the rules read them optionally, and write a definition with no
+        // anchor and a term link as its text.
         b.peer_table::<refs::Anchors>(
             refs::ANCHORS.name(),
             "the references feature's anchors table, which the term definition's rule reads for \
@@ -311,6 +311,21 @@ impl FlmFeature for Defterm {
             refs::REF_RESOLUTIONS.name(),
             "the references feature's resolutions table, which the term link's rule reads for \
              the term definition a term link resolved to",
+        )?;
+        b.peer_table::<refs::TargetIdentities>(
+            refs::TARGET_IDENTITIES.name(),
+            "the references feature's identities of the targets, which the term link's rules read \
+             to tell whether a term link is inside the definition of its own term",
+        )?;
+        b.peer_table::<refs::TargetPlaces>(
+            refs::TARGET_PLACES.name(),
+            "the references feature's identities of the targets by the place where each is \
+             written, which the term link's rules read for a term link in content shown again",
+        )?;
+        b.peer_table::<refs::LabelIdentities>(
+            refs::LABEL_IDENTITIES.name(),
+            "the references feature's identities of the labels, which the term link's rules read \
+             for the labels of the term definitions around a term link",
         )?;
         let lead_in = Arc::new(lead_in::LeadIn::new(self.config.lead_in.clone(), pointer));
         b.late_init(Arc::new(lead_in::CompileLeadIn { lead_in: Arc::clone(&lead_in) }))?;

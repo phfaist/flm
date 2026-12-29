@@ -10,9 +10,8 @@
 //! ([`CHECK_WORKFLOW`](crate::stdlib::CHECK_WORKFLOW)) lowers no float, and
 //! therefore does not report them. They concern the following problems:
 //!
-//! - a repeated `\caption`, or a mistake in the optional argument of
-//!   `\caption` ([`CaptionRepeated`], [`CaptionUnknownKey`],
-//!   [`CaptionMissingValue`], [`CaptionRepeatedKey`]);
+//! - a repeated `\caption` ([`CaptionRepeated`]), or an `alt` without a value in
+//!   the optional argument of `\caption` ([`CaptionMissingValue`]);
 //! - a `\nonumber` that has no effect ([`NonumberWithoutEffect`]);
 //! - a `\label` in a registry without the references feature
 //!   ([`LabelWithoutRefs`]);
@@ -49,30 +48,6 @@ pub struct CaptionRepeated {
     pub float_type: String,
 }
 
-/// The error that is reported when the optional argument of `\caption`
-/// contains a key other than `alt` (`flm.floats.caption-unknown-key`).
-///
-/// The optional argument of `\caption` contains key-value pairs. Its only key
-/// is `alt`, which gives the alternative text of the caption, as in
-/// `\caption[alt=A plot]{A plot of the data, before and after.}`. A reference
-/// to an unnumbered float shows the alternative text in place of the caption.
-/// Unlike in LaTeX, the optional argument does not give a short caption.
-///
-/// Reported by the lowering rule of the float, on every backend, at the
-/// `\caption`. The unknown key is ignored. A valid `alt` key in the same
-/// argument is still used.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.floats.caption-unknown-key",
-    message = "Invalid ‘{key}’ in the optional argument of ‘\\caption’: \
-               this argument may contain only ‘alt=…’"
-)]
-pub struct CaptionUnknownKey {
-    /// The unknown key, as written. When the optional argument cannot be read
-    /// as key-value pairs, this is the text of the whole argument.
-    pub key: String,
-}
-
 /// The error that is reported when the key `alt` in the optional argument of
 /// `\caption` is written without `=` (`flm.floats.caption-missing-value`).
 ///
@@ -88,18 +63,6 @@ pub struct CaptionUnknownKey {
     message = "Missing value for key ‘alt’ of ‘\\caption’: use the syntax ‘alt=…’"
 )]
 pub struct CaptionMissingValue;
-
-/// The error that is reported when the optional argument of `\caption`
-/// contains `alt=…` more than once (`flm.floats.caption-repeated-key`).
-///
-/// Reported by the lowering rule of the float, on every backend, at the
-/// `\caption`. The first value of `alt` is used, and the others are ignored.
-#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
-#[diagnostic(
-    id = "flm.floats.caption-repeated-key",
-    message = "Duplicate key ‘alt’ in the optional argument of ‘\\caption’"
-)]
-pub struct CaptionRepeatedKey;
 
 /// The note that is reported when a `\nonumber` in the body of a float has no
 /// effect (`flm.floats.nonumber-without-effect`).

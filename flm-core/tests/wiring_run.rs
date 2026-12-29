@@ -2,7 +2,7 @@
 //! (`flm_core::stdlib::features::blocks` and
 //! `flm_core::stdlib::features::userdefs`): a plan demanding block structure
 //! expands and then structures; a kept plan structures around the use sites;
-//! the raw and kept alternatives freeze the parsed tree itself; the two
+//! the raw and kept alternatives freeze the nodes of the parsed tree; the two
 //! expansion sets; the published trees tables; the registry-bound configuration
 //! reaching the passes; the recovered conditions reaching the run's
 //! diagnostics; and parallel and sequential runs agreeing.
@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use flm_core::model::addr::TreeId;
 use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
-use flm_core::core::registry::FlmFeature;
+use flm_core::model::options::OptionValues;
+use flm_core::core::assembly::make_doc;
+use flm_core::core::registry::{FlmFeature, FlmRegistry};
 use flm_core::core::run::{Run, RunOptions};
 use flm_core::core::stage::TreesTable;
 use flm_core::dump::expect;
@@ -79,7 +81,8 @@ fn raw_and_kept_freeze_the_parsed_tree_unchanged() {
     let plan = plan(&registry, &["flm.blocks.raw", "flm.userdefs.kept"]);
     let run = run(&doc, &plan, &RunOptions::new());
     let parsed = doc.content().tree(TreeId::tree(0)).expect("placed");
-    assert!(Arc::ptr_eq(frozen(&run), parsed));
+    // Equal root identifiers: the two trees hold the same nodes.
+    assert_eq!(frozen(&run).root().id(), parsed.root().id());
 }
 
 // --- the two expansion sets ----------------------------------------------------------------------
@@ -128,7 +131,7 @@ fn the_trees_tables_are_published_under_their_capabilities() {
     let structured: &TreesTable = run.table(STRUCTURED).unwrap().expect("published");
     assert!(always.trees.contains_key(&first));
     assert!(expanded.trees.contains_key(&first));
-    assert!(Arc::ptr_eq(&structured.trees[&first], frozen(&run)));
+    assert_eq!(structured.trees[&first].root().id(), frozen(&run).root().id());
 }
 
 // --- the configuration reaches the passes ------------------------------------------------------
@@ -174,11 +177,11 @@ fn a_use_site_outside_the_definitions_modes_is_an_unknown_macro_through_the_run(
 
 /// A one-tree document nesting deeper than a depth limit of three, parsed
 /// under the stack budget so that only the rewrites meet the limit.
-fn nested_doc() -> Arc<Doc> {
+fn nested_doc(registry: &FlmRegistry) -> Arc<Doc> {
     let lang = common::lang(Vec::new());
     let mut content = DocContent::new();
     content.place(Arc::new(common::parse(&lang, "{{{{{x}}}}}")));
-    Arc::new(Doc::new(content))
+    Arc::new(make_doc(content, OptionValues::new(), registry))
 }
 
 #[test]
@@ -186,7 +189,7 @@ fn a_guard_refusal_in_the_structure_stage_leaves_the_tree_absent_with_its_condit
     let blocks: Arc<dyn FlmFeature> = Arc::new(Blocks::default());
     let registry = registry_with_guard(vec![blocks], GuardPolicy::DepthLimit(3));
     let plan = plan(&registry, &["flm.blocks.structured"]);
-    let run = run(&nested_doc(), &plan, &RunOptions::new());
+    let run = run(&nested_doc(&registry), &plan, &RunOptions::new());
     assert!(run.frozen_tree(TreeId::tree(0)).is_none());
     expect(run.diagnostics().iter(), "flm.blocks.nesting-too-deep").once();
     let structured: &TreesTable = run.table(STRUCTURED).unwrap().expect("provided");
@@ -198,7 +201,7 @@ fn a_guard_refusal_in_the_expand_stage_leaves_the_tree_absent_with_its_condition
     let userdefs: Arc<dyn FlmFeature> = Arc::new(Userdefs::default());
     let registry = registry_with_guard(vec![userdefs], GuardPolicy::DepthLimit(3));
     let plan = plan(&registry, &["flm.userdefs.expanded"]);
-    let run = run(&nested_doc(), &plan, &RunOptions::new());
+    let run = run(&nested_doc(&registry), &plan, &RunOptions::new());
     assert!(run.frozen_tree(TreeId::tree(0)).is_none());
     expect(run.diagnostics().iter(), "flm.blocks.nesting-too-deep").once();
     let expanded: &TreesTable = run.table(EXPANDED).unwrap().expect("provided");

@@ -98,17 +98,21 @@
 //! # A proof's back-reference
 //!
 //! The statement a proof refers to (`[*thm:a]`, `[**thm:a]`) is written under
-//! the safe label of its label, read through
-//! [`target_spelling`], the
-//! function through which every reference site's target is read. A proof
-//! inside a synthesized value that a rule splices at lowering (the use site of
-//! a kept definition: a user definition whose use sites a plan leaves in the
-//! tree; see [kept definitions](crate::stdlib::features::userdefs::kept)) is
-//! therefore written under the value names of that value (`ref-v1`, …;
-//! [`SafeLabels`]). A back-reference whose label a template's placeholder
-//! completes cannot be written in the template of a kept definition:
-//! the rule returns [`LowerError::PlaceholderCharacters`], and each use site
-//! of the definition is expanded instead.
+//! the safe label of its label, read through [`target_spelling`], the function
+//! through which every reference site's target is read. A proof inside a
+//! synthesized value that a rule splices at lowering (the use site of a kept
+//! definition: a user definition whose use sites a plan leaves in the tree;
+//! see [kept definitions](crate::stdlib::features::userdefs::kept)) is
+//! therefore written as the table of that value records ([`ValueSafeLabels`]):
+//! under the document's safe label for the statement, or under a value name
+//! (`ref-v1`, …) where the document has none. A back-reference whose label a
+//! template's placeholder completes cannot be written in the template of a
+//! kept definition, and neither can one whose target has an identity that
+//! depends on where the definition is used (see [a target whose identity
+//! depends on the
+//! use](crate::stdlib::features::refs::latex#a-target-whose-identity-depends-on-the-use)):
+//! the rule returns [`LowerError::NeedsUseSite`], and each use site of the
+//! definition is expanded instead.
 //!
 //! - **The authored form** (render option off, the default). The rule writes
 //!   the back-reference as the author wrote it, `[*ref1]` or `[**ref1]`, and
@@ -226,6 +230,7 @@ use techy::core::node::{BuildId, NodeRef};
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
+    UseSiteReason,
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::text::{is_blank, is_space};
@@ -248,7 +253,10 @@ use crate::stdlib::features::refs::{
 };
 
 use super::FEATURE;
-use super::elements::{THEOREM, TITLE_ARG, TheoremElement, TitleReading, has_noproofref, title_reading};
+use super::elements::{
+    THEOREM, TITLE_ARG, TheoremElement, TitleReading, has_noproofref, relation_site_id,
+    theorem_point, title_reading,
+};
 use super::heading::{Headings, NAME_ELEMENT, RELATION, TITLE_POINTER};
 
 /// The name of the theorem's rule on the `latex-recomposed` backend,
@@ -587,24 +595,23 @@ impl TheoremLatexRule {
             }
             // A kept template's title whose characters a call supplies: the
             // use sites are expanded, and each is lowered with its own.
-            TitleReading::Unknown => Err(LowerError::PlaceholderCharacters),
-            TitleReading::Relation { text, label, shown } if !form.resolved => {
+            TitleReading::Unknown => Err(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters)),
+            TitleReading::Relation { text, shown, .. } if !form.resolved => {
                 let stars = if shown { "*" } else { "**" };
                 let mut title = vec![raw(cx, lw, stars)?];
-                let spelling = target_spelling(lw, &text, Some(&label))?;
+                let spelling = target_spelling(lw, relation_site_id(lw.addr()), &text)?;
                 title.extend(stage_spelling(cx, lw, &spelling)?);
                 Ok(Some(title))
             }
             // The resolved form: the reference hook inside the proof title
             // hook where the back-reference is shown; LaTeX's own heading
             // where it is recorded only.
-            TitleReading::Relation { text, label, shown } => {
+            TitleReading::Relation { text, shown, .. } => {
                 if !shown {
                     return Ok(None);
                 }
-                let spelling = target_spelling(lw, &text, Some(&label))?;
-                let key = stage_spelling(cx, lw, &spelling)?;
-                let reference = refs::stage_reference(cx, lw, None, vec![key])?;
+                let spelling = target_spelling(lw, relation_site_id(lw.addr()), &text)?;
+                let reference = refs::stage_reference(cx, lw, None, &[spelling])?;
                 Ok(Some(proof_title(cx, lw, reference, form, false)?))
             }
         }
@@ -647,8 +654,9 @@ impl Lower for TheoremLatexRule {
             None => false,
         };
         let mut labels = Vec::new();
-        for written in refs::label_uses(&node) {
-            labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
+        let point = theorem_point(lw.addr());
+        for (mention, written) in refs::label_uses(&node).iter().enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &written.text)?);
         }
         let noproofref = has_noproofref(&node);
         let guarded = !titled && labels.is_empty() && !noproofref && body_begins_with_bracket(&node);
@@ -1070,8 +1078,8 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>, headings: Arc<Headings>) -> R
     )?;
     b.peer_table::<ValueSafeLabels>(
         VALUE_SAFE_LABELS.name(),
-        "the references feature's value names, which the rules read for the safe label of a \
-         back-reference in a proof inside a synthesized value",
+        "the references feature's table of what is written for the references of a synthesized \
+         value, which the rules read for the back-reference of a proof inside such a value",
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(authored_piece()))?;

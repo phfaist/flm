@@ -1,5 +1,6 @@
 //! The engine `js` loading extensions through a loader:
-//! the default export and its package objects, the main module's path, the
+//! the default export and its package objects, the calls of the interface while
+//! the extension loads, the main module's path, the
 //! module rules at load and on other threads, the files read at load only,
 //! the refusal of every dynamic `import()`, the queued jobs, the rehearsal
 //! with each configuration, a feature's configuration reader, the digest,
@@ -13,6 +14,7 @@ mod common;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry, PackageEntry, PackageFactory, PackageResolver};
@@ -20,7 +22,8 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::mint::MintError;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, LangBuildError, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::features::compose::{ComposeFeature, Template, TEMPLATES_SLOT};
 use flm_ext::adapter::table::ExtTable;
 use flm_ext::block::FeatureBlock;
@@ -87,7 +90,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demand: &str) -> Run {
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::build(registry, &PlanRequest::new().demand(demand)).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -188,11 +191,12 @@ fn a_package_object_s_uses_flm_templates_and_features_reach_its_report() {
     assert_eq!(blocks[0].package.as_str(), "wc#_");
     let map = json!({ "width": 3 }).as_object().cloned().unwrap_or_default();
     assert_eq!(blocks[0].block.features, [("text".to_string(), FeatureBlock::on(map))]);
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = registry_with([compose, built(&factory)]);
     let templates: Vec<(&str, &str, &str)> = registry
         .services()
         .services_named::<Template>(TEMPLATES_SLOT)
+        .filter(|t| t.package != "compose")
         .map(|t| (t.name.as_str(), t.package.as_str(), t.text.as_str()))
         .collect();
     assert_eq!(templates, [("fancy", "wc#_", "<main>{{ content }}</main>"), ("bare", "wc#_", "")]);
@@ -206,11 +210,12 @@ fn a_package_object_names_a_description_by_a_path_that_climbs_inside_the_extensi
         .with_value("templates/html/x.yaml", json!({ "name": "x", "output": "html", "engine": "content-only", "accepts": "all" }));
     let source = MemorySource::new().with("wc", "wc", js_manifest("main.js"), files);
     let factory = factory_of(&js_loader(&host(), source), "wc");
-    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new()));
+    let compose = PackageEntry::new("compose").feature(Arc::new(ComposeFeature::new("compose")));
     let registry = registry_with([compose, built(&factory)]);
     let templates: Vec<(&str, &str)> = registry
         .services()
         .services_named::<Template>(TEMPLATES_SLOT)
+        .filter(|t| t.package != "compose")
         .map(|t| (t.name.as_str(), t.output.as_str()))
         .collect();
     assert_eq!(templates, [("x", "html")]);
@@ -561,6 +566,87 @@ fn ext_package_called_after_the_packages_were_read_is_refused() {
     let error = try_registry_with([entry]).expect_err("the build fails");
     let found = common::feature_errors(&error);
     assert!(found.iter().any(|(_, detail)| detail.starts_with("flm.ext.handler-failed: ")), "{found:?}");
+}
+
+// --- the load is a call ---------------------------------------------------------------------------
+
+/// The interface is called at the top level of a module and in the default export, on the
+/// loading thread and in the instance that another thread creates: the macro declared from
+/// the results has the argument syntax and the element's name that they give.
+#[test]
+fn a_feature_declared_from_what_the_interface_answers_at_the_load_works() {
+    let shape = r##"
+        import { arg_def_from_code } from "flm:lang/mint";
+        import { Definition } from "flm:lang/rewrites/userdefs";
+        export const definition = Definition.macro_("twice", [arg_def_from_code("r()")]).content("#1 #1");
+    "##;
+    let main = r##"
+        import { StageDecl, Effect, Scope } from "flm:core/stage";
+        import { UserDefinition } from "flm:lang/rewrites/userdefs";
+        import { element_name_under, expand_in_tree_rule_for } from "flm:stdlib/features/userdefs";
+        import { definition } from "./shape.js";
+        export default function (ext) {
+          const element = element_name_under("wc", definition);
+          const names = new UserDefinition(definition).definition().args.length;
+          ext.package("_", { features: { see: { register(b, settings) {
+            b.element(new UserDefinition(definition).element_def(b.feature(), element));
+            b.lowering_rule(expand_in_tree_rule_for(element, definition));
+            b.table("wc.seen", "what the stage saw");
+            b.stage({
+              decl: () => new StageDecl("wc.see", Effect.Compute, Scope.Document).writes("wc.seen"),
+              run(cx, out) { out.table("wc.seen").push({ element, names }); },
+            });
+          } } } });
+        }
+    "##;
+    let registry = registry_with([built(&factory_of(&loader(&[("main.js", main), ("shape.js", shape)]), "wc"))]);
+    let expected = [json!({ "element": "wc.macro.twice", "names": 1 })];
+    assert_eq!(seen(&registry), expected);
+    assert_eq!(on_other_thread(|| seen(&registry)), expected);
+    assert_eq!(common::text_of(&registry, "\\twice(ab)."), ("ab ab.\n".to_string(), Vec::new()));
+}
+
+/// A script declares its settings from the schema of a definition, which it reads while it
+/// loads: the marks written on the nodes of that schema are those of its settings.
+#[test]
+fn settings_are_declared_from_the_schema_of_a_definition() {
+    let main = r##"
+        import { DefinitionData } from "flm:stdlib/features/userdefs";
+        const { $defs, ...entry } = DefinitionData.entry_schema();
+        export default function (ext) {
+          const schema = {
+            type: "object",
+            properties: { commands: { type: "object", additionalProperties: { $ref: "#/$defs/Entry" } } },
+            $defs: { Entry: entry, ...$defs },
+          };
+          ext.package("_", { features: { see: { settings: { config: { schema } }, register() {} } } });
+        }
+    "##;
+    let factory = factory_of(&loader(&[("main.js", main)]), "wc");
+    let decl = factory.settings("see").expect("the feature declares settings");
+    let marked: Vec<&str> = decl.marks().iter().map(|mark| mark.path.as_str()).collect();
+    assert_eq!(marked, ["commands.*.content", "commands.*.defaults"]);
+    let entry = &decl.json_schema()["$defs"]["Entry"];
+    assert_eq!(entry["properties"]["args"]["$ref"], json!("#/$defs/ArgListData"));
+}
+
+/// An object that the interface answers while the extension loads lives until the load
+/// returns.
+#[test]
+fn an_object_kept_from_the_load_is_refused_in_register() {
+    let main = r#"
+        import { UserDefinition, Definition } from "flm:lang/rewrites/userdefs";
+        const kept = new UserDefinition(Definition.macro_("x", []));
+        export default function (ext) {
+          kept.definition();
+          ext.package("_", { features: { see: { register(b) {
+            try { kept.definition(); } catch (error) { throw new Error(`kept: ${error.kind}`); }
+          } } } });
+        }
+    "#;
+    let error = try_registry_with([built(&factory_of(&loader(&[("main.js", main)]), "wc"))]).expect_err("the build fails");
+    let found = common::feature_errors(&error);
+    assert!(found.iter().any(|(_, detail)| detail.ends_with("kept: stale_handle")), "{found:?}");
 }
 
 // --- the rehearsal, the digest, the engine instances ---------------------------------------------

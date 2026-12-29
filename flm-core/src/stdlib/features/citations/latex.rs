@@ -50,8 +50,10 @@
 //! family's construct `flm.pres.latex.raw`, written to the output without
 //! escaping), joined by commas: each citation key as
 //! [`read_chunk`](super::read_chunk) reads it, the FLM code written for it
-//! with every run of whitespace made one space and the ends trimmed. No
-//! character is escaped (an underscore in a citation key stays an
+//! with every run of whitespace made one space and the ends trimmed. A
+//! citation key with a comma outside braces, which a user definition can pass
+//! on through a placeholder, is written in braces, so that LaTeX reads one key
+//! too. No character is escaped (an underscore in a citation key stays an
 //! underscore) and no safe label is assigned, because a citation key is not
 //! a label of the document but the name of an entry of the author's
 //! bibliography database. A citation key that LaTeX cannot read is the
@@ -151,9 +153,11 @@
 //!
 //! # The list of cited works
 //!
-//! No bibliography is written: the list of cited works and its entries lower
-//! to nothing on this backend ([`ListNotWritten`]), and no citation entry is
-//! written anywhere. LaTeX writes its own list (`thebibliography`, BibTeX,
+//! No bibliography is written: the list marker, which stands where the list is
+//! placed, after the content or at a use of `\printbibliography`
+//! ([`LIST_MARKER`]), the list of cited works and its entries lower to nothing
+//! on this backend ([`ListNotWritten`]), and no citation entry is written
+//! anywhere. LaTeX writes its own list (`thebibliography`, BibTeX,
 //! `biblatex`) from the author's database. The check that every cited key has
 //! a citation entry still runs, because its result belongs to the document,
 //! regardless of the backend that renders it.
@@ -168,6 +172,7 @@
 //! features therefore still builds, with these rules set aside (excluded from
 //! rule selection; see [`PeerName`](crate::core::registry::PeerName)).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use techy::core::node::{BuildId, NodeRef};
@@ -187,8 +192,8 @@ use crate::stdlib::backends::latex_recomposed::{BACKEND, LatexRecomposedRenderOp
 use crate::stdlib::backends::lowering::lower_run;
 use crate::stdlib::backends::pres::{self, BODY_SLOT};
 
-use super::bibliography::{BIBLIOGRAPHY, BIBLIOGRAPHY_ENTRY};
-use super::config::CAPITAL_VARIANT;
+use super::bibliography::{BIBLIOGRAPHY, BIBLIOGRAPHY_ENTRY, LIST_MARKER};
+use super::config::{CitationPlacement, CAPITAL_VARIANT};
 use super::diagnostics::NoCitation;
 use super::elements::{calls, leading_call, read_call, Chunk, Reading, CITE, NOTE_ARG, REFCITE};
 use super::mark::{read_flags, report_mistakes, stage_dropped, MarkSettings};
@@ -309,7 +314,7 @@ pub fn definition_piece() -> LatexPreambleDef {
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] for citation keys that hold a
+/// [`LowerError::NeedsUseSite`] for citation keys that hold a
 /// placeholder of a user definition's template being lowered without
 /// expansion, and [`LowerError`] from staging.
 fn stage_calls<'t>(
@@ -324,7 +329,7 @@ fn stage_calls<'t>(
     for call in calls(node) {
         let before = all.items.len();
         read_call(&call, Reading::AtLowering, &mut all)?;
-        let keys: Vec<&str> = all.items[before..].iter().map(|item| item.key.as_str()).collect();
+        let keys: Vec<Cow<'_, str>> = all.items[before..].iter().map(|item| list_item(&item.key)).collect();
         if keys.is_empty() {
             continue;
         }
@@ -353,6 +358,26 @@ fn stage_calls<'t>(
         lw.require(&Name::from(PIECE));
     }
     Ok((out, all))
+}
+
+/// The citation key `key` as an item of a LaTeX list: in braces where it holds
+/// a comma outside braces, at which LaTeX would divide it, and as it is
+/// otherwise. The brace of `\{` and of `\}` opens and closes no group.
+fn list_item(key: &str) -> Cow<'_, str> {
+    let mut depth = 0_i32;
+    let mut chars = key.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => return Cow::Owned(format!("{{{key}}}")),
+            _ => {}
+        }
+    }
+    Cow::Borrowed(key)
 }
 
 /// Stages the declaration of the default of the LaTeX hook
@@ -529,9 +554,10 @@ pub(super) fn latex_rules(settings: &Arc<MarkSettings>) -> Vec<LoweringRule> {
 /// declarations of the names the rules use that the LaTeX features own (the
 /// backend, the macro and raw constructs), the definition piece, contributed
 /// to the style file's service slot ([`preamble::SLOT`]), the rules of the
-/// list of cited works ([`ListNotWritten`]) and the rules of `\cite` and
-/// `\R`. The feature therefore builds in a registry without the LaTeX
-/// features, with these rules set aside.
+/// list marker, of the list of cited works and of its entries
+/// ([`ListNotWritten`]) and the rules of `\cite` and `\R`. The feature
+/// therefore builds in a registry without the LaTeX features, with these rules
+/// set aside.
 ///
 /// # Errors
 ///
@@ -558,16 +584,18 @@ pub(super) fn register(b: &mut FeatureBuilder<'_>, settings: &Arc<MarkSettings>)
          stages for the declaration of the default of `\\flmCitePreSpace`",
     )?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece()))?;
-    register_list(b)?;
+    register_list(b, settings.config().placement)?;
     for rule in latex_rules(settings) {
         b.lowering_rule(rule)?;
     }
     Ok(())
 }
 
-/// The body of the rules of the list of cited works and of its entries on the
-/// recomposed LaTeX: it writes nothing, because LaTeX writes its own list
-/// there. See the [module documentation](self#the-list-of-cited-works).
+/// The body of the rules of the list marker, of the list of cited works and of
+/// its entries on the recomposed LaTeX: it writes nothing, and reads nothing,
+/// because LaTeX writes its own list there. The list is therefore written
+/// neither after the content nor at a use of `\printbibliography`. See the
+/// [module documentation](self#the-list-of-cited-works).
 #[derive(Debug, Default)]
 pub struct ListNotWritten;
 
@@ -583,12 +611,17 @@ impl Lower for ListNotWritten {
 }
 
 /// Registers [`ListNotWritten`] for the list element and its entry element,
-/// marked as the default on the `latex-recomposed` backend only.
-fn register_list(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
-    let rules = [
+/// and under the listed `placement` for the list marker, which only that
+/// placement declares, marked as the default on the `latex-recomposed`
+/// backend only.
+fn register_list(b: &mut FeatureBuilder<'_>, placement: CitationPlacement) -> Result<(), BuildError> {
+    let mut rules = vec![
         (BIBLIOGRAPHY, "flm.citations.bibliography.lower.latex-recomposed"),
         (BIBLIOGRAPHY_ENTRY, "flm.citations.bibliography.entry.lower.latex-recomposed"),
     ];
+    if placement == CitationPlacement::Listed {
+        rules.push((LIST_MARKER, "flm.citations.list-marker.lower.latex-recomposed"));
+    }
     for (element, rule) in rules {
         b.lowering_rule(
             LoweringRule::new(

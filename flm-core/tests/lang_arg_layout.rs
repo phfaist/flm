@@ -20,7 +20,7 @@ use flm_core::model::element::ElementSpec;
 use flm_core::model::doc::{Fragment, FragmentLayout};
 use flm_core::lang::mint::{
     ArgDef, ArgStdKind, ArgLayout, BodyDef, ElementDef, MintError, ScopedPackageDef, SyntaxDef,
-    TackOnField, arg_layout_of,
+    KeyValsKey, TackOnField, arg_is_key_vals, arg_is_movable, arg_layout_of, is_key_vals_value,
 };
 use flm_core::lang::rewrites::blocks::{
     ContractViolation, ParbreakInInline, argument_holds_blocks, check_block_contract,
@@ -576,6 +576,148 @@ fn the_layouts_ride_a_stored_and_reread_tree() {
     assert_eq!(display_tree(tree.root()), laid.dump());
 }
 
+#[test]
+fn a_tree_with_lists_is_read_back_with_the_same_elements_and_records() {
+    let list = |keys: Vec<KeyValsKey>| ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: true };
+    let value = || ArgDef::new(ArgStdKind::KeyValue);
+    let options = || {
+        list(vec![
+            KeyValsKey::new("alt").value(value().movable()),
+            KeyValsKey::new("long").value(value().blocks()),
+            KeyValsKey::new("formula").value(value().mode(Mode::Math)),
+            KeyValsKey::new("inner").value(ArgDef::new(list(vec![
+                KeyValsKey::new("x").value(value().layout(ArgLayout::InlineOrBlocks)),
+            ]))),
+        ])
+    };
+    let caption = TackOnField::new("caption", vec![ArgDef::new(options())]);
+    let declared = vec![
+        common::macro_with("s", "opts", vec![ArgDef::new(options())]),
+        common::macro_with("s", "raw", vec![ArgDef::new(options()).with_opaque_wrapper()]),
+        common::macro_with("s", "fig", vec![ArgDef::new(ArgStdKind::TackOn { fields: vec![caption] })]),
+        common::macro_with(
+            "s",
+            "rows",
+            vec![ArgDef::new(ArgStdKind::CommaList { optional: false, chars: false })],
+        ),
+        ElementDef::new(
+            "s",
+            ["env"],
+            SyntaxDef::Environment { args: vec![ArgDef::new(options())], body: BodyDef::new().blocks() },
+            element_with_role("s.env", BlockRole::Block),
+        ),
+    ];
+    let mut defs = toy_elements();
+    defs.extend(declared.clone());
+    let lang = toy_lang_with(declared);
+    assert!(lang.is_sound(), "{:?}", lang.errors());
+    let keys = "[alt=a,long={b\n\nc},formula=x,other=y,bare,inner=[x={d\n\ne},z=1]]";
+    let text = format!(
+        "\\opts{keys}\\raw{keys}\\fig\\caption{keys}\\rows{{a,b}}\\begin{{env}}{keys}x\\end{{env}}"
+    );
+    // The records of each argument of each construct, the values of keys
+    // included: the element's name, then the layout, and whether the argument
+    // is movable, a list, and the value of a key.
+    type Record = (String, Option<ArgLayout>, bool, bool, bool);
+    let records = |tree: &NodeTree<Flm>| -> Vec<Record> {
+        tree.root()
+            .descendants()
+            .filter(|node| node.is_callable())
+            .flat_map(|node| {
+                let name = flm_core::model::element::element_of(&node).name.to_string();
+                (0..node.arguments().map_or(0, |arguments| arguments.len())).map(move |index| {
+                    (
+                        name.clone(),
+                        arg_layout_of(&node, index),
+                        arg_is_movable(&node, index),
+                        arg_is_key_vals(&node, index),
+                        is_key_vals_value(&node),
+                    )
+                })
+            })
+            .collect()
+    };
+    let laid = run(&lang, &text, FragmentLayout::Blocks);
+    assert_eq!(kinds(&check_block_contract(&laid.tree)), Vec::<&str>::new(), "{}", laid.dump());
+    let parsed = common::parse(&lang, &text);
+    // The seven values of one list, in the order written: `alt`, `long`,
+    // `formula`, `other`, `inner`, and `x` and `z` inside it.
+    let of_values: Vec<(Option<ArgLayout>, bool, bool)> = records(parsed.tree())
+        .into_iter()
+        .filter(|record| record.4)
+        .map(|(_, layout, movable, is_list, _)| (layout, movable, is_list))
+        .collect();
+    let of_one_list = [
+        (Some(ArgLayout::Inline), true, false),
+        (Some(ArgLayout::Blocks), false, false),
+        (Some(ArgLayout::Inline), false, false),
+        (Some(ArgLayout::Inline), false, false),
+        (Some(ArgLayout::Inline), false, true),
+        (Some(ArgLayout::InlineOrBlocks), false, false),
+        (Some(ArgLayout::Inline), false, false),
+    ];
+    assert_eq!(of_values, of_one_list.repeat(4));
+
+    let fragment: Arc<Fragment> = Arc::new(parsed);
+    let read = common::dump::round_trip(&lang, &fragment, common::dump::elements_of(&defs));
+    assert_eq!(records(read.tree()), records(fragment.tree()));
+    assert_eq!(display_tree(read.tree().root()), display_tree(fragment.tree().root()));
+    // The structured tree, stored and read back.
+    let (position, segment) = common::dump::write_tree(&lang, &laid.tree);
+    let elements = common::dump::elements_of(&defs);
+    let tree = common::dump::read_tree(&lang, segment, position, elements, Default::default());
+    assert_eq!(records(&tree), records(&laid.tree));
+    assert_eq!(display_tree(tree.root()), laid.dump());
+}
+
+#[test]
+fn a_value_read_in_text_mode_inside_mathematics_is_laid_out_as_declared() {
+    let value = ArgDef::new(ArgStdKind::KeyValue).mode(Mode::Text).blocks();
+    let keys = vec![KeyValsKey::new("note").value(value), KeyValsKey::new("c")];
+    let options = ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false };
+    let command = ElementDef::new(
+        "s",
+        ["m"],
+        SyntaxDef::Macro { args: vec![ArgDef::new(options)] },
+        common::element("s.m"),
+    )
+    .modes([Mode::Text, Mode::Math]);
+    let laid = run(&toy_lang_with(vec![command]), "\\(\\m[note={a\n\nb},c=d]\\)", FragmentLayout::Blocks);
+    assert_eq!(laid.identifiers(), Vec::<&str>::new(), "{}", laid.dump());
+    let value = laid.root().descendants().find(is_key_vals_value).expect("a value");
+    assert_eq!(shape(&content(value)), ["P", "P"], "{}", laid.dump());
+    assert_eq!(kinds(&check_block_contract(&laid.tree)), Vec::<&str>::new(), "{}", laid.dump());
+}
+
+#[test]
+fn a_key_declared_twice_is_reported_and_the_first_declaration_holds() {
+    let keys = || {
+        vec![
+            KeyValsKey::new("a").value(ArgDef::new(ArgStdKind::KeyValue).blocks()),
+            KeyValsKey::new("a"),
+        ]
+    };
+    let options = || ArgDef::new(ArgStdKind::KeyVals { plain_form: false, keys: keys(), additional_keys: false });
+    let twice = |field: Option<&str>| MintError::KeyDeclaredTwice {
+        owner: "s".into(),
+        callable: "s.fig".into(),
+        index: 0,
+        field: field.map(String::from),
+        name: "a".into(),
+    };
+    let field = TackOnField::new("caption", vec![options()]);
+    let fig = common::macro_with(
+        "s",
+        "fig",
+        vec![options(), ArgDef::new(ArgStdKind::TackOn { fields: vec![field] })],
+    );
+    let lang = language(vec![fig], Vec::new());
+    assert_eq!(mint_errors_of(&lang), [twice(None), twice(Some("caption"))]);
+    let fragment = common::parse(&lang, "\\fig[a=x]");
+    let value = common::callables(&fragment).into_iter().find(is_key_vals_value).expect("a value");
+    assert_eq!(arg_layout_of(&value, 0), Some(ArgLayout::Blocks));
+}
+
 // --- no document input panics or loops -------------------------------------------------------
 
 #[test]
@@ -811,11 +953,13 @@ fn a_cycle_through_an_argument_is_the_existing_build_error() {
 
 #[test]
 fn a_scoped_package_on_a_key_value_argument_is_attached() {
-    let options = ArgDef::new(ArgStdKind::KeyVals).scoped("s.tags");
+    let keys = vec![KeyValsKey::new("a")];
+    let options = ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false };
+    let options = ArgDef::new(options).scoped("s.tags");
     let lang = language(vec![common::macro_with("s", "opts", vec![options])], vec![tag_package("s.tags")]);
     assert!(lang.is_sound(), "{:?}", lang.errors());
     let (elements, diags) = parsed(&lang, "\\opts[a=\\tag{b}]");
-    assert_eq!(elements, ["s.opts", "s.tag"]);
+    assert_eq!(elements, ["s.opts", "flm.key-vals.value", "s.tag"]);
     assert!(diags.is_empty(), "{diags:?}");
 }
 

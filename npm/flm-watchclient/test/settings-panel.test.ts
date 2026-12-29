@@ -1,17 +1,18 @@
 // The Settings tab: the rows of the description that the document's environment has, the
 // order of the advanced list, the write of a template row, the settings of the template in
 // use and their controls, a key given no value, the tooltip of a row's source, a row that a
-// higher source decides, the writes of the switch of a feature, the packages offered, and
-// what the tab shows and enables after a preparation that failed.
+// higher source decides, the writes of the switch of a feature and of the switch of one entry
+// of a list, the packages offered, and what the tab shows and enables after a preparation
+// that failed.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FeatureInEffect, Origin, SettingsState } from '../src/shared/settings';
+import type { FeatureInEffect, InEffect, Origin, SettingsState } from '../src/shared/settings';
 import { CURATED, TOPICS } from '../src/tools/state/description';
 import { sourceLines } from '../src/tools/state/settings';
 import {
   TEMPLATE_SETTINGS_FIRST, advancedList, automaticPackagesShown, boxEditOutdated, boxesSource, describedRows, featureKeys, featuresOf, firstTemplateSettings,
-  givenEdit, keptList, keyControl, marksAt, matchesEach, nullableAt, outdatedAt, packagesInUse, packagesOffered, rowLocked, settingsFeatureOf, shownSwitch,
+  givenEdit, keptList, keyControl, marksAt, matchesEach, memberEdit, memberOn, nullableAt, outdatedAt, packagesInUse, packagesOffered, rowLocked, settingsFeatureOf, shownSwitch,
   shownValue, sourceAt, switchEdit, templateEdit, templateInUse, templateSettingKeys, templateSettingsPath, templateSource, templateValue,
   unknownFeature, unknownKey,
 } from '../src/tools/state/settings-panel';
@@ -122,32 +123,44 @@ test('the advanced list gives first the features with a curated setting or a set
 test('a change of a compose template\'s name sends that change alone', () => {
   const path = ['flm', 'features', 'compose', 'template'];
   // The name of the output changed, whatever the front matter or a package writes for the
-  // others: the server writes out the names that they keep, and its answer lists them.
+  // others: where a single name counts for every output, the server writes it out for them,
+  // and its answer lists the copies.
   assert.deepEqual(templateEdit(path, 'latex-rendered', 'article'), { path: [...path, 'latex-rendered'], change: { value: 'article' } });
 });
 
-test('a template row shows the default template for an output that the map in effect does not list', () => {
+test('a template row shows the name in effect for its output with its own source, else the default template of the choices', () => {
   const path = ['flm', 'features', 'compose', 'template'];
-  const schema = schemaOf({ ...STANDARD, compose: { template: { ...STANDARD.compose.template, default: 'simple' } } });
   const front: Origin = { ...defaults, source: 'front_matter', text: 'paper.flm:5:7' };
-  // The front matter names a template for `text` alone: its map is in effect whole, over
-  // the map of a package, and `html` takes the default template.
-  const state = stateOf(
-    schema,
-    { flm: { features: { compose: { template: { text: 'none' } } } } },
-    { compose: { switchedOff: null, keys: { template: { value: { text: 'none' }, origin: front, entries: null } } } },
+  const inEffect = (value: unknown, origin: Origin, entries: InEffect['entries']) => ({
+    compose: { switchedOff: null, keys: { template: { value, origin, entries } } },
+  });
+  const choices = { default_template: 'none' };
+  // The maps of the front matter and of a package are combined; no source lists `latex-rendered`.
+  const maps = stateOf(
+    schemaOf(STANDARD),
+    { flm: { features: { compose: { template: { text: 'article' } } } } },
+    inEffect({ html: 'notes', text: 'article' }, front, { html: { origin: notes, entries: null }, text: { origin: front, entries: null } }),
+    choices,
   );
-  assert.equal(templateValue(state, path, 'text'), 'none');
-  assert.equal(templateValue(state, path, 'html'), 'simple');
-  assert.deepEqual(templateSource(state, path, 'html'), { kind: 'default' });
+  assert.equal(templateValue(maps, path, 'text'), 'article');
+  assert.deepEqual(templateSource(maps, path, 'text'), { kind: 'written' });
+  assert.equal(templateValue(maps, path, 'html'), 'notes');
+  assert.equal(templateSource(maps, path, 'html').kind, 'package');
+  assert.equal(templateValue(maps, path, 'latex-rendered'), 'none');
+  assert.deepEqual(templateSource(maps, path, 'latex-rendered'), { kind: 'default' });
+  // One name of a package counts for every output.
+  const name = stateOf(schemaOf(STANDARD), null, inEffect('notes', notes, null), choices);
+  assert.equal(templateValue(name, path, 'latex-rendered'), 'notes');
+  assert.equal(templateSource(name, path, 'latex-rendered').kind, 'package');
 });
 
 test('the settings of the template in use are those of the template chosen for the output that the build type shown is made from', () => {
   const schema = schemaOf({
     ...STANDARD,
-    compose: { template: { ...STANDARD.compose.template, default: 'simple' }, template_config: { type: 'object', additionalProperties: true } },
+    compose: { ...STANDARD.compose, template_config: { type: 'object', additionalProperties: true } },
   });
   const choices = {
+    default_template: 'simple',
     templates: {
       html: [{ name: 'simple', config: {} }, { name: 'notes', config: { navigation_heading_level: 1, font_family: 'serif', links: [] } }],
       'latex-rendered': [{ name: 'simple', config: { documentclass: 'article' } }],
@@ -354,6 +367,63 @@ test('after a failed preparation, a value not written is of the last successful 
   assert.ok(boxEditOutdated(failed(stateOf(boxes, {}), false), path, 'doi'));
   assert.ok(!boxEditOutdated(failed(stateOf(boxes, {})), path, 'doi'));
   assert.ok(!boxEditOutdated(failed(stateOf(boxes, { flm: { features: { citations: { keys: { doi: false } } } } }), false), path, 'doi'));
+});
+
+/** The feature `pieces`: its setting `include`, a set of names, empty by default. */
+const PIECES = { include: { type: 'array', items: { type: 'string' }, uniqueItems: true, default: [] } };
+
+/** The path of the list of the pieces included. */
+const INCLUDE = ['flm', 'features', 'pieces', 'include'];
+
+/** The list of the pieces included, `names`, as the package `lecturenotes` gives it. */
+function included(...names: string[]): Record<string, FeatureInEffect> {
+  const lecturenotes: Origin = {
+    source: 'package', text: 'the package `lecturenotes`', package: 'lecturenotes#lecturenotes', extension: 'lecturenotes', workflow: null,
+  };
+  return { pieces: { switchedOff: null, keys: { include: { value: names, origin: lecturenotes, entries: null } } } };
+}
+
+test('the switch of the table of contents comes just before its depth, and is left out without the list of the pieces included', () => {
+  const headings = (schema: Record<string, unknown>) => describedRows(stateOf(schema, null), TOPICS.find((topic) => topic.title === 'Headings')!.rows);
+  const rows = headings(schemaOf({ ...STANDARD, pieces: PIECES }));
+  assert.deepEqual(rows.map((each) => each.path.join('.')), ['flm.features.headings.numbering', 'flm.features.pieces.include', 'flm.features.toc.depth']);
+  assert.deepEqual(rows[1]!.row, { kind: 'member', label: 'Include table of contents', path: INCLUDE, entry: 'flm.toc' });
+  assert.ok(!headings(schemaOf(STANDARD)).some((each) => each.row.kind === 'member'));
+});
+
+test('the switch of one entry of a list is on when the list shown holds it, and writes the whole list', () => {
+  const schema = schemaOf({ ...STANDARD, pieces: PIECES });
+  // The list in effect comes from a package.
+  const fromPackage = stateOf(schema, null, included('flm.toc'));
+  assert.ok(memberOn(fromPackage, INCLUDE, 'flm.toc'));
+  assert.equal(sourceAt(fromPackage, INCLUDE).kind, 'package');
+  // Off writes an empty list, so that the package's list does not come back.
+  assert.deepEqual(memberEdit(fromPackage, INCLUDE, 'flm.toc', false), { path: INCLUDE, change: { value: [] } });
+  // On adds the entry to the list shown and keeps the others, whatever source gives the list.
+  const other = stateOf(schema, null, included('mypkg.notes'));
+  assert.ok(!memberOn(other, INCLUDE, 'flm.toc'));
+  assert.deepEqual(memberEdit(other, INCLUDE, 'flm.toc', true), { path: INCLUDE, change: { value: ['mypkg.notes', 'flm.toc'] } });
+  const written = stateOf(schema, { flm: { features: { pieces: { include: ['flm.toc', 'mypkg.notes'] } } } }, included());
+  assert.ok(memberOn(written, INCLUDE, 'flm.toc'));
+  assert.deepEqual(memberEdit(written, INCLUDE, 'flm.toc', false), { path: INCLUDE, change: { value: ['mypkg.notes'] } });
+  // Without a source, the list is the default, empty.
+  const none = stateOf(schema, null);
+  assert.ok(!memberOn(none, INCLUDE, 'flm.toc'));
+  assert.deepEqual(memberEdit(none, INCLUDE, 'flm.toc', true), { path: INCLUDE, change: { value: ['flm.toc'] } });
+});
+
+test('after a failed preparation, the switch of one entry of a list is disabled unless the front matter writes the list', () => {
+  const schema = schemaOf({ ...STANDARD, pieces: PIECES });
+  // The list shown is that of the last successful build: a write would copy it.
+  const unwritten = failed(stateOf(schema, null, included('flm.toc', 'mypkg.notes')));
+  assert.ok(memberOn(unwritten, INCLUDE, 'flm.toc'));
+  assert.ok(outdatedAt(unwritten, INCLUDE));
+  assert.equal(sourceAt(unwritten, INCLUDE).kind, 'outdated');
+  // The list that the front matter writes is current.
+  const written = failed(stateOf(schema, { flm: { features: { pieces: { include: [] } } } }, included('flm.toc')));
+  assert.ok(!memberOn(written, INCLUDE, 'flm.toc'));
+  assert.ok(!outdatedAt(written, INCLUDE));
+  assert.equal(sourceAt(written, INCLUDE).kind, 'written');
 });
 
 test('the packages that the math processor or the build type loads are offered last, not to be added by hand', () => {

@@ -32,7 +32,9 @@
 //!   tree under construction into which the rule stages nodes;
 //! - [`NodeRegion`] and [`RegionShape`], with which a rule lowers an argument
 //!   or a content slot of a node of another tree ([`Lowerer::lower_region`]);
-//! - [`LowerError`], the failure of a rule at one node;
+//! - [`LowerError`], the failure of a rule at one node, and
+//!   [`UseSiteReason`], why a rule cannot lower the template of a user
+//!   definition before it is expanded;
 //! - [`chars_at_lowering`] and [`spelling_at_lowering`], the two ways a rule
 //!   reads content that may hold a placeholder of a user definition's
 //!   template: as characters, or as written.
@@ -469,7 +471,7 @@ impl fmt::Debug for LoweringRule {
 ///   normally.
 /// - [`Build`](LowerError::Build) fails the lowering of the whole tree, with
 ///   one `flm.lowering.failed` diagnostic; the tree then has no lowered form.
-/// - [`PlaceholderCharacters`](LowerError::PlaceholderCharacters) is not a
+/// - [`NeedsUseSite`](LowerError::NeedsUseSite) is not a
 ///   failure of the node and is not reported: it is passed on to the rule that
 ///   spliced the template it arose in.
 ///
@@ -559,37 +561,57 @@ pub enum LowerError {
         /// The text saying what could not be found.
         detail: String,
     },
-    /// The rule needs the **characters** of some content (an address, a
-    /// reference key, verbatim content, or anything computed from them), and
-    /// the content holds a placeholder of a user definition's template, whose
-    /// characters are not known yet. A rule obtains characters through
-    /// [`chars_at_lowering`], which returns this error for it; a rule that
-    /// computes on the content as written rather than on its characters gets
-    /// it from [`spelling_at_lowering`].
+    /// The rule cannot lower some content of a user definition's template
+    /// before the template is expanded at a use site, for the reason given
+    /// ([`UseSiteReason`]).
     ///
-    /// Only a template lowered unexpanded, placeholders included, holds a
-    /// placeholder. The recomposed LaTeX lowers the template of a kept
-    /// definition this way, once, to write it as a LaTeX definition in which
-    /// each placeholder is a parameter that LaTeX replaces at every call. A
-    /// parameter may be placed where the template typesets content, but not
-    /// where a rule needs characters, since those are known only at a call. So
-    /// the rule returns this error, and the lowering passes it on, unreported,
-    /// from rule to rule up to the rule that spliced the template, which acts
-    /// on it. The user-definitions feature then expands every use site of that
-    /// definition instead of writing a call. The lists feature, whose
-    /// recomposed LaTeX lowers a list's own label template with its number
-    /// formats written as placeholders, reports a number format placed where
-    /// characters are read. Wherever a template was expanded (on every other
-    /// output, and at every expanded use site), no placeholder of a user
-    /// definition remains, and this error does not occur.
+    /// The recomposed LaTeX lowers the template of a kept definition
+    /// unexpanded, once, to write it as a LaTeX definition that every use site
+    /// calls. Each placeholder of the template is then a parameter that LaTeX
+    /// replaces at every call. Content that differs from one use to another in
+    /// a way that a parameter cannot express cannot be written so. The rule
+    /// returns this error, and the lowering passes it on, unreported, from rule
+    /// to rule up to the rule that spliced the template, which acts on it. The
+    /// user-definitions feature then expands every use site of that definition
+    /// instead of writing a call, regardless of the reason. Wherever a template
+    /// was expanded (on every other output, and at every expanded use site),
+    /// this error does not occur.
+    ///
+    /// The lists feature, whose recomposed LaTeX lowers a list's own label
+    /// template with its number formats written as placeholders, reports a
+    /// number format placed where characters are read
+    /// ([`UseSiteReason::PlaceholderCharacters`]).
     ///
     /// An error of this variant that reaches the lowering of a whole tree
     /// fails that tree.
-    PlaceholderCharacters,
+    NeedsUseSite(UseSiteReason),
     /// Any other failure the rule reports.
     Other {
         /// The text of the failure.
         detail: String,
+    },
+}
+
+/// Why some content of a user definition's template can be lowered only once
+/// the template is expanded at a use site ([`LowerError::NeedsUseSite`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UseSiteReason {
+    /// The rule needs the **characters** of some content (an address, a
+    /// reference key, verbatim content, or anything computed from them), and
+    /// the content holds a placeholder of the template, whose characters are
+    /// known only at a use site. A rule obtains characters through
+    /// [`chars_at_lowering`], which returns the error for this reason; a rule
+    /// that computes on the content as written rather than on its characters
+    /// gets it from [`spelling_at_lowering`].
+    PlaceholderCharacters,
+    /// The rule writes the target of a reference, and which label the target
+    /// is depends on where the definition is used
+    /// ([`TargetIdentity::AtUse`](crate::stdlib::features::refs::TargetIdentity::AtUse)).
+    /// A rule gets the error for this reason from
+    /// [`target_spelling`](crate::stdlib::features::refs::target_spelling).
+    TargetIdentity {
+        /// The target as the document wrote it, `type:label`.
+        target: String,
     },
 }
 
@@ -649,10 +671,15 @@ impl fmt::Display for LowerError {
             LowerError::RegionNotFound { detail } => {
                 write!(f, "the argument or content slot to lower does not exist: {detail}")
             }
-            LowerError::PlaceholderCharacters => f.write_str(
+            LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters) => f.write_str(
                 "a placeholder of a definition's template must not appear where the characters \
                  of the content are read (such as an address or a reference key): its \
                  characters are known only once the template is expanded",
+            ),
+            LowerError::NeedsUseSite(UseSiteReason::TargetIdentity { target }) => write!(
+                f,
+                "no fixed label for the reference target ‘{target}’: the label depends on the \
+                 place of use"
             ),
             LowerError::Other { detail } => f.write_str(detail),
         }
@@ -675,11 +702,12 @@ impl std::error::Error for LowerError {}
 ///   environment, a special character sequence or mathematics, which has no
 ///   characters to give; the rule reports this in terms of its own and
 ///   recovers;
-/// - `Err(`[`LowerError::PlaceholderCharacters`]`)`, when the content is
+/// - `Err(`[`LowerError::NeedsUseSite`]`)`, for the reason
+///   [`UseSiteReason::PlaceholderCharacters`], when the content is
 ///   characters and placeholders of a user definition's template, whose
 ///   characters are not known until the template is expanded. The rule
 ///   returns the error unchanged (`?`), and the rule that spliced the template
-///   acts on it (see [`LowerError::PlaceholderCharacters`]). Only a template
+///   acts on it (see [`LowerError::NeedsUseSite`]). Only a template
 ///   lowered unexpanded holds a placeholder (the recomposed LaTeX of a kept
 ///   definition, or of a list's own label template), so on every other path
 ///   this result does not occur.
@@ -690,12 +718,12 @@ impl std::error::Error for LowerError {}
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] as above.
+/// [`LowerError::NeedsUseSite`] as above.
 pub fn chars_at_lowering<'t>(
     nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>,
 ) -> Result<Result<String, NotCharacters>, LowerError> {
     match read_chars(nodes) {
-        Ok(read) => read.text().map(Ok).ok_or(LowerError::PlaceholderCharacters),
+        Ok(read) => read.text().map(Ok).ok_or(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters)),
         Err(not) => Ok(Err(not)),
     }
 }
@@ -704,7 +732,7 @@ pub fn chars_at_lowering<'t>(
 /// of nodes `nodes` while lowering, that is, on the content as written, markup
 /// included, rather than on its characters ([`chars_at_lowering`]). Returns
 /// `Ok(())` when no placeholder of a user definition's template occurs in the
-/// content, at any depth, and [`LowerError::PlaceholderCharacters`] when one
+/// content, at any depth, and [`LowerError::NeedsUseSite`] when one
 /// does.
 ///
 /// A rule that derives something from content as written cannot use
@@ -722,7 +750,7 @@ pub fn chars_at_lowering<'t>(
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] as above.
+/// [`LowerError::NeedsUseSite`] as above.
 pub fn spelling_at_lowering<'t>(
     nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>,
 ) -> Result<(), LowerError> {
@@ -730,7 +758,7 @@ pub fn spelling_at_lowering<'t>(
     let holds = nodes
         .into_iter()
         .any(|node| placeholder(node) || node.descendants().any(placeholder));
-    if holds { Err(LowerError::PlaceholderCharacters) } else { Ok(()) }
+    if holds { Err(LowerError::NeedsUseSite(UseSiteReason::PlaceholderCharacters)) } else { Ok(()) }
 }
 
 /// A node region: one argument or one content slot of a node, given by
@@ -893,7 +921,9 @@ pub trait Lower: Send + Sync {
 /// # Errors
 ///
 /// Each method that can fail returns [`LowerError`], which a rule must return
-/// from [`Lower::lower`] instead of continuing.
+/// from [`Lower::lower`] instead of continuing. Every method that lowers nodes
+/// returns [`LowerError::Structure`] for nodes of a tree other than the one the
+/// `Lowerer` currently works in ([`Lowerer::lower_nodes`]).
 pub trait Lowerer {
     /// Returns the name of the rule being applied.
     fn rule(&self) -> &RuleName;
@@ -918,8 +948,17 @@ pub trait Lowerer {
     /// is lowered, since only the list's rule reads that text as a template.
     fn lang(&self) -> &BuiltLang;
 
-    /// Returns the identifier of the tree being lowered: a document tree, or a
-    /// synthesized value while [`Lowerer::splice`] is lowering one.
+    /// Returns the identifier of the tree being lowered: a tree of the document,
+    /// or a synthesized value (a [piece](crate::core::piece::Piece) lowered as a
+    /// tree of its own, or a value that [`Lowerer::splice`] is lowering). While
+    /// [`Lowerer::lower_region`] lowers a node region, it is the identifier of
+    /// the tree that holds the region.
+    ///
+    /// A splice and a region lowering place their nodes in the output of the
+    /// tree that the rule lowers. In a later round, these nodes are therefore
+    /// nodes of that tree, whose identifier this method returns, while their
+    /// addresses ([`Lowerer::addr`]) are still in the value, or in the tree that
+    /// holds the region.
     fn tree_id(&self) -> TreeId;
 
     /// Returns the region layout with which the block-structure pass laid out
@@ -934,22 +973,65 @@ pub trait Lowerer {
 
     /// Returns the address of the node being lowered, the key of the computed
     /// data about that node.
+    ///
+    /// In every round of lowering, an address is that of a node of a tree of
+    /// the document or of a synthesized value, as the stages read it, and
+    /// [`Lowerer::tree`] returns that tree. A later round lowers the output of
+    /// the round before it: the address of a node of that output is the
+    /// address of the node that it was lowered from. This is the same for the
+    /// content of the tree being lowered, for the content of a value that a
+    /// rule spliced ([`Lowerer::splice`]), whose addresses are in the value, and
+    /// for the content of a node region ([`Lowerer::lower_region`]), whose
+    /// addresses are in the tree that holds the region. The tree of an address
+    /// can therefore differ from [`Lowerer::tree_id`].
     fn addr(&self) -> NodeAddr;
 
-    /// Returns the address of another node of the same tree, for example an
-    /// ancestor the rule walked up to.
+    /// Returns the address of another node of the tree that the rule receives
+    /// its node from, for example an ancestor the rule walked up to. In a later
+    /// round, this is the address of the node that `node` was lowered from
+    /// ([`Lowerer::addr`]). A node of a tree that [`Lowerer::tree`] returns has
+    /// an address of its own, which this method returns in every round.
     ///
     /// # Errors
     ///
-    /// Returns [`LowerError::Structure`] when `node` belongs to another tree
-    /// or has no address in the tree being lowered.
+    /// Returns [`LowerError::Structure`] when `node` belongs to neither, or
+    /// has no address in the tree being lowered.
     fn addr_of(&self, node: &NodeRef<'_, Flm>) -> Result<NodeAddr, LowerError>;
+
+    /// Returns the tree whose nodes the addresses in the tree `id` name: for a
+    /// tree of the document, its frozen tree; for a synthesized value, the
+    /// value after the rewrite stages of the [value
+    /// catch-up](crate::guide::concepts_overview#value-catch-up). It is to a rule
+    /// what [`StageCx::tree`](crate::core::run::StageCx::tree) is to a stage.
+    ///
+    /// The method returns every tree of the document, and the synthesized values
+    /// that this lowering holds. The lowering of one tree, from its first round
+    /// to its last, holds the tree itself when it is a value (a
+    /// [piece](crate::core::piece::Piece)), and every value that a rule spliced
+    /// ([`Lowerer::splice`]) in one of these rounds, also after the splice has
+    /// ended.
+    ///
+    /// The tree is the same in every round. It holds the node of each address
+    /// that [`Lowerer::addr`] returns, whereas the node that the rule receives
+    /// in a later round belongs to the output of the round before it. A rule
+    /// that needs the node of an address, for example of an address that a
+    /// table gives, reads it here.
+    ///
+    /// Returns `None` when `id` is no tree of the run, when the tree has no
+    /// frozen tree because its rewrite failed, and for any other synthesized
+    /// value, such as one that the same stage call brought up to date for
+    /// another piece.
+    fn tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>>;
 
     /// Returns the tree of the document that the node being lowered places,
     /// or `None` when it places none, from the run's record of placements
     /// ([`StageCx::placement_of`](crate::core::run::StageCx::placement_of)).
     /// The rule of the element that places a tree reads it to identify the
     /// tree in the node it builds.
+    ///
+    /// The record holds nodes of the document's trees only: in every round,
+    /// this method returns `None` when [`Lowerer::addr`] is an address in a
+    /// synthesized value.
     fn placement(&self) -> Option<TreeId>;
 
     /// Returns a table the rule declared that it reads, type-erased. Call
@@ -986,7 +1068,10 @@ pub trait Lowerer {
     ///
     /// # Errors
     ///
-    /// Returns [`LowerError`] when lowering a child failed.
+    /// Returns [`LowerError::Structure`] when `node` belongs to another tree
+    /// than the one this `Lowerer` currently works in
+    /// ([`Lowerer::lower_nodes`]), and any [`LowerError`] lowering a child
+    /// returned.
     fn lower_children(
         &mut self,
         cx: &mut LowerCx<'_>,
@@ -1065,7 +1150,10 @@ pub trait Lowerer {
     ///
     /// # Errors
     ///
-    /// Returns [`LowerError`] when the copy or a child's lowering failed.
+    /// Returns [`LowerError::Structure`] when `node` belongs to another tree
+    /// than the one this `Lowerer` currently works in
+    /// ([`Lowerer::lower_nodes`]), and any [`LowerError`] the copy or a child's
+    /// lowering returned.
     fn default(
         &mut self,
         cx: &mut LowerCx<'_>,
@@ -1149,6 +1237,12 @@ pub trait Lowerer {
     /// catch-up](crate::guide::concepts_overview#value-catch-up),
     /// [`StageCx::resolve_value`](crate::core::run::StageCx::resolve_value)).
     ///
+    /// The nodes of the value keep their own addresses, in the value, in this
+    /// round and in every later one ([`Lowerer::addr`]). The lowering holds the
+    /// value and what the stages computed for it until the last round of the
+    /// tree has ended: a rule that reads a table at such an address finds the
+    /// same entries in every round, and [`Lowerer::tree`] returns the value.
+    ///
     /// Every diagnostic of the catch-up is reported, and so is every
     /// diagnostic of the value's lowering: a value spliced at several places
     /// (a kept definition's template, staged at each of its use sites) reports
@@ -1166,7 +1260,7 @@ pub trait Lowerer {
     /// [`LowerError::CatchUp`] when the value could not be brought up to date
     /// for any other reason, and any [`LowerError`] that the rules lowering
     /// the value returned. When that error is
-    /// [`LowerError::PlaceholderCharacters`], the value's lowering is
+    /// [`LowerError::NeedsUseSite`], the value's lowering is
     /// discarded entirely: the diagnostics it reported and the requirements it
     /// recorded ([`require`](Lowerer::require)) are dropped, so that what the
     /// rule writes in its place reports and records only its own.
@@ -1191,20 +1285,20 @@ pub trait Lowerer {
     /// document; this method is the only way to lower content of a tree other
     /// than the one being lowered.
     ///
-    /// `at` designates a node of a document tree, or of a synthesized value
-    /// this lowering holds: the value being lowered, or a value being spliced
-    /// around the call. The region's content nodes are passed to `shape`,
-    /// which lowers them in the form the caller wants; see [`RegionShape`].
+    /// `at` designates a node of a tree that [`Lowerer::tree`] returns: a
+    /// document tree, or a synthesized value this lowering holds. The region's
+    /// content nodes are passed to `shape`, which lowers them in the form the
+    /// caller wants; see [`RegionShape`].
     /// While `shape` runs, this `Lowerer` works in the tree that holds the
     /// region: [`Lowerer::tree_id`] and [`Lowerer::layout`] return that
-    /// tree's, [`Lowerer::addr`] and [`Lowerer::addr_of`] return addresses in
-    /// it, and each node lowered there keeps its own address as its origin, so
-    /// that every later round of lowering reads the tables at that address
-    /// too. A per-tree table is then read from that tree's own results: the
-    /// run's store for a document tree, the synthesized value's own results
-    /// for a synthesized value. The results of a synthesized value around the
-    /// call are not read at another tree's address. A table computed for the
-    /// whole document is read as everywhere else. The [recursion
+    /// tree's, and [`Lowerer::addr`] and [`Lowerer::addr_of`] return addresses
+    /// in it. The nodes lowered there keep these addresses in every later round,
+    /// as every node does ([`Lowerer::addr`]). A per-tree table is then read
+    /// from that tree's own results, in every round: the run's store for a
+    /// document tree, the synthesized value's own results for a synthesized
+    /// value. The results of a synthesized value around the call are not read at
+    /// another tree's address. A table computed for the whole document is read
+    /// as everywhere else. The [recursion
     /// guard](crate::guide::concepts_overview#the-recursion-guard-and-worker-threads)
     /// applies as to any lowering: content that leads back to itself fails the tree
     /// with `flm.lowering.nesting-too-deep` instead of looping.
@@ -1217,8 +1311,8 @@ pub trait Lowerer {
     ///
     /// # Errors
     ///
-    /// Returns [`LowerError::RegionNotFound`] when no tree of `at`'s
-    /// identifier is reachable, when that tree holds no node at `at`, or when
+    /// Returns [`LowerError::RegionNotFound`] when [`Lowerer::tree`] returns no
+    /// tree for `at`'s identifier, when that tree holds no node at `at`, or when
     /// the node has no such region; nothing is staged then. Returns any
     /// [`LowerError`] `shape` returns.
     fn lower_region(
@@ -1261,6 +1355,14 @@ impl dyn Lowerer + '_ {
     ///
     /// `Ok(None)` means that the run holds no value for the table, which can
     /// only happen for a table declared as an optional read.
+    ///
+    /// Where [`Lowerer::addr`] is an address in a synthesized value, a table
+    /// that a per-tree stage writes, such as
+    /// [`flm.refpoints`](crate::stdlib::features::refpoints::REFPOINTS), is the
+    /// value's own, in every round: it holds what the [value
+    /// catch-up](crate::guide::concepts_overview#value-catch-up) computed for
+    /// the value, and no entry of the document. A table that a document-scope
+    /// stage writes is the same at every address.
     ///
     /// # Errors
     ///

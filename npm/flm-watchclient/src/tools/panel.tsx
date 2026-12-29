@@ -1,59 +1,24 @@
-// The panel and the bar that resizes it: the tab row (the tabs, then at its right end the
-// Viewer tab, the dock button and the close button) and the open tab's content. The panel
-// is docked at the right or at the bottom of the body; its size there is the one asked for,
-// within the limits of the body's size (`state/layout.ts`). The side and the sizes are
-// viewer settings: the page stores them once a drag, a move by the arrow keys or a change
-// of side has ended, and keeps them in memory alone while the settings cannot be written or
-// the connection is lost.
+// The panel and the bar that resizes it: the tab row (the tabs offered, `tabs.tsx`, then at
+// its right end the Viewer tab, when offered, the dock button and the close button) and the
+// open tab's content. The panel is docked at the right or at the bottom of the body; its
+// size there is the one asked for, within the limits of the body's size
+// (`state/layout.ts`). The side and the sizes are viewer settings: the page stores them
+// once a drag, a move by the arrow keys or a change of side has ended, and keeps them in
+// memory alone while the settings cannot be written or the connection is lost.
 
-import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import type { IconName } from './controls/icon';
 import { Icon } from './controls/icon';
-import { ExportTab } from './panels/export';
-import { HelpTab } from './panels/help';
-import { MetadataTab } from './panels/metadata';
-import { OutlineTab } from './panels/outline';
-import { ProblemsTab, problemCount } from './panels/problems';
-import { SettingsTab } from './panels/settings';
-import { ViewerTab } from './panels/viewer';
-import { changeViewer } from './requests';
-import type { ViewerChange } from '../shared/viewer';
+import { IN_APP } from './host';
+import { storeViewer } from './requests';
 import type { Side } from './state/layout';
 import { dragged, keyed, limited, other } from './state/layout';
-import { focusTarget, panel, preview, viewer } from './state/store';
+import { focusTarget, panel, preview } from './state/store';
+import type { Tab } from './tabs';
+import { tabsOffered } from './tabs';
 
-/**
- * A tab of the panel: its icon, its name, its tooltip (the name, when not said), a count
- * beside the name, its content, whether it is offered (always, when not said), and whether
- * it stands at the right end of the tab row.
- */
-export interface Tab {
-  id: string;
-  name: string;
-  title?: string;
-  icon: IconName;
-  count?: () => string | null;
-  content: () => ComponentChildren;
-  offered?: () => boolean;
-  end?: boolean;
-}
-
-/** The tabs, in their order. */
-export const TABS: Tab[] = [
-  { id: 'problems', name: 'Problems', icon: 'circle-alert', count: problemCount, content: () => <ProblemsTab /> },
-  { id: 'outline', name: 'Outline', icon: 'list', content: () => <OutlineTab /> },
-  // Help, when the program that runs the preview gives the help pages.
-  { id: 'help', name: 'Help', icon: 'circle-help', content: () => <HelpTab />, offered: () => preview.value.help },
-  { id: 'metadata', name: 'Metadata', icon: 'tag', content: () => <MetadataTab /> },
-  { id: 'settings', name: 'Settings', icon: 'sliders-horizontal', content: () => <SettingsTab /> },
-  { id: 'export', name: 'Export', icon: 'download', content: () => <ExportTab /> },
-  { id: 'viewer', name: 'Viewer', title: 'Viewer settings', icon: 'settings', content: () => <ViewerTab />, end: true },
-];
-
-/** The tabs offered, in their order. */
+/** The tabs offered, in their order (`tabsOffered`). */
 export function offeredTabs(): Tab[] {
-  return TABS.filter((each) => each.offered?.() ?? true);
+  return tabsOffered({ help: preview.value.help, inApp: IN_APP });
 }
 
 /** The body's size, in pixels, which bounds the panel's. */
@@ -66,20 +31,10 @@ function setSize(side: Side, size: number): void {
   panel.value = { ...panel.value, sizes: { ...panel.value.sizes, [side]: size } };
 }
 
-/**
- * Stores `change` of the panel's place in the viewer settings, unless they cannot be written
- * or the connection is lost, when no request is sent.
- */
-function storeLayout(change: ViewerChange): void {
-  if (viewer.value.settings.unreadable === null && preview.value.connection !== 'disconnected') {
-    void changeViewer(change);
-  }
-}
-
 /** Stores the panel's size at `side`, as it is shown. */
 function storeSize(side: Side): void {
   const size = panel.value.sizes[side];
-  storeLayout(side === 'right' ? { panel_width: size } : { panel_height: size });
+  void storeViewer(side === 'right' ? { panel_width: size } : { panel_height: size });
 }
 
 /** The bar between the output view and the panel: dragged, or moved with the arrow keys. */
@@ -168,7 +123,7 @@ function TabRow({ shown }: { shown: Tab | undefined }) {
         title={dock}
         onClick={() => {
           panel.value = { ...panel.value, side: to };
-          storeLayout({ panel_side: to });
+          void storeViewer({ panel_side: to });
         }}
       >
         <Icon name={to === 'bottom' ? 'panel-bottom' : 'panel-right'} size={16} />

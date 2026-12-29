@@ -23,9 +23,9 @@
 //! state it needs through the requirements of its lowering rules, not through
 //! a setting: both rules here require the capability `flm.blocks.raw`
 //! ([`RAW`]), which the [`blocks`](crate::stdlib::features::blocks) feature
-//! provides through a stage that does nothing and only marks this tree
-//! state. The lowering stage of a backend requires
-//! every capability that the backend's selected rules require
+//! provides through a stage that returns each tree as it is. The lowering
+//! stage of a backend requires every capability that the backend's selected
+//! rules require
 //! ([`rules_needs`](crate::stdlib::backends::lowering::rules_needs)), so
 //! every plan for this backend keeps its trees raw, regardless of what the
 //! document holds.

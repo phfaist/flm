@@ -6,7 +6,7 @@
 //! The recomposed LaTeX leaves cross-references to LaTeX: nothing is resolved
 //! here. A label is written as a LaTeX `\label` around the label's safe label
 //! (the key written in place of an FLM label, `ref1`, `ref2`, …; see
-//! [`SafeLabels`]), and a `\ref` as the LaTeX hook
+//! [`SafeLabels`](super::SafeLabels)), and a `\ref` as the LaTeX hook
 //! `\flmRef` around the same safe label, so that LaTeX pairs the two. A
 //! `\hyperref` is written as the LaTeX hook `\flmHyperref` around that safe
 //! label and the text the author wrote, recomposed as ordinary content. A
@@ -93,8 +93,9 @@
 //!   options as the document wrote them and maps them as their own reference
 //!   command needs. The keys and the text of the values are document text,
 //!   staged as text nodes so that the emitter escapes them (`x=Fig_1` becomes
-//!   `x={Fig\_1}`); a command inside a value is lowered as anywhere else; the
-//!   `=`, the braces around a value and the commas are raw nodes
+//!   `x={Fig\_1}`); a key that holds a comma or an equals sign is written in
+//!   braces; a command inside a value is lowered as anywhere else; the
+//!   `=`, the braces around a key or a value and the commas are raw nodes
 //!   (`flm.pres.latex.raw`, written byte for byte). The emitter writes the
 //!   argument plain, `\flmRef[S,x={Figure}]{ref1}`, and as `[{…}]` once a
 //!   value holds a command (its rule for an optional argument).
@@ -109,24 +110,30 @@
 //!   uppercased, so LaTeX looks for a label `REF1`, finds none, and prints
 //!   `??` with only a warning. Both failures pass without an error.
 //! - [`safe_label_types`](RefsRecomposeOptions::safe_label_types) marks a
-//!   label type as [`Raw`](SafeLabelMode::Raw): its labels are written as the
-//!   document wrote them (`sec:intro`), byte for byte, and no safe label is
-//!   allocated for them. Every type not listed is
+//!   label type as [`Raw`](SafeLabelMode::Raw): each of its labels is written
+//!   as the [text form](super::LabelIdentity#the-text-form) of its identity,
+//!   which is the label itself, `sec:intro`, under the standard rule, and no
+//!   safe label is allocated for it. Every type not listed is
 //!   [`Safe`](SafeLabelMode::Safe). A text with no type (`\label{intro}`, no
 //!   colon) belongs to no type, so the option cannot select it: it is
 //!   allocated a safe label and written like any other, and the label scan
 //!   reports it as not spelled `type:label`.
 //!
-//! [`label_spelling`] tells the two cases apart (a safe label, or a label
+//! A [`LabelSpelling`] tells the two cases apart (a safe label, or a label
 //! written raw), and [`stage_spelling`] stages (builds into the lowered tree;
 //! see [`Lowerer`]) each: a safe label as document text, which the emitter
-//! escapes, and a raw label as a raw node.
-//! [`stage_label`] writes `\label` around a spelling, and
-//! [`stage_label_group`] wraps a group of labels in `\flmLabels`. The rules of
-//! the headings, math, theorems, lists, defterm, floats and xnotes features
-//! use both, so that a label is written the same way wherever it occurs. Both read the
-//! safe-labels table, so a rule that calls them declares that it reads
+//! escapes, and a raw label as a raw node. [`stage_label`] writes `\label`
+//! around the spelling of one label, and [`stage_label_group`] wraps a group
+//! of labels in `\flmLabels`. The rules of the headings, math, theorems,
+//! lists, defterm, floats and xnotes features use both, so that a label is
+//! written the same way wherever it occurs. [`stage_label`] reads the
+//! safe-labels table, so a rule that calls it declares that it reads
 //! [`SAFE_LABELS`].
+//!
+//! Both kinds of mention are read by address, because the text of a label does
+//! not determine which label it is ([`identities`](super::identities)):
+//! [`stage_label`] takes the reference point and which of its labels it
+//! writes, and [`target_spelling`] takes the reference site.
 //!
 //! # A target that holds a template placeholder
 //!
@@ -141,8 +148,8 @@
 //! caller's text for the document.
 //!
 //! A reference whose target holds a placeholder (`(see \ref{#1})`) points at
-//! a label that only a call supplies, and a safe label is allocated from a
-//! label's characters, which are not known before the call. So the rules
+//! a label that only a call supplies, and the characters of a label, which its
+//! safe label depends on, are not known before the call. So the rules
 //! read the target as characters at lowering ([`read_target_at_lowering`]),
 //! which fails for such a target, and each use site of the definition is then
 //! expanded instead of written as a call: its reference is written around the
@@ -154,8 +161,23 @@
 //! use site resolves its references against the document's labels, reports
 //! them as the document's own references are reported, and gives every
 //! target that has no safe label in the document a value name
-//! ([`value_name`](super::value_name)). [`target_spelling`] therefore falls
-//! back to a target's own characters only for a label of a type written raw.
+//! ([`value_name`](super::value_name)). For a label of a type written raw, the
+//! text form of its identity is written.
+//!
+//! # A target whose identity depends on the use
+//!
+//! A [rule for the identities of labels](super::identities) can make a label
+//! local to a place, for instance to a source. Which label a reference in the
+//! template of a user definition refers to then depends on where the definition
+//! is used, although the text of the target is fixed. The rule answers
+//! [`TargetIdentity::AtUse`](super::TargetIdentity::AtUse) for such a target.
+//! [`target_spelling`] then returns [`LowerError::NeedsUseSite`], and each use
+//! site of the definition is expanded, as for a target that holds a
+//! placeholder. The reference of each use site is written around the safe label
+//! of the label that it refers to there. The standard rule never gives this
+//! answer.
+//!
+//! # A label in the template of a user definition
 //!
 //! A label in such a template is a different case: it declares a fact about
 //! the document, and the definition is refused
@@ -181,7 +203,7 @@
 //! off, the same groups are written as bare `\label` commands.
 //!
 //! This also holds in a registry built without this feature. The safe-labels
-//! table is then absent, so [`label_spelling`] writes the label as the
+//! table is then absent, so [`stage_label`] writes the label as the
 //! document wrote it rather than a safe label, but the group and the hook
 //! around it are the same: a definition piece of the LaTeX family
 //! ([`preamble::LABELS`]) defines `\flmLabels`, not this feature. Such a
@@ -192,16 +214,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use techy::core::node::{BuildId, NodeId, NodeRef, NodeTree};
-use techy::extract::{parse_keyval, parse_keyval_drop_annotations};
+use techy::core::node::{BuildId, NodeRef, NodeTree};
+use techy::extract::KeyValsArgument;
 
 use crate::core::lowering::{
     DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
-    chars_at_lowering,
+    UseSiteReason, chars_at_lowering,
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
-use crate::model::aspects::{Label, RefDisplayOptions};
+use crate::lang::mint::key_vals_argument;
+use crate::model::aspects::{Label, PointId, RefDisplayOptions};
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::latex::construct::{ARG_SLOT, MACRO, RAW};
 use crate::stdlib::backends::latex::{
@@ -217,8 +240,10 @@ use super::elements::{
     TEXT_ARG, reference_targets,
 };
 use super::safe_labels::{
-    REF_DOMAIN, SAFE_LABELS, SafeLabels, VALUE_SAFE_LABELS, ValueSafeLabels, label_key,
+    LabelSpelling, REF_DOMAIN, SAFE_LABELS, TargetSpelling, VALUE_SAFE_LABELS,
 };
+use super::stages::point_index;
+use super::tables::SiteId;
 
 /// The name of the recomposition rule of `\ref`,
 /// `flm.ref.lower.latex-recomposed`, whose implementation is
@@ -261,7 +286,7 @@ pub const DEFAULT_REF_NOHOOK_COMMAND: &str = "\\zcref";
 pub const DEFAULT_REF_NOHOOK_COMMAND_CAPITALIZED: &str = "\\zcref[S]";
 
 /// How the recomposed LaTeX writes the labels of one label type: by their
-/// safe label, or as the document wrote them.
+/// safe label, or by the text form of their identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Deserialize)]
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -269,8 +294,9 @@ pub enum SafeLabelMode {
     /// The safe label allocated for the label (`ref3`). The default.
     #[default]
     Safe,
-    /// The label as the document wrote it (`sec:intro`), byte for byte; no
-    /// safe label is allocated for it.
+    /// The [text form](super::LabelIdentity#the-text-form) of the label's
+    /// identity, which is the label itself, `sec:intro`, under the standard
+    /// rule; no safe label is allocated for it.
     Raw,
 }
 
@@ -304,11 +330,13 @@ pub struct RefsRecomposeOptions {
     /// safe label.
     ///
     /// **You own this: a type set to [`Raw`](SafeLabelMode::Raw).** Its labels
-    /// are written as the document spelled them instead of as a generated
-    /// safe label. You must ensure that those labels are spellings LaTeX can
-    /// carry through its auxiliary file: a label holding a character LaTeX
-    /// treats specially cannot be read back, which the safe labels exist to
-    /// avoid.
+    /// are written as the [text form](super::LabelIdentity#the-text-form) of
+    /// their identities instead of as generated safe labels: under the standard
+    /// rule, the labels themselves. You must ensure that those labels are
+    /// spellings LaTeX can carry through its auxiliary file: a label holding a
+    /// character LaTeX treats specially cannot be read back, which the safe
+    /// labels exist to avoid. Where another rule gives the identities a scope,
+    /// the scope is written too, and must also be text that LaTeX can carry.
     pub safe_label_types: BTreeMap<String, SafeLabelMode>,
     /// Whether a reference is wrapped in `\NoCaseChange{\protect …}`, which
     /// keeps it out of a command that changes the case of its argument
@@ -328,81 +356,86 @@ pub struct RefsRecomposeOptions {
     pub protect: bool,
 }
 
-/// What is written for one label or reference target, as [`label_spelling`]
-/// and [`target_spelling`] return it: a safe label, or the label as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LabelSpelling {
-    /// The safe label allocated for the label (`ref1`), or a value name
-    /// (`ref-v1`).
-    Safe(String),
-    /// The label as written, byte for byte: a label of a type written raw,
-    /// or a label in a registry without the safe-labels table.
-    Raw(String),
+/// The spelling of the label or of the target written as `text` where no
+/// table holds a spelling for it: the text as written, in the form
+/// `type:label` without the whitespace around the two parts where it is a
+/// label.
+fn as_written(text: &str) -> LabelSpelling {
+    LabelSpelling::Raw(match Label::parse(text) {
+        Some(label) => label.to_string(),
+        None => String::from(text),
+    })
 }
 
-impl LabelSpelling {
-    /// The text written, in either case.
-    pub fn text(&self) -> &str {
-        match self {
-            LabelSpelling::Safe(text) | LabelSpelling::Raw(text) => text,
-        }
-    }
+/// The spelling of the text `text`, which has no identity, from the document's
+/// safe-labels table: the safe label that the table holds under the text, or
+/// `None`. Only a text with no identity is looked up by its characters: one
+/// that is not of the form `type:label`, or a label that no reference point
+/// keeps ([`stage_unkept_label`]).
+fn spelling_of_text(lw: &dyn Lowerer, text: &str) -> Result<Option<LabelSpelling>, LowerError> {
+    let Some(table) = lw.get(SAFE_LABELS)? else { return Ok(None) };
+    let name = table.safe_name(REF_DOMAIN, as_written(text).text());
+    Ok(name.map(|name| LabelSpelling::Safe(String::from(name))))
 }
 
-/// What to write for a label or a reference target, from the safe-labels
-/// table `table`: the safe label the table holds for it (the safe-labels
-/// stage allocates one for a well-formed label and for a text that is not
-/// spelled `type:label` alike), or the label as written when the table holds
-/// none: a label of a type written raw, or any label when the table is empty
-/// because no safe-labels stage ran (a registry without this feature).
+/// What to write for the target of the reference site `site`: what the
+/// safe-labels table that holds the site records for it, the document's
+/// ([`SAFE_LABELS`]) or that of the synthesized value being lowered
+/// ([`VALUE_SAFE_LABELS`]). This is a safe label or a value name, or, for a
+/// type written raw, the [text form](super::LabelIdentity#the-text-form) of
+/// the identity of the target, which is the label itself under the standard
+/// rule.
 ///
-/// `text` is the label as the document wrote it and `label` its parsed form,
-/// if it is one. A rule that writes a reference target calls
-/// [`target_spelling`] instead, which also reads the value names.
-pub fn label_spelling(table: &SafeLabels, text: &str, label: Option<&Label>) -> LabelSpelling {
-    match table.safe_name(REF_DOMAIN, &label_key(text, label)) {
-        Some(name) => LabelSpelling::Safe(String::from(name)),
-        None => LabelSpelling::Raw(match label {
-            Some(label) => label.to_string(),
-            None => String::from(text),
-        }),
-    }
-}
-
-/// What to write for a target of a reference in the node being lowered: the
-/// safe label that the document's safe-labels table holds for it
-/// ([`label_spelling`]), else the value name that the synthesized value
-/// holding the node gives it ([`VALUE_SAFE_LABELS`], written over a value
-/// spliced at lowering), else the target as written: a label of a type
-/// written raw, or any target when the rule reads the tables optionally and
-/// the plan holds neither.
+/// `written` is the target as the document wrote it, `type:label`. It is
+/// written where neither table holds the site, as in a plan without the
+/// safe-labels stages.
 ///
 /// Every rule that writes the target of a reference site calls it: those of
 /// `\ref`, `\hyperref`, the math feature's `\eqref`, the defterm feature's
 /// term link and the theorems feature's back-reference. A rule that calls it
-/// declares that it reads both tables, the value names optionally where it
-/// reads the document's safe labels optionally.
+/// declares that it reads both tables, the second optionally where it
+/// reads the first optionally.
 ///
 /// # Errors
 ///
-/// Returns [`LowerError`] when the calling rule did not declare the reads.
+/// Returns [`LowerError::NeedsUseSite`], for the reason
+/// [`UseSiteReason::TargetIdentity`], when the identity of the target depends on
+/// where a user definition is used
+/// ([`TargetIdentity::AtUse`](super::TargetIdentity::AtUse)): each use site of
+/// the definition is then expanded (see the [module
+/// documentation](self#a-target-whose-identity-depends-on-the-use)). Returns
+/// another [`LowerError`] when the calling rule did not declare the reads.
 pub fn target_spelling(
     lw: &dyn Lowerer,
-    text: &str,
-    label: Option<&Label>,
+    site: SiteId,
+    written: &str,
 ) -> Result<LabelSpelling, LowerError> {
-    static EMPTY: SafeLabels =
-        SafeLabels { by_label: BTreeMap::new(), by_name: BTreeMap::new(), allocated: 0 };
-    let document = lw.get(SAFE_LABELS)?.unwrap_or(&EMPTY);
-    let spelling = label_spelling(document, text, label);
-    if let LabelSpelling::Raw(_) = spelling {
-        let value: Option<&ValueSafeLabels> = lw.get(VALUE_SAFE_LABELS)?;
-        let key = label_key(text, label);
-        if let Some(name) = value.and_then(|value| value.safe_name(lw.addr(), &key)) {
-            return Ok(LabelSpelling::Safe(String::from(name)));
+    let target = match lw.get(SAFE_LABELS)?.and_then(|table| table.site(site)) {
+        Some(target) => Some(target),
+        None => lw.get(VALUE_SAFE_LABELS)?.and_then(|table| table.site(site)),
+    };
+    match target {
+        Some(TargetSpelling::Spelling(spelling)) => Ok(spelling.clone()),
+        Some(TargetSpelling::AtUse) => {
+            Err(LowerError::NeedsUseSite(UseSiteReason::TargetIdentity { target: written.to_string() }))
         }
+        None => Ok(as_written(written)),
     }
-    Ok(spelling)
+}
+
+/// What to write for `text`, a target of the node being lowered that is not of
+/// the form `type:label` and declares no site: the safe label that the
+/// document's table holds under the text, else the one that the table of the
+/// synthesized value being lowered holds for it, else the text.
+fn text_target_spelling(lw: &dyn Lowerer, text: &str) -> Result<LabelSpelling, LowerError> {
+    if let Some(spelling) = spelling_of_text(lw, text)? {
+        return Ok(spelling);
+    }
+    let value = lw.get(VALUE_SAFE_LABELS)?.and_then(|table| table.text(lw.addr(), text));
+    Ok(match value {
+        Some(name) => LabelSpelling::Safe(String::from(name)),
+        None => as_written(text),
+    })
 }
 
 /// Stages a spelling: a safe label becomes a text node, which the emitter
@@ -433,13 +466,6 @@ pub fn stage_spelling(
     Ok(vec![node])
 }
 
-/// The safe-labels table, or an empty table where the plan holds none.
-fn safe_labels(lw: &dyn Lowerer) -> Result<&SafeLabels, LowerError> {
-    static EMPTY: SafeLabels =
-        SafeLabels { by_label: BTreeMap::new(), by_name: BTreeMap::new(), allocated: 0 };
-    Ok(lw.get(SAFE_LABELS)?.unwrap_or(&EMPTY))
-}
-
 /// Whether the labels and references of this render are written through the
 /// LaTeX hooks, read from the backend's render options.
 fn label_hooks(lw: &dyn Lowerer) -> Result<bool, LowerError> {
@@ -447,13 +473,22 @@ fn label_hooks(lw: &dyn Lowerer) -> Result<bool, LowerError> {
 }
 
 /// Stages the options of the `\ref` node `node` as the content of an
-/// optional argument (see the module documentation): for each key-value
-/// entry with a key, the key as a text node, then, when the entry has a
-/// value, a raw node `={`, the value's nodes (its text as text nodes, any
-/// other node lowered as the node it was read from) and a raw node `}`; the
-/// entries separated by raw nodes `,`. Returns `None` when the reference has
-/// no options argument or the argument holds no entry. The value of a lone
-/// brace group is the group's content, as LaTeX reads a key-value value.
+/// optional argument (see the module documentation): for each entry of the
+/// key-value argument with a key of plain characters, the key as a text node,
+/// then, when the entry has a value, a raw node `={`, the nodes of the
+/// value's content (its text as text nodes, any other node lowered) and a raw
+/// node `}`; the entries separated by raw nodes `,`. Returns `None` when the
+/// reference has no options argument or the argument holds no such entry. The
+/// content of a value written in braces is the content of the braces.
+///
+/// A key that holds a comma or an equals sign (`\ref[{a,b}]{…}`, or a list
+/// that a user definition passes on through a placeholder) is one key: it is
+/// written between raw braces, so that LaTeX reads one key too. Where it is the
+/// whole argument, two pairs of braces are written, `\flmRef[{{a,b}}]{…}`,
+/// since LaTeX takes one pair off an optional argument that is one brace
+/// group. The outer pair is staged here, except for a key that holds a `]`:
+/// the emitter writes that pair itself, around every optional argument whose
+/// text holds a `]`.
 ///
 /// The calling rule must declare that it produces `flm.pres.latex.raw`.
 ///
@@ -466,56 +501,77 @@ pub fn stage_ref_options(
     lw: &mut dyn Lowerer,
     node: &NodeRef<'_, Flm>,
 ) -> Result<Option<Vec<BuildId>>, LowerError> {
-    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, OPTIONS_ARG) else {
         return Ok(None);
-    };
-    // Each output node of the keyval parse is annotated with the node of the
-    // document it copies, or nothing for a piece of text cut at a `,` or `=`.
-    let keyvals = match parse_keyval(content, |part| {
-        (!part.is_partial()).then(|| part.original().map(|original| original.id())).flatten()
-    }) {
-        Ok(keyvals) => keyvals,
-        Err(_) => return Ok(None),
     };
     let tree = node.tree();
     let raw = |cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str| {
         lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(text), Vec::new())
     };
     let mut nodes = Vec::new();
-    for entry in keyvals.iter().filter(|entry| !entry.key().is_empty()) {
+    let mut needs_outer_braces = false;
+    for entry in list.iter() {
+        // A key that is not plain characters is not written.
+        let Ok(key) = entry.key() else { continue };
+        if key.is_empty() {
+            continue;
+        }
         if !nodes.is_empty() {
             nodes.push(raw(cx, lw, ",")?);
         }
-        nodes.push(lw.text(cx, entry.key())?);
-        let Some(value) = entry.value_content() else { continue };
+        // A `,` or a `=` in the key is a character of the key, in LaTeX's list too.
+        let braced = key.contains([',', '=']);
+        if braced {
+            nodes.push(raw(cx, lw, "{")?);
+        }
+        nodes.push(lw.text(cx, &key)?);
+        if braced {
+            nodes.push(raw(cx, lw, "}")?);
+        }
+        needs_outer_braces =
+            braced && nodes.len() == 3 && entry.value().is_none() && !key.contains(']');
+        let Some(value) = entry.value().and_then(|value| value.content()) else { continue };
         nodes.push(raw(cx, lw, "={")?);
         for piece in value.iter() {
             if let Some(text) = piece.chars() {
                 nodes.push(lw.text(cx, text)?);
                 continue;
             }
-            let original: Option<NodeId> = *piece.annotation();
-            let index = original.map(|id| id.index() as u32);
-            let Some(slice) = index.and_then(|index| tree.slice(index..index + 1)) else {
-                return Err(LowerError::structure(
-                    "a keyval value node that copies no node of the document",
-                ));
+            let index = piece.id().index() as u32;
+            let Some(slice) = tree.slice(index..index + 1) else {
+                return Err(LowerError::structure("a node of a value that is no node of its tree"));
             };
             nodes.extend(lw.lower_nodes(cx, slice)?);
         }
         nodes.push(raw(cx, lw, "}")?);
     }
+    if needs_outer_braces {
+        nodes.insert(0, raw(cx, lw, "{")?);
+        nodes.push(raw(cx, lw, "}")?);
+    }
     Ok((!nodes.is_empty()).then_some(nodes))
 }
 
-/// Stages one `\label` for a label a construct read (a heading's `\label`
-/// field, a label of an equation line): `\label` as a LaTeX macro construct
-/// whose one mandatory argument holds the label's spelling
-/// ([`label_spelling`] over the safe-labels table, staged by
-/// [`stage_spelling`]). Returns the staged node.
+/// Stages the `\label` of one label of the reference point `point`: `\label`
+/// as a LaTeX macro construct whose one mandatory argument holds what the
+/// safe-labels table ([`SAFE_LABELS`]) records for the label, staged by
+/// [`stage_spelling`]. Returns the staged node.
 ///
-/// `text` is the label as the document wrote it and `label` its parsed form,
-/// as [`label_uses`](super::label_uses) returns them for a field.
+/// `mention` says which label of the point is written, counted from 0 as in
+/// [`RefPointRecord::mentions`](crate::stdlib::features::refpoints::RefPointRecord::mentions):
+/// first the labels that the element computed
+/// ([`RefPoint::computed`](crate::model::aspects::RefPoint::computed)), then
+/// the labels written in the document, in their order, a text that is not of
+/// the form `type:label` included. For an element that computes no label, it
+/// is the index in the list that [`label_uses`](super::label_uses) returns. A
+/// rule that writes the labels of another node, such as the rule of a list for
+/// its items, passes the point of that node ([`Lowerer::addr_of`]).
+///
+/// `written` is the label as the document wrote it. It is written where the
+/// plan holds no safe-labels table, or where the table holds nothing for the
+/// point, such as a point of a synthesized value. There, a text that is not of
+/// the form `type:label` is written as the safe label that the table holds for
+/// the text, if any: such a text has no identity.
 ///
 /// The label is written bare; pass the labels of one group to
 /// [`stage_label_group`], which wraps them in the labels hook.
@@ -529,11 +585,45 @@ pub fn stage_ref_options(
 pub fn stage_label(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
-    text: &str,
-    label: Option<&Label>,
+    point: PointId,
+    mention: usize,
+    written: &str,
 ) -> Result<BuildId, LowerError> {
-    let spelling = label_spelling(safe_labels(lw)?, text, label);
-    let target = stage_spelling(cx, lw, &spelling)?;
+    let recorded = lw.get(SAFE_LABELS)?.and_then(|table| table.point(point).get(mention)).cloned();
+    let spelling = match recorded {
+        Some(spelling) => Some(spelling),
+        None if Label::parse(written).is_none() => spelling_of_text(lw, written)?,
+        None => None,
+    };
+    label_command(cx, lw, &spelling.unwrap_or_else(|| as_written(written)))
+}
+
+/// Stages the `\label` of a label that no reference point keeps, such as one
+/// written on an equation line without a number, an error of the document that
+/// the `math` feature reports. Such a label has no identity. It is looked up
+/// by its text `written`: it is written as the safe label that the text has
+/// where a reference mentions it, so that LaTeX pairs the two, and as written
+/// otherwise.
+///
+/// # Errors
+///
+/// As [`stage_label`].
+pub(crate) fn stage_unkept_label(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    written: &str,
+) -> Result<BuildId, LowerError> {
+    let spelling = spelling_of_text(lw, written)?.unwrap_or_else(|| as_written(written));
+    label_command(cx, lw, &spelling)
+}
+
+/// Stages `\label` around the spelling `spelling`.
+fn label_command(
+    cx: &mut LowerCx<'_>,
+    lw: &mut dyn Lowerer,
+    spelling: &LabelSpelling,
+) -> Result<BuildId, LowerError> {
+    let target = stage_spelling(cx, lw, spelling)?;
     lw.pres_slots_with(
         cx,
         &ElementName::from(MACRO),
@@ -737,8 +827,8 @@ impl Lower for RefLatexRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let options = lw.option::<RefsRecomposeOptions>()?.clone();
-        let targets = staged_targets(cx, lw, &node)?;
-        let mut reference = stage_reference(cx, lw, Some(&node), targets)?;
+        let targets = written_targets(lw, &node)?;
+        let mut reference = stage_reference(cx, lw, Some(&node), &targets)?;
         if options.protect {
             reference = vec![protected(cx, lw, reference)?];
         }
@@ -746,10 +836,11 @@ impl Lower for RefLatexRule {
     }
 }
 
-/// Stages a reference to the targets `targets`, each the staged spelling of
-/// one target ([`target_spelling`], [`stage_spelling`]), as the render
-/// options select, and requires what defines what it writes. Returns the
-/// staged nodes.
+/// Stages a reference to the targets `targets`, each the spelling of one
+/// target ([`target_spelling`]), as the render options select, and requires
+/// what defines what it writes. Returns the staged nodes. Among keys separated
+/// by commas, a spelling that holds a comma itself (a label written raw, as in
+/// `\ref{{eq:a,b}}`) is written in braces, so that LaTeX reads one key.
 ///
 /// `node` is the `\ref` node whose options the reference carries, or `None`
 /// for a reference that carries none (the theorems feature's back-reference
@@ -790,7 +881,7 @@ pub fn stage_reference(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
     node: Option<&NodeRef<'_, Flm>>,
-    targets: Vec<Vec<BuildId>>,
+    targets: &[LabelSpelling],
 ) -> Result<Vec<BuildId>, LowerError> {
     if label_hooks(lw)? {
         // The recomposed LaTeX names `\flmRef` and the style file says what
@@ -828,9 +919,15 @@ pub fn stage_reference(
         // `\ref` takes one key: one per target, and one with no key where
         // no target could be read, so that a command is written as for any
         // other reference.
-        let targets = if targets.is_empty() { vec![Vec::new()] } else { targets };
-        let mut out = Vec::with_capacity(2 * targets.len());
-        for (index, target) in targets.into_iter().enumerate() {
+        let mut keys = Vec::with_capacity(targets.len().max(1));
+        for target in targets {
+            keys.push(stage_spelling(cx, lw, target)?);
+        }
+        if keys.is_empty() {
+            keys.push(Vec::new());
+        }
+        let mut out = Vec::with_capacity(2 * keys.len());
+        for (index, key) in keys.into_iter().enumerate() {
             if index > 0 {
                 out.push(lw.text(cx, ", ")?);
             }
@@ -838,7 +935,7 @@ pub fn stage_reference(
                 cx,
                 &ElementName::from(MACRO),
                 LatexMacroPayload::new(LATEX_REF_COMMAND, [LatexArgShape::Mandatory]),
-                vec![(String::from(ARG_SLOT), target)],
+                vec![(String::from(ARG_SLOT), key)],
             )?);
         }
         return Ok(out);
@@ -875,31 +972,36 @@ fn nohook_command<'o>(
 /// Whether the options of the `\ref` node `node` include [`CAPITAL_KEY`]
 /// (`S`) or [`CAPITAL_VARIANT`] (`capital`), wherever it stands: the other
 /// options have no effect on the command of a reference written with the
-/// label hooks off ([`stage_reference`]). An absent or unreadable argument
-/// asks for nothing.
+/// label hooks off ([`stage_reference`]). An absent argument asks for
+/// nothing.
 fn asks_capital(node: &NodeRef<'_, Flm>) -> bool {
-    let Ok(Some(content)) = node.argument_content_nodes_named(OPTIONS_ARG) else {
+    let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(node, OPTIONS_ARG) else {
         return false;
     };
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        return false;
-    };
-    keyvals.iter().any(|entry| matches!(entry.key(), CAPITAL_KEY | CAPITAL_VARIANT))
+    list.iter().any(|entry| entry.key().is_ok_and(|key| matches!(&*key, CAPITAL_KEY | CAPITAL_VARIANT)))
 }
 
-/// The staged spellings of the targets of a reference, one entry per
-/// target, separated by commas, as the content of one argument.
+/// Stages the spellings of the targets of a reference, separated by commas, as
+/// the content of one argument. A spelling that holds a comma is written
+/// between raw braces, which keep it one item of LaTeX's list.
 fn joined(
     cx: &mut LowerCx<'_>,
     lw: &mut dyn Lowerer,
-    targets: Vec<Vec<BuildId>>,
+    targets: &[LabelSpelling],
 ) -> Result<Vec<BuildId>, LowerError> {
     let mut out = Vec::new();
-    for (index, target) in targets.into_iter().enumerate() {
+    for (index, target) in targets.iter().enumerate() {
         if index > 0 {
             out.push(lw.text(cx, ",")?);
         }
-        out.extend(target);
+        let braced = target.text().contains(',');
+        if braced {
+            out.push(raw(cx, lw, "{")?);
+        }
+        out.extend(stage_spelling(cx, lw, target)?);
+        if braced {
+            out.push(raw(cx, lw, "}")?);
+        }
     }
     Ok(out)
 }
@@ -909,31 +1011,33 @@ fn raw(cx: &mut LowerCx<'_>, lw: &mut dyn Lowerer, text: &str) -> Result<BuildId
     lw.pres_with(cx, &ElementName::from(RAW), LatexRawPayload::new(text), Vec::new())
 }
 
-/// Stages the targets of a reference node (a `\ref` or a `\hyperref`), one
-/// entry per target: the safe label that the safe-labels stage allocated, or
-/// the value name a synthesized value spliced at lowering gives it, or the
-/// label as the document wrote it where its type is written raw
-/// ([`target_spelling`], [`stage_spelling`]). A node whose target could not
-/// be read stages no entry; a target holding a template's placeholder cannot
-/// be written ([`read_target_at_lowering`]).
+/// What to write for the targets of a reference node (a `\ref` or a
+/// `\hyperref`), one entry per target: the safe label that the safe-labels
+/// stage allocated, or the value name a synthesized value spliced at lowering
+/// gives it, or the [text form](super::LabelIdentity#the-text-form) of its
+/// identity where its type is written raw ([`target_spelling`]). A node whose
+/// target could not be read gives no entry; a target holding a template's
+/// placeholder cannot be written ([`read_target_at_lowering`]).
 ///
 /// # Errors
 ///
-/// Returns [`LowerError`] when the target holds a template's placeholder
-/// ([`LowerError::PlaceholderCharacters`]), when the safe-labels table cannot
-/// be read, when a node could not be built, or when the calling rule did not
-/// declare that it produces `flm.pres.latex.raw`.
-fn staged_targets(
-    cx: &mut LowerCx<'_>,
-    lw: &mut dyn Lowerer,
-    node: &NodeRef<'_, Flm>,
-) -> Result<Vec<Vec<BuildId>>, LowerError> {
+/// Returns [`LowerError`] when the target holds a template's placeholder or its
+/// identity depends on the use ([`LowerError::NeedsUseSite`]), and when the
+/// safe-labels table cannot be read.
+fn written_targets(lw: &dyn Lowerer, node: &NodeRef<'_, Flm>) -> Result<Vec<LabelSpelling>, LowerError> {
     read_target_at_lowering(node)?;
     let targets = reference_targets(node).unwrap_or_default();
     let mut out = Vec::with_capacity(targets.len());
+    // The node declares one site for each target that is a label, in order.
+    let mut sites = 0;
     for target in &targets {
-        let spelling = target_spelling(lw, &target.text, target.label.as_ref())?;
-        out.push(stage_spelling(cx, lw, &spelling)?);
+        out.push(if target.label.is_some() {
+            let site = SiteId { addr: lw.addr(), index: point_index(sites) };
+            sites += 1;
+            target_spelling(lw, site, &target.text)?
+        } else {
+            text_target_spelling(lw, &target.text)?
+        });
     }
     Ok(out)
 }
@@ -941,12 +1045,11 @@ fn staged_targets(
 /// Checks that the target of the reference node `node` (its argument named
 /// [`TARGET_ARG`]) can be written; it returns nothing of the target. It reads
 /// the target as characters at lowering ([`chars_at_lowering`]), which writing
-/// it requires, since a label's safe label is looked up by its characters,
-/// and discards them; the rule then reads the target through the readers the
-/// label scan ([`SCAN`](super::SCAN)) uses. Nothing is read where the node has
-/// no such argument, and
-/// content that is not characters passes, the target then pointing at
-/// nothing, as the label scan reads it.
+/// it requires, since a label is known by its characters, and discards them;
+/// the rule then reads the target through the readers the label scan
+/// ([`SCAN`](super::SCAN)) uses. Nothing is read where the node has no such
+/// argument, and content that is not characters passes, the target then
+/// pointing at nothing, as the label scan reads it.
 ///
 /// Every recomposition rule of a reference command calls it before it writes
 /// its target: those of `\ref`, `\hyperref` and the math feature's
@@ -954,7 +1057,7 @@ fn staged_targets(
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`] for a target holding a
+/// Returns [`LowerError::NeedsUseSite`] for a target holding a
 /// placeholder of a template lowered unchanged, whose characters only a call
 /// supplies: the user definition's use sites are then expanded (see the
 /// [module documentation](self#a-target-that-holds-a-template-placeholder)).
@@ -1070,8 +1173,11 @@ impl Lower for HyperrefLatexRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         let options = lw.option::<RefsRecomposeOptions>()?.clone();
-        let targets = staged_targets(cx, lw, &node)?;
-        let target = joined(cx, lw, targets)?;
+        // A `\hyperref` has one target, or none that can be written.
+        let target = match written_targets(lw, &node)?.first() {
+            Some(target) => stage_spelling(cx, lw, target)?,
+            None => Vec::new(),
+        };
         // The author's text is content of the document and is recomposed as
         // content: a text a parse recovery left absent writes an empty group
         // and is not reported a second time.
@@ -1203,31 +1309,6 @@ mod tests {
                 ("name-pl-ab", "Lems."),
             ]
         );
-    }
-
-    #[test]
-    fn the_two_spellings_are_told_apart_by_the_table() {
-        let mut table = SafeLabels::default();
-        let sec = Label::new("sec", "a");
-        table.allocate(REF_DOMAIN, &sec.to_string());
-        assert_eq!(
-            label_spelling(&table, "sec:a", Some(&sec)),
-            LabelSpelling::Safe(String::from("ref1"))
-        );
-        // A type marked raw is allocated nothing and written as written.
-        let raw = Label::new("fig", "b");
-        assert_eq!(
-            label_spelling(&table, "fig:b", Some(&raw)),
-            LabelSpelling::Raw(String::from("fig:b"))
-        );
-        // A label with no type is allocated a name like any other and
-        // written by it; the stage keys it by its text.
-        table.allocate(REF_DOMAIN, "plain");
-        assert_eq!(
-            label_spelling(&table, "plain", None),
-            LabelSpelling::Safe(String::from("ref2"))
-        );
-        assert_eq!(label_spelling(&table, "plain", None).text(), "ref2");
     }
 
     #[test]

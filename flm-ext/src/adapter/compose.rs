@@ -24,7 +24,7 @@
 use std::sync::Arc;
 
 use flm_core::core::artifact::media_type_of;
-use flm_core::model::names::Name;
+use flm_core::model::names::{CapName, Name, RuleName};
 use flm_core::progress::Scope;
 use flm_core::stdlib::features::compose::{
     Template, TemplateArtifact, TemplateContext, TemplateEngine, TemplateShipper,
@@ -209,7 +209,7 @@ pub(crate) fn template_of(
     declared: &ModuleReport,
     description: TemplateDescription,
 ) -> Template {
-    let TemplateDescription { accepts, requires, config } = description;
+    let TemplateDescription { accepts, requires, lowering, reads, config } = description;
     let mut settings = declared.settings.clone();
     if let Some(Value::Object(properties)) = settings.get_mut("properties") {
         for (key, setting) in properties.iter_mut() {
@@ -227,6 +227,8 @@ pub(crate) fn template_of(
         source: None,
         accepts,
         requires: requires.into_iter().map(Name::from).collect(),
+        lowering: lowering.into_iter().map(RuleName::from).collect(),
+        reads: reads.into_iter().map(CapName::from).collect(),
         config,
         settings: Some(settings),
         delimiters: None,
@@ -243,10 +245,14 @@ pub(crate) fn digest_of(template: &Template) -> Vec<u8> {
         Accepts::Only(names) => Value::from(names.iter().map(|name| name.to_string()).collect::<Vec<_>>()),
     };
     let requires: Vec<String> = template.requires.iter().map(|name| name.to_string()).collect();
+    let lowering: Vec<String> = template.lowering.iter().map(|name| name.to_string()).collect();
+    let reads: Vec<String> = template.reads.iter().map(|name| name.to_string()).collect();
     let description = json!({
         "output": template.output,
         "accepts": accepts,
         "requires": requires,
+        "lowering": lowering,
+        "reads": reads,
         "config": canonical(&Value::Object(template.config.clone())),
         "settings": template.settings.as_ref().map(canonical),
     });

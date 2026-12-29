@@ -50,9 +50,13 @@
 //! [`read_chunk`] reads a citation chunk as a list of **items**, each a
 //! citation key and the note of its call, in the order written:
 //! `\cite{b}\cite[Thm 4]{a,c}` gives `(b)`, `(a, Thm 4)`, `(c, Thm 4)`. The
-//! keys argument of a call is parsed FLM code, split at the commas that are
-//! outside every group (`\cite{a,{b,c},d}` gives `a`, `{b,c}`, `d`); each part is
-//! recomposed into its citation key, and an empty part is skipped. Because a
+//! keys argument of a call is a comma-separated list
+//! ([`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList)) of FLM
+//! content, and each item is recomposed into its citation key. A comma inside a
+//! group, a command argument or a formula belongs to its item
+//! (`\cite{a,{b,c},d}` gives `a`, `{b,c}`, `d`), and so does one that a user
+//! definition passes on through a placeholder. An item with nothing in it is no
+//! citation key. Because a
 //! citation key is recomposed from the nodes rather than copied from the
 //! source text, a citation key that a user definition writes into a `\cite`
 //! is the one the expansion produced: `\cite{manual:\emph{#1}}`, used with the
@@ -188,33 +192,50 @@
 //! # The list of cited works
 //!
 //! The **bibliography** is a piece ([`BIBLIOGRAPHY`],
-//! `flm.citations.bibliography`): a document-level [synthesized
-//! value](crate::guide::concepts_overview#synthesized-values) that a
-//! backend places beside the document's content
-//! ([`Piece`](crate::core::piece::Piece)), here after it. It holds a heading
-//! (the configured title, `References` by default, at the configured level, 2
-//! by default; no heading where the configuration sets no title) and one
-//! citation entry per cited work, in the order of the numbers, each labeled
-//! with its number (`[1]`) and carrying its work's identifier. The citation
-//! entry shown for a work is the one answered for the citation key under which
-//! the work was first cited; a work with no citation entry shows a dropped
-//! mark (a `flm.pres.dropped` node; see
+//! `flm.citations.bibliography`): a part of the output placed beside the
+//! document's content, here after it, or where the author writes
+//! `\printbibliography`. The list it shows holds a heading (the configured
+//! title, `References` by default, at the configured level, 2 by default; no
+//! heading where the configuration sets no title) and one citation entry per
+//! cited work, in the order of the numbers, each labeled with its number
+//! (`[1]`) and carrying its work's identifier. The citation entry shown for a
+//! work is the one answered for the citation key under which the work was
+//! first cited; a work with no citation entry shows a dropped mark (a
+//! `flm.pres.dropped` node; see
 //! [recovery](crate::stdlib::backends::lowering::error)) in its place.
 //!
 //! [`build_list`] builds such a list from any set of cited works; the builder
 //! stage `flm.citations.build-bibliography` ([`BUILD_BIBLIOGRAPHY`]) calls it
-//! over every cited work of the document. The feature contributes the piece's
-//! declaration to the `pieces` feature's service slot as a peer contribution
-//! ([`FeatureBuilder::peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)):
-//! without the `pieces` feature, the list is built and no backend places it.
-//! Two pieces placed after the content are placed in the order their features
-//! contributed them; among the standard features
-//! ([`stdlib::add_features`](crate::stdlib::add_features)) the `xnotes` feature comes
-//! first, so the list of cited works follows the lists of xnotes (notes set
-//! apart from the running text, such as footnotes; see
-//! [`xnotes`](crate::stdlib::features::xnotes)). On the `latex-recomposed`
-//! backend ([`latex`]), no list is placed and no citation entry is written:
-//! LaTeX writes its own list of cited works there.
+//! over every cited work of the document, and writes the list, a
+//! document-level [synthesized
+//! value](crate::guide::concepts_overview#synthesized-values)
+//! ([`Piece`](crate::core::piece::Piece)), to the table [`BIBLIOGRAPHY`].
+//!
+//! The bibliography is a piece that is a tree of the document
+//! ([`PieceForm::Tree`](crate::core::piece::PieceForm::Tree)). The feature
+//! contributes the piece's declaration to the `pieces` feature's service slot
+//! as a peer contribution
+//! ([`FeatureBuilder::peer_slot`](crate::core::registry::FeatureBuilder::peer_slot)),
+//! and every document gains a tree holding the **list marker**
+//! ([`LIST_MARKER`], `flm.citations.list-marker`), which stands where the list
+//! is written. The marker's rule ([`LIST_MARKER_RULE`]) writes there the
+//! block of the list, holding the list read from the table; a document that
+//! cites nothing writes nothing. Without the `pieces` feature, no document
+//! holds the marker, and the list is written nowhere. Two pieces placed after
+//! the content are placed in the order their features contributed them; among
+//! the standard features ([`stdlib::add_features`](crate::stdlib::add_features))
+//! the `xnotes` feature comes first, so the list of cited works follows the
+//! lists of xnotes (notes set apart from the running text, such as footnotes;
+//! see [`xnotes`](crate::stdlib::features::xnotes)), and its tree follows
+//! theirs. On the `latex-recomposed` backend ([`latex`]), no list is written
+//! and no citation entry is written: LaTeX writes its own list of cited works
+//! there.
+//!
+//! Where the setting [`print_command`](CitationsConfig::print_command) is on,
+//! the command `\printbibliography` ([`PRINT_COMMAND`]) shows the list where
+//! it is written, as part of the document's content: the whole list, the
+//! works cited after the command included. A template then does not place
+//! it.
 //!
 //! # The placements of the citation entries
 //!
@@ -225,9 +246,11 @@
 //! order written, the item's citation entry between the citation counter
 //! style's delimiters, then the note separator and the note:
 //! `[Knuth, 1984][Lamport, 1994; Thm 4]`. The citation mark then holds no
-//! link and carries the kind token [`IN_PLACE`], and no list is placed. A
-//! `\cite` writes its no-break space before an in-place citation mark, and an
-//! `\R` writes its word.
+//! link and carries the kind token [`IN_PLACE`], and no list is placed: there
+//! is no list marker, the bibliography is a piece that is a value, which the
+//! builder leaves empty, and `\printbibliography` shows nothing. A `\cite`
+//! writes its no-break space before an in-place citation mark, and an `\R`
+//! writes its word.
 //!
 //! # The configuration
 //!
@@ -251,19 +274,27 @@
 //!   do not replace it;
 //! - the **heading** above the list of cited works (its title and its level,
 //!   or no heading);
-//! - the text written before a note.
+//! - the text written before a note;
+//! - whether the command `\printbibliography` is declared.
 //!
 //! # What the feature registers
 //!
 //! - Elements: `\cite` ([`CITE`]) and `\R` ([`REFCITE`]), available in text
-//!   mode; the synthesized list and list-entry elements of the bibliography
-//!   ([`BIBLIOGRAPHY`], [`BIBLIOGRAPHY_ENTRY`]), which no author writes.
+//!   mode; `\printbibliography` ([`PRINT`]), where the setting
+//!   [`print_command`](CitationsConfig::print_command) is on; the synthesized
+//!   list and list-entry elements of the bibliography ([`BIBLIOGRAPHY`],
+//!   [`BIBLIOGRAPHY_ENTRY`]) and, under the listed placement, its list marker
+//!   ([`LIST_MARKER`]), which no author writes.
 //! - The argument role [`KEY_ARG_ROLE`] (`flm.citations.key`), which states
 //!   that an argument holds citation keys
 //!   ([`ArgDef::role`](crate::lang::mint::ArgDef::role)): the role of the keys
 //!   argument of `\cite` and of the `cite` fields of `\cite` and `\R`.
-//! - Tables: [`KEYS`], [`ENTRIES`], [`CITATIONS`] and the piece table
+//! - Tables: [`KEYS`], [`ENTRIES`], [`CITATIONS`] and the table of the list
 //!   [`BIBLIOGRAPHY`] ([`bibliography_table`]).
+//! - The piece [`BIBLIOGRAPHY`], contributed to the `pieces` feature's
+//!   service slot as a peer contribution: a tree of the document holding the
+//!   list marker under the listed placement, a value under the in-place
+//!   placement.
 //! - Stages, all of document scope: collect ([`COLLECT`]); retrieve
 //!   ([`RETRIEVE`]), which reads what collect writes; and the bibliography's
 //!   builder ([`BUILD_BIBLIOGRAPHY`]) and check ([`CHECK`], which also
@@ -276,18 +307,20 @@
 //!   the latter contributed to the style file's service slot as a peer
 //!   contribution.
 //! - Lowering rules: on every backend, the general rules of `\cite` and `\R`
-//!   ([`CITE_RULE`], [`REFCITE_RULE`]), which stage the citation mark, and of
-//!   the list of cited works ([`BIBLIOGRAPHY_RULE`]), which stages a block
-//!   holding a heading and a labeled list. The general rules of `\cite` and
-//!   `\R` require the feature's style identifier `flm.citations.style`
+//!   ([`CITE_RULE`], [`REFCITE_RULE`]), which stage the citation mark, of the
+//!   list marker ([`LIST_MARKER_RULE`]), which stages the block of the list,
+//!   and of the list of cited works ([`BIBLIOGRAPHY_RULE`]), which stages a
+//!   heading and a labeled list. The general rules of `\cite`, `\R` and the
+//!   list require the feature's style identifier `flm.citations.style`
 //!   ([`html::STYLE`]), which on the `html` backend names the stylesheet, so
 //!   a page holding no citation does not carry it.
 //!   On the `latex-recomposed` backend, rules ([`latex`]) that write a
 //!   citation as the author wrote it through three LaTeX hooks (as LaTeX's
 //!   `\cite` with the render option
 //!   [`citation_hooks`](crate::stdlib::backends::latex_recomposed::LatexRecomposedRenderOptions::citation_hooks)
-//!   off), and write nothing for the list. The rendering guide shows the output on each
-//!   backend ([Citations](crate::guide::rendering#citations), [Citations in
+//!   off), and write nothing for the list marker and the list. The rendering
+//!   guide shows the output on each backend
+//!   ([Citations](crate::guide::rendering#citations), [Citations in
 //!   HTML](crate::guide::rendering#citations-in-html), [Citations in the
 //!   recomposed LaTeX](crate::guide::rendering#citations-in-the-recomposed-latex)).
 //! - A build hook ([`LateInit`](crate::core::registry::LateInit)) that
@@ -306,7 +339,8 @@
 //! declarations ([`PeerName`](crate::core::registry::PeerName)) and peer
 //! contributions: the feature builds without them, with its rules for an
 //! absent backend set aside (excluded from rule selection; see
-//! [`PeerName`](crate::core::registry::PeerName)).
+//! [`PeerName`](crate::core::registry::PeerName)). Without the `pieces`
+//! feature, no document holds the list, and `\printbibliography` is unknown.
 //!
 //! # Map of the items
 //!
@@ -327,7 +361,9 @@
 //!   [`space_before`], [`Standing`], [`CiteRule`], [`RefCiteRule`],
 //!   [`report_mistakes`], and the role and kind-token constants.
 //! - The list of cited works: [`build_list`], [`ListedWork`],
-//!   [`ListedEntry`], [`BibliographyRule`], [`BIBLIOGRAPHY`].
+//!   [`ListedEntry`], [`BibliographyRule`], [`BIBLIOGRAPHY`],
+//!   [`LIST_MARKER`], [`LIST_MARKER_RULE`]; the command [`PRINT_COMMAND`],
+//!   [`PRINT`].
 //! - The diagnostics: [`NoKey`], [`NoCitation`], [`UnknownFlag`],
 //!   [`Uncollected`], [`NoProvider`], [`ProviderFailed`],
 //!   [`ProviderWarning`], [`EntryCites`], [`EntryNotInline`], [`NoEntry`],
@@ -348,6 +384,7 @@ mod elements;
 mod entries;
 mod mark;
 mod numbers;
+mod print;
 mod providers;
 
 use std::sync::Arc;
@@ -362,7 +399,7 @@ use crate::stdlib::VALIDATED;
 pub use bibliography::{
     bibliography_table, build_list, BibliographyRule, ListedEntry, ListedWork, BIBLIOGRAPHY,
     BIBLIOGRAPHY_ENTRY, BIBLIOGRAPHY_ENTRY_RULE, BIBLIOGRAPHY_RULE, BUILD_BIBLIOGRAPHY,
-    ENTRY_NUMBER_ROLE, KIND_CITATIONS,
+    ENTRY_NUMBER_ROLE, KIND_CITATIONS, LIST_MARKER, LIST_MARKER_RULE,
 };
 pub use check::CHECK;
 pub use config::{
@@ -391,6 +428,7 @@ pub use numbers::{
     number_works, CitedKeys, CitedWork, CitedWorks, StageFailed, CITATIONS, COLLECT, KEYS,
     IDENTIFIER_PREFIX,
 };
+pub use print::{PRINT, PRINT_COMMAND};
 
 /// The feature's registered name, `citations`.
 pub const FEATURE: &str = "citations";
@@ -405,10 +443,12 @@ fn settings() -> SettingsDecl {
             `in-place` in the citation marks), how a citation mark shows its numbers (`mark`: \
             `bracketed` or `superscript`), the citation counter style (`style`: the number format, the \
             delimiters, the texts joining several numbers, whether consecutive numbers make a \
-            range, and the words `\\R` writes), the heading above the list of cited works \
-            (`heading_title`, or null for no heading, and `heading_level`), and the text written \
-            between the numbers and a note (`note_separator`). Fixed when the registry is built: \
-            it cannot vary per document or per render.",
+            range, and the words `\\R` writes), the heading of the list of cited works \
+            (`heading_title`, or null for no heading, `heading_kind`, `heading_labels` and \
+            `document_heading`), the text written between the numbers and a note \
+            (`note_separator`), and whether the command `\\printbibliography` shows the list \
+            where it is written (`print_command`). Fixed when the registry is built: it cannot \
+            vary per document or per render.",
         )
         .markup("heading_title")
         .markup("note_separator")
@@ -420,9 +460,10 @@ fn settings() -> SettingsDecl {
 }
 
 /// The `citations` feature ([`FlmFeature`]): it registers the elements
-/// `\cite` and `\R`, the collect, retrieve, check and bibliography-builder
-/// stages with their tables (the cited keys, the citation entries, the cited
-/// works, the bibliography piece), the service slot of the citation
+/// `\cite` and `\R` (and `\printbibliography` where its setting is on), the
+/// collect, retrieve, check and bibliography-builder stages with their tables
+/// (the cited keys, the citation entries, the cited works, the list of cited
+/// works), the bibliography piece, the service slot of the citation
 /// providers, and the lowering rules of the citation marks and of the list of
 /// cited works on every backend, the `html` backend and the recomposed LaTeX.
 /// The [module documentation](self) describes the feature in full.
@@ -533,6 +574,9 @@ impl FlmFeature for Citations {
         html::register(b)?;
         latex_rendered::register(b)?;
         latex::register(b, &settings)?;
+        if self.config.print_command {
+            print::declare_print_command(b, self.config.placement)?;
+        }
         b.digest_input(&self.config.digest_bytes())?;
         Ok(())
     }

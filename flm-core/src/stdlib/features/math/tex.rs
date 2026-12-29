@@ -80,12 +80,11 @@
 //! and lowering rule of a run already executes.
 
 use techy::core::node::NodeRef;
-use techy::latexlike::InvocationSyntaxData;
 
 use crate::lang::Flm;
 use crate::lang::mint::is_math_text_command;
 use crate::model::element::element_of;
-use crate::stdlib::backends::pres::read::ends_with_control_word;
+use crate::stdlib::backends::pres::read::{call_as_written, ends_with_control_word};
 use crate::stdlib::backends::pres::recompose_source;
 
 use super::ensuremath::ENSUREMATH;
@@ -190,19 +189,6 @@ fn needs_walk(node: &NodeRef<'_, Flm>) -> bool {
     walked(node) || node.descendants().any(|descendant| walked(&descendant))
 }
 
-/// The beginning of a macro call as written: the escape character, the name,
-/// and the whitespace after the name, which belongs to the call and not to
-/// the argument that follows it.
-fn macro_call(node: &NodeRef<'_, Flm>) -> String {
-    let name = node.name().unwrap_or_default();
-    match node.invocation_syntax() {
-        Some(InvocationSyntaxData::Macro { escape_char, post_space }) => {
-            format!("{escape_char}{name}{}", post_space.resolve(node.span().source()))
-        }
-        _ => format!("\\{name}"),
-    }
-}
-
 /// Collects the parts of a formula's TeX, joining adjacent TeX text.
 #[derive(Debug, Default)]
 struct Writer<'t> {
@@ -288,7 +274,7 @@ impl<'t> Writer<'t> {
             return;
         }
         if node.callable().is_some_and(|callable| !callable.arguments.is_empty()) {
-            self.text(&macro_call(&node));
+            self.text(&call_as_written(&node));
             self.arguments(&node);
             return;
         }

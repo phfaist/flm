@@ -12,8 +12,10 @@
 //! [`ElementDef::modes`](lang::mint::ElementDef::modes) answer a `Result`
 //! (on a declaration a helper made they ask the host), and the record-and-lend
 //! constructors
-//! [`LoweringRule::new`](core::lowering::LoweringRule::new) and
-//! [`UserDefinition::element_def_with`](lang::rewrites::userdefs::UserDefinition::element_def_with)
+//! [`LoweringRule::new`](core::lowering::LoweringRule::new),
+//! [`UserDefinition::element_def_with`](lang::rewrites::userdefs::UserDefinition::element_def_with),
+//! [`PieceDecl::tree`](core::piece::PieceDecl::tree) and
+//! [`PieceCommand::new`](stdlib::backends::pieces::PieceCommand::new)
 //! answer a `Result` too.
 //!
 //! # What the guest client is
@@ -42,7 +44,7 @@
 //!   browser, for instance). Every crossing is then a direct, typed call in
 //!   the same process, with no JSON value built or read (the typed route,
 //!   [`abi`]): a request of a façade's method or a module's function calls
-//!   the extension API on the handle table of the running handler call, the
+//!   the extension API on the handle table of the running call, the
 //!   guest's values converted into the API's and the answer back; the
 //!   lending of a handler object builds its host object with the body of the
 //!   lending native every binding shares and hands it to the API method that
@@ -72,9 +74,9 @@
 //! target, or with the feature `native`), a request is answered while a native
 //! instance's state is current on the thread: during one of its entries, and
 //! while the engine `native` drops the objects it recorded. A request sent
-//! while no handler call of the extension is the innermost one (from
-//! `define`, from the `Drop` of a recorded object) is refused in the words
-//! the host uses for the same request sent as JSON text from a module. Every
+//! while no call of the extension is the innermost one (from the `Drop` of a
+//! recorded object) is refused in the words the host uses for the same
+//! request sent as JSON text from a module. Every
 //! other request answers [`ExtError::Unsupported`](crate::ExtError::Unsupported):
 //! in the client's own tests, on a thread the extension started, and while a
 //! thread ends.
@@ -204,25 +206,26 @@
 //!    kind is passed as in the api, and a parser of a feature's own does not
 //!    cross. `ArgDef::from_code` and `ArgDef::named_from_code` read an
 //!    argument code (`"r()"`) where the argument is made, with `flm-core`'s
-//!    reader and no request to the host, so that `define` reads one too;
-//!    they stand for the api's `arg_def_from_code`, which the guest does not
+//!    reader and no request to the host; they stand for the api's `arg_def_from_code`, which the guest does not
 //!    forward. The guest adds [`ArgListData`](lang::mint::ArgListData),
 //!    the mirror of `flm-core`'s argument list written as data, which no
 //!    item of the api names, for an extension's settings that declare
 //!    arguments. The types that hold arguments are the
 //!    guest's own with `ArgDef`: [`ArgStdKind`](lang::mint::ArgStdKind), whose
 //!    tack-on argument's fields ([`TackOnField`](lang::mint::TackOnField))
-//!    hold arguments, [`SyntaxDef`](lang::mint::SyntaxDef) and
-//!    [`Definition`](lang::rewrites::userdefs::Definition).
+//!    hold arguments, [`SyntaxDef`](lang::mint::SyntaxDef),
+//!    [`Definition`](lang::rewrites::userdefs::Definition) and
+//!    [`PlacingCommand`](stdlib::placing::PlacingCommand).
 //! 3. **An enum of unit variants** is the api's, re-exported.
 //! 4. **A reference to an object with methods** (`&dyn FeatureBuilder`,
 //!    `&dyn StageCx`, `&mut dyn StageOut`, `&dyn Node<'_>`, `Box<dyn
 //!    UserDefinition>`, …) is the struct of that name, holding a handle and
 //!    nothing else; every method of the api's trait is a method of the
 //!    struct, with the same name and arguments, forwarding the call to the
-//!    host and answering a `Result`. A handle is valid for the handler call
-//!    that received it, while that call is the innermost one running; kept
-//!    and used later, every method answers [`ExtError::StaleHandle`](crate::ExtError::StaleHandle).
+//!    host and answering a `Result`. A handle is valid for the call that
+//!    received it (a handler call, or the function that declares the packages,
+//!    which may call the API too), while that call is the innermost one
+//!    running; kept and used later, every method answers [`ExtError::StaleHandle`](crate::ExtError::StaleHandle).
 //!    **A durable object** (a `TemplateLanguage`, a compiled template that
 //!    `compile_template_with` answers) is valid in every later call of the
 //!    feature that made it, on every instance, for as long as its registry is
@@ -236,13 +239,16 @@
 //!    the path of a script's module: an extension compiled from Rust writes
 //!    its `self:` paths.
 //! 7. **A trait an extension implements** (`Stage`, `RewriteStage`,
-//!    `Expand`, `Lower`, `Referenceable`, `Sectioning`, `CitationProvider`,
-//!    `TemplateModule`, `LateInit`, `Finalizer`) is the guest's trait of that
-//!    name, with the api's methods, defaults and bounds in the guest's
-//!    types; an object is passed as the api passes it, an `Arc<dyn Trait>`:
+//!    `AssemblyStage`, `Expand`, `Lower`, `Referenceable`, `Sectioning`,
+//!    `CitationProvider`, `TemplateModule`, `PlaceholderFunction`, `LateInit`, `Finalizer`,
+//!    `BuildPieceNode`, `ShowsPieces`) is the
+//!    guest's trait of that name, with the api's methods, defaults and bounds
+//!    in the guest's types; an object is passed as the api passes it, an `Arc<dyn Trait>`:
 //!    `b.stage(Arc::new(Count))?`, `ElementSpec::new("wc.badge").with(Aspect::Expand(hook))?`,
 //!    `ud.element_def_with(owner, name, hook)?`,
-//!    `LoweringRule::new(name, element, decl, Arc::new(body), mark)?`. The
+//!    `LoweringRule::new(name, element, decl, Arc::new(body), mark)?`,
+//!    `PieceDecl::tree(name, element, place, Arc::new(node), docs)?`,
+//!    `PieceCommand::new(element, command, args, Arc::new(shows))?`. The
 //!    method that takes the object records it in the running `register`'s
 //!    record and lends it to the host, which calls it back through the
 //!    extension's entries. A `Sectioning` is lent with its three methods: the
@@ -274,7 +280,10 @@
 //!      a *sequence*, with `len()` and `is_empty()` (no crossing), `get(i)`
 //!      and `iter()` (which cross). `to_vec()` pulls every item into a `Vec`,
 //!      one value per item. The rows of an extension's table are `Rows`,
-//!      a sequence with `len()`, `is_empty()`, `get(i)` and `iter()`.
+//!      the sites of an assembly stage are `Sites`, the records of the
+//!      reference points are `RefPointRecords`, and the reference sites of a
+//!      document with their resolutions are `SiteResolutions`, sequences with
+//!      `len()`, `is_empty()`, `get(i)` and `iter()`.
 //!
 //!    What takes several nodes takes `&Nodes`, and what takes several
 //!    staged nodes takes a `StagedNodes` (`Lowerer::pres`, `Lowering::Emit`,
@@ -287,17 +296,24 @@
 //!     same. Compiled into a program, it is passed as it is; in a
 //!     WebAssembly module, a number that is not an integer and a reserved
 //!     map key (one beginning with `$`, for instance) are refused in a
-//!     call's arguments, in its answer and in a template module's data. In
-//!     both forms the api itself refuses them where it keeps the value as
-//!     data: an item of an extension's table, a presentation node's data
-//!     payload, a diagnostic's data, the data contributed to a service slot.
+//!     call's arguments, in its answer and in a template module's data. A value of a
+//!     template ([`TemplateValue`](lang::rewrites::userdefs::TemplateValue)) holds both
+//!     wherever it crosses, and the JSON Schema that
+//!     [`DefinitionData::entry_schema`](stdlib::features::userdefs::DefinitionData::entry_schema)
+//!     answers has the keys `$ref` and `$defs`. In both forms the api
+//!     itself refuses them where it keeps the value as data: an item of an
+//!     extension's table, a presentation node's data payload, a diagnostic's
+//!     data, the data contributed to a service slot.
 //!     Bytes (`b.digest_input(bytes)`) cross as bytes of any kind: as they
 //!     are compiled into a program, and in a WebAssembly module in two of
 //!     the forms of an artifact's content, a text when they are UTF-8,
 //!     `{"base64": text}` otherwise.
 //! 11. **A diagnostic** a handler reports is the guest's `Diagnostic`, made
 //!     with its constructors (`Diagnostic::note`, `Diagnostic::error`), under
-//!     any identifier, a library condition's included.
+//!     any identifier, a library condition's included. An assembly stage
+//!     reports one with `out.report(diagnostic)?`, at the span of the node
+//!     given to `at`, a node of a tree that the stage made, or without one at
+//!     an empty span over an empty source of no origin.
 //! 12. **A `const` name** is the api's constant, re-exported.
 //!
 //! # The API modules
@@ -325,16 +341,22 @@
 //!
 //! The objects a feature's `register` hands to FLM live in the instance
 //! that made them. Each record-and-lend method records its object in the
-//! running `register`'s record: a stage and a rewrite stage under its name,
-//! an expansion hook and a handler aspect under its element, a rule's body
-//! under the rule's name, a citation provider and a template module under
-//! its name, a late-initialization hook and a finalizer by its position.
-//! When an instance that has not run a feature's `register` must run one of
-//! its handlers, the host first calls the entry `rehearse`: `register` runs
-//! again with a builder that sends nothing (its methods record and answer
-//! `Ok(())`), then each finalizer `register` recorded, likewise; the
-//! instance then finds each object again. `ElementSpec::with`,
-//! `UserDefinition::element_def_with` and `LoweringRule::new` record and
+//! running `register`'s record: a stage, a rewrite stage and an assembly
+//! stage under its name, an expansion hook and a handler aspect under its
+//! element, a rule's body under the rule's name, the object that builds a
+//! piece's node under the piece's name, the object of a command that places
+//! pieces under the command, a citation provider, a
+//! template module and a placeholder function under its name, a late-initialization hook and a
+//! finalizer by its position. When an instance that has not run a feature's
+//! `register` must run one of its handlers, the host first calls the entry
+//! `rehearse`: `register` runs again with a builder that sends nothing (its
+//! methods record and answer `Ok(())`; a module function that takes the
+//! builder, `placing_command` or `piece_command`, answers `Ok(())` and sends
+//! nothing too), then
+//! each finalizer `register` recorded, likewise; the instance then finds
+//! each object again. `ElementSpec::with`,
+//! `UserDefinition::element_def_with`, `LoweringRule::new`,
+//! `PieceDecl::tree` and `PieceCommand::new` record and
 //! lend in every run, a rehearsal's too. A feature's `register` must
 //! declare the same things under the same names, in the same order, every
 //! time it runs with one configuration. A template module's `describe` runs

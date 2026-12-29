@@ -33,15 +33,16 @@
 //!
 //! A definition's *expansion policy* ([`ExpandPolicy`]) says when its use
 //! sites are expanded: `always`, in every plan, or `per-plan` (the default),
-//! as each plan decides. A plan for any backend other than
-//! `latex-recomposed` expands the use sites of every definition, unless its
-//! plan request selects another lowering rule by name. A plan for the
-//! `latex-recomposed` backend keeps the use sites of a `per-plan` definition in
-//! the tree and writes the definition once as a LaTeX definition in the [style
+//! as each plan decides. A plan for any backend other than `latex-recomposed`
+//! expands the use sites of every definition, unless its plan request selects
+//! another lowering rule by name. A plan for the `latex-recomposed` backend
+//! keeps the use sites of a `per-plan` definition in the tree and writes the
+//! definition once as a LaTeX definition in the [style
 //! file](crate::stdlib::backends::latex::style) and each use site as a call of
 //! it; when the definition cannot be written as one LaTeX definition, or its
-//! template needs the characters of an argument, it expands each use site at
-//! lowering instead ([user definitions in the recomposed
+//! template can be lowered only at a use site (for instance because it needs
+//! the characters of an argument), it expands each use site at lowering
+//! instead ([user definitions in the recomposed
 //! LaTeX](crate::guide::rendering#user-definitions-in-the-recomposed-latex)).
 //! The module [`kept`] holds the rules that do this.
 //!
@@ -107,7 +108,8 @@
 //! - [`EXPAND`] (`flm.userdefs.expand`), the rewrite stage
 //!   ([`RewriteStage`](crate::core::stage::RewriteStage): a stage that turns
 //!   one tree into another before the trees are frozen) that expands the use
-//!   sites of the `per-plan` definitions. It publishes its trees in the trees
+//!   sites of the `per-plan` definitions, with every use site that their
+//!   templates hold. It publishes its trees in the trees
 //!   table [`EXPANDED`] (`flm.userdefs.expanded`; a [`TreesTable`], the table
 //!   in which a rewrite stage publishes the trees it produces), which is also
 //!   the
@@ -140,18 +142,18 @@
 //! `always` definition therefore holds `flm.userdefs.expand-always`.
 //!
 //! A `per-plan` definition registers two more rules, for its use sites kept in
-//! the tree (module [`kept`]): `emit-call` ([`emit_call_rule`]), the default on
-//! the `latex-recomposed` backend alone, which writes a kept use site as a call
-//! of the definition and the definition itself into the style file, or expands
-//! the use site instead when the definition is not recomposable or its template
-//! needs the characters of an argument; and
-//! `instantiate-at-lowering` ([`instantiate_at_lowering_rule`]), never a
-//! default, which a plan request selects by name to have each kept use site
-//! expanded at lowering on any backend. Both require `flm.userdefs.kept`, so
-//! selecting either puts the `flm.userdefs.keep` marker into the plan. The rule
-//! selection order ([`SelectedRules`](crate::core::plan::SelectedRules)) puts a
-//! rule marked default on one backend before a rule marked default everywhere,
-//! so the three rules of one definition never compete: `latex-recomposed` gets
+//! the tree (module [`kept`]): `emit-call` ([`emit_call_rule`]), the default
+//! on the `latex-recomposed` backend alone, which writes a kept use site as a
+//! call of the definition and the definition itself into the style file, or
+//! expands the use site instead when the definition is not recomposable or its
+//! template can be lowered only at a use site; and `instantiate-at-lowering`
+//! ([`instantiate_at_lowering_rule`]), never a default, which a plan request
+//! selects by name to have each kept use site expanded at lowering on any
+//! backend. Both require `flm.userdefs.kept`, so selecting either puts the
+//! `flm.userdefs.keep` marker into the plan. The rule selection order
+//! ([`SelectedRules`](crate::core::plan::SelectedRules)) puts a rule marked
+//! default on one backend before a rule marked default everywhere, so the
+//! three rules of one definition never compete: `latex-recomposed` gets
 //! `emit-call` and every other backend gets `expand-in-tree`. A plan that
 //! demands `flm.userdefs.kept` on a backend where a `per-plan` definition's
 //! selected rule is `expand-in-tree` is refused when the plan is built, since
@@ -267,7 +269,7 @@ mod stages;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::model::names::{ElementName, Name};
 use crate::core::registry::{BuildError, CapabilityDef, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::core::stage::TreesTable;
@@ -311,8 +313,7 @@ fn settings() -> SettingsDecl {
     // each kind's default entries are the empty map.
     for kind in ["macros", "environments", "specials"] {
         decl = decl
-            .merge_entries(kind, || Ok(serde_json::Value::Object(serde_json::Map::new())))
-            .remove_false(kind)
+            .collection(kind, Entries::Whole, || Ok(serde_json::Value::Object(serde_json::Map::new())))
             .markup(format!("{kind}.*.content"))
             .markup(format!("{kind}.*.defaults"));
     }

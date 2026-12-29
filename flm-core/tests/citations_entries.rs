@@ -20,6 +20,7 @@ use flm_core::stdlib::features::citations::{
     bibliography_table, CitationAnswer, CitationEntry, CitationPlacement, CitationProvider,
     CitationRequest, CitationResult, CitationsConfig, MarkForm, MissingEntry, ProviderCx, Retrieval, ENTRIES, ENTRY_NUMBER_ROLE, IN_PLACE, MARK_ROLE,
 };
+use flm_core::stdlib::features::headings::TITLE_ROLE;
 use flm_core::stdlib::{StdlibConfig, CHECK_WORKFLOW};
 use flm_core::dump::diag::expect;
 use serde_json::json;
@@ -248,8 +249,8 @@ fn the_bibliography_lists_every_cited_work_in_citation_order_after_the_footnotes
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
     assert_eq!(
         text_of(&run),
-        "X\u{a0}[1,2]. Y\u{b9} W\u{a0}[2].\n\nFootnotes\n---------\n\n\u{b9} Z\u{a0}[3].\n\n\
-         References\n----------\n\n[1] Lamport, 1994\n\n[2] Knuth, TAOCP, \\(x^2\\), online <https://e.org>\n\n\
+        "X\u{a0}[1,2]. Y\u{b9} W\u{a0}[2].\n\nFootnotes\n=========\n\n\u{b9} Z\u{a0}[3].\n\n\
+         References\n==========\n\n[1] Lamport, 1994\n\n[2] Knuth, TAOCP, \\(x^2\\), online <https://e.org>\n\n\
          [3] Shor, 1995"
     );
 }
@@ -263,26 +264,30 @@ fn the_bibliography_is_a_block_holding_a_heading_and_a_labeled_list_identifying_
     assert_eq!(blocks[0].role.as_ref().map(|role| role.as_str()), Some("flm.citations.bibliography"));
     assert_eq!(blocks[0].kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(), ["citations"]);
     let headings: Vec<HeadingPayload> = placed(&run, pres::BLOCK_HEADING);
-    assert_eq!((headings[0].name.as_str(), headings[0].level, headings[0].in_toc), ("citations", 2, false));
+    assert_eq!((headings[0].name.as_str(), headings[0].level, headings[0].in_toc), ("backmatter", 1, false));
     let lists: Vec<ListPayload> = placed(&run, pres::LIST);
     assert_eq!(
         lists[0].kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(),
         ["numbered", "citations", "labeled"]
     );
     assert_eq!(lists[0].entry_anchors, [Some("citation-1".to_string()), Some("citation-2".to_string())]);
-    let labels: Vec<SpanPayload> = placed(&run, pres::SPAN);
+    // The heading's title and its alternate title, then the two labels.
+    let (titles, labels): (Vec<SpanPayload>, Vec<SpanPayload>) = placed(&run, pres::SPAN)
+        .into_iter()
+        .partition(|span: &SpanPayload| span.role.as_ref().is_some_and(|role| role.as_str() == TITLE_ROLE));
+    assert_eq!(titles.len(), 2);
     assert_eq!(labels.len(), 2);
     assert!(labels.iter().all(|label| label.role.as_ref().is_some_and(|role| role.as_str() == ENTRY_NUMBER_ROLE)));
 }
 
 #[test]
-fn the_title_and_its_level_are_configured_and_the_superscript_form_labels_with_bare_numbers() {
+fn the_title_and_its_heading_kind_are_configured_and_the_superscript_form_labels_with_bare_numbers() {
     let config =
-        CitationsConfig::new().heading_title("Bibliography").heading_level(1).mark(MarkForm::Superscript);
+        CitationsConfig::new().heading_title("Bibliography").heading_kind("subsection").mark(MarkForm::Superscript);
     let run = render(&with_config(config, vec![knuth_lamport()]), "X \\cite{a,b}.");
     assert!(identifiers(&run).is_empty(), "{}", run.diagnostics().render_all());
     let text = text_of(&run);
-    assert!(text.ends_with("Bibliography\n============\n\n1 Knuth, 1984\n\n2 Lamport, 1994"), "{text}");
+    assert!(text.ends_with("Bibliography\n------------\n\n1 Knuth, 1984\n\n2 Lamport, 1994"), "{text}");
 }
 
 #[test]

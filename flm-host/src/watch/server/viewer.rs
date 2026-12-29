@@ -2,17 +2,16 @@
 //! [`VIEWER`](super::VIEWER).
 
 use std::io::Read;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
 use tiny_http::Request;
 
-use super::Shared;
 use super::http::reply;
 use super::stream::frame;
 use crate::author_settings::AuthorSettingsError;
 use crate::watch::editor::{Chosen, Editors};
-use crate::watch::viewer::{ViewerError, ViewerFile};
+use crate::watch::viewer::{SharedViewer, ViewerError, ViewerFile};
 
 /// The largest body, in bytes, of a request to [`VIEWER`](super::VIEWER); a longer body is
 /// answered with `400`.
@@ -28,7 +27,13 @@ pub(super) struct Viewer<'v> {
     pub(super) preferred: bool,
 }
 
-impl Viewer<'_> {
+impl<'v> Viewer<'v> {
+    /// The viewer settings `file`, as a server reads them whose command line's editor still
+    /// counts while `preferred` holds `true`.
+    pub(super) fn seen(file: &'v ViewerFile, preferred: &AtomicBool) -> Viewer<'v> {
+        Viewer { file, preferred: preferred.load(Ordering::SeqCst) }
+    }
+
     /// The editor a place opens in, among `editors` ([`Editors::choose`]): the one the
     /// command line asks for while it counts and while it is available, else the one of the
     /// viewer settings.
@@ -76,9 +81,11 @@ impl Viewer<'_> {
     }
 }
 
-/// Answers a request to change the viewer settings: see the [module
-/// documentation](super), "The viewer settings".
-pub(super) fn change(shared: &Shared, mut request: Request) {
+/// Answers a request to change the viewer settings `viewer`, those of a server whose
+/// editors are `editors` and whose command line's editor still counts while `preferred`
+/// holds `true`: see the [module documentation](super), "The viewer settings". A change
+/// that chooses an editor sets `preferred` to `false`.
+pub(super) fn change(viewer: &SharedViewer, editors: &Editors, preferred: &AtomicBool, mut request: Request) {
     let mut body = Vec::new();
     let read = request.as_reader().take(VIEWER_BODY_LIMIT + 1).read_to_end(&mut body);
     let changes = read.ok().filter(|_| body.len() as u64 <= VIEWER_BODY_LIMIT).and_then(|_| match serde_json::from_slice(&body) {
@@ -90,12 +97,12 @@ pub(super) fn change(shared: &Shared, mut request: Request) {
         reply(request, 400, Some("text/plain"), None, reason.as_bytes());
         return;
     };
-    let mut lock = shared.viewer.lock();
-    let names = shared.seen(lock.file()).names(&shared.editors);
+    let mut lock = viewer.lock();
+    let names = Viewer::seen(lock.file(), preferred).names(editors);
     match lock.change(&changes, &names) {
         Ok(()) => {
             if changes.contains_key("editor") {
-                shared.preferred.store(false, Ordering::SeqCst);
+                preferred.store(false, Ordering::SeqCst);
             }
             // Told before the viewer settings are let go, so that the pages of every server
             // are told every change in its order and a stream that opens meanwhile misses
@@ -116,9 +123,9 @@ pub(super) fn change(shared: &Shared, mut request: Request) {
     }
 }
 
-/// Sends this server's pages the message `viewer`, for the viewer settings `file` after a
-/// change, made through this server or another; called while the viewer settings are locked.
-pub(super) fn tell(shared: &Shared, file: &ViewerFile) {
-    let message = frame("viewer", &Value::Object(shared.seen(file).fields(&shared.editors)));
-    shared.state().send(&message);
+/// The message `viewer`, framed, that a server whose editors are `editors` sends its pages
+/// for the viewer settings `viewer` after a change, made through this server or another;
+/// made while the viewer settings are locked, and sent before they are let go.
+pub(super) fn tell(viewer: &Viewer<'_>, editors: &Editors) -> String {
+    frame("viewer", &Value::Object(viewer.fields(editors)))
 }

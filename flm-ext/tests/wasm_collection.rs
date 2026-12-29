@@ -16,12 +16,14 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::FlmRegistry;
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_ext::wasm::{Collection, WasmEngine, WasmHost, WasmSettings};
 use flm_ext::{ExtensionLoader, Manifest, MemoryFiles, MemorySource};
 use serde_json::{json, Value};
@@ -79,7 +81,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demand: &str) -> Run {
         .expect("the tree parses");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }

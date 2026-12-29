@@ -14,7 +14,7 @@
 //!
 //! # Commands
 //!
-//! The program has eight commands, and a short form. For each command except `flm dump`,
+//! The program has the following commands, and a short form. For each command except `flm dump`,
 //! the arguments are parsed into the type given in parentheses below, and [`Cli`] is the
 //! whole parsed command line.
 //!
@@ -37,14 +37,20 @@
 //!   writes them. With `--final`, the program builds final files, with the defaults of
 //!   `flm render`: no preview is served, the pages carry no place in the source unless the
 //!   document's own settings ask for it, and each build stops at the document's errors.
+//! - `flm lsp` runs a language server, a program that an editor or an AI agent starts and
+//!   that communicates with it over standard input and output, with the Language Server
+//!   Protocol ([`LspArgs`]). For the FLM files that are open in the editor, the server
+//!   sends the problems that `flm check` reports, and provides the documentation of
+//!   commands, the definitions of labels and terms and the references to them, the outline
+//!   of a file, and completions. The command exists under the cargo feature `lsp`.
 //! - `flm schema` prints the JSON Schema of the manifest of an extension or of the front
 //!   matter of a document, with which a text editor can check these files ([`SchemaArgs`]).
 //! - `flm info [PATH…]` describes the environment in which a document is processed (the
 //!   packages, the features and the commands defined in them, the settings and the
 //!   workflows) as pages of documentation, printed as text or as JSON ([`InfoArgs`]).
 //! - `flm cache list` and `flm cache clean` list and remove the data of the program's
-//!   cache, in which `flm render`, `flm check` and `flm watch` keep the results of costly
-//!   work ([`CacheArgs`]).
+//!   cache, in which `flm render`, `flm check`, `flm watch` and `flm lsp` keep the results
+//!   of costly work ([`CacheArgs`]).
 //! - `flm dump FILE` processes one file with `flm_core` alone and prints one view of the
 //!   result as JSON, for inspection. The module [`dump`] describes its arguments and exit
 //!   statuses.
@@ -117,24 +123,29 @@
 //! published there, and `cargo install --path flm` installs it from a checkout of the
 //! repository.
 //!
-//! The crate has three cargo features, all on by default:
+//! The crate has four cargo features, all on by default:
 //!
 //! - `js`: the program runs extensions written in JavaScript.
 //! - `wasm`: the program runs extensions compiled to WebAssembly.
 //! - `bundled-extensions`: the program includes the extensions shipped with FLM, from the
 //!   crate `flm-extensions`, so that a document can use them without installing them.
+//! - `lsp`: the program has the command `flm lsp`.
 //!
 //! A program built without `js` or `wasm` refuses an extension that needs the missing
 //! engine. Without `bundled-extensions`, [`shipped_extensions`] returns no extension, and
 //! a document can use only the extensions installed in the folders in which the program
 //! looks for extensions, such as the sibling folder `_flmextensions` of the document.
+//! Without `lsp`, `lsp` is not the name of a command, and `flm lsp` is the short form for a
+//! document named `lsp`.
 //!
 //! # Standard output and standard error
 //!
 //! The program writes on standard output only what the command produces: the output of
-//! `flm render`, a schema, the pages of `flm info`, or the help text requested with
-//! `--help`. It writes on standard error the problems found, the usage text for an invalid
-//! command line, and, under `-v`, log lines that describe what the program does.
+//! `flm render`, a schema, the pages of `flm info`, the messages of the protocol of `flm
+//! lsp`, or the help text requested with `--help`. It writes on standard error the problems
+//! found (except `flm lsp`, which sends the problems of a document to the editor), the usage
+//! text for an invalid command line, and, under `-v`, log lines that describe what the
+//! program does.
 //!
 //! While `flm render` or `flm check` builds a document, and standard error is a terminal,
 //! the program shows the progress of the build on one line of standard error, which is
@@ -182,17 +193,23 @@
 //! cannot be started, or when the program does not work with the app
 //! ([`Carried::works_with_app`]).
 //!
+//! `flm lsp` exits with 0 when the client (the editor that started it) asks it to shut down
+//! and then to exit, with the request `shutdown` and the notification `exit` of the protocol.
+//! It exits with 1 when the session ends in any other way: the client sends `exit` without
+//! `shutdown`, or the connection is closed or fails before `exit`. It exits with 2 when it
+//! cannot start.
+//!
 //! `flm --help` and `flm --version` exit with 0. An invalid command line, including an
 //! empty one, exits with 2.
 //!
 //! On Unix, when a signal asks the program to end (the interrupt sent by Ctrl+C, the quit
 //! signal sent by `Ctrl+\`, the hang-up sent when the terminal closes, or `SIGTERM`), the
 //! program first stops the programs that extensions started, such as `latexmk` under
-//! `-p pdf-latex`. Then `flm render`, `flm check` and `flm watch` end by this signal, in
-//! the same way as a program that does not handle it: a shell reports the status 128 plus
-//! the number of the signal, for instance 130 for Ctrl+C. For `flm watch`, the interrupt
-//! is an exception: it ends `flm watch` with status 0. A signal that is ignored when the
-//! program starts stays ignored, for instance the hang-up under `nohup`.
+//! `-p pdf-latex`. Then `flm render`, `flm check`, `flm lsp` and `flm watch` end by this
+//! signal, in the same way as a program that does not handle it: a shell reports the
+//! status 128 plus the number of the signal, for instance 130 for Ctrl+C. For `flm watch`,
+//! the interrupt is an exception: it ends `flm watch` with status 0. A signal that is
+//! ignored when the program starts stays ignored, for instance the hang-up under `nohup`.
 
 mod app;
 mod args;
@@ -200,6 +217,8 @@ mod cache;
 mod cache_command;
 pub mod dump;
 mod info;
+#[cfg(feature = "lsp")]
+mod lsp;
 mod opener;
 pub mod preview;
 mod progress;
@@ -226,13 +245,16 @@ use flm_host::bundled::Bundled;
 use flm_host::files::system::to_system;
 use flm_host::files::{BuildFiles, DiskFiles, FileRead};
 use flm_host::output::{NamedFile, OutputError, Sink};
-use flm_host::report::{self, ContentOffsets, Record, RecordSeverity};
-use flm_host::session::{Built, PrepareError, PrepareErrorKind, Prepared, Problem, build, prepare};
+use flm_host::place::{ContentOffsets, Problem};
+use flm_host::report::{self, Record, RecordSeverity};
+use flm_host::session::{Built, PrepareError, PrepareErrorKind, Prepared, build, prepare};
 use flm_host::watch::written::Written;
 
 pub use args::{AppArgs, BuildArgs, Cli, Command, DocumentOptions, InfoArgs, RenderArgs, WatchArgs, default_math};
 pub use cache_command::{CacheAction, CacheArgs, CacheCleanArgs, CacheListArgs};
 pub use info::text_problems;
+#[cfg(feature = "lsp")]
+pub use lsp::{LspArgs, NetworkUse};
 pub use opener::BROWSER_VARIABLE;
 pub use schema::{SchemaArgs, SchemaOf};
 
@@ -251,8 +273,21 @@ const PROGRAM_FAILURE: u8 = 3;
 /// one of these, [`run`] parses the command line as the short form `flm INPUT`
 /// ([`short_form`]). A leading `--json-messages` ([`JSON_MESSAGES`]) is skipped when `run`
 /// looks for the first argument.
-const LEADING_NAMES: [&str; 11] =
-    ["watch", "render", "check", "app", "schema", "info", "cache", "help", "--help", "-h", "--version"];
+const LEADING_NAMES: &[&str] = &[
+    "watch",
+    "render",
+    "check",
+    "app",
+    #[cfg(feature = "lsp")]
+    "lsp",
+    "schema",
+    "info",
+    "cache",
+    "help",
+    "--help",
+    "-h",
+    "--version",
+];
 
 /// The option that makes the program write JSON records on standard error
 /// ([`Reporter::Json`]), accepted before or after the command's name.
@@ -544,8 +579,8 @@ pub fn shipped_extensions() -> Bundled {
 /// as text or, under `--json-messages`, as JSON records (see [Standard output and standard
 /// error](crate#standard-output-and-standard-error)).
 ///
-/// For `flm render`, `flm check` and `flm watch`, `run` sets up the handling of the signals
-/// that ask the program to end, for the whole process.
+/// For the commands that build documents, such as `flm render`, `run` sets up the handling of
+/// the signals that ask the program to end, for the whole process.
 pub fn run(args: impl IntoIterator<Item = OsString>, carried: Carried) -> ExitCode {
     let args: Vec<OsString> = args.into_iter().collect();
     if args.first().is_some_and(|first| first == "dump") {
@@ -593,6 +628,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>, carried: Carried) -> ExitCo
         Command::Render(render_args) => render(&render_args, &carried, &opener::open_file),
         Command::Check(build_args) => check(&build_args, &carried),
         Command::App(app_args) => app::app(&app_args, &carried),
+        #[cfg(feature = "lsp")]
+        Command::Lsp(lsp_args) => lsp::run(lsp_args, carried),
         Command::Schema(schema_args) => schema::run(&schema_args, &carried),
         Command::Info(info_args) => info::run(&info_args, &carried),
         Command::Cache(cache_args) => cache_command::run(&cache_args),

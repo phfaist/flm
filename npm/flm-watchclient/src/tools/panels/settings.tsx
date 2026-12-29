@@ -65,6 +65,8 @@ function describedControl(state: SettingsState, row: Described, path: Path): Con
     }
     case 'switch':
       return { kind: 'switch' };
+    case 'member':
+      return { kind: 'member', entry: row.entry };
     case 'number': {
       const own = controlOf(state.schema, schemaAt(state.schema, path));
       return { kind: 'number', integer: own.kind === 'number' && own.integer };
@@ -98,6 +100,8 @@ function rowMatches(state: SettingsState, query: string, described: DescribedRow
       return matches(query, row.label, ...described.features);
     case 'packages':
       return matches(query, labelOf(described), keyOf(path), ...textsOf(valueAt(state.frontMatter, path)));
+    case 'member':
+      return matches(query, labelOf(described).replace(/`/g, ''), keyOf(path), row.entry);
     default:
       return matches(query, labelOf(described).replace(/`/g, ''), keyOf(path));
   }

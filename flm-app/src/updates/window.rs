@@ -192,7 +192,7 @@ fn navigate(app: &AppHandle, address: &Url, page: &Url) -> bool {
         Request::Outside => match outside(address) {
             Destination::Elsewhere => open_in_browser(app, address),
             Destination::Refused => refuse(app, address),
-            Destination::Preview | Destination::HelpBrowser | Destination::Blank => {}
+            Destination::Preview | Destination::HelpBrowser | Destination::Preferences | Destination::Blank => {}
         },
     }
     false

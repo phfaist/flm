@@ -11,7 +11,8 @@
 //! in order: the import of the names every body uses (`prelude`), the
 //! imports of the types its signatures name from other modules, then its
 //! re-exports (`pub use crate::api::a::b::{…}` for every data type, unit enum
-//! and constant it defines; `pub use crate::guest::hand::a_b::{…}` for every
+//! and constant it defines that is offered to a script or is in
+//! `GUEST_REEXPORTED`; `pub use crate::guest::hand::a_b::{…}` for every
 //! type of `GUEST_OWN` and every extension trait it defines, and every type
 //! `GUEST_ADDED` adds to it; `pub use
 //! crate::guest::<home>::X;` for an item it re-exports from another module),
@@ -73,7 +74,8 @@
 //!
 //! On `FeatureBuilder`, whose kind is rehearsable, a method answers `Ok(())`
 //! without a request when the builder is a rehearsal's (its handle `None`),
-//! before either body. An extra with a stub of its own (`Lowerer::pres_tree`)
+//! before either body; so does a module function that takes the builder
+//! (`placing_command`), which sends the builder's handle the guard bound. An extra with a stub of its own (`Lowerer::pres_tree`)
 //! forwards to the module's function of its name, the receiver first.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,10 +145,12 @@ fn methods(item: &Item) -> &[Function] {
     }
 }
 
-/// Whether an item is offered to a script, and so to the guest (its row is
-/// not [`Ts::NotOffered`]).
+/// Whether an item is offered to the guest: offered to a script (its row is
+/// not [`Ts::NotOffered`]), or re-exported for the guest alone
+/// (`GUEST_REEXPORTED`).
 fn offered(item: &Item) -> bool {
     mapping::row(&item.name).is_none_or(|row| row.ts != Ts::NotOffered)
+        || mapping::GUEST_REEXPORTED.contains(&item.name.as_str())
 }
 
 /// A signature in the guest's types.
@@ -806,7 +810,13 @@ impl Typed {
                     "the borrowed façade `{name}` of `{display}` is of the guest's own type `{bare}`: the method must have a hand arm with a \
                      typed body (`HAND_ARMS`)"
                 );
-                format!("{}.handle", typed_name(name))
+                // The handle of a rehearsable façade (the builder) is the
+                // one the function's guard bound ([`function_item`]).
+                if mapping::kind_of(bare).is_some_and(|row| row.rehearsable) {
+                    format!("{}_handle", typed_name(name))
+                } else {
+                    format!("{}.handle", typed_name(name))
+                }
             }
         };
         let passed: Vec<String> = plan
@@ -1021,7 +1031,7 @@ fn methods_block(surface: &Surface<'_>, module: &Module, item: &Item, kind: &'st
         if mapping::is_excluded(name, &method.name) || is_guest_hand(name, &method.name) {
             continue;
         }
-        if method.is_constructor() {
+        if method.is_associated() {
             let sig = surface.sig(method, used);
             let function = format!("{name}::{}", method.name);
             let request = format!("abi::call_module(\"{}\", \"{function}\", {})", module.path, sig.args());
@@ -1230,7 +1240,7 @@ fn kindless(surface: &Surface<'_>, module: &Module, item: &Item, indent: &str, u
     let _ = writeln!(out, "{indent}pub enum {name} {{}}");
     let inner = format!("{indent}    ");
     let mut body = Vec::new();
-    for method in methods(item).iter().filter(|method| method.is_constructor() && !mapping::is_excluded(name, &method.name)) {
+    for method in methods(item).iter().filter(|method| method.is_associated() && !mapping::is_excluded(name, &method.name)) {
         let sig = surface.sig(method, used);
         let function = format!("{name}::{}", method.name);
         let request = format!("abi::call_module(\"{}\", \"{function}\", {})", module.path, sig.args());
@@ -1260,9 +1270,20 @@ fn function_item(surface: &Surface<'_>, module: &Module, item: &Item, function: 
         }
         None => surface.sig(function, used),
     };
-    let request = format!("abi::call_module(\"{}\", \"{}\", {})", module.path, function.name, sig.args());
+    // A function that takes the builder answers `Ok(())` without a request
+    // when the builder is a rehearsal's, as the builder's methods do; its
+    // guard binds the builder's handle, which both bodies send.
+    let mut values = sig.arg_values();
+    let guard = function.params.iter().position(|param| mapping::is_rehearsable(&param.ty)).map(|i| {
+        let name = &sig.params[i].0;
+        assert_eq!(name, &function.params[i].name, "the guest's parameters of `{}` must be the api's, in order", function.name);
+        assert_eq!(sig.output, "Result<(), ExtError>", "a function that takes a builder must answer nothing: `{}`", function.name);
+        values[i] = format!("handle_to_value({name}_handle)");
+        format!("let Some({name}_handle) = {name}.handle else {{ return Ok(()) }};")
+    });
+    let request = format!("abi::call_module(\"{}\", \"{}\", vec![{}])", module.path, function.name, values.join(", "));
     let typed = module_typed(module, None, function, &function.name, &sig);
-    function_text(&sig, &item.doc, &request, &typed, None, "", indent)
+    function_text(&sig, &item.doc, &request, &typed, guard.as_deref(), "", indent)
 }
 
 /// The counts of the output: its structs, the methods of its impl blocks

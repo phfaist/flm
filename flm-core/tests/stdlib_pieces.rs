@@ -17,14 +17,17 @@ use techy::error::Severity;
 
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::FlmRegistry;
-use flm_core::core::run::{Externals, MissingEntry, Run, RunOptions};
+use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::pieces::{self, PiecesRenderOptions};
 use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT};
+use flm_core::stdlib::features::numbering::OutsideDocument;
+use flm_core::stdlib::features::xnotes;
 use flm_core::stdlib::features::blocks::Blocks;
+use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig};
 use flm_core::stdlib::{StdlibConfig, check_feature};
 
-use common::pieces::{Content, TestPiece, registry};
+use common::pieces::{Content, TestPiece, registry, registry_under};
 use common::stdlib::reports;
 
 // ---------------------------------------------------------------------------------------------
@@ -185,54 +188,130 @@ fn a_piece_holding_another_features_elements_is_lowered_by_that_features_rules()
     assert_eq!(out, "Body.\n\nFirst paragraph.\n\nSecond one, bold.\n");
 }
 
-/// For a piece holding `source`: the text the run prints, and the table each
-/// diagnostic names, in the order reported, each with its identifier and
-/// severity.
-fn print_list_piece(source: &'static str) -> (String, Vec<(String, Severity, String)>) {
-    let registry = registry(vec![TestPiece::after("list", Content::Source(source))]);
+/// For a piece holding `source`: the text the run prints, and each
+/// diagnostic, in the order reported, with its identifier, its severity and
+/// the reference kind it names (for `flm.numbering.outside-document`; empty
+/// for any other).
+fn print_piece(source: &'static str) -> (String, Vec<(String, Severity, String)>) {
+    let registry = registry(vec![TestPiece::after("value", Content::Source(source))]);
     let run = render(&registry, &["Body."], &Overrides::none());
     let reported = run
         .diagnostics()
         .iter()
         .map(|d| {
-            let table = d
+            let kind = d
                 .data()
-                .downcast_ref::<MissingEntry>()
-                .map(|condition| condition.table.clone())
+                .downcast_ref::<OutsideDocument>()
+                .map(|condition| condition.kind.clone())
                 .unwrap_or_default();
-            (d.identifier().to_string(), d.severity(), table)
+            (d.identifier().to_string(), d.severity(), kind)
         })
         .collect();
     (printed(&run), reported)
 }
 
-/// A missing entry of `table`, as [`print_list_piece`] lists it.
-fn missing_entry(table: &str) -> (String, Severity, String) {
-    ("flm.run.missing-entry".to_string(), Severity::Error, table.to_string())
+/// A numbered point of the reference kind `kind` outside the document, as
+/// [`print_piece`] lists it.
+fn outside(kind: &str) -> (String, Severity, String) {
+    ("flm.numbering.outside-document".to_string(), Severity::Error, kind.to_string())
 }
 
 #[test]
-fn a_bulleted_list_inside_a_piece_has_no_anchors_and_reports_the_missing_entry() {
-    // A list item is a reference point. A rule inside a value looks its entry
-    // up by the value's own address, which the document-scope anchors table
-    // does not hold: the items print, and the list reports the missing entry
-    // once. (Content of the document shown in a piece — an xnote's in its
-    // list — is pointed at rather than copied, and finds its entries.)
+fn a_bulleted_list_inside_a_piece_has_no_anchors_and_is_not_reported() {
+    // A list item is a reference point. A point inside a value has no
+    // anchor, since nothing can link to it, and nothing reports it: the items
+    // print without a diagnostic. (Content of the document shown in a piece —
+    // an xnote's in its list — is pointed at rather than copied, and finds its
+    // entries.)
     let (out, reported) =
-        print_list_piece("\\begin{itemize}\\item One\\item Two\\end{itemize}");
+        print_piece("\\begin{itemize}\\item One\\item Two\\end{itemize}");
     assert_eq!(out, "Body.\n\n• One\n\n• Two\n");
-    assert_eq!(reported, [missing_entry("flm.anchors")]);
+    assert!(reported.is_empty(), "{reported:?}");
 }
 
 #[test]
-fn a_numbered_list_inside_a_piece_has_no_numbers_and_reports_both_missing_entries() {
-    // As above, and the counters table holds no number for the value's items
-    // either: the items print unnumbered, and the list reports each table's
-    // missing entry once.
+fn a_heading_that_is_not_numbered_inside_a_piece_is_written_without_a_diagnostic() {
+    // A heading is a reference point: inside a value it has no anchor, and
+    // nothing reports it. The heading is written as in the content.
+    for source in ["\\paragraph{Heading} Text.", "\\paragraph*{Heading} Text."] {
+        let (out, reported) = print_piece(source);
+        assert!(out.contains("Heading"), "{source}: {out}");
+        assert!(reported.is_empty(), "{source}: {reported:?}");
+    }
+}
+
+#[test]
+fn a_numbered_list_inside_a_piece_has_no_numbers_and_reports_each_item() {
+    // As above, and the counters table holds no number for the value's items,
+    // which copy no item of the document: the items print unnumbered, and
+    // each is reported once.
     let (out, reported) =
-        print_list_piece("\\begin{enumerate}\\item One\\item Two\\end{enumerate}");
+        print_piece("\\begin{enumerate}\\item One\\item Two\\end{enumerate}");
     assert_eq!(out, "Body.\n\nOne\n\nTwo\n");
-    assert_eq!(reported, [missing_entry("flm.counters"), missing_entry("flm.anchors")]);
+    assert_eq!(reported, [outside("item"), outside("item")]);
+}
+
+#[test]
+fn a_numbered_equation_inside_a_piece_has_no_number_and_is_reported() {
+    let (out, reported) = print_piece("\\begin{equation}x = 1\\end{equation}");
+    assert!(!out.contains("(1)"), "{out}");
+    assert_eq!(reported, [outside("equation")]);
+    // The starred form is not numbered: written without a report.
+    let (_, reported) = print_piece("\\begin{equation*}x = 1\\end{equation*}");
+    assert!(reported.is_empty(), "{reported:?}");
+}
+
+#[test]
+fn a_theorem_of_a_numbered_kind_inside_a_piece_has_no_number_and_is_reported() {
+    let (out, reported) = print_piece("\\begin{theorem}A statement.\\end{theorem}");
+    assert!(out.contains("Theorem"), "{out}");
+    assert!(!out.contains("Theorem 1"), "{out}");
+    assert_eq!(reported, [outside("theorem")]);
+}
+
+#[test]
+fn a_numbered_heading_inside_a_piece_has_no_number_and_is_reported_once() {
+    // Under a configuration that numbers every heading. The heading's number
+    // is asked for once, though the rule writes it in three places.
+    let config = StdlibConfig::new().headings(HeadingsConfig::new().numbering(HeadingNumbering::AllNumbered));
+    let registry = registry_under(config, vec![TestPiece::after("notes", Content::Source("\\section{Inside} Text."))]);
+    let run = render(&registry, &["\\section{Body} Text."], &Overrides::none());
+    assert_eq!(reports(&run), [("flm.numbering.outside-document".to_string(), Severity::Error)]);
+    let out = printed(&run);
+    assert!(out.contains("1 Body") || out.contains("1. Body"), "{out}");
+    assert!(!out.contains("2 Inside") && !out.contains("1 Inside"), "{out}");
+}
+
+#[test]
+fn the_conditions_of_a_number_and_of_a_note_inside_a_piece_name_what_the_author_wrote() {
+    let registry = registry(vec![TestPiece::after(
+        "notes",
+        Content::Source("A\\footnote{f}.\n\n\\begin{equation}x\\end{equation}"),
+    )]);
+    let run = render(&registry, &["Body."], &Overrides::none());
+    assert_eq!(
+        reports(&run),
+        [
+            ("flm.xnotes.outside-document".to_string(), Severity::Error),
+            ("flm.numbering.outside-document".to_string(), Severity::Error),
+        ]
+    );
+    let note = run.diagnostics().iter().find_map(|d| d.data().downcast_ref::<xnotes::OutsideDocument>());
+    assert_eq!(note.map(|condition| condition.name.as_str()), Some("\\footnote"));
+    let number = run.diagnostics().iter().find_map(|d| d.data().downcast_ref::<OutsideDocument>());
+    assert_eq!(number.map(|condition| condition.kind.as_str()), Some("equation"));
+}
+
+#[test]
+fn a_copy_of_the_document_shows_the_numbers_of_what_it_copies() {
+    // A value copying the document's content finds each numbered point of
+    // the document at its place: its equation and its list items show the
+    // document's numbers, and nothing is reported.
+    let document = "\\begin{equation}x = 1\\end{equation}\n\n\\begin{enumerate}\\item One\\end{enumerate}";
+    let body = print(Vec::new(), &[document]);
+    assert!(body.contains("(1)"), "{body}");
+    let out = print(vec![TestPiece::after("again", Content::CopyOfFirstTree)], &[document]);
+    assert_eq!(out, format!("{body}\n{body}"));
 }
 
 #[test]
@@ -334,7 +413,7 @@ fn a_registry_declaring_no_piece_prints_what_it_printed_before() {
     assert_eq!(printed(&run), printed(&with));
     assert!(pieces::selected_pieces(&without, &PiecesRenderOptions::default(), &"text".into(), false).is_empty());
     // The standard package itself declares the list of footnotes, the
-    // bibliography and the metadata's three pieces, which a document holding
+    // bibliography and the pieces of the metadata, which a document holding
     // no footnote, no citation and no metadata leaves empty: nothing is placed.
     let standard = render(&common::stdlib::registry(StdlibConfig::new()), &texts, &Overrides::none());
     assert_eq!(printed(&standard), printed(&with));

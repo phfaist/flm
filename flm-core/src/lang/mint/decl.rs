@@ -152,6 +152,80 @@ impl TackOnField {
     }
 }
 
+/// The declaration of one **key** of a key-value argument
+/// ([`ArgStdKind::KeyVals`]): its name, the declaration of its value, and its
+/// documentation.
+///
+/// The value is declared as an argument ([`ArgDef`]), so that everything an
+/// argument declares is available for it: the parser that reads it, its
+/// parsing mode, its layout, an opaque wrapper, scoped packages, state events
+/// and a role. [`KeyValsKey::new`] declares a value in the default form
+/// ([`ArgStdKind::KeyValue`]): one `{…}` group, or the content up to the next
+/// comma. The name of the value's declaration is not used: the value is read
+/// by the name of its key.
+///
+/// The declaration says how the value is read where the key is written with
+/// `=`. It does not say whether the key may be written without a value, nor
+/// what a value may be: the construct that declares the argument checks both
+/// when it reads the entries ([`key_vals_argument`](super::key_vals_argument)).
+/// A key that the argument does not declare is reported for every construct
+/// alike ([the check of the keys](super::keyvals#the-check-of-the-keys)).
+///
+/// Settings given as data declare a key in the structured syntax `key-vals`
+/// of its argument ([the kind as data](ArgStdKind#the-kind-as-data)).
+///
+/// ```
+/// use flm_core::lang::mint::{ArgDef, ArgStdKind, KeyValsKey};
+/// use flm_core::techy::latexlike::Mode;
+///
+/// // `[alt={A plot}, formula=x+y]`: `formula` is read in mathematics mode.
+/// let options = ArgDef::named(
+///     "options",
+///     ArgStdKind::KeyVals {
+///         plain_form: false,
+///         keys: vec![
+///             KeyValsKey::new("alt").docs("A text that stands for the picture."),
+///             KeyValsKey::new("formula").value(ArgDef::new(ArgStdKind::KeyValue).mode(Mode::Math)),
+///         ],
+///         additional_keys: false,
+///     },
+/// );
+/// assert_eq!(options.kind.description(), "an optional `[key=value,…]` group");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyValsKey {
+    /// The key's name, as it is written before the `=`, distinct from the
+    /// names of the other keys of its argument.
+    pub name: String,
+    /// The declaration of the key's value.
+    pub value: ArgDef,
+    /// Documentation of the key. The library does not act on it; the
+    /// registry keeps it with the declaration
+    /// ([`FlmRegistry::declarations`](crate::core::registry::FlmRegistry::declarations))
+    /// for a program that describes what an author may write.
+    pub docs: String,
+}
+
+impl KeyValsKey {
+    /// Declares the key `name`, whose value is read in the default form
+    /// ([`ArgStdKind::KeyValue`]) and laid out inline.
+    pub fn new(name: impl Into<String>) -> KeyValsKey {
+        KeyValsKey { name: name.into(), value: ArgDef::new(ArgStdKind::KeyValue), docs: String::new() }
+    }
+
+    /// Builder: sets the declaration of the key's value.
+    pub fn value(mut self, value: ArgDef) -> KeyValsKey {
+        self.value = value;
+        self
+    }
+
+    /// Builder: sets the key's documentation.
+    pub fn docs(mut self, docs: impl Into<String>) -> KeyValsKey {
+        self.docs = crate::kept_docs(docs);
+        self
+    }
+}
+
 /// How the [block-structure pass](crate::lang::rewrites::blocks) lays out an
 /// argument's content: as inline
 /// content, as a region of blocks, or as whichever of the two the content
@@ -278,10 +352,11 @@ pub struct ArgDef {
     ///
     /// The wrapper is placed around whatever the argument's reader read, for
     /// every kind and for a parser of one's own. The reader of a
-    /// characters-only group ([`ArgStdKind::CharsGroup`]) places one by
-    /// construction, whatever this field says. A verbatim argument places its
-    /// content under a verbatim group, which the block-structure pass carries
-    /// over in the same way.
+    /// characters-only group ([`ArgStdKind::CharsGroup`]) and that of a
+    /// comma-separated argument of plain characters ([`ArgStdKind::CommaList`]
+    /// with `chars`) place one by construction, whatever this field says. A
+    /// verbatim argument places its content under a verbatim group, which the
+    /// block-structure pass carries over in the same way.
     ///
     /// An argument declared with an opaque wrapper may not take a layout other
     /// than [`ArgLayout::Inline`]; minting reports one as
@@ -815,7 +890,8 @@ impl BodyDef {
 }
 
 /// How an element is written in the source: as a macro, an environment, a
-/// file-inclusion macro, a special character sequence, or not at all.
+/// file-inclusion macro, a placing command, a special character sequence, or
+/// not at all.
 ///
 /// Each form holds its list of argument declarations ([`ArgDef`]), and an
 /// environment also holds a body declaration ([`BodyDef`]). A syntax the
@@ -824,6 +900,12 @@ impl BodyDef {
 /// ([`FlmArgumentParser`], [`FlmBodyParser`]), with its name, layout,
 /// documentation, mode and scoped packages declared like any other. Only these
 /// declarations reach techy: minting builds every specification from them.
+///
+/// Two forms are never written in a document: [`SyntaxDef::Synthesized`], an
+/// element whose nodes take no argument, and [`SyntaxDef::Unwritten`], an
+/// element whose nodes take arguments. A program builds the nodes of either
+/// form, and only those of the second are stored in a serialized tree by the
+/// identity of their specification.
 #[derive(Debug, Clone)]
 pub enum SyntaxDef {
     /// A macro taking the given arguments, registered under each of the
@@ -855,6 +937,18 @@ pub enum SyntaxDef {
         /// The arguments, in the order they are written.
         args: Vec<ArgDef>,
     },
+    /// A placing command: a macro whose node places a tree of the document,
+    /// written as a macro with the given arguments. The macro is registered
+    /// under each of the declaration's names and parsed by the language's own
+    /// parser of placing commands ([`crate::lang::placing`]), which reads the
+    /// arguments as for [`SyntaxDef::Macro`] and gives the node the mark of a
+    /// placing node. A feature declares a placing command through
+    /// [`crate::stdlib::placing`], which also declares its element and its
+    /// lowering rule.
+    Placing {
+        /// The arguments, in the order they are written.
+        args: Vec<ArgDef>,
+    },
     /// A special character sequence with the given trigger and arguments. The
     /// declaration lists no name: the trigger is how the sequence is written.
     Specials {
@@ -863,27 +957,88 @@ pub enum SyntaxDef {
         /// The arguments, in the order they are written.
         args: Vec<ArgDef>,
     },
-    /// No syntax: the element is never parsed, and only a rewrite or a
-    /// lowering stage creates nodes of it, such as a heading's number or a
-    /// pointer to another node's argument. The declaration lists no name.
+    /// No syntax, and nodes that take no declared argument: the element is
+    /// never parsed, and a program creates each of its nodes with a
+    /// specification that it makes from the element value
+    /// ([`FlmSynthesizedSpec::new`](super::FlmSynthesizedSpec::new)). Rewrite
+    /// stages, lowering rules, stages that build a synthesized value (a tree
+    /// held outside the document's trees), assembly stages and the functions
+    /// that build the node of a piece create such nodes, such as a heading's
+    /// number, a pointer to another node's argument, or the marker of a list
+    /// ([`marker_node`](crate::stdlib::backends::pieces::marker_node)). The
+    /// declaration lists no name.
+    ///
+    /// What differs from [`SyntaxDef::Unwritten`]:
+    ///
+    /// - A node holds at most one run of content, in a content slot whose
+    ///   name the program that builds the node gives, and it can carry a
+    ///   payload ([`SynthesizedPiece`](crate::lang::copy::SynthesizedPiece),
+    ///   which [`copy_pieces_into_value`](crate::lang::copy::copy_pieces_into_value)
+    ///   builds).
+    /// - A serialized tree records the element of such a node by the element's
+    ///   name alone, and the node is read back only if that name has one
+    ///   element value in the registry that reads it
+    ///   ([`FlmRegistry::element_value`](crate::core::registry::FlmRegistry::element_value)).
     Synthesized,
+    /// No syntax, and nodes that take the given arguments: the element is
+    /// never parsed, and a program builds each of its nodes with the content
+    /// of its arguments as a part of a tree that it composes
+    /// ([`UnwrittenPiece`](crate::lang::copy::UnwrittenPiece)), such as a
+    /// heading of a heading kind that a program places in a document
+    /// ([`heading_node`](crate::stdlib::features::headings::heading_node)).
+    /// The declaration lists no name, and its parsing modes and its weak mark
+    /// are ignored, as for [`SyntaxDef::Synthesized`].
+    ///
+    /// Minting builds the specification of the nodes from the arguments, as
+    /// for a macro, and holds it in a techy package of its own, which is on no
+    /// scope stack (see [what minting builds](super::packages#what-minting-builds)).
+    /// The tack-on fields of the arguments are held, as every tack-on field,
+    /// in the fields package.
+    ///
+    /// What differs from [`SyntaxDef::Synthesized`]:
+    ///
+    /// - A node has the declared arguments, among them the tack-on arguments
+    ///   that hold fields such as `\label`, so that the aspects and the
+    ///   lowering rules of the element read it as a parsed node. It carries no
+    ///   payload.
+    /// - A program obtains the specification from the language by the feature
+    ///   that declares it, the element's name and `key`
+    ///   ([`BuiltLang::unwritten_spec`](crate::lang::BuiltLang::unwritten_spec)).
+    /// - A serialized tree refers to the specification by the same three
+    ///   names, so that a node is read back with the exact element value that
+    ///   it carries, also where several values share the element's name.
+    Unwritten {
+        /// The name that identifies the declaration among the declarations
+        /// of this form that one feature makes for one element name; two
+        /// such declarations with one key are reported
+        /// ([`MintError::UnwrittenKeyTwice`](super::MintError::UnwrittenKeyTwice)).
+        /// The `headings` feature, for instance, gives each heading kind the
+        /// kind's name.
+        key: Name,
+        /// The arguments, in the order of the node's arguments.
+        args: Vec<ArgDef>,
+    },
 }
 
 impl SyntaxDef {
     /// Returns the callable kind this syntax is registered under (a
-    /// file-inclusion macro is a macro); `None` for
-    /// [`SyntaxDef::Synthesized`], which is not registered.
+    /// file-inclusion macro and a placing command are macros); `None` for
+    /// [`SyntaxDef::Synthesized`] and [`SyntaxDef::Unwritten`], which no
+    /// document writes.
     pub fn kind(&self) -> Option<CallableKind> {
         match self {
-            SyntaxDef::Macro { .. } | SyntaxDef::Inclusion { .. } => Some(CallableKind::Macro),
+            SyntaxDef::Macro { .. } | SyntaxDef::Inclusion { .. } | SyntaxDef::Placing { .. } => {
+                Some(CallableKind::Macro)
+            }
             SyntaxDef::Environment { .. } => Some(CallableKind::Environment),
             SyntaxDef::Specials { .. } => Some(CallableKind::Specials),
-            SyntaxDef::Synthesized => None,
+            SyntaxDef::Synthesized | SyntaxDef::Unwritten { .. } => None,
         }
     }
 
     /// Returns the argument declarations of this syntax, in the order they are
-    /// written; empty for [`SyntaxDef::Synthesized`], which takes none.
+    /// written, or for [`SyntaxDef::Unwritten`] in the order of the node's
+    /// arguments; empty for [`SyntaxDef::Synthesized`], which takes none.
     ///
     /// ```
     /// use flm_core::lang::mint::{ArgDef, SyntaxDef};
@@ -897,7 +1052,9 @@ impl SyntaxDef {
             SyntaxDef::Macro { args }
             | SyntaxDef::Environment { args, .. }
             | SyntaxDef::Inclusion { args }
-            | SyntaxDef::Specials { args, .. } => args,
+            | SyntaxDef::Placing { args }
+            | SyntaxDef::Specials { args, .. }
+            | SyntaxDef::Unwritten { args, .. } => args,
             SyntaxDef::Synthesized => &[],
         }
     }
@@ -921,8 +1078,8 @@ impl SyntaxDef {
 /// both. Two declarations of one name whose modes do not overlap never clash,
 /// whether they come from one feature or from two: a text-mode `\textbf` and
 /// a mathematics-mode `\textbf` are two different commands. A declaration
-/// with no syntax ([`SyntaxDef::Synthesized`]) carries the field and ignores
-/// it.
+/// that no document writes ([`SyntaxDef::Synthesized`],
+/// [`SyntaxDef::Unwritten`]) carries the field and ignores it.
 ///
 /// A declaration is ordinary unless it is marked weak with
 /// [`ElementDef::weak`]. A weak declaration of a name applies in a parsing
@@ -933,7 +1090,16 @@ impl SyntaxDef {
 /// order. The [module documentation of minting](super::packages) states the
 /// rule. A declaration in a [`ScopedPackageDef`] may not be weak
 /// ([`MintError::WeakInScopedPackage`](super::MintError::WeakInScopedPackage)),
-/// and a declaration with no syntax ignores the mark.
+/// and a declaration that no document writes ignores the mark.
+///
+/// One declaration of a registry can state that its command holds, in a formula,
+/// a text that a template writes there ([`ElementDef::holds_template_text`]).
+///
+/// One element value may be the element of several declarations: the
+/// `headings` feature declares the element value of a heading kind with the
+/// kind's commands ([`SyntaxDef::Macro`]) and as unwritten
+/// ([`SyntaxDef::Unwritten`]), so that a program builds a heading of the
+/// kind. The registry counts such a value once.
 #[derive(Clone)]
 pub struct ElementDef {
     /// The feature that declares the element. Error messages identify the
@@ -948,8 +1114,8 @@ pub struct ElementDef {
     /// character. Several names may share one element value: the headings
     /// feature, for instance, declares all the commands of one heading kind
     /// under one element value. Empty for a special
-    /// character sequence and for an element with no syntax
-    /// ([`SyntaxDef::Synthesized`]).
+    /// character sequence and for an element that no document writes
+    /// ([`SyntaxDef::Synthesized`], [`SyntaxDef::Unwritten`]).
     pub names: Vec<Name>,
     /// How the element is written.
     pub syntax: SyntaxDef,
@@ -962,13 +1128,19 @@ pub struct ElementDef {
     pub docs: String,
     /// The parsing modes the declaration is available in: `[Mode::Text]`
     /// unless the feature lists others with [`ElementDef::modes`]. Ignored for
-    /// [`SyntaxDef::Synthesized`], which no document writes.
+    /// [`SyntaxDef::Synthesized`] and [`SyntaxDef::Unwritten`], which no
+    /// document writes.
     pub modes: Vec<Mode>,
     /// Whether the declaration is weak: it then applies in a parsing mode only
     /// where no feature declares the name ordinarily in that mode. Off unless
     /// the feature sets it with [`ElementDef::weak`]. Ignored for
-    /// [`SyntaxDef::Synthesized`], which no document writes.
+    /// [`SyntaxDef::Synthesized`] and [`SyntaxDef::Unwritten`], which no
+    /// document writes.
     pub weak: bool,
+    /// Whether the command holds, in a formula, a text that a template writes
+    /// there. Off unless the feature sets it with
+    /// [`ElementDef::holds_template_text`].
+    pub holds_template_text: bool,
 }
 
 impl ElementDef {
@@ -989,6 +1161,7 @@ impl ElementDef {
             docs: String::new(),
             modes: vec![Mode::Text],
             weak: false,
+            holds_template_text: false,
         }
     }
 
@@ -1017,6 +1190,32 @@ impl ElementDef {
         self.weak = true;
         self
     }
+
+    /// Builder: states that the command holds, in a formula, a text that a
+    /// template writes there. Where a placeholder of a
+    /// [template](crate::lang::rewrites::userdefs) stands in a formula and its
+    /// value is a text or a truth value, the instantiation of the template
+    /// writes a use of this command with the characters of the value as its
+    /// argument, so that the formula shows the text literally. The library
+    /// knows the command by this statement alone, never by its name. The
+    /// [`math`](crate::stdlib::features::math) feature states it for `\text`.
+    ///
+    /// The declaration must be that of a macro ([`SyntaxDef::Macro`]) with one
+    /// name, available in math mode, with one argument that is an ordinary
+    /// mandatory argument ([`ArgStdKind::Mandatory`]) read in text mode, laid
+    /// out inline, with no opaque wrapper, scoped package or event of its own;
+    /// and it must not stand in a [`ScopedPackageDef`]
+    /// ([`MintError::TemplateTextForm`](super::MintError::TemplateTextForm)).
+    /// One declaration of a registry can state it: a second one is an error of
+    /// the registry build
+    /// ([`MintError::TemplateTextTwice`](super::MintError::TemplateTextTwice)).
+    /// In a language without such a command, a text or a truth value written in
+    /// a formula is an error at the use of the template
+    /// ([`TextInFormula`](crate::lang::rewrites::userdefs::TextInFormula)).
+    pub fn holds_template_text(mut self) -> ElementDef {
+        self.holds_template_text = true;
+        self
+    }
 }
 
 impl fmt::Debug for ElementDef {
@@ -1028,6 +1227,7 @@ impl fmt::Debug for ElementDef {
             .field("element", &self.element.name)
             .field("modes", &self.modes)
             .field("weak", &self.weak)
+            .field("holds_template_text", &self.holds_template_text)
             .finish()
     }
 }

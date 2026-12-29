@@ -72,7 +72,9 @@
 //! # Reading a node's content slots
 //!
 //! Two readers at the end of the module ([`arg_slots`], [`slot_named`]) pair
-//! a node's content slots with its payload for an emitter.
+//! a node's content slots with its payload for an emitter. A third function
+//! there says, from the nodes of an optional argument, whether an emitter
+//! writes braces around them, `[{…}]`.
 //!
 //! # The placeholder rule
 //!
@@ -99,11 +101,14 @@ use crate::core::lowering::{
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::dump::session::PayloadReaders;
 use crate::lang::structural::PLACEHOLDER;
-use crate::lang::{Flm, FlmNodeExt, PresPayload};
+use crate::lang::{Flm, FlmGroupType, FlmNodeExt, PresPayload};
 use crate::model::element::{element_of, element_value};
 use crate::model::names::ElementName;
 use crate::stdlib::backends::latex_recomposed::BACKEND as RECOMPOSED_BACKEND;
 use crate::stdlib::backends::pres::payload::{bad, entries, field, map, text};
+use crate::stdlib::backends::pres::read::payload_of;
+
+use super::sink::unescaped;
 
 /// `flm.pres.latex.macro` — a macro call: `\name` followed by its arguments,
 /// one content slot per argument that has content.
@@ -241,7 +246,8 @@ pub enum LatexArgShape {
     /// A star: written as `*`; no content slot.
     Star,
     /// An optional argument: written as `[…]`, or `[{…}]` when the content
-    /// could be misread — the emitter decides from the slot's nodes.
+    /// may hold a `]`, which would end the argument early: the emitter decides
+    /// from the slot's nodes.
     Optional,
     /// A mandatory argument: always written as `{…}`.
     Mandatory,
@@ -644,6 +650,15 @@ impl LatexRawPayload {
     /// A raw node's payload holding `text`.
     pub fn new(text: impl Into<String>) -> LatexRawPayload {
         LatexRawPayload { text: text.into() }
+    }
+
+    /// Whether the text holds a parameter of the LaTeX definition in which it
+    /// is written: a `#` that no backslash escapes, followed by a digit from 1
+    /// to 9, as in `#1` and `\flmArg{12}{#1}`. The character `#` of a document
+    /// is written `\#`, and is none.
+    pub(crate) fn holds_parameter(&self) -> bool {
+        unescaped(&self.text, b'#')
+            .any(|at| matches!(self.text.as_bytes().get(at + 1), Some(b'1'..=b'9')))
     }
 
     /// The payload rebuilt from its projection, the value
@@ -1135,9 +1150,49 @@ pub fn arg_slots<'t>(
         .collect()
 }
 
+/// Whether an optional argument that holds `nodes` is written with braces
+/// around them, `[{…}]`, because a `]` in it would end the argument early.
+/// The LaTeX emitters call it for every optional argument they write.
+///
+/// The braces are left out where every node is one of the following:
+///
+/// - a text node that holds no `]`;
+/// - a raw node ([`RAW`]) that holds neither a `]` nor a parameter of the
+///   LaTeX definition in which it is written
+///   ([`LatexRawPayload::holds_parameter`]). LaTeX replaces a parameter by what
+///   each call of the definition passes, before the command that takes the
+///   optional argument looks for its end, and a call may pass a `]`;
+/// - a brace group, inside which LaTeX does not look for the end of the
+///   argument.
+///
+/// What is written for any other node is not inspected, so such a node asks
+/// for the braces. LaTeX reads an optional argument that is one brace group as
+/// the content of this group.
+pub(crate) fn optional_needs_braces(nodes: &[NodeRef<'_, Flm>]) -> bool {
+    !nodes.iter().all(|node| {
+        if let Some(text) = node.chars() {
+            !text.contains(']')
+        } else if let Some(raw) = payload_of::<LatexRawPayload>(node) {
+            !raw.text.contains(']') && !raw.holds_parameter()
+        } else {
+            node.group_type() == Some(FlmGroupType::Content)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raw_text_holds_a_parameter_where_no_backslash_escapes_its_sign() {
+        for text in ["#1", "tag #9", "\\flmArg{12}{#1}", "\\\\#1"] {
+            assert!(LatexRawPayload::new(text).holds_parameter(), "{text}");
+        }
+        for text in ["", "\\#1", "\\\\\\#1", "#", "#0", "1#", "a]b"] {
+            assert!(!LatexRawPayload::new(text).holds_parameter(), "{text}");
+        }
+    }
 
     #[test]
     fn the_placeholder_rule_requires_nothing_and_is_marked_for_the_recomposed_backend() {

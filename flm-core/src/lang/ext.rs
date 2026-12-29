@@ -341,7 +341,7 @@ pub struct TemplateInteriorRules {
 /// The language has two restricted argument shapes, each read by a parser of
 /// its own: the characters-only group
 /// ([`FlmCharsGroupArgumentParser`](crate::lang::chars_group::FlmCharsGroupArgumentParser),
-/// as in `\label{…}` and `\ref{…}`) and the verbatim argument or environment
+/// as in `\label{…}`) and the verbatim argument or environment
 /// body ([`crate::lang::verbatim`], as in `\verbcode{…}`). Both parsers read
 /// their interior under the parsing state this policy derives
 /// ([`chars_group_delta`](Self::chars_group_delta),
@@ -349,7 +349,9 @@ pub struct TemplateInteriorRules {
 /// decides for both whether a placeholder is recognized inside them. A
 /// [terminated argument](crate::lang::mint::ArgStdKind::Terminated) read as
 /// raw text is verbatim content too, and is read under the same policy
-/// ([`raw_text_delta`](Self::raw_text_delta)). The
+/// ([`raw_text_delta`](Self::raw_text_delta)). A comma-separated argument of
+/// plain characters ([`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList),
+/// as in `\ref{…}`) is read under the state of a characters-only group. The
 /// [module documentation of
 /// `lang::verbatim`](crate::lang::verbatim#the-two-restricted-argument-shapes)
 /// states how the two shapes differ.

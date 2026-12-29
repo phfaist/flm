@@ -2,7 +2,8 @@
 // whatever the document. Each control writes its setting at the change (`POST viewer`) and
 // shows the setting as the stream reports it; the green check shows once the server has
 // written it. No control reverts a setting. While the file of the settings cannot be read,
-// the tab says why and every control is disabled.
+// the tab says why and every control is disabled. The Preferences page shows the same rows
+// alone, without the tab's heading (`panels/preferences.tsx`).
 
 import type { ComponentChildren } from 'preact';
 import { Choice, Switch } from '../controls/fields';
@@ -18,6 +19,13 @@ const THEME_OPTIONS: Option[] = [
   { label: 'Same as system', value: 'system' },
   { label: 'Light', value: 'light' },
   { label: 'Dark', value: 'dark' },
+];
+
+/** The sizes of the controls, as the choice names them. */
+const CONTROLS_SIZE_OPTIONS: Option[] = [
+  { label: 'Small', value: 'small' },
+  { label: 'Normal', value: 'normal' },
+  { label: 'Large', value: 'large' },
 ];
 
 /** The settings that a switch writes. */
@@ -55,7 +63,8 @@ function SwitchRow({ label, setting, checked, disabled }: {
   return <Row label={label} control={control} saved={saved} labels="metadata" switchFirst disabled={disabled} />;
 }
 
-export function ViewerTab() {
+/** The viewer settings: in the Viewer tab, or `alone` on the Preferences page, without the heading. */
+export function ViewerTab({ alone = false }: { alone?: boolean }) {
   const { editors, settings } = viewer.value;
   const disabled = preview.value.connection === 'disconnected' || settings.unreadable !== null;
   // Every editor the server knows; those not found are grayed out. Choosing the custom
@@ -64,7 +73,7 @@ export function ViewerTab() {
   if (settings.editor === null) editorOptions.unshift({ label: 'None found', value: null, disabled: true });
   return (
     <div class="flm-rows flm-viewer">
-      <h3 class="flm-section-heading">Viewer settings</h3>
+      {!alone && <h3 class="flm-section-heading">Viewer settings</h3>}
       {settings.unreadable !== null && <p class="flm-viewer-unreadable">{settings.unreadable}</p>}
       <ChoiceRow
         label="Theme"
@@ -72,6 +81,13 @@ export function ViewerTab() {
         options={THEME_OPTIONS}
         disabled={disabled}
         change={(theme) => ({ theme: theme as ViewerChange['theme'] })}
+      />
+      <ChoiceRow
+        label="Size of controls"
+        value={settings.controlsSize}
+        options={CONTROLS_SIZE_OPTIONS}
+        disabled={disabled}
+        change={(size) => ({ controls_size: size as ViewerChange['controls_size'] })}
       />
       <SwitchRow label="Scroll to changes after each build" setting="scroll_to_changes" checked={settings.scrollToChanges} disabled={disabled} />
       <SwitchRow label="Open Problems when a build has errors" setting="open_problems_on_errors" checked={settings.openProblemsOnErrors} disabled={disabled} />

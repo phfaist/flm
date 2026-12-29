@@ -2,14 +2,15 @@
 //! [`build_language`], its inputs ([`LangInputs`]) and its result
 //! ([`BuiltLang`]).
 //!
-//! The registry collects what every [feature](crate::core::registry::FlmFeature)
-//! declares and passes it to [`build_language`] as [`LangInputs`].
-//! [`build_language`] turns the inputs into a [`BuiltLang`]: one techy
-//! `Language` value, the parsing state every parse starts from, and the
-//! providers and elements that state refers to. Everything a parse needs is decided here, once;
-//! [`crate::lang::parse`] only runs it. A registry holds its built language
-//! ([`FlmRegistry::lang`](crate::core::registry::FlmRegistry::lang)); a test or a
-//! program that needs a language without a registry calls [`build_language`]
+//! The registry collects what every
+//! [feature](crate::core::registry::FlmFeature) declares and passes it to
+//! [`build_language`] as [`LangInputs`]. [`build_language`] turns the inputs
+//! into a [`BuiltLang`]: one techy `Language` value, the parsing state every
+//! parse starts from, and the providers and elements that state refers to.
+//! Everything a parse needs is decided here, once; [`crate::lang::parse`] only
+//! runs it. A registry holds its built language
+//! ([`FlmRegistry::lang`](crate::core::registry::FlmRegistry::lang)); a test or
+//! a program that needs a language without a registry calls [`build_language`]
 //! directly.
 //!
 //! # What the build does
@@ -43,9 +44,10 @@
 //!
 //! The fallback provider is at the bottom of the scope stack, so every defined
 //! name takes precedence over it. Below every fallback a feature declares, the
-//! provider holds the language's own two fallbacks: one for an unknown macro and one for
-//! an unknown environment. Every name therefore resolves, in every parsing mode,
-//! to a specification that minting built, and every node receives an element.
+//! provider holds the language's own two fallbacks: one for an unknown macro
+//! and one for an unknown environment. Every name therefore resolves, in every
+//! parsing mode, to a specification that minting built, and every node receives
+//! an element.
 //!
 //! # Errors are collected, never fatal
 //!
@@ -71,20 +73,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use techy::core::specs::{ScopeOp, SpecsProvider};
+use techy::core::specs::{CallableSpec, Package, ScopeOp, SpecsProvider};
 use techy::core::{DeriveError, Language, ParsingState, ParsingStateDelta};
 use techy::error::Recovery;
 
 use crate::model::names::{FeatureName, Name};
 use crate::lang::driver::FlmDriver;
 use crate::lang::ext::FlmStateExt;
-use crate::lang::flm::Flm;
+use crate::lang::flm::{Flm, FlmCallableType};
 use crate::lang::input::{InputResolver, Placements};
 use crate::lang::guard::{self, GuardPolicy};
+use crate::lang::mint::packages::unwritten_key;
 use crate::lang::mint::{
     mint_packages, ElementDef, FallbackDef, FlmFallbackProvider, MintError, OverrideDef,
-    ScopedPackageDef, Symbol,
+    ScopedPackageDef, Symbol, TemplateTextCommand,
 };
+use crate::lang::rewrites::userdefs::PlaceholderFunction;
 use crate::lang::rules::FlmParsing;
 use crate::lang::structural::StructuralElements;
 
@@ -156,8 +160,8 @@ pub struct LangInputs {
     /// The recursion-guard policy of every parse: the stack budget for normal
     /// use, a limit on open descents for tests ([`GuardPolicy`]).
     pub guard: GuardPolicy,
-    /// How many diagnostics a parse keeps; `None` keeps techy's own default. One
-    /// parse may set another cap through
+    /// How many diagnostics a parse keeps; `None` keeps techy's own default.
+    /// One parse may set another cap through
     /// [`ParseOptions`](crate::lang::ParseOptions).
     pub diagnostics_limit: Option<usize>,
     /// The input resolver: the object, supplied by the embedding program, that
@@ -165,6 +169,11 @@ pub struct LangInputs {
     /// ([`crate::lang::input`]). The library performs no input or output of its
     /// own; with `None`, `\input` includes no file and is reported.
     pub input_resolver: Option<Arc<dyn InputResolver>>,
+    /// The features' [placeholder functions](PlaceholderFunction), which the
+    /// placeholders of templates refer to by name, in registration order. Of
+    /// two functions of one name, the language holds the first; a registry
+    /// refuses two such functions before it builds its language.
+    pub placeholder_functions: Vec<PlaceholderFunction>,
 }
 
 impl LangInputs {
@@ -187,6 +196,7 @@ impl LangInputs {
             guard: GuardPolicy::StackBudget,
             diagnostics_limit: None,
             input_resolver: None,
+            placeholder_functions: Vec::new(),
         }
     }
 }
@@ -209,6 +219,7 @@ impl fmt::Debug for LangInputs {
             .field("parsing", &self.parsing)
             .field("guard", &self.guard)
             .field("diagnostics_limit", &self.diagnostics_limit)
+            .field("placeholder_functions", &self.placeholder_functions)
             .finish_non_exhaustive()
     }
 }
@@ -224,8 +235,8 @@ pub enum LangBuildError {
     /// a peer. [`MintError`] lists every case.
     Mint(MintError),
     /// The parsing state every parse starts from could not be derived exactly
-    /// as the inputs asked. The language was built from the state techy recovered, without
-    /// the scope changes that failed.
+    /// as the inputs asked. The language was built from the state techy
+    /// recovered, without the scope changes that failed.
     State {
         /// techy's description of what failed.
         detail: String,
@@ -252,8 +263,10 @@ impl std::error::Error for LangBuildError {}
 /// document starts from, the providers and the structural elements that
 /// state refers to, the scoped packages ([`BuiltLang::scoped_package`]) and
 /// the base scope ([`BuiltLang::base_scope`]) from which a program builds a
-/// state of its own, the table of every registered callable name, and the
-/// problems the build collected. Pass it to
+/// state of its own, the table of every registered callable name, the
+/// placeholder functions of the templates
+/// ([`BuiltLang::placeholder_function`]), and the problems the build
+/// collected. Pass it to
 /// [`parse_fragment`](crate::lang::parse_fragment).
 ///
 /// [`build_language`] creates it; a registry holds its own
@@ -264,14 +277,17 @@ pub struct BuiltLang {
     initial_state: Arc<ParsingState<Flm>>,
     providers: Vec<Arc<dyn SpecsProvider<Flm>>>,
     base_scope: Vec<Arc<dyn SpecsProvider<Flm>>>,
-    scoped: BTreeMap<Name, Arc<dyn SpecsProvider<Flm>>>,
+    scoped: BTreeMap<Name, Arc<Package<Flm>>>,
     fallback: Arc<FlmFallbackProvider>,
+    unwritten: Arc<Package<Flm>>,
     structural: Arc<StructuralElements>,
     symbols: BTreeMap<Symbol, FeatureName>,
+    template_text: Option<Arc<TemplateTextCommand>>,
     errors: Vec<LangBuildError>,
     parsing: FlmParsing,
     guard: GuardPolicy,
     driver: FlmDriver,
+    placeholder_functions: BTreeMap<Name, Arc<PlaceholderFunction>>,
     /// The values built against this language for its elements, which read
     /// them through a [`LangOwned`](super::LangOwned) cell. They are freed
     /// with the language.
@@ -293,8 +309,8 @@ impl BuiltLang {
 
     /// Returns the parsing state every parse of a document starts from, which
     /// [`build_language`] derived from the language's initial parsing state
-    /// (techy's `ParsingState::lang_initial`). To parse under other conditions, derive a state from it with
-    /// [`BuiltLang::derive_state`].
+    /// (techy's `ParsingState::lang_initial`). To parse under other conditions,
+    /// derive a state from it with [`BuiltLang::derive_state`].
     pub fn initial_state(&self) -> &Arc<ParsingState<Flm>> {
         &self.initial_state
     }
@@ -302,25 +318,28 @@ impl BuiltLang {
     /// Returns every provider of specifications that minting built, in one
     /// list: the fallback provider; the package holding the fallback
     /// specifications, which the fallback specifications' provenance stamps
-    /// (the record of the package that holds a specification, used to
-    /// serialize it by identity; see [`crate::lang::serialize`]) refer to; the
-    /// package holding the specifications of the field macros that tack-on
-    /// arguments absorb
-    /// ([`ArgStdKind::TackOn`](crate::lang::mint::ArgStdKind::TackOn)); the
-    /// declaring features' packages (one per feature, per weakness of its
-    /// declarations and per set of parsing modes they are available in), in
-    /// the order of the scope stack: every package of weak declarations
-    /// ([`ElementDef::weak`]), then every package of ordinary declarations,
-    /// each part in registration order; and the scoped packages.
+    /// (the record of the package that holds a specification, used to serialize
+    /// it by identity; see [`crate::lang::serialize`]) refer to; the package
+    /// holding the specifications of the field macros that tack-on arguments
+    /// absorb ([`ArgStdKind::TackOn`](crate::lang::mint::ArgStdKind::TackOn));
+    /// the package holding the specifications of the elements that no document
+    /// writes and whose nodes take arguments
+    /// ([`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten),
+    /// [`BuiltLang::unwritten_spec`]); the declaring features' packages (one
+    /// per feature, per weakness of its declarations and per set of parsing
+    /// modes they are available in), in the order of the scope stack: every
+    /// package of weak declarations ([`ElementDef::weak`]), then every package
+    /// of ordinary declarations, each part in registration order; and the
+    /// scoped packages.
     ///
     /// A [reading session](crate::dump::session) needs this list to rebuild a
-    /// serialized parse, in which a specification is referred to by identity and
-    /// looked up in the package it came from. techy's built-in package that
+    /// serialized parse, in which a specification is referred to by identity
+    /// and looked up in the package it came from. techy's built-in package that
     /// handles `\begin` and `\end` is not in the list; it is reachable through
-    /// the initial state's scope stack and through [`BuiltLang::base_scope`].
-    /// A scoped package is in the list under its declared name, which can
-    /// also be the name of a feature's package; [`BuiltLang::scoped_package`]
-    /// finds a scoped package by its name.
+    /// the initial state's scope stack and through [`BuiltLang::base_scope`]. A
+    /// scoped package is in the list under its declared name, which can also be
+    /// the name of a feature's package; [`BuiltLang::scoped_package`] finds a
+    /// scoped package by its name.
     pub fn providers(&self) -> &[Arc<dyn SpecsProvider<Flm>>] {
         &self.providers
     }
@@ -361,7 +380,31 @@ impl BuiltLang {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn scoped_package(&self, name: &str) -> Option<Arc<dyn SpecsProvider<Flm>>> {
-        self.scoped.get(name).cloned()
+        self.scoped.get(name).map(|package| Arc::clone(package) as Arc<dyn SpecsProvider<Flm>>)
+    }
+
+    /// Returns the scoped packages of the language, by name.
+    pub(crate) fn scoped_packages(&self) -> &BTreeMap<Name, Arc<Package<Flm>>> {
+        &self.scoped
+    }
+
+    /// Returns the specification that minting built for the declaration of
+    /// form [`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten)
+    /// that the feature `owner` makes for the element named `element` with the
+    /// key `key`, or `None` when no feature makes such a declaration.
+    ///
+    /// No document writes such an element. A program builds a node of it from
+    /// this specification and the content of its arguments
+    /// ([`UnwrittenPiece`](crate::lang::copy::UnwrittenPiece)); the node then
+    /// records this specification, as a parsed node records the specification
+    /// of its command, and a serialized tree refers to it by identity.
+    pub fn unwritten_spec(
+        &self,
+        owner: &str,
+        element: &str,
+        key: &str,
+    ) -> Option<&Arc<dyn CallableSpec<Flm>>> {
+        self.unwritten.get(FlmCallableType::Macro, &unwritten_key(owner, element, key))
     }
 
     /// Returns the entries that every scope stack keeps, outermost first: the
@@ -385,8 +428,8 @@ impl BuiltLang {
     ///   are rules of the tokenizer, not packages, and stay available;
     /// - a command that no package of the stack defines is reported as unknown;
     /// - `\input` is declared by a feature (the standard feature
-    ///   [`input`](crate::stdlib::features::input)), so a reduced stack hides it
-    ///   unless a scoped package of the stack declares an inclusion macro;
+    ///   [`input`](crate::stdlib::features::input)), so a reduced stack hides
+    ///   it unless a scoped package of the stack declares an inclusion macro;
     /// - an argument and an environment's body are read in the scope that
     ///   applies at their command, or in the scope of the standard state when
     ///   their declaration carries an event that restores it
@@ -450,6 +493,27 @@ impl BuiltLang {
         &self.symbols
     }
 
+    /// Returns the command that holds, in a formula, a text that a template
+    /// writes there: the one whose declaration states it
+    /// ([`ElementDef::holds_template_text`]). `None` when no declaration does;
+    /// a template then cannot write a text in a formula.
+    pub fn template_text_command(&self) -> Option<&Arc<TemplateTextCommand>> {
+        self.template_text.as_ref()
+    }
+
+    /// Returns the [placeholder function](PlaceholderFunction) registered under
+    /// `name`, or `None` when no feature registers one. A template compiled
+    /// against this language can apply every function that the language holds.
+    pub fn placeholder_function(&self, name: &str) -> Option<&Arc<PlaceholderFunction>> {
+        self.placeholder_functions.get(name)
+    }
+
+    /// Returns every [placeholder function](PlaceholderFunction) of the
+    /// language, in name order.
+    pub fn placeholder_functions(&self) -> impl Iterator<Item = &Arc<PlaceholderFunction>> {
+        self.placeholder_functions.values()
+    }
+
     /// Returns the problems the build found; empty for a language without
     /// problems. See [`LangBuildError`].
     pub fn errors(&self) -> &[LangBuildError] {
@@ -487,15 +551,17 @@ impl BuiltLang {
     /// Use it to parse under other conditions than a document's while keeping
     /// what the build installed (the features' packages, the structural
     /// elements). The library's own use is the parse of a [user
-    /// definition](crate::lang::rewrites::userdefs::Definition)'s template, which
-    /// runs with the [`Template`](crate::lang::RestrictedInterior::Template)
+    /// definition](crate::lang::rewrites::userdefs::Definition)'s template,
+    /// which runs with the
+    /// [`Template`](crate::lang::RestrictedInterior::Template)
     /// restricted-interior policy and the package of placeholders added. A
     /// program can add a [scoped package](BuiltLang::scoped_package), or
     /// replace the scope stack with one of its own that starts with
     /// [`BuiltLang::base_scope`]. Pass the result to
     /// [`parse_fragment_with_state`](crate::lang::parse_fragment_with_state),
-    /// or to [`assemble_with_state`](crate::model::assemble::assemble_with_state)
-    /// for a whole document.
+    /// or to
+    /// [`assemble_with_state`](crate::model::assemble::assemble_with_state) for
+    /// a whole document.
     ///
     /// # Errors
     ///
@@ -566,9 +632,11 @@ impl fmt::Debug for BuiltLang {
         f.debug_struct("BuiltLang")
             .field("providers", &self.providers.iter().map(|p| p.name()).collect::<Vec<_>>())
             .field("symbols", &self.symbols.len())
+            .field("template_text", &self.template_text)
             .field("errors", &self.errors)
             .field("parsing", &self.parsing)
             .field("guard", &self.guard)
+            .field("placeholder_functions", &self.placeholder_functions.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -607,6 +675,7 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
         guard: policy,
         diagnostics_limit,
         input_resolver,
+        placeholder_functions,
     } = inputs;
 
     let minted = mint_packages(
@@ -640,6 +709,11 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
     providers.push(fallback_package);
     let fields_package: Arc<dyn SpecsProvider<Flm>> = minted.fields.clone();
     providers.push(fields_package);
+    // Before the features' packages: where a feature's package holds a
+    // specification carrying the same element value, the write environment
+    // records that one, which a later provider gives.
+    let unwritten_package: Arc<dyn SpecsProvider<Flm>> = minted.unwritten.clone();
+    providers.push(unwritten_package);
     stack.extend(seed.scopes().providers().iter().cloned());
     let base_scope = stack.clone();
     for package in &minted.packages {
@@ -647,11 +721,10 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
         stack.push(Arc::clone(&provider));
         providers.push(provider);
     }
-    let mut scoped: BTreeMap<Name, Arc<dyn SpecsProvider<Flm>>> = BTreeMap::new();
+    let mut scoped: BTreeMap<Name, Arc<Package<Flm>>> = BTreeMap::new();
     for (name, package) in minted.scoped {
-        let provider: Arc<dyn SpecsProvider<Flm>> = package;
-        providers.push(Arc::clone(&provider));
-        scoped.insert(name, provider);
+        providers.push(package.clone());
+        scoped.insert(name, package);
     }
 
     let delta = ParsingStateDelta::new()
@@ -674,6 +747,11 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
     let language =
         guard::language(Language::new(driver.clone(), Arc::clone(&initial_state)), policy);
 
+    let mut functions_by_name = BTreeMap::new();
+    for function in placeholder_functions {
+        functions_by_name.entry(function.name().clone()).or_insert_with(|| Arc::new(function));
+    }
+
     BuiltLang {
         language,
         initial_state,
@@ -681,12 +759,15 @@ pub fn build_language(inputs: LangInputs) -> BuiltLang {
         base_scope,
         scoped,
         fallback,
+        unwritten: minted.unwritten,
         structural,
         symbols: minted.symbols,
+        template_text: minted.template_text,
         errors,
         parsing,
         guard: policy,
         driver,
+        placeholder_functions: functions_by_name,
         owned: Mutex::new(Vec::new()),
     }
 }

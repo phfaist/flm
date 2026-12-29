@@ -30,9 +30,11 @@
 //!   presentation node that contains it into an attached slot of that node
 //!   (see [decorations, roles and
 //!   kinds](crate::guide::concepts_overview#decorations-roles-and-kinds)).
-//! - A **piece** is a document-level synthesized value that a backend places
-//!   before or after the document's content (the title, the list of
-//!   footnotes, the bibliography) ([`Piece`](crate::core::piece::Piece)).
+//! - A **piece** is a part of the output that a backend places before or
+//!   after the document's content (the title, the list of footnotes, the
+//!   bibliography) ([`crate::core::piece`]). Its content is a document-level
+//!   synthesized value, such as the title, or a tree of the document, such as
+//!   the list of footnotes.
 //! - A **node region** is one of a node's arguments or one of its slots
 //!   ([`NodeRegion`](crate::core::lowering::NodeRegion)); a lowering rule can
 //!   lower a node region of another node where its own node is placed. An

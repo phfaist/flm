@@ -1,0 +1,98 @@
+<<!-- `authors`, a map with the `name` and the list `affiliation` for each author, serves
+      only to decide whether marks help. The text itself comes from the rendered spans,
+      with their links and formulas. -->>
+<<* set byline = namespace(shared=true) *>>
+<<* for person in authors *>>
+<<* if person.affiliation|length != 1 or person.affiliation != authors[0].affiliation *>>
+<<* set byline.shared = false *>>
+<<* endif *>>
+<<* endfor *>>
+\ExplSyntaxOn
+% FLM groups each line and span. Keep the two ordered lists across these groups.
+\seq_new:N \g_record_affiliations_seq
+\seq_new:N \g_record_notes_seq
+\int_new:N \g_record_author_int
+\int_new:N \l_record_index_int
+\bool_new:N \g_record_first_mark_bool
+
+\cs_new:Npn \record_affiliation_mark:n #1
+  { <<* if not byline.shared *>> #1 <<* endif *>> }
+\cs_new:Npn \record_note_mark:n #1
+  {
+<<* if authors|length > 1 *>>
+    \prg_replicate:nn { \int_div_truncate:nn { #1 - 1 } { 5 } + 1 }
+      { \int_case:nn { \int_mod:nn { #1 - 1 } { 5 } }
+        { {0}{*} {1}{†} {2}{‡} {3}{§} {4}{¶} } }
+<<* endif *>>
+  }
+% Look up a rendered affiliation or note, recording its first occurrence.
+\cs_new_protected:Npn \record_detail:NNn #1#2#3
+  {
+    \int_zero:N \l_record_index_int
+    \seq_map_indexed_inline:Nn #1
+      {
+        \tl_if_eq:nnT {##2} {#3}
+          { \int_set:Nn \l_record_index_int {##1} \seq_map_break: }
+      }
+    \int_compare:nNnT { \l_record_index_int } = { 0 }
+      {
+        \seq_gput_right:Nn #1 {#3}
+        \int_set:Nn \l_record_index_int { \seq_count:N #1 }
+      }
+    \tl_if_empty:oF { #2 { \int_use:N \l_record_index_int } }
+      {
+        \textsuperscript {
+          \bool_if:NF \g_record_first_mark_bool { , }
+          #2 { \int_use:N \l_record_index_int }
+        }
+        \bool_gset_false:N \g_record_first_mark_bool
+      }
+  }
+\cs_new_protected:Npn \record_details:NN #1#2
+  {
+    \seq_if_empty:NF #1
+      {
+        \par
+        \seq_map_indexed_inline:Nn #1
+          {
+            \int_compare:nNnT {##1} > {1} { \hskip 1em plus .3em\relax }
+            \tl_if_empty:oF { #2 {##1} } { \textsuperscript{#2{##1}}\, }
+            ##2
+          }
+      }
+  }
+\cs_new_protected:Npn \record_unskip: { \mode_if_horizontal:T { \unskip } }
+\flmxDefineBlock { flm.metadata.author }
+  {
+    \par
+    \nobreak{\vspace{\RecordAuthorAboveSpace}}\par
+    \RecordAuthorStyle \raggedright
+    \flmxDefineLinesDefault
+      {
+        \record_unskip:
+        \int_compare:nNnT { \g_record_author_int } > {0} { ,~ }
+        \int_gincr:N \g_record_author_int
+        \bool_gset_true:N \g_record_first_mark_bool
+      }
+      { \record_unskip: }
+    \flmxDefineLineDefault { \record_unskip: ##1 \ignorespaces }
+    \flmxDefineSpan { flm.metadata.author.name } {##1}
+    \flmxDefineSpan { flm.metadata.author.affiliation }
+      { \record_detail:NNn \g_record_affiliations_seq \record_affiliation_mark:n {##1} }
+    \flmxDefineSpan { flm.metadata.author.email }
+      { \record_detail:NNn \g_record_notes_seq \record_note_mark:n {##1} }
+    \flmxDefineSpan { flm.metadata.author.note }
+      { \record_detail:NNn \g_record_notes_seq \record_note_mark:n {##1} }
+  }
+  {
+    \par
+    \bool_lazy_and:nnF
+      { \seq_if_empty_p:N \g_record_affiliations_seq }
+      { \seq_if_empty_p:N \g_record_notes_seq }
+      { \nobreak \vspace{\RecordAuthorAffiliationsSpace} }
+    \RecordAffiliationStyle
+    \record_details:NN \g_record_affiliations_seq \record_affiliation_mark:n
+    \record_details:NN \g_record_notes_seq \record_note_mark:n
+    \par
+  }
+\ExplSyntaxOff

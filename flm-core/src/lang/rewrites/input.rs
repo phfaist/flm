@@ -20,7 +20,7 @@
 //!   command.
 //! - The file is a heading input. A heading input is parsed as a separate tree,
 //!   which is placed in the document at the command node
-//!   ([`is_placing`](crate::lang::input::is_placing) returns `true` for this
+//!   ([`is_placing`](crate::lang::placing::is_placing) returns `true` for this
 //!   node).
 //!
 //! The `input` feature ([`crate::stdlib::features::input`]) runs the splicing

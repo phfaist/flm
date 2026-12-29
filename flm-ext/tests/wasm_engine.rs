@@ -1,5 +1,5 @@
 //! The engine `wasm` over scripted guests (`common::wat`): the load and its
-//! refusals, `define` and the reports, each of the thirteen handler rows
+//! refusals, a request sent from `define`, `define` and the reports, each of the thirteen handler rows
 //! (the entry and its arguments as the guest received them, its reply
 //! converted, the lending of its object from a scripted `register`), the
 //! rehearsal on another thread, a nested entry and the outer call's fuel, the
@@ -13,12 +13,14 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageFactory};
 use flm_core::core::run::{Externals, Run, RunOptions, RunOutcome};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html;
 use flm_core::stdlib::features::compose::{stage_name, ComposeOptions, TemplateChoice};
 use flm_ext::adapter::handles::module_handle;
@@ -146,7 +148,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demands: &[&str], text: &str) -> R
     content.place(Arc::new(fragment));
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -258,6 +260,17 @@ fn each_load_entry_has_one_call_s_fuel() {
     let twice = Script::new(vec![Step::new("define"), Step::new("packages").burn(burn).burn(burn).ok(PACKAGES)]);
     let (host, _) = host_with(WasmSettings { fuel: Some(1_000_000), ..WasmSettings::default() });
     assert_eq!(common::load_problems(&loader(&host, &twice.bytes()), STEM).len(), 1);
+}
+
+#[test]
+fn a_request_sent_from_define_is_answered() {
+    let request = format!(
+        r#"{{"native":"call","handle":{},"method":"media_type_of","args":["pdf"]}}"#,
+        module("core/artifact")
+    );
+    let (host, log) = host();
+    factory(&host, &Script::new(vec![Step::new("define").request(&request), Step::new("packages").ok(PACKAGES)]));
+    assert_eq!(replies(&log), [json!({ "ok": "application/pdf" })]);
 }
 
 #[test]
@@ -447,7 +460,6 @@ fn row_5_a_citation_provider_lent_from_register_answers_the_requests() {
 
 #[test]
 fn rows_6_7_and_8_a_template_module_describes_itself_inside_register_then_ships_and_renders() {
-    use flm_core::model::options::OptionValues;
     let register = Step::new("register")
         .request(r#"{"native":"lend_template","name":"tiny"}"#)
         .request(r#"{"native":"call","handle":$H1,"method":"peer_slot","args":["flm.compose.templates",$R]}"#);
@@ -476,7 +488,7 @@ fn rows_6_7_and_8_a_template_module_describes_itself_inside_register_then_ships_
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::for_workflow(&registry, html::WORKFLOW, &overrides).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     common::assert_only_unchecked_output(run.plan(), &common::diagnostics(&run));
     let page = run.table(html::DOCUMENT).expect("declared").and_then(|set| Some(String::from_utf8_lossy(set.entry()?.as_bytes()?).into_owned()));
@@ -643,7 +655,7 @@ fn a_module_calling_the_host_in_a_loop_stops_when_its_build_is_cancelled() {
         content.place(Arc::new(fragment));
         let plan = Arc::new(Plan::build(&registry, &PlanRequest::new().demand("wc.seen")).expect("the plan builds"));
         let mut run =
-            Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run").with_progress(build.scope());
+            Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run").with_progress(build.scope());
         let outcome = run.execute(&RunOptions::sequential()).expect("the run executes");
         (outcome, common::diagnostics(&run), host.instances_on_this_thread())
     });

@@ -17,19 +17,20 @@
 //! ([`STYLE_PREFIX`](super::STYLE_PREFIX)). The feature makes both from the kinds of
 //! its configuration; a kind without a counter declares nothing.
 //!
-//! The five standard kinds ([`HeadingsConfig::new`]) count in the counters
-//! `flm.headings.section`, `flm.headings.subsection`, `flm.headings.subsubsection`,
-//! `flm.headings.paragraph` and `flm.headings.subparagraph`. The first three are
-//! written in decimal digits and the last two in letters, so a numbered `\paragraph`
-//! reads `a.`, `b.`, `c.`. Each kind except the first and the fourth is **numbered
-//! within** the kind above it, which means two things: the counter restarts whenever
-//! the counter above it advances, and the number above is written before its own
-//! (`1.2` for the second subsection of the first section). A `\paragraph` is numbered
-//! within whichever of `\section`, `\subsection` and `\subsubsection` came last: it
-//! restarts at each of them, so a paragraph directly under a subsection, with no
-//! subsubsection before it, is still numbered; and it shows no part of their numbers.
-//! This is the only standard kind for which the two meanings of "numbered within"
-//! differ.
+//! The five standard kinds `section` to `subparagraph` ([`HeadingsConfig::new`]) count
+//! in the counters `flm.headings.section`, `flm.headings.subsection`,
+//! `flm.headings.subsubsection`, `flm.headings.paragraph` and
+//! `flm.headings.subparagraph`; the kind `backmatter` has no counter. The first three
+//! are written in decimal digits and the last two in letters, so a numbered
+//! `\paragraph` reads `a.`, `b.`, `c.`. Each kind except the first and the fourth is
+//! **numbered within** the kind above it, which means two things: the counter restarts
+//! whenever the counter above it advances, and the number above is written before its
+//! own (`1.2` for the second subsection of the first section). A `\paragraph` is
+//! numbered within whichever of `\section`, `\subsection` and `\subsubsection` came
+//! last: it restarts at each of them, so a paragraph directly under a subsection, with
+//! no subsubsection before it, is still numbered; and it shows no part of their
+//! numbers. This is the only standard kind for which the two meanings of "numbered
+//! within" differ.
 //!
 //! Where a number is shown on its own, in a reference to a heading, the word [`WORD`]
 //! is written before it, so `\ref{sec:intro}` reads `§ 1.2`, with a narrow no-break
@@ -158,11 +159,16 @@ pub(super) fn declare(b: &mut FeatureBuilder<'_>, config: &HeadingsConfig) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stdlib::features::headings::BACKMATTER;
 
     #[test]
-    fn every_shipped_kind_has_a_counter_named_after_it() {
+    fn every_shipped_kind_but_backmatter_has_a_counter_named_after_it() {
         let config = HeadingsConfig::new();
         for kind in &config.headings {
+            if kind.name.as_str() == BACKMATTER {
+                assert!(counter_of(kind).is_none());
+                continue;
+            }
             let counter = counter_of(kind).expect("a counter");
             assert_eq!(counter.name.as_str(), format!("flm.headings.{}", kind.name));
             assert_eq!(style_of(kind).expect("a style").name.as_str(), format!("flm.headings.style.{}", kind.name));
@@ -175,7 +181,8 @@ mod tests {
         use crate::stdlib::features::numbering::{Parents, WithinJoinerSpec};
         let config = HeadingsConfig::new();
         assert!(config.headings[0].within.is_none());
-        for (index, kind) in config.headings.iter().enumerate().skip(1) {
+        // The five kinds that have a counter, `section` to `subparagraph`.
+        for (index, kind) in config.headings.iter().enumerate().take(5).skip(1) {
             let within = kind.within.as_ref().expect("a kind below the first");
             if index == 3 {
                 continue;
@@ -199,7 +206,7 @@ mod tests {
     #[test]
     fn a_counter_is_declared_in_its_own_style() {
         for kind in &HeadingsConfig::new().headings {
-            let decl = counter_of(kind).expect("a counter");
+            let Some(decl) = counter_of(kind) else { continue };
             assert_eq!(Some(&decl.default_style), kind.style.as_ref());
         }
     }

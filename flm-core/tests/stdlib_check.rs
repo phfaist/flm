@@ -111,8 +111,8 @@ fn the_check_fits_beside_kept_definitions_and_lets_the_use_sites_stand() {
 fn the_check_fits_beside_raw_trees_and_checks_the_parse_contract_alone() {
     let overrides = Overrides { demands: vec![RAW.into()], ..Overrides::none() };
     let plan = try_plan(&without_userdefs(), CHECK_WORKFLOW, &overrides).expect("a raw plan");
-    assert_eq!(names(&plan.rewrite_names()), Vec::<String>::new());
-    assert_eq!(names(&plan.stage_names()), [RAW, CONTRACT_CHECK]);
+    assert_eq!(names(&plan.rewrite_names()), [RAW]);
+    assert_eq!(names(&plan.stage_names()), [CONTRACT_CHECK]);
     let run = run_workflow(&without_userdefs(), CHECK_WORKFLOW, &["a\n\nb"], &overrides);
     assert_eq!(identifiers(&run), Vec::<String>::new());
 }

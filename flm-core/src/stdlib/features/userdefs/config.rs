@@ -39,11 +39,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::core::settings::named::{self, NamedEntry};
+use crate::core::settings::ReadError;
 use crate::model::aspects::{BlockRole, Placement};
 use crate::model::names::Name;
 use crate::lang::mint::{deserialize_arg_list, ArgDef, ArgLayout, ArgListData};
 use crate::lang::rewrites::userdefs::{
-    DEFAULT_RECURSION_LIMIT, Definition, DefinitionKind, ExpandPolicy,
+    DEFAULT_RECURSION_LIMIT, Definition, DefinitionKind, ExpandPolicy, Shape,
 };
 
 /// The configuration of the [`userdefs`](super) feature: the user definitions
@@ -123,8 +124,9 @@ impl UserdefsConfig {
     /// template text, the parsing modes it applies in, its default values, its
     /// argument number offset, its block role, its expansion policy, whether it
     /// overrides another feature's command, and
-    /// its extra placeholders (each one's name and whether it accepts a
-    /// substitution argument; [`Definition::extra_placeholder`]).
+    /// its extra placeholders (each one's name, whether it accepts a
+    /// substitution argument, and whether its shape is content, unknown or
+    /// stated by code; [`Definition::extra_placeholder`]).
     /// Documentation strings change nothing in a parse and are left out.
     pub fn digest_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -209,6 +211,14 @@ fn put_definition(out: &mut Vec<u8>, definition: &Definition) {
     for extra in &definition.extra_placeholders {
         put(out, &extra.name);
         put_count(out, usize::from(extra.substitution));
+        put(
+            out,
+            match extra.shape {
+                Shape::Content => "content",
+                Shape::Unknown => "unknown",
+                Shape::Stated(_) => "stated",
+            },
+        );
     }
 }
 
@@ -423,7 +433,9 @@ pub struct DefinitionData {
     /// The default values of the arguments: template text, keyed by the
     /// argument's declared name or by the number a placeholder refers to it
     /// by. A default value replaces the placeholders of an argument that a use
-    /// site leaves out.
+    /// site leaves out. For a key-value argument or a comma-separated argument,
+    /// it is the text between the delimiters of the argument, such as
+    /// `numbered=false`.
     pub defaults: BTreeMap<String, String>,
     /// The argument number offset: how many of the first declared arguments
     /// the numbered placeholders skip, so that `#1` refers to the argument at
@@ -464,6 +476,59 @@ impl Default for DefinitionData {
 }
 
 impl DefinitionData {
+    /// Reads the entry `data` with the type's `Deserialize` implementation, whose errors
+    /// do not say where in the entry the fault is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the condition that `data` violates, with the path of the value at fault
+    /// inside the entry (`args[0]`), which is empty when the fault concerns the entry as a
+    /// whole.
+    pub fn read(data: Value) -> Result<DefinitionData, ReadError> {
+        crate::core::settings::deserialize(data)
+    }
+
+    /// Returns the JSON Schema of an entry, the same for a macro, an environment and a
+    /// special character sequence: an object schema whose `properties` describe every key
+    /// of the entry, with the types they refer to under `$defs`.
+    ///
+    /// The marks of the entry are written on its nodes under
+    /// [`MARKS_KEYWORD`](crate::core::settings::MARKS_KEYWORD) (`x-flm-marks`): the values
+    /// of `content` and of `defaults` are FLM markup
+    /// ([`Mark::Markup`](crate::core::settings::Mark::Markup)). The schema is a part of the
+    /// one that the `userdefs` feature declares for its settings.
+    ///
+    /// A feature whose settings hold definitions composes the schema of its own entries
+    /// from it, and reads them with [`read`](DefinitionData::read). In a settings
+    /// declaration made from data
+    /// ([`SettingsDecl::config_data`](crate::core::settings::SettingsDecl::config_data)),
+    /// the schema of the entry goes where the entries are described, and its `$defs` go to
+    /// the `$defs` of the schema declared, where its references lead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use flm_core::core::settings::SettingsDecl;
+    /// use flm_core::stdlib::features::userdefs::DefinitionData;
+    ///
+    /// let mut entry = DefinitionData::entry_schema();
+    /// let types = entry.as_object_mut().unwrap().remove("$defs");
+    /// // A definition of this feature has the key `note` too.
+    /// entry["properties"]["note"] = serde_json::json!({ "type": "string" });
+    /// let schema = serde_json::json!({
+    ///     "type": "object",
+    ///     "properties": { "commands": { "type": "object", "additionalProperties": entry } },
+    ///     "$defs": types,
+    /// });
+    /// let decl = SettingsDecl::new("mypack").config_data(schema, "The commands.")?;
+    /// assert!(decl.marks().iter().any(|mark| mark.path == "commands.*.content"));
+    /// # Ok::<(), flm_core::core::settings::SettingsError>(())
+    /// ```
+    pub fn entry_schema() -> Value {
+        // The three maps have the same entries, so any of them gives the schema.
+        super::settings().json_schema_at("macros.*").expect("the feature declares the entries of its settings `macros`")
+    }
+
     /// Returns the definitions the entry declares as a definition of kind
     /// `kind` with the name `name`: one definition that applies in both modes
     /// when the content is one text or is not written; for a content given per

@@ -24,12 +24,17 @@
 //!   own text is compiled from (its template, labeled `template of \foo (text
 //!   mode)`, or an argument's default value) carries [`FlmOrigin::definition`]
 //!   instead: a synthetic origin that also marks the text as a user
-//!   definition's own text ([`FlmOrigin::is_definition`]), in which `\input`
-//!   includes no file.
+//!   definition's own text ([`FlmOrigin::is_definition`]). In such text, the
+//!   parsers of `\input` and of the [placing
+//!   commands](crate::lang::placing#placing-commands) report an error:
+//!   `\input` includes no file, and a placing command places nothing.
 //!
 //! The four type aliases [`FlmSource`], [`FlmSpan`], [`FlmDiagnostic`] and
 //! [`FlmDiagnostics`] are techy's source, span and diagnostic types with
 //! [`FlmOrigin`] as their origin type; the whole library uses them.
+//!
+//! [`written_origin`] returns the origin of the source in which a piece of
+//! content is written, also for content that a user definition expanded to.
 //!
 //! Serialized form of an origin: a map with the keys `canonical_path` and
 //! `label`, each a string or absent, and `definition`, `true` or absent.
@@ -112,9 +117,21 @@ impl FlmOrigin {
     /// template or an argument's default value), created with
     /// [`FlmOrigin::definition`].
     ///
-    /// The parser of `\input` reads it: an `\input` written in such text
-    /// includes no file and is reported
-    /// ([`InputInDefinition`](crate::lang::input::InputInDefinition)).
+    /// Two parsers of the library read it, each for a command that may not be
+    /// written in such text:
+    ///
+    /// - the parser of `\input` reports
+    ///   [`InputInDefinition`](crate::lang::input::InputInDefinition), and
+    ///   includes no file;
+    /// - the parser of a [placing
+    ///   command](crate::lang::placing#placing-commands) reports
+    ///   [`PlacingInDefinition`](crate::lang::placing::PlacingInDefinition),
+    ///   and its node has no mark, so that it places nothing.
+    ///
+    /// The reason is the same for both. The text is parsed when the definition
+    /// is compiled, and the parsed nodes are copied at each use of the
+    /// definition, whereas each of the two commands acts when it is parsed, for
+    /// the one place where it is written.
     pub fn is_definition(&self) -> bool {
         self.definition == Some(true)
     }
@@ -158,6 +175,39 @@ pub type FlmDiagnostic = Diagnostic<FlmOrigin>;
 /// count of those dropped past the cap. techy's [`Diagnostics`] with
 /// [`FlmOrigin`] as its origin type.
 pub type FlmDiagnostics = Diagnostics<FlmOrigin>;
+
+/// Returns the origin of the source in which the content at `span` is written:
+/// the origin of the first source that has a canonical path, starting from the
+/// source of `span` and following each expansion back to the place that
+/// triggered it.
+///
+/// For content that comes from the template of a user definition, this is the
+/// source in which the use site of the definition is written. If no source on
+/// this chain has a canonical path, returns the origin of the last source, the
+/// one that no expansion produced. For content of the text of a user definition
+/// that is not expanded at a use site, this is the origin of that text
+/// ([`FlmOrigin::is_definition`]), also where the content comes from another
+/// definition that the text uses.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+/// use flm_core::lang::{FlmOrigin, FlmSource, written_origin};
+/// use flm_core::techy::source::SourceSpan;
+///
+/// let source = Arc::new(FlmSource::new("A text.").with_origin(FlmOrigin::new("ch1.flm")));
+/// let span = SourceSpan::new(&source, 0..1);
+/// assert_eq!(written_origin(&span).canonical_path(), Some("ch1.flm"));
+/// ```
+pub fn written_origin(span: &FlmSpan) -> FlmOrigin {
+    let mut source = span.source();
+    while source.origin().canonical_path().is_none() {
+        let Some(triggered) = source.provenance().triggered_at() else { break };
+        source = triggered.source();
+    }
+    source.origin().clone()
+}
 
 /// Returns an empty span over an empty source with `origin`, for a condition
 /// that has no position in any document (a stage that failed before it read a

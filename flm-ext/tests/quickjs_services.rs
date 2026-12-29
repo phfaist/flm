@@ -15,6 +15,7 @@ mod common;
 use std::sync::Arc;
 
 use flm_core::core::artifact::{ArtifactId, ArtifactNamer, ArtifactRef, NamingScope, RelPath};
+use flm_core::core::assembly::make_doc;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::lowering::NAMER_SLOT;
 use flm_core::core::plan::{Overrides, Plan};
@@ -22,7 +23,7 @@ use flm_core::core::registry::{FlmFeature, FlmRegistry, PackageEntry, PackageFac
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::stdlib::backends::{html, text};
 use flm_core::stdlib::features::citations::ProviderFailed;
 use flm_core::stdlib::features::compose::{stage_name, ComposeFeature, ComposeOptions, TemplateChoice, TemplateFailed};
@@ -97,7 +98,7 @@ fn run_with(registry: &Arc<FlmRegistry>, workflow: &str, overrides: &Overrides, 
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
     run
 }
@@ -295,7 +296,7 @@ const CITING: &str = "A \\cite{a}. B \\cite{b,c}. C \\cite{d}.";
 /// What [`CITING`] renders to, the three keys of the file answered in one
 /// call, the fourth by the provider of `answer` alone.
 const CITED: &str =
-    "A\u{a0}[1]. B\u{a0}[2,3]. C\u{a0}[4].\n\nReferences\n----------\n\n[1] Alpha\n\n[2] Beta\n\n[3] Gamma\n\n[4] d one\n";
+    "A\u{a0}[1]. B\u{a0}[2,3]. C\u{a0}[4].\n\nReferences\n==========\n\n[1] Alpha\n\n[2] Beta\n\n[3] Gamma\n\n[4] d one\n";
 
 #[test]
 fn a_provider_answers_three_keys_in_one_call_and_another_through_answer_alone() {
@@ -457,7 +458,7 @@ export default function (ext) {
 /// the tests' naming of files.
 fn try_compose_registry(package: PackageEntry) -> Result<Arc<FlmRegistry>, RegistryBuildError> {
     let mut standard = stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new());
-    standard.features.push(Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>);
+    standard.features.push(Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>);
     let mut builder = RegistryBuilder::new();
     builder.use_package(standard);
     builder.use_package(flm_core::math_passthrough::package());

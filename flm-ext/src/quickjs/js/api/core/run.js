@@ -50,6 +50,9 @@ export class StageCx extends Handle {
   // under which the stage declares the rows of its own work and asks whether the build was asked to
   // stop.
   progress() { return call(this, "progress", []); }
+  // Mirrors `StageCx::registry`: the registry of the run, which a value composed from parts takes
+  // (`copy_pieces_into_value`).
+  registry() { return call(this, "registry", []); }
 }
 register_class("stage_cx", StageCx);
 

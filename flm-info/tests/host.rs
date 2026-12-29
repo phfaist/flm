@@ -9,8 +9,8 @@ use std::sync::Arc;
 use flm_core::progress::Scope;
 use flm_info::Environment;
 use flm_info::host::{ExtensionOrigin, PackageOrigin};
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::MemoryFiles;
-use flm_host::packages::ExtensionFolder;
 use flm_host::seed::MathChoice;
 use flm_host::session::{Input, Request, prepare};
 

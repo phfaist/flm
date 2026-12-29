@@ -1,8 +1,9 @@
 # flm-host
 
 `flm-host` is part of the [`flm`](https://github.com/phfaist/flm) project, the Flexible
-Latex-like Markup language: it is the host library, which reads the files, front matter and
-settings of a document, loads its packages and writes its outputs.
+Latex-like Markup language: it is the host library, which contains the parts from which a
+host is built, and their assembly for documents stored in files. A *host* is the program that
+embeds the library `flm-core`, and provides the files and the settings.
 
 The source code is at <https://github.com/phfaist/flm>, and the FLM documentation at
 <https://docs.rs/flm/latest/flm/>.

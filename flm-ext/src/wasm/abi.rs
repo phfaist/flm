@@ -252,9 +252,8 @@ mod tests {
             feature: "words".to_string(),
             settings: Arc::new(Value::Null),
         };
-        let frame = frames::Frame { call: table.call(), registration, table: &mut table };
-        // An instance of `b` created while `a`'s handler call runs sends its
-        // request inside that call.
+        let frame = frames::Frame::of_handler(registration, &mut table);
+        // `a`'s handler call is the innermost one: the request of `b` is not its own.
         let (theirs, own) = frames::enter(frame, || (answered(&b), answered(&a)));
         assert_eq!(
             theirs["message"],

@@ -1,11 +1,12 @@
 //! Citations on the host (cargo feature `citations`): the standard provider of the feature
 //! `citations-standard` fetching records through the crate `autocitefetch`, over a server of
-//! the tests' own standing for the arXiv and doi.org, with its cache in a folder under
-//! `target/`; the bibliography files read through the build's reading of files; the paths
+//! the tests' own standing for the arXiv, doi.org, Hexagon and GitHub, with its cache in a
+//! folder under `target/`; the bibliography files read through the build's reading of files; the paths
 //! of the settings, each given the root of the place where it is written, an extension
 //! carried by the program among them; the row of a fetch on the
 //! progress sheet; the central cache of the records of all documents, on a manager in
-//! memory, and a kept record that stands in when its server cannot be reached.
+//! memory, and a kept record that stands in when its server cannot be reached;
+//! the offline mode.
 //!
 //! No test opens a connection: the network is [`Server`], which answers from tables.
 
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use flm_core::progress::{Count, Kind, Observer, RowState, Scope, Sheet, Unit};
+use flm_core::progress::{Count, Kind, LogLevel, LogRecord, LogSink, Observer, RowState, Scope, Sheet, Unit};
 use flm_core::stdlib::features::citations::{CITATIONS, ENTRIES, MissingEntry, ProviderWarning, Retrieval};
 use flm_host::bundled::{Bundled, BundledExtension, BundledFile};
 use flm_host::cache::CacheHost;
@@ -25,11 +26,13 @@ use flm_host::cache::cachette::{DiscardReports, JsonlStore, Manager, ManagerSett
 use flm_host::citations::autocitefetch::{
     BoxFuture, CacheStore, FetchError, Request as FetchRequest, Response, StoreCache, Timestamp,
 };
-use flm_host::citations::{CACHE_BASE, CitationsHost, FETCH_KIND, Fetcher, StandardProvider};
+use flm_host::citations::{
+    CACHE_BASE, CitationsHost, FETCH_KIND, Fetcher, GithubAccess, GithubToken, StandardProvider,
+};
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::system::from_system;
 use flm_host::files::{FileError, Files, MemoryFiles};
 use flm_host::output::{MemorySink, Sink};
-use flm_host::packages::ExtensionFolder;
 use flm_host::session::{Built, Input, PrepareErrorKind, Prepared, Request, build, prepare};
 use flm_host::settings::CommandLineSetting;
 use serde_json::Value;
@@ -37,17 +40,25 @@ use support::Written;
 
 // --- the network of the tests ----------------------------------------------------------------
 
-/// The arXiv and doi.org as the tests stand them up: the arXiv answers its query for a list
-/// of identifiers with an Atom feed of those it knows; doi.org answers a DOI it knows, in any
-/// letter case, with its record, and any other with the status 404. Every request is noted,
-/// with the name the program presented itself by.
+/// The arXiv, doi.org, Hexagon and GitHub as the tests stand them up: the arXiv and Hexagon
+/// answer a query for a list of identifiers with an Atom feed of those they know; doi.org
+/// answers a DOI it knows, in any letter case, with its record, and any other with the status
+/// 404; GitHub answers for the file `CITATION.cff` of a repository that has one, and says of
+/// a repository it knows that it exists. Every request is noted, with the name the program
+/// presented itself by.
 #[derive(Default)]
 struct Server {
     /// The preprints: identifier, title, and the DOI of the published version.
     arxiv: BTreeMap<&'static str, (&'static str, Option<&'static str>)>,
     /// The articles: DOI in lowercase, and title.
     dois: BTreeMap<&'static str, &'static str>,
+    /// The preprints of Hexagon: identifier, title, and the DOI that Hexagon gives.
+    hexagon: BTreeMap<&'static str, (&'static str, Option<&'static str>)>,
+    /// The repositories of GitHub: `owner/repo` in lowercase, and the file `CITATION.cff`.
+    github: BTreeMap<&'static str, Option<&'static str>>,
     requests: Mutex<Vec<(String, Option<String>)>>,
+    /// The address of each request that carried the header `authorization`, with the header.
+    authorized: Mutex<Vec<(String, String)>>,
 }
 
 impl Server {
@@ -64,7 +75,16 @@ impl Server {
                 ("10.1000/one", "Article one"),
                 ("10.1000/two", "Article two"),
             ]),
+            hexagon: BTreeMap::from([
+                ("2612.00001", ("Hexagon preprint", None)),
+                ("2612.00002", ("Published Hexagon preprint", Some("10.1000/two"))),
+            ]),
+            github: BTreeMap::from([
+                ("ann/tool", Some("cff-version: 1.2.0\ntitle: A tool\nauthors:\n  - family-names: Author\n    given-names: Ann\n")),
+                ("ann/bare", None),
+            ]),
             requests: Mutex::new(Vec::new()),
+            authorized: Mutex::new(Vec::new()),
         })
     }
 
@@ -76,24 +96,17 @@ impl Server {
 
     fn answer(&self, url: &str) -> Response {
         let (status, body) = if let Some(query) = url.strip_prefix("https://export.arxiv.org/api/query?id_list=") {
-            let ids = decoded(query.split('&').next().unwrap_or_default());
-            let entries: String = ids
-                .split(',')
-                .filter_map(|id| self.arxiv.get(id).map(|entry| (id, entry)))
-                .map(|(id, (title, doi))| {
-                    let doi = doi.map(|doi| format!("<arxiv:doi>{doi}</arxiv:doi>")).unwrap_or_default();
-                    format!(
-                        "<entry><id>http://arxiv.org/abs/{id}v1</id><updated>2013-01-02T00:00:00Z</updated>\
-                         <published>2012-11-05T00:00:00Z</published><title>{title}</title>\
-                         <author><name>Ann Author</name></author>{doi}</entry>"
-                    )
-                })
-                .collect();
-            let feed = format!(
-                "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\" \
-                 xmlns:arxiv=\"http://arxiv.org/schemas/atom\">{entries}</feed>"
-            );
-            (200, feed)
+            (200, feed("http://arxiv.org/abs/", &self.arxiv, query))
+        } else if let Some(query) = url.strip_prefix("https://hexagonmath.org/api/query?id_list=") {
+            (200, feed("https://hexagonmath.org/abs/", &self.hexagon, query))
+        } else if let Some(path) = url.strip_prefix("https://raw.githubusercontent.com/") {
+            let cff = path.strip_suffix("/HEAD/CITATION.cff").and_then(|repository| self.github.get(repository));
+            cff.copied().flatten().map_or((404, String::new()), |cff| (200, String::from(cff)))
+        } else if let Some(repository) = url.strip_prefix("https://api.github.com/repos/") {
+            match self.github.contains_key(repository) {
+                true => (200, serde_json::json!({ "full_name": repository }).to_string()),
+                false => (404, String::from("{}")),
+            }
         } else if let Some(doi) = url.strip_prefix("https://doi.org/") {
             let doi = decoded(doi).to_lowercase();
             match self.dois.get(doi.as_str()) {
@@ -113,9 +126,34 @@ impl Fetcher for Server {
     fn fetch(&self, request: FetchRequest) -> BoxFuture<'_, Result<Response, FetchError>> {
         let agent = request.headers.get("user-agent").cloned();
         self.requests.lock().unwrap().push((request.url.clone(), agent));
+        if let Some(authorization) = request.headers.get("authorization") {
+            self.authorized.lock().unwrap().push((request.url.clone(), authorization.clone()));
+        }
         let response = self.answer(&request.url);
         Box::pin(async move { Ok(response) })
     }
+}
+
+/// The Atom feed of the preprints of `known` that `query`, the rest of a query's address after
+/// `id_list=`, asks for; the address of a preprint's page begins with `page`.
+fn feed(page: &str, known: &BTreeMap<&'static str, (&'static str, Option<&'static str>)>, query: &str) -> String {
+    let ids = decoded(query.split('&').next().unwrap_or_default());
+    let entries: String = ids
+        .split(',')
+        .filter_map(|id| known.get(id).map(|entry| (id, entry)))
+        .map(|(id, (title, doi))| {
+            let doi = doi.map(|doi| format!("<arxiv:doi>{doi}</arxiv:doi>")).unwrap_or_default();
+            format!(
+                "<entry><id>{page}{id}v1</id><updated>2013-01-02T00:00:00Z</updated>\
+                 <published>2012-11-05T00:00:00Z</published><title>{title}</title>\
+                 <author><name>Ann Author</name></author>{doi}</entry>"
+            )
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\" \
+         xmlns:arxiv=\"http://arxiv.org/schemas/atom\">{entries}</feed>"
+    )
 }
 
 /// `text` with its percent-encoded bytes decoded.
@@ -174,10 +212,10 @@ fn request(server: &Arc<Server>, cache: Option<&Path>) -> Request {
     request.default_math = flm_host::seed::MathChoice::processor("passthrough");
     request.profile = Some(String::from("text"));
     request.options = vec![titles_style()];
-    request.citations = CitationsHost {
-        fetcher: Some(Arc::clone(server) as Arc<dyn Fetcher + Send + Sync>),
-        cache_folder: cache.map(|cache| from_system(cache).expect("the path is text")),
-    };
+    request.citations = CitationsHost::new(
+        Some(Arc::clone(server) as Arc<dyn Fetcher + Send + Sync>),
+        cache.map(|cache| from_system(cache).expect("the path is text")),
+    );
     request
 }
 
@@ -561,6 +599,69 @@ fn marks_at(schema: &Value, node: &Value, segments: &[&str], found: &mut Vec<Val
     }
 }
 
+// --- Hexagon and GitHub ----------------------------------------------------------------------
+
+#[test]
+fn a_hexagon_key_answers_with_hexagon_s_record_or_the_one_of_the_doi_it_gives() {
+    let server = Server::standard();
+    let keys = ["hexagon:2612.00001", "hexagon:2612.00002"];
+    let files: Arc<dyn Files> = Arc::new(memory().document("doc/paper.flm", &paper("", &keys)));
+    let (built, text) = rendered(files, request(&server, None));
+    assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    assert!(text.contains("Hexagon preprint") && text.contains("Article two"), "{text}");
+    assert!(!text.contains("Published Hexagon preprint"), "{text}");
+    assert_eq!(identity(&built, "hexagon:2612.00002"), "hexagon:2612.00002");
+    assert_eq!(server.requested("https://hexagonmath.org").len(), 1);
+    // `null` keeps Hexagon's record.
+    let front = "      sources:\n        hexagon: {kind: hexagon, chain_dois_to: null}\n";
+    let kept: Arc<dyn Files> = Arc::new(memory().document("doc/paper.flm", &paper(front, &["hexagon:2612.00002"])));
+    let (built, text) = rendered(kept, request(&server, None));
+    assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    assert!(text.contains("Published Hexagon preprint"), "{text}");
+}
+
+#[test]
+fn a_github_key_answers_with_the_citation_file_or_the_name_of_the_repository() {
+    let server = Server::standard();
+    let manager = central();
+    let keys = ["github:Ann/Tool", "github:ann/tool", "github:ann/bare", "github:ann/absent"];
+    let files: Arc<dyn Files> = Arc::new(memory().document("doc/paper.flm", &paper("", &keys)));
+    let (built, text) = rendered(files, over(request(&server, None), &manager));
+    assert!(text.contains("A tool") && text.contains("GitHub repository ann/bare"), "{text}");
+    assert_eq!(identity(&built, "github:Ann/Tool"), "github:ann/tool");
+    assert!(failed(&built, "github:ann/absent"));
+    // Another document takes the record from the central cache.
+    let requests = server.requests.lock().unwrap().len();
+    let second: Arc<dyn Files> = Arc::new(memory().document("doc/paper.flm", &paper("", &["github:ann/tool"])));
+    let (built, text) = rendered(second, over(request(&server, None), &manager));
+    assert!(!built.has_errors(), "{:?}", built.diagnostics);
+    assert!(text.contains("A tool"), "{text}");
+    assert_eq!(server.requests.lock().unwrap().len(), requests);
+}
+
+#[test]
+fn a_github_token_goes_to_github_alone_and_is_not_shown() {
+    let server = Server::standard();
+    let keys = ["github:ann/bare", "doi:10.1000/one", "arxiv:2001.00001", "hexagon:2612.00001"];
+    let files: Arc<dyn Files> = Arc::new(memory().document("doc/paper.flm", &paper("", &keys)));
+    rendered(Arc::clone(&files), request(&server, None));
+    assert!(server.authorized.lock().unwrap().is_empty());
+    let mut request = request(&server, None);
+    request.citations.github = GithubAccess::Token(GithubToken::new("secret-token").expect("a token"));
+    assert!(!format!("{:?}", request.citations).contains("secret-token"));
+    rendered(files, request);
+    let authorized = server.authorized.lock().unwrap();
+    let addresses: Vec<&str> = authorized.iter().map(|(url, _)| url.as_str()).collect();
+    assert_eq!(
+        addresses,
+        ["https://raw.githubusercontent.com/ann/bare/HEAD/CITATION.cff", "https://api.github.com/repos/ann/bare"]
+    );
+    assert!(authorized.iter().all(|(_, header)| header == "Bearer secret-token"), "{authorized:?}");
+    for text in ["", "two words", "line\n", "clé"] {
+        assert_eq!(GithubToken::new(text), None, "{text:?}");
+    }
+}
+
 // --- the progress sheet ------------------------------------------------------------------------
 
 #[test]
@@ -863,4 +964,43 @@ fn a_record_past_its_hard_expiry_that_cannot_be_fetched_again_is_used_with_a_war
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("doi:10.1000/one"), "{warnings:?}");
     assert!(warnings[0].contains("the network is unreachable"), "{warnings:?}");
+}
+
+/// A log sink that keeps the text of the lines.
+#[derive(Default)]
+struct Lines(Mutex<Vec<String>>);
+
+impl LogSink for Lines {
+    fn enabled(&self, _level: LogLevel) -> bool {
+        true
+    }
+
+    fn log(&self, record: &LogRecord<'_>) {
+        self.0.lock().unwrap().push(record.text.to_string());
+    }
+}
+
+#[test]
+fn offline_a_kept_record_is_used_and_a_key_without_one_is_an_error() {
+    let server = Server::standard();
+    let folder = cache_folder("offline");
+    let paper_citing = |keys: &[&str]| -> Arc<dyn Files> { Arc::new(memory().document("doc/paper.flm", &paper("", keys))) };
+    rendered(paper_citing(&["doi:10.1000/one"]), request(&server, Some(&folder)));
+    let requested = server.requested("").len();
+    let mut offline = request(&server, Some(&folder));
+    offline.offline = true;
+    let lines = Arc::new(Lines::default());
+    let log_sink = Arc::clone(&lines) as Arc<dyn LogSink>;
+    let (_sheet, root) = Sheet::start(&Kind::new("test.build"), None, Observer::default(), Some(log_sink));
+    let keys = ["doi:10.1000/one", "doi:10.1000/two", "doi:10.1000/fourth", "arxiv:2001.00001"];
+    let (built, text) = rendered_under(paper_citing(&keys), offline, &root.scope());
+    assert!(text.contains("Article one"), "{text}");
+    for key in ["doi:10.1000/two", "doi:10.1000/fourth", "arxiv:2001.00001"] {
+        assert!(failed(&built, key), "{key}");
+    }
+    assert!(built.has_errors());
+    assert_eq!(server.requested("").len(), requested);
+    // The log announces no request and no wait before one.
+    let lines = lines.0.lock().unwrap();
+    assert!(!lines.iter().any(|line| line.contains("https://") || line.contains("before")), "{lines:?}");
 }

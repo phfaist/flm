@@ -76,19 +76,29 @@
 //!   any presentation element the rule's `produces` declaration does not
 //!   list. The only exception is `flm.text`: a rule may add text to its
 //!   output without declaring it when the backend writes `flm.text` natively.
-//! - **Inside a splice** ([`Lowerer::splice`]), [`Lowerer::addr`] returns the
-//!   address of the node of the spliced synthesized value, since the tables
-//!   that the rule may read there hold that value's results. The nodes staged
-//!   inside the splice are still recorded as coming from the splicing rule's
-//!   own node, so a later round never sees an address of the value.
-//! - **Inside a region lowering** ([`Lowerer::lower_region`]), the opposite
-//!   holds: the content of a node region of a node of another tree (a
-//!   document tree, when a synthesized value is being lowered) is lowered in
-//!   that tree's own terms. Its nodes return their own addresses and are
-//!   recorded with them as their origins, so every later round reads the
-//!   tables at the document's addresses too. A table read returns a
-//!   synthesized value's own results only at that value's addresses, in
-//!   every round.
+//! - **An address is that of a frozen node, in every round.** A frozen node is
+//!   a node of a tree of the document as the stages read it, or of a
+//!   synthesized value brought up to date. [`Lowerer::addr`] returns the
+//!   address of the node being lowered, and every node staged there is recorded
+//!   as coming from that address. A later round returns the recorded address
+//!   for each node of the output that it visits. This is one rule, however the
+//!   lowering reaches the node: in the tree being lowered, in a value that a
+//!   rule splices ([`Lowerer::splice`]), or in a node region of another tree
+//!   ([`Lowerer::lower_region`]).
+//! - **The lowering of a tree holds the values it brings up to date.** Each
+//!   value that a rule splices is kept, with its tree and with the results that
+//!   the stages computed for it, until the last round of the tree has ended.
+//!   The trees that a rule can reach are the trees of the document and the
+//!   values held, in every round: [`Lowerer::tree`] returns these trees and no
+//!   other, [`Lowerer::lower_region`] lowers content of them, and
+//!   [`Lowerer::addr_of`] returns the address of a node of any of them. A table
+//!   read at an address of a value returns the value's own results, where the
+//!   value catch-up wrote that table; a read at any other address never returns
+//!   the results of a value.
+//! - **A rule lowers nodes of the tree that the lowering visits.** That tree is
+//!   the one the round visits or, inside a splice or a region lowering, the
+//!   value or the tree that holds the region. Every method that takes nodes to
+//!   lower refuses the nodes of any other tree.
 //!
 //! # Failure and recovery
 //!
@@ -109,14 +119,14 @@
 //! not be staged at all (`flm.lowering.failed`), and the recursion guard's
 //! refusal to descend further (`flm.lowering.nesting-too-deep`).
 //!
-//! One outcome is not a failure of the node and is passed on, unreported,
-//! from rule to rule up to the rule that spliced the synthesized value it
-//! arose in: a rule needing the characters of a template's placeholder
-//! ([`LowerError::PlaceholderCharacters`]), which the user-definitions
-//! feature handles by expanding the definition's use sites. The splice it
-//! passes through discards the value's diagnostics and requirements with it.
-//! If it reaches the lowering of a whole tree, it ends that lowering as
-//! `flm.lowering.failed`.
+//! One outcome is not a failure of the node and is passed on, unreported, from
+//! rule to rule up to the rule that spliced the synthesized value it arose in:
+//! a rule that can lower the content of a template only once the template is
+//! expanded at a use site ([`LowerError::NeedsUseSite`]), which the
+//! user-definitions feature handles by expanding the definition's use sites.
+//! The splice it passes through discards the value's diagnostics and
+//! requirements with it. If it reaches the lowering of a whole tree, it ends
+//! that lowering as `flm.lowering.failed`.
 //!
 //! A rule is expected to return every error the `Lowerer` gives it. The
 //! driver does not define what happens when a rule continues after one; for
@@ -132,6 +142,8 @@
 //! [`Lowerer::splice`]: crate::core::lowering::Lowerer::splice
 //! [`Lowerer::lower_region`]: crate::core::lowering::Lowerer::lower_region
 //! [`Lowerer::addr`]: crate::core::lowering::Lowerer::addr
+//! [`Lowerer::addr_of`]: crate::core::lowering::Lowerer::addr_of
+//! [`Lowerer::tree`]: crate::core::lowering::Lowerer::tree
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -271,8 +283,8 @@ pub fn lower_tree(
     tree_id: TreeId,
     tree: &Arc<NodeTree<Flm>>,
 ) -> LoweringOutcome {
-    let mut pass = Pass::new(cx, inputs, tree_id, tree.root().id());
-    lower_rounds(&mut pass, inputs, tree)
+    let mut pass = Pass::new(cx, inputs, tree_id, tree);
+    lower_rounds(&mut pass, inputs)
 }
 
 /// Lowers a synthesized value for one backend: brings it up to date, then
@@ -336,13 +348,9 @@ pub fn lower_value(
     value: &Arc<NodeTree<Flm>>,
 ) -> Result<LoweringOutcome, CatchUpError> {
     let caught = cx.resolve_value(value)?;
-    // The value is lowered as a tree of its own, since no node splices it in
-    // and lends its nodes an origin: its nodes answer the value's addresses
-    // from the first round on, and its scratch store stays the overlay of
-    // every read for all the rounds.
-    let mut pass = Pass::new(cx, inputs, caught.id, caught.tree.root().id());
-    pass.stores.push((caught.id, Arc::clone(&caught.tree), caught.scratch));
-    let lowered = lower_rounds(&mut pass, inputs, &caught.tree);
+    let mut pass = Pass::new(cx, inputs, caught.id, &caught.tree);
+    pass.values.insert(caught.id, HeldValue { tree: Arc::clone(&caught.tree), results: caught.scratch });
+    let lowered = lower_rounds(&mut pass, inputs);
     let mut diags = caught.diags;
     for diagnostic in lowered.diags {
         diags.push(diagnostic);
@@ -350,19 +358,14 @@ pub fn lower_value(
     Ok(LoweringOutcome { lowered: lowered.lowered, diags })
 }
 
-/// The rounds over one tree, shared by [`lower_tree`] and [`lower_value`].
-fn lower_rounds(
-    pass: &mut Pass<'_>,
-    inputs: &LoweringInputs<'_>,
-    tree: &Arc<NodeTree<Flm>>,
-) -> LoweringOutcome {
+/// The rounds over the tree of `pass`, shared by [`lower_tree`] and
+/// [`lower_value`].
+fn lower_rounds(pass: &mut Pass<'_>, inputs: &LoweringInputs<'_>) -> LoweringOutcome {
     let bound = inputs.rank.max(1);
-    let mut current = Arc::clone(tree);
     let mut rounds: u32 = 0;
     loop {
         rounds += 1;
-        pass.mode = if rounds == 1 { Mode::Frozen } else { Mode::Chain };
-        pass.round_tree = Arc::as_ptr(&current) as usize;
+        let current = Arc::clone(&pass.round_tree);
         let output = match guard::restager(&mut *pass, inputs.guard).restage(&current) {
             Ok(output) => output,
             Err(error) => {
@@ -372,7 +375,7 @@ fn lower_rounds(
                 return LoweringOutcome { lowered: None, diags };
             }
         };
-        pass.previous = std::mem::take(&mut pass.round_origins);
+        pass.previous = Some(std::mem::take(&mut pass.round_origins));
         pass.origins.clear();
         let remaining = non_native(&output, inputs.native);
         if remaining.is_empty() {
@@ -392,7 +395,7 @@ fn lower_rounds(
             ));
             return LoweringOutcome { lowered: None, diags };
         }
-        current = Arc::new(output);
+        pass.round_tree = Arc::new(output);
     }
 }
 
@@ -550,7 +553,7 @@ pub enum VerbatimContent<'t> {
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] when the content holds a placeholder
+/// [`LowerError::NeedsUseSite`] when the content holds a placeholder
 /// of a template that is being lowered unexpanded: the recomposed LaTeX then
 /// expands the use sites of the definition, where the placeholder's content
 /// is known ([`chars_at_lowering`]).
@@ -639,9 +642,9 @@ pub fn lower_run(
     lw.lower_nodes(cx, slice)
 }
 
-/// Lowers the pieces of a key-value entry's value as the author wrote them
-/// ([`WrittenPiece`], as [`key_value_pieces`](crate::lang::copy::key_value_pieces)
-/// returns them), as ordinary content: a node through the rules ([`lower_run`]),
+/// Lowers the pieces of the value of a key as the author wrote them
+/// ([`WrittenPiece`], as the reader of a key-value argument returns them), as
+/// ordinary content: a node through the rules ([`lower_run`]),
 /// characters as text; an empty text stages nothing.
 ///
 /// The LaTeX rules that relay such a value use it: a float's reference to an
@@ -691,28 +694,19 @@ fn infallible_restage(error: RestageError<Infallible>) -> LowerError {
     LowerError::Build { detail: error.to_string() }
 }
 
-/// How the visited node's address and origin are computed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    /// The first round, over the frozen tree: a node is its own address.
-    Frozen,
-    /// A later round, over the previous round's output: the node's origin is
-    /// what the previous round recorded for it.
-    Chain,
-    /// Inside a splice, over a caught-up value: the address is the value's,
-    /// the origin the splicing rule's node.
-    Value(TreeId),
-    /// Inside a region lowering ([`Lowerer::lower_region`]), over the tree the
-    /// region belongs to: a node is its own address and its own origin in
-    /// that tree.
-    Pointed(TreeId),
+/// A synthesized value that a pass holds.
+struct HeldValue {
+    /// The value as the value catch-up brought it up to date: the tree that its
+    /// addresses name.
+    tree: Arc<NodeTree<Flm>>,
+    /// What the per-tree stages computed for it.
+    results: Computed,
 }
 
 /// The per-visit state saved around the descent (techy's restager has no
 /// exit callback, so each visit restores what it changed).
 struct Visit {
     current: Option<RuleIdx>,
-    origin: Option<NodeAddr>,
     addr: Option<NodeAddr>,
     trigger: Option<(FlmSpan, Arc<ParsingState<Flm>>)>,
     synth: Option<Arc<FlmSource>>,
@@ -733,40 +727,43 @@ struct Pass<'r> {
     doc_root: NodeId,
     driver_rule: RuleName,
     specs: BTreeMap<ElementName, Arc<FlmPresentationSpec>>,
-    mode: Mode,
-    /// The tree the current round visits, as the address of its allocation:
-    /// outside a splice and a region lowering, a node of any other tree is
-    /// not the round's to lower.
-    round_tree: usize,
-    /// The origins of the previous round's output, by node index.
-    previous: Vec<NodeAddr>,
-    /// The origin recorded for nodes staged inside a splice.
-    inherit: Option<NodeAddr>,
+    /// The tree the current round visits: the frozen tree, then the output of
+    /// the round before.
+    round_tree: Arc<NodeTree<Flm>>,
+    /// The address recorded for each node of the previous round's output, by
+    /// node index; `None` in the first round, whose nodes are the frozen ones.
+    previous: Option<Vec<NodeAddr>>,
     depth: u32,
     /// Whether the node being visited is inside opaque content whose copy is
     /// under way: such a node is copied as the source text it is.
     in_opaque: bool,
     // per visit
     current: Option<RuleIdx>,
-    origin: Option<NodeAddr>,
+    /// The address of the node being lowered: the key of the computed data
+    /// about it, and the origin recorded for every node staged there.
     addr: Option<NodeAddr>,
     trigger: Option<(FlmSpan, Arc<ParsingState<Flm>>)>,
     synth: Option<Arc<FlmSource>>,
     // values and entered trees
-    /// The values this pass holds, each with its own results: the value
-    /// [`lower_value`] lowers, and every value a splice is lowering, innermost
-    /// last. A table read at an address of one of them reads its results
-    /// first; a read at any other address never does.
-    stores: Vec<(TreeId, Arc<NodeTree<Flm>>, Computed)>,
-    /// The trees a splice or a region lowering has entered, innermost last:
-    /// the last one is the tree the `Lowerer` is lowering.
+    /// The values this pass holds until it ends: the value [`lower_value`]
+    /// lowers, and every value a splice brought up to date, since a later round
+    /// visits nodes whose addresses are in it. A table read at an address of
+    /// one of them reads its results first; a read at any other address never
+    /// does.
+    values: BTreeMap<TreeId, HeldValue>,
+    /// The frozen trees a splice or a region lowering has entered, innermost
+    /// last: the last one is the tree the `Lowerer` is lowering. Empty where
+    /// that is the tree of the round.
     entered: Vec<(TreeId, Arc<NodeTree<Flm>>)>,
     /// Where each value being spliced is shown, innermost last: the span of
     /// the node whose rule spliced it. Every diagnostic added to the
     /// collection meanwhile gets one frame per entry, innermost first.
     shown_at: Vec<FlmSpan>,
     // outputs
+    /// The address each node staged in the round comes from.
     origins: HashMap<BuildId, NodeAddr>,
+    /// [`origins`](Pass::origins) by node index of the round's output, once the
+    /// round has ended.
     round_origins: Vec<NodeAddr>,
     requires: BTreeSet<Name>,
     diags: FlmDiagnostics,
@@ -778,7 +775,7 @@ impl<'r> Pass<'r> {
         cx: &'r StageCx<'r>,
         inputs: &LoweringInputs<'r>,
         doc_tree: TreeId,
-        doc_root: NodeId,
+        tree: &Arc<NodeTree<Flm>>,
     ) -> Pass<'r> {
         Pass {
             cx,
@@ -788,21 +785,18 @@ impl<'r> Pass<'r> {
             native: inputs.native,
             holes: inputs.holes,
             doc_tree,
-            doc_root,
+            doc_root: tree.root().id(),
             driver_rule: RuleName::from(DRIVER_RULE),
             specs: BTreeMap::new(),
-            mode: Mode::Frozen,
-            round_tree: 0,
-            previous: Vec::new(),
-            inherit: None,
+            round_tree: Arc::clone(tree),
+            previous: None,
             depth: 0,
             in_opaque: false,
             current: None,
-            origin: None,
             addr: None,
             trigger: None,
             synth: None,
-            stores: Vec::new(),
+            values: BTreeMap::new(),
             entered: Vec::new(),
             shown_at: Vec::new(),
             origins: HashMap::new(),
@@ -933,8 +927,8 @@ impl<'r> Pass<'r> {
     }
 
     fn record(&mut self, id: BuildId) -> BuildId {
-        if let Some(origin) = self.origin {
-            self.origins.insert(id, origin);
+        if let Some(addr) = self.addr {
+            self.origins.insert(id, addr);
         }
         id
     }
@@ -997,9 +991,9 @@ impl<'r> Pass<'r> {
                 Ok(Lowering::Emit(ids)) => Ok(ids),
                 Ok(Lowering::Default) => self.copy(cx, node),
                 Err(error) if Pass::is_fatal(&error) => Err(error),
-                // Passed on unreported to the rule that spliced the template
-                // the placeholder stands in, which acts on it.
-                Err(LowerError::PlaceholderCharacters) => Err(LowerError::PlaceholderCharacters),
+                // Passed on unreported to the rule that spliced the template,
+                // which acts on it.
+                Err(LowerError::NeedsUseSite(reason)) => Err(LowerError::NeedsUseSite(reason)),
                 Err(LowerError::Refused(diagnostic)) => {
                     self.report(*diagnostic);
                     self.unsupported(
@@ -1159,14 +1153,8 @@ impl<'r> Pass<'r> {
         content: Option<NodeSlice<'_, Flm>>,
     ) -> Result<Vec<BuildId>, LowerError> {
         let Some(content) = content else { return Ok(Vec::new()) };
-        // Another tree's nodes are lowered through `lower_region` alone,
-        // which enters their tree; lowered here they would answer the
-        // addresses of the tree being lowered.
-        if content.iter().next().is_some_and(|first| !self.is_input_tree(&first)) {
-            return Err(LowerError::structure(
-                "the nodes to lower must belong to the tree being lowered; use \
-                 ‘Lowerer::lower_region’ for the content of another tree",
-            ));
+        if let Some(first) = content.iter().next() {
+            self.check_input(&first)?;
         }
         let mut ids = Vec::new();
         for child in content.iter() {
@@ -1269,7 +1257,7 @@ impl<'r> Pass<'r> {
             match decorations.iter().find(|(at, _)| *at == index) {
                 Some((_, name)) => {
                     let slot = content_slots + attached.len() as u32;
-                    let origin = self.origins.get(&id).copied().or(self.origin);
+                    let origin = self.origins.get(&id).copied().or(self.addr);
                     attached.push((name.clone(), id));
                     content.push(self.deco_mark(cx, slot, origin)?);
                 }
@@ -1328,12 +1316,12 @@ impl<'r> Pass<'r> {
         let (_, state) = self.trigger()?;
         let state = Arc::clone(state);
         let payload: Arc<dyn PresPayload> = Arc::new(DecoMarkPayload { slot });
-        let saved = self.origin;
-        self.origin = origin;
         let body = vec![(String::from(pres::BODY_SLOT), Vec::new())];
-        let result = self.stage_node(cx, &name, payload, body, Vec::new(), source, state);
-        self.origin = saved;
-        result
+        let id = self.stage_node(cx, &name, payload, body, Vec::new(), source, state)?;
+        if let Some(origin) = origin {
+            self.origins.insert(id, origin);
+        }
+        Ok(id)
     }
 
     // --- the origin chain ------------------------------------------------------------
@@ -1348,7 +1336,7 @@ impl<'r> Pass<'r> {
             .origins
             .get(&root)
             .copied()
-            .or(self.origin)
+            .or(self.addr)
             .unwrap_or(NodeAddr::new(self.doc_tree, self.doc_root));
         let mut order: Vec<(BuildId, NodeAddr)> = vec![(root, root_origin)];
         let mut position = 0;
@@ -1365,49 +1353,48 @@ impl<'r> Pass<'r> {
         self.round_origins = order.into_iter().map(|(_, origin)| origin).collect();
     }
 
-    /// The origin of a node of the tree being visited under the current mode.
-    fn origin_of_input(&self, node: &NodeRef<'_, Flm>) -> Option<NodeAddr> {
-        match self.mode {
-            Mode::Frozen => Some(NodeAddr::new(self.doc_tree, node.id())),
-            Mode::Chain => self.previous.get(node.id().index()).copied(),
-            Mode::Value(_) => self.inherit,
-            Mode::Pointed(id) => Some(NodeAddr::new(id, node.id())),
-        }
-    }
-
-    /// The address at which a node of the tree being visited reads tables.
+    /// The address of a node of the tree being visited: its own in a frozen
+    /// tree, which is the tree of the first round or a tree that a splice or a
+    /// region lowering has entered; the one recorded for it in the output of a
+    /// round.
     fn addr_of_input(&self, node: &NodeRef<'_, Flm>) -> Option<NodeAddr> {
-        match self.mode {
-            Mode::Frozen => Some(NodeAddr::new(self.doc_tree, node.id())),
-            Mode::Chain => self.previous.get(node.id().index()).copied(),
-            Mode::Value(id) | Mode::Pointed(id) => Some(NodeAddr::new(id, node.id())),
+        match (self.entered.last(), &self.previous) {
+            (Some((id, _)), _) => Some(NodeAddr::new(*id, node.id())),
+            (None, None) => Some(NodeAddr::new(self.doc_tree, node.id())),
+            (None, Some(origins)) => origins.get(node.id().index()).copied(),
         }
     }
 
-    /// Whether `node` belongs to the tree currently being visited.
+    /// Whether `node` belongs to the tree currently being visited. The tree
+    /// object decides, as in [`StageCx::addr`]: two values made from one tree
+    /// share their nodes and their tree tag.
     fn is_input_tree(&self, node: &NodeRef<'_, Flm>) -> bool {
-        let key = node.tree() as *const NodeTree<Flm> as usize;
-        match self.mode {
-            Mode::Value(id) | Mode::Pointed(id) => self
-                .entered
-                .last()
-                .is_some_and(|(entered, tree)| *entered == id && Arc::as_ptr(tree) as usize == key),
-            Mode::Frozen | Mode::Chain => self.round_tree == key,
-        }
+        let visited = self.entered.last().map_or(&self.round_tree, |(_, tree)| tree);
+        std::ptr::eq(node.tree(), Arc::as_ptr(visited))
     }
 
-    /// The tree with the identifier `id` that a region lowering may lower
-    /// content of: a frozen document tree, or a synthesized value this pass
-    /// holds.
-    fn reachable_tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>> {
-        if id.is_document_tree() {
-            return self.cx.frozen_tree(id).cloned();
+    /// Refuses a node to lower of a tree other than the one being visited.
+    /// Another tree's nodes are lowered through [`Lowerer::lower_region`] and
+    /// [`Lowerer::splice`] alone, which enter their tree; lowered here they
+    /// would answer the addresses of unrelated nodes.
+    fn check_input(&self, node: &NodeRef<'_, Flm>) -> Result<(), LowerError> {
+        if self.is_input_tree(node) {
+            return Ok(());
         }
-        self.stores
-            .iter()
-            .rev()
-            .find(|(value, _, _)| *value == id)
-            .map(|(_, tree, _)| Arc::clone(tree))
+        Err(LowerError::structure(
+            "the nodes to lower must belong to the tree being lowered; use \
+             ‘Lowerer::lower_region’ for the content of another tree",
+        ))
+    }
+
+    /// The frozen tree `id`, when a rule can reach it: a tree of the document,
+    /// or a value that this pass holds. Everything a rule reads of a frozen
+    /// tree goes by this one notion.
+    fn reachable_tree(&self, id: TreeId) -> Option<&Arc<NodeTree<Flm>>> {
+        if id.is_value() {
+            return self.values.get(&id).map(|value| &value.tree);
+        }
+        self.cx.frozen_tree(id)
     }
 }
 
@@ -1436,12 +1423,10 @@ impl<'r> RestageVisitor<Flm, (), ()> for Pass<'r> {
         self.depth += 1;
         let saved = Visit {
             current: self.current.take(),
-            origin: self.origin,
             addr: self.addr,
             trigger: self.trigger.take(),
             synth: self.synth.take(),
         };
-        self.origin = self.origin_of_input(&node);
         self.addr = self.addr_of_input(&node);
         self.trigger = Some((node.span().clone(), Arc::clone(node.parsing_state())));
 
@@ -1470,7 +1455,6 @@ impl<'r> RestageVisitor<Flm, (), ()> for Pass<'r> {
 
         self.depth -= 1;
         self.current = saved.current;
-        self.origin = saved.origin;
         self.addr = saved.addr;
         self.trigger = saved.trigger;
         self.synth = saved.synth;
@@ -1485,8 +1469,8 @@ impl<'r> Pass<'r> {
         cx: &mut LowerCx<'_>,
         value: &Arc<NodeTree<Flm>>,
     ) -> Result<Vec<BuildId>, LowerError> {
-        // What the value's lowering reports and requests is discarded when it
-        // ends in a placeholder's outcome: the rule that spliced the value
+        // What the value's lowering reports and requests is discarded when the
+        // value can be lowered only once expanded: the rule that spliced it
         // writes something else in its place, which reports and requests its
         // own.
         let diags_on_entry = (self.diags.len(), self.diags.suppressed(), self.diags.error_count());
@@ -1506,13 +1490,9 @@ impl<'r> Pass<'r> {
         for diagnostic in caught.diags {
             self.report(diagnostic);
         }
-        let tree = Arc::clone(&caught.tree);
-        self.stores.push((caught.id, Arc::clone(&tree), caught.scratch));
+        let tree = caught.tree;
+        self.values.insert(caught.id, HeldValue { tree: Arc::clone(&tree), results: caught.scratch });
         self.entered.push((caught.id, Arc::clone(&tree)));
-        let saved_mode = self.mode;
-        let saved_inherit = self.inherit;
-        self.mode = Mode::Value(caught.id);
-        self.inherit = self.origin;
         let result = (|| {
             let root = tree.root();
             let mut ids = Vec::new();
@@ -1525,11 +1505,8 @@ impl<'r> Pass<'r> {
             }
             Ok(ids)
         })();
-        self.mode = saved_mode;
-        self.inherit = saved_inherit;
         self.entered.pop();
-        self.stores.pop();
-        if let Err(LowerError::PlaceholderCharacters) = result {
+        if let Err(LowerError::NeedsUseSite(_)) = result {
             self.restore_diags(diags_on_entry);
             self.requires = requires_on_entry;
         }
@@ -1575,11 +1552,22 @@ impl<'r> Lowerer for Pass<'r> {
 
     fn addr_of(&self, node: &NodeRef<'_, Flm>) -> Result<NodeAddr, LowerError> {
         if !self.is_input_tree(node) {
-            return Err(LowerError::structure("the node must belong to the tree being lowered"));
+            // A node of a frozen tree has an address of its own.
+            let own = self.cx.addr(node).filter(|addr| self.reachable_tree(addr.tree).is_some());
+            return own.ok_or_else(|| {
+                LowerError::structure(
+                    "the node must belong to the tree being lowered, or to a tree that \
+                     ‘Lowerer::tree’ answers",
+                )
+            });
         }
         self.addr_of_input(node).ok_or_else(|| {
             LowerError::structure("missing address for the node in the tree being lowered")
         })
+    }
+
+    fn tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>> {
+        self.reachable_tree(id).cloned()
     }
 
     fn placement(&self) -> Option<TreeId> {
@@ -1630,15 +1618,10 @@ impl<'r> Lowerer for Pass<'r> {
             return Ok(None);
         };
         // A value's results are read at that value's addresses only: a read
-        // at a document address — a region of the document lowered inside a
-        // value, in any round, which reads by the recorded origin — reads the
-        // run's store.
-        let at = self.addr.map(|addr| addr.tree);
-        for (id, _, scratch) in self.stores.iter().rev() {
-            if Some(*id) != at {
-                continue;
-            }
-            if let Some(found) = scratch.get_erased(entry.id) {
+        // at a document address, such as that of a region of the document
+        // lowered inside a value, reads the run's store.
+        if let Some(value) = self.addr.and_then(|addr| self.values.get(&addr.tree)) {
+            if let Some(found) = value.results.get_erased(entry.id) {
                 return Ok(Some(&**found));
             }
         }
@@ -1683,6 +1666,7 @@ impl<'r> Lowerer for Pass<'r> {
         cx: &mut LowerCx<'_>,
         node: &NodeRef<'_, Flm>,
     ) -> Result<Vec<BuildId>, LowerError> {
+        self.check_input(node)?;
         cx.restage_children(*node, self).map_err(|e| self.convert(e))
     }
 
@@ -1744,6 +1728,7 @@ impl<'r> Lowerer for Pass<'r> {
         cx: &mut LowerCx<'_>,
         node: &NodeRef<'_, Flm>,
     ) -> Result<Vec<BuildId>, LowerError> {
+        self.check_input(node)?;
         self.copy(cx, *node)
     }
 
@@ -1817,6 +1802,7 @@ impl<'r> Lowerer for Pass<'r> {
         let not_found = |detail: String| LowerError::RegionNotFound { detail };
         let tree = self
             .reachable_tree(at.tree)
+            .cloned()
             .ok_or_else(|| not_found(format!("missing tree ‘{}’", at.tree)))?;
         let node = tree.get(at.node).ok_or_else(|| {
             not_found(format!(
@@ -1834,15 +1820,11 @@ impl<'r> Lowerer for Pass<'r> {
             ))
         })?;
         // The pointed node is the one whose content is being lowered: until a
-        // visit sets its own, the address and the origin are the node's.
+        // visit sets its own, the address is the node's.
         self.entered.push((at.tree, Arc::clone(&tree)));
-        let saved_mode = std::mem::replace(&mut self.mode, Mode::Pointed(at.tree));
         let saved_addr = self.addr.replace(at);
-        let saved_origin = self.origin.replace(at);
         let result = shape(cx, self, &node, &content);
-        self.mode = saved_mode;
         self.addr = saved_addr;
-        self.origin = saved_origin;
         self.entered.pop();
         result
     }

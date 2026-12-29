@@ -1,0 +1,14 @@
+---
+flm:
+  math: false
+  use: [flmdoc]
+---
+\begin{docitem}[anchor=a b, nokey=1, plan={\emph{x}}, modes, places=, workflow=~, by={b, c}, =v, declared-by=x]{macro}{\x}
+Text.
+\begin{docparams}
+\docparam[\emph{k}=1, kept=, mode=text]{a}{}{}{Text}
+\end{docparams}
+\end{docitem}
+\begin{docentries}[title=Title, level=300]
+\docentry[owner=o, data]{n}{s}
+\end{docentries}

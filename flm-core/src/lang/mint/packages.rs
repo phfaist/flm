@@ -40,6 +40,9 @@
 //! - **The fallback provider** ([`FlmFallbackProvider`]), at the bottom of
 //!   the scope stack, which resolves a command that no declaration defines.
 //! - **The fields package**, holding the specifications of tack-on fields.
+//! - **The unwritten package**, holding the specifications of the elements
+//!   that no document writes and whose nodes take arguments
+//!   ([`SyntaxDef::Unwritten`]).
 //!
 //! Every specification is one of the types of [`super::specs`] and carries a
 //! provenance stamp (techy's
@@ -110,9 +113,9 @@
 //! name clash ([`ClashKind::ScopedPackage`]), since a body refers to a
 //! package by its name.
 //!
-//! # The fallback package and the fields package
+//! # The fallback package, the fields package and the unwritten package
 //!
-//! Two techy packages are never on the scope stack.
+//! Three techy packages are never on the scope stack.
 //!
 //! **The fallback package**, named [`FALLBACK_PACKAGE_NAME`], holds the
 //! fallback specifications under keys built from the owner, the callable kind
@@ -142,12 +145,44 @@
 //! serialized. Their keys are built from the declaration alone, so adding an
 //! unrelated declaration elsewhere does not change the key a serialized tree
 //! refers to.
+//!
+//! **The unwritten package**, named [`UNWRITTEN_PACKAGE_NAME`], holds one
+//! specification per declaration of form [`SyntaxDef::Unwritten`]: a macro
+//! specification of the declared arguments ([`FlmCallable`]), carrying the
+//! declaration's element value, under the key `owner.element.key`. No
+//! document writes such an element; a program takes the specification from
+//! the language
+//! ([`BuiltLang::unwritten_spec`](crate::lang::BuiltLang::unwritten_spec)) to
+//! build a node of the element
+//! ([`UnwrittenPiece`](crate::lang::copy::UnwrittenPiece)). The specification
+//! carries a provenance stamp, so a serialized tree refers to it by its key and
+//! reads the node back with the same element value, also where several values
+//! share the element's name. The specifications of the tack-on fields of such
+//! a declaration are held in the fields package, under keys that include the
+//! declaration's key (`owner.element.key.field`). Two such declarations of one
+//! feature with one element name and one key are reported
+//! ([`MintError::UnwrittenKeyTwice`]).
+//!
+//! **The command for the text of a template.** The declaration of one macro of
+//! mathematics can state that the macro holds, in a formula, a text that a
+//! template writes there ([`ElementDef::holds_template_text`]). Minting checks
+//! the form of the declaration ([`MintError::TemplateTextForm`]), reports a
+//! second declaration that states it ([`MintError::TemplateTextTwice`]), and
+//! answers the command with its specification
+//! ([`MintedProviders::template_text`]).
+//!
+//! Every specification of a construct (a macro, an environment, a special
+//! character sequence, or an element of form [`SyntaxDef::Unwritten`]) also
+//! records the specification of each tack-on field of its arguments, by the
+//! argument's position and the field's name, so that a program that builds a
+//! field node takes the field's specification from the construct's
+//! specification.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use techy::core::constructs::{ArgumentParser, TackOnFieldsArgumentParser};
+use techy::core::constructs::{ArgumentParser, KeyValsArgumentParser, TackOnFieldsArgumentParser};
 use techy::core::specs::{
     ArgumentSpec, CallableQuery, CallableSpec, Package, ProviderError, SpecsProvider,
 };
@@ -159,13 +194,16 @@ use crate::model::names::{ElementName, FeatureName, Name};
 use crate::lang::flm::{Flm, FlmCallableType, FlmEvent};
 use crate::lang::mint::decl::{
     ArgDef, ArgLayout, BodyDef, BodyLayout, CallableKind, ElementDef, FallbackDef,
-    FallbackKind, OverrideDef, ScopedPackageDef, SyntaxDef, TackOnField,
+    FallbackKind, KeyValsKey, OverrideDef, ScopedPackageDef, SyntaxDef, TackOnField,
 };
 use crate::lang::mint::opaque::OpaqueWrapperReader;
+use crate::lang::mint::parsers::ArgStdKind;
 use crate::lang::mint::specs::{
-    ArgRecord, FlmCallable, FlmEnvironment, FlmUnknownEnvironmentBehavior, FlmUnknownMacroSpec,
+    ArgRecord, FieldRecord, FlmCallable, FlmEnvironment, FlmUnknownEnvironmentBehavior,
+    FlmUnknownMacroSpec, ListRecord, ListValues, ValueRecord, declared_mode,
 };
 use crate::lang::input::InputSpec;
+use crate::lang::placing::PlacingSpec;
 use crate::lang::structural::StructuralElements;
 
 /// One registered command name: its callable kind and the name itself (the
@@ -271,7 +309,8 @@ pub enum MintError {
         /// `None` when the environment's body refers to the package; the
         /// argument's position, counting from zero, when an argument does, in
         /// the argument list that declares it: the element's own, or that of
-        /// the tack-on field given by `field`.
+        /// the tack-on field given by `field`. For the value of a key of a
+        /// key-value argument, it is the position of the key-value argument.
         argument: Option<usize>,
         /// The name of the [tack-on field](TackOnField) whose own argument
         /// list holds the argument; `None` when the argument is the element's
@@ -304,6 +343,26 @@ pub enum MintError {
         owner: FeatureName,
         /// The element concerned.
         element: ElementName,
+    },
+    /// A declaration of an element that no document writes and whose nodes
+    /// take arguments ([`SyntaxDef::Unwritten`]) lists command names. It may
+    /// list none, since nothing in the source writes it.
+    UnwrittenWithNames {
+        /// The declaring feature.
+        owner: FeatureName,
+        /// The element concerned.
+        element: ElementName,
+    },
+    /// One feature makes two declarations of form [`SyntaxDef::Unwritten`]
+    /// with one key for one element name, so a program could not tell their
+    /// specifications apart. The second declaration is left out.
+    UnwrittenKeyTwice {
+        /// The declaring feature.
+        owner: FeatureName,
+        /// The element concerned.
+        element: ElementName,
+        /// The key the two declarations share.
+        key: Name,
     },
     /// A file-inclusion macro ([`SyntaxDef::Inclusion`]) declares no argument
     /// named [`REFERENCE_ARGUMENT`](crate::lang::input::REFERENCE_ARGUMENT), so
@@ -353,7 +412,8 @@ pub enum MintError {
         callable: ElementName,
         /// The argument's position, counting from zero, in the argument list
         /// that declares it: the element's own, or that of the tack-on field
-        /// given by `field`.
+        /// given by `field`. For the value of a key of a key-value argument,
+        /// it is the position of the key-value argument.
         index: usize,
         /// The name of the [tack-on field](TackOnField) whose own argument
         /// list holds the argument; `None` when the argument is the element's
@@ -372,7 +432,8 @@ pub enum MintError {
         callable: ElementName,
         /// The argument's position, counting from zero, in the argument list
         /// that declares it: the element's own, or that of the tack-on field
-        /// given by `field`.
+        /// given by `field`. For the value of a key of a key-value argument,
+        /// it is the position of the key-value argument.
         index: usize,
         /// The name of the [tack-on field](TackOnField) whose own argument
         /// list holds the argument; `None` when the argument is the element's
@@ -398,6 +459,26 @@ pub enum MintError {
         /// The name the two fields share.
         name: String,
     },
+    /// A key-value argument declares two keys ([`KeyValsKey`]) of one name,
+    /// so the value of a key of that name could be read as either
+    /// declaration says. The second key is left out of the argument.
+    KeyDeclaredTwice {
+        /// The declaring feature.
+        owner: FeatureName,
+        /// The element whose declaration holds the key-value argument.
+        callable: ElementName,
+        /// The position, counting from zero, of the argument of the element
+        /// (or of the tack-on field given by `field`) that declares the key:
+        /// the key-value argument itself, or the argument that holds it as
+        /// the value of a key.
+        index: usize,
+        /// The name of the [tack-on field](TackOnField) whose own argument
+        /// list holds the argument; `None` when the argument is the
+        /// element's own.
+        field: Option<String>,
+        /// The name the two keys share.
+        name: String,
+    },
     /// A declaration in a [scoped package](ScopedPackageDef) is marked weak
     /// ([`ElementDef::weak`]). A scoped package is placed on a scope stack by
     /// whoever adds it (a body, an argument or a program), above the features'
@@ -410,6 +491,27 @@ pub enum MintError {
         package: Name,
         /// The element of the weak declaration.
         element: ElementName,
+    },
+    /// A declaration that states that its command holds the text of a template
+    /// in a formula ([`ElementDef::holds_template_text`]) does not have the
+    /// form that this requires, or stands in a [scoped
+    /// package](ScopedPackageDef). The declaration is built without the
+    /// statement.
+    TemplateTextForm {
+        /// The declaring feature.
+        owner: FeatureName,
+        /// The element concerned.
+        element: ElementName,
+    },
+    /// Two declarations each state that their command holds the text of a
+    /// template in a formula ([`ElementDef::holds_template_text`]). The first
+    /// one keeps the statement.
+    TemplateTextTwice {
+        /// The feature and the command of the first declaration, the command
+        /// without its backslash.
+        first: (FeatureName, Name),
+        /// The feature and the command of the second declaration.
+        second: (FeatureName, Name),
     },
     /// An environment's body declared with an opaque wrapper
     /// ([`BodyDef::opaque_wrapper`]) declares a [layout](BodyDef::layout)
@@ -579,6 +681,16 @@ impl fmt::Display for MintError {
                 "feature `{owner}`: the element `{element}`, declared as never written in a \
                  document (`SyntaxDef::Synthesized`), must not declare command names"
             ),
+            MintError::UnwrittenWithNames { owner, element } => write!(
+                f,
+                "Misconfigured feature ‘{owner}’: the unwritten element ‘{element}’ may not \
+                 list command names"
+            ),
+            MintError::UnwrittenKeyTwice { owner, element, key } => write!(
+                f,
+                "Misconfigured feature ‘{owner}’: duplicate key ‘{key}’ of the unwritten \
+                 element ‘{element}’"
+            ),
             MintError::NoReferenceArgument { owner, element, detail } => write!(
                 f,
                 "feature `{owner}`: the file-inclusion macro of the element `{element}` must \
@@ -612,10 +724,29 @@ impl fmt::Display for MintError {
                 index + 1,
                 of_field(field)
             ),
+            MintError::KeyDeclaredTwice { owner, callable, index, field, name } => write!(
+                f,
+                "Misconfigured feature ‘{owner}’: duplicate declaration of key ‘{name}’ in \
+                 argument {}{} of ‘{callable}’",
+                index + 1,
+                field.as_ref().map(|name| format!(" of field ‘{name}’")).unwrap_or_default()
+            ),
             MintError::WeakInScopedPackage { owner, package, element } => write!(
                 f,
                 "Misconfigured feature ‘{owner}’: the declaration of ‘{element}’ in scoped \
                  package ‘{package}’ may not be weak"
+            ),
+            MintError::TemplateTextForm { owner, element } => write!(
+                f,
+                "Misconfigured feature ‘{owner}’: the declaration of ‘{element}’ may not hold the \
+                 text of a template in a formula (required: outside a scoped package, a macro of \
+                 one name for math mode, with one plain mandatory argument read in text mode)"
+            ),
+            MintError::TemplateTextTwice { first, second } => write!(
+                f,
+                "Duplicate declaration of the command that holds the text of a template in a \
+                 formula (‘\\{}’ of feature ‘{}’, ‘\\{}’ of feature ‘{}’)",
+                first.1, first.0, second.1, second.0
             ),
             MintError::LayoutOnOpaqueWrappedBody { owner, element } => write!(
                 f,
@@ -642,6 +773,20 @@ pub const FALLBACK_PACKAGE_NAME: &str = "_fallback";
 /// ([`MintedProviders::fields`]), `_fields`; see the [module
 /// documentation](self).
 pub const FIELDS_PACKAGE_NAME: &str = "_fields";
+
+/// The name of the techy package holding the specifications of the elements
+/// that no document writes and whose nodes take arguments
+/// ([`MintedProviders::unwritten`]), `_unwritten`; see the [module
+/// documentation](self).
+pub const UNWRITTEN_PACKAGE_NAME: &str = "_unwritten";
+
+/// Returns the key under which the unwritten package
+/// ([`UNWRITTEN_PACKAGE_NAME`]) holds the specification of the declaration of
+/// form [`SyntaxDef::Unwritten`] that `owner` makes for the element `element`
+/// with the key `key`: `owner.element.key`.
+pub(crate) fn unwritten_key(owner: &str, element: &str, key: &str) -> String {
+    format!("{owner}.{element}.{key}")
+}
 
 /// The feature name recorded as the owner of the language's own declarations,
 /// `flm`: the fallbacks for an unknown macro and an unknown environment. No
@@ -820,13 +965,25 @@ impl SpecsProvider<Flm> for FlmFallbackProvider {
 
 // --- argument minting ----------------------------------------------------------------
 
-/// One declared argument list, built: the argument specifications, and the
-/// record of each argument in the same order (its layout and whether its
-/// content must be movable), which the command's specification holds beside
-/// its element.
+/// One declared argument list, built: the argument specifications; the
+/// record of each argument in the same order ([`ArgRecord`]); the record of
+/// each tack-on field of the arguments; and, in the order of the arguments, the
+/// record of each one that is a list ([`ListRecord`]). The construct's
+/// specification holds the records beside its element.
 struct MintedArgs {
     specs: Vec<Arc<ArgumentSpec<Flm>>>,
     records: Vec<ArgRecord>,
+    fields: Vec<FieldRecord>,
+    lists: Vec<Option<ListRecord>>,
+}
+
+/// One declared argument, built: its specification, the records of its
+/// tack-on fields, empty for an argument of another kind, and the record of the
+/// list that it is, `None` for an argument that is no list.
+struct MintedArg {
+    spec: Arc<ArgumentSpec<Flm>>,
+    fields: Vec<FieldRecord>,
+    list: Option<ListRecord>,
 }
 
 /// The scoped packages a declaration may refer to: those already built, by
@@ -849,6 +1006,20 @@ struct FieldsHome<'a> {
     element: &'a Arc<ElementSpec>,
 }
 
+/// Where a declared argument stands, by which an error identifies it. The
+/// value of a key of a key-value argument is declared as an argument too: it
+/// stands at the place of the key-value argument.
+#[derive(Clone, Copy)]
+struct ArgSite<'a> {
+    /// The declaration the argument belongs to.
+    def: &'a ElementDef,
+    /// The name of the tack-on field whose own argument list holds the
+    /// argument, or `None` for an argument of the element itself.
+    field: Option<&'a str>,
+    /// The position of the argument in that list, counting from zero.
+    index: usize,
+}
+
 /// Builds one declared argument list: the element's own when `field` is
 /// `None`, else that of the tack-on field of this name, which an error
 /// identifies. `home` is the fields package that receives the specifications
@@ -863,26 +1034,38 @@ fn argument_specs_of(
     scopes: &Scopes<'_>,
     errors: &mut Vec<MintError>,
 ) -> MintedArgs {
-    let mut minted = MintedArgs { specs: Vec::new(), records: Vec::new() };
+    let mut minted =
+        MintedArgs { specs: Vec::new(), records: Vec::new(), fields: Vec::new(), lists: Vec::new() };
     for (index, arg) in args.iter().enumerate() {
-        minted.specs.push(argument_spec_of(arg, index, field, home, def, scopes, errors));
-        let layout = declared_layout(arg, index, field, def, errors);
-        minted.records.push(ArgRecord { layout, movable: arg.movable });
+        let site = ArgSite { def, field, index };
+        let built = argument_spec_of(arg, arg.name.as_deref(), None, site, home, scopes, errors);
+        minted.specs.push(built.spec);
+        minted.fields.extend(built.fields);
+        minted.lists.push(built.list);
+        minted.records.push(arg_record(arg, site, errors));
     }
     minted
+}
+
+/// Returns the record of the declaration `arg`: its layout
+/// ([`declared_layout`]), whether its content must be movable, whether techy's
+/// list parser reads it, and the mode that it states ([`declared_mode`]). `site`
+/// identifies the argument in an error.
+fn arg_record(arg: &ArgDef, site: ArgSite<'_>, errors: &mut Vec<MintError>) -> ArgRecord {
+    ArgRecord {
+        layout: declared_layout(arg, site, errors),
+        movable: arg.movable,
+        key_vals: arg.kind.std_kind().is_some_and(ArgStdKind::is_list),
+        mode: declared_mode(arg.mode, &arg.events),
+    }
 }
 
 /// Returns the layout `arg` is built with: its declared one, or inline when the
 /// argument can never take the declared one, which is reported
 /// ([`MintError::LayoutOnOpaqueWrappedArgument`],
 /// [`MintError::BlocksOnMathArgument`]).
-fn declared_layout(
-    arg: &ArgDef,
-    index: usize,
-    field: Option<&str>,
-    def: &ElementDef,
-    errors: &mut Vec<MintError>,
-) -> ArgLayout {
+fn declared_layout(arg: &ArgDef, site: ArgSite<'_>, errors: &mut Vec<MintError>) -> ArgLayout {
+    let ArgSite { def, field, index } = site;
     let owner = def.owner.clone();
     let callable = def.element.name.clone();
     let field = field.map(str::to_string);
@@ -900,13 +1083,16 @@ fn declared_layout(
 /// Returns the key a tack-on field's specification is held under in the
 /// fields package, which is also how a serialized tree refers to it.
 ///
-/// It is built from the declaration alone, as `owner.element.field`. If that
-/// key is taken (one declaration with two tack-on arguments accepting the same
-/// field name), the argument's position in the declaration is appended; if
-/// that is taken too, a running number is appended. The key therefore stays
-/// the same when unrelated declarations change, and since `.` is not a
-/// character of command names, no name written in the source can reach these
-/// keys.
+/// It is built from the declaration alone, as `owner.element.field`, or as
+/// `owner.element.key.field` for a declaration of an element that no document
+/// writes and whose nodes take arguments ([`SyntaxDef::Unwritten`]), whose
+/// key tells it from the other declarations of the element. If that key is
+/// taken (one declaration with two tack-on arguments accepting the same field
+/// name, or several declarations of one element), the argument's position in
+/// the declaration is appended; if that is taken too, a running number is
+/// appended. The key therefore stays the same when unrelated declarations
+/// change, and since `.` is not a character of command names, no name written
+/// in the source can reach these keys.
 fn field_key(
     home: &Package<Flm>,
     def: &ElementDef,
@@ -914,7 +1100,12 @@ fn field_key(
     arg_index: usize,
 ) -> String {
     let free = |key: &str| home.get(FlmCallableType::Macro, key).is_none();
-    let base = format!("{}.{}.{}", def.owner, def.element.name, field.name);
+    let base = match &def.syntax {
+        SyntaxDef::Unwritten { key, .. } => {
+            format!("{}.{}.{key}.{}", def.owner, def.element.name, field.name)
+        }
+        _ => format!("{}.{}.{}", def.owner, def.element.name, field.name),
+    };
     if free(&base) {
         return base;
     }
@@ -932,9 +1123,10 @@ fn field_key(
 /// fields package under its [`field_key`], with that package's provenance
 /// stamp. The specification carries the language's field element, and its
 /// node is named as the field is written, which is how the construct that
-/// declared the field reads it ([`field_name`](super::field_name)). It returns
-/// the value the package holds, so a field node records the same
-/// specification that a serialized tree finds again by its key.
+/// declared the field reads it ([`field_name`](super::field_name)), and it
+/// records the specifications of the tack-on fields of the field's own
+/// arguments. It returns the value the package holds, so a field node records
+/// the same specification that a serialized tree finds again by its key.
 fn field_spec(
     field: &TackOnField,
     home: &mut FieldsHome<'_>,
@@ -946,8 +1138,10 @@ fn field_spec(
     let args = argument_specs_of(&field.args, Some(&field.name), home, def, scopes, errors);
     let syntax = MacroSpec::<Flm>::new(args.specs);
     let key = field_key(home.package, def, field, arg_index);
-    let mut callable =
-        FlmCallable::new(syntax, Arc::clone(home.element)).with_arg_records(args.records);
+    let mut callable = FlmCallable::new(syntax, Arc::clone(home.element))
+        .with_arg_records(args.records)
+        .with_fields(args.fields)
+        .with_lists(args.lists);
     if let Some(stamp) = home.package.provenance_for(FlmCallableType::Macro, key.as_str()) {
         callable = callable.with_provenance(stamp);
     }
@@ -959,48 +1153,80 @@ fn field_spec(
     Arc::clone(spec)
 }
 
-/// Builds one declared argument, the `arg_index`-th of its declaration, as a
-/// techy argument specification: its parser, and the change of parsing state
-/// its declared mode, scoped packages and state events ask for. `field`,
-/// `home`, `def` and
-/// `scopes` are as for [`argument_specs_of`].
+/// Builds one declared argument, `arg`, which stands at `site`, as a techy
+/// argument specification named `name`: its parser, and the change of parsing
+/// state its declared mode, scoped packages and state events ask for. `home`
+/// and `scopes` are as for [`argument_specs_of`].
 ///
-/// The parser is the declaration's own object ([`ArgDef::kind`]), except for
-/// a tack-on argument: its fields are declarations whose specifications are
-/// built here into `home`, so the reader that absorbs them is built here from
-/// those specifications ([`tack_on_reader`]). When the declaration asks for an
-/// opaque wrapper ([`ArgDef::opaque_wrapper`]), the chosen parser is wrapped
-/// so that what it reads is placed under one ([`OpaqueWrapperReader`]). The
-/// declared mode, scoped packages and state events apply around the parser,
-/// whatever it is,
+/// The parser is the declaration's own object ([`ArgDef::kind`]), with these
+/// exceptions:
+///
+/// - The fields of a tack-on argument are declarations whose specifications
+///   are built here into `home`, so the reader that absorbs them is built here
+///   from those specifications ([`tack_on_reader`]).
+/// - The values of the keys of a key-value argument are declarations too, so
+///   the reader of a key-value argument, and of a comma-separated argument,
+///   which the same parser reads, is built here ([`list_with_keys`]).
+/// - `value_of` is the list of whose key `arg` declares the value, or `None`
+///   for an argument of a construct. A value declared in the default form
+///   ([`ArgStdKind::KeyValue`]) is read by the default value parser of that
+///   very list, which techy's list parser calls as it calls its own default.
+///
+/// When the declaration asks for an opaque wrapper
+/// ([`ArgDef::opaque_wrapper`]), the chosen parser is wrapped so that what it
+/// reads is placed under one ([`OpaqueWrapperReader`]). The declared mode,
+/// scoped packages and state events apply around the parser, whatever it is,
 /// as the state change of the argument's specification, so a parser of a
 /// feature's own receives them exactly as a standard kind does.
+///
+/// It returns the argument's specification with the records of its tack-on
+/// fields and, for a list, the record of the list ([`MintedArg`]).
 fn argument_spec_of(
     arg: &ArgDef,
-    arg_index: usize,
-    field: Option<&str>,
+    name: Option<&str>,
+    value_of: Option<&KeyValsArgumentParser<Flm>>,
+    site: ArgSite<'_>,
     home: &mut FieldsHome<'_>,
-    def: &ElementDef,
     scopes: &Scopes<'_>,
     errors: &mut Vec<MintError>,
-) -> Arc<ArgumentSpec<Flm>> {
-    let parser: Arc<dyn ArgumentParser<Flm>> = match arg.kind.tack_on_fields() {
-        Some(fields) => Arc::new(tack_on_reader(fields, field, home, def, arg_index, scopes, errors)),
-        None => arg.kind.clone(),
+) -> MintedArg {
+    let mut fields = Vec::new();
+    let mut record = None;
+    let kind = arg.kind.std_kind();
+    let parser: Arc<dyn ArgumentParser<Flm>> = if let Some(declared) = arg.kind.tack_on_fields() {
+        let (reader, records) = tack_on_reader(declared, site, home, scopes, errors);
+        fields = records;
+        Arc::new(reader)
+    } else if let Some((kind, list)) = kind.and_then(|kind| Some((kind, kind.list_parser()?))) {
+        let (list, plain_form, values) = match kind {
+            ArgStdKind::KeyVals { plain_form, keys, additional_keys } => {
+                let (list, values) = list_with_keys(list, keys, *additional_keys, site, home, scopes, errors);
+                (list, *plain_form, Some(values))
+            }
+            _ => (list, false, None),
+        };
+        record = kind.list_delimiters().map(|delimiters| ListRecord { delimiters, plain_form, values });
+        kind.list_reader(list)
+    } else {
+        match (kind, value_of) {
+            (Some(ArgStdKind::KeyValue), Some(list)) => list.value_parser(),
+            _ => arg.kind.clone(),
+        }
     };
     let parser: Arc<dyn ArgumentParser<Flm>> = if arg.opaque_wrapper {
         Arc::new(OpaqueWrapperReader::new(parser))
     } else {
         parser
     };
-    let spec = match arg.name.as_deref() {
+    let spec = match name {
         Some(name) => ArgumentSpec::new(parser, name),
         None => ArgumentSpec::new_unnamed(parser),
     };
+    let ArgSite { def, field, index } = site;
     let unknown = |package: &Name| MintError::UnknownScopedPackage {
         element: def.element.name.clone(),
         owner: def.owner.clone(),
-        argument: Some(arg_index),
+        argument: Some(index),
         field: field.map(str::to_string),
         package: package.clone(),
     };
@@ -1008,28 +1234,80 @@ fn argument_spec_of(
         Some(delta) => spec.with_state_delta(delta),
         None => spec,
     };
-    Arc::new(spec)
+    MintedArg { spec: Arc::new(spec), fields, list: record }
 }
 
-/// Builds the reader of a tack-on argument, the `arg_index`-th of `def` (in
-/// the argument list of the tack-on field named `within`, when it is not
-/// `None`): techy's tack-on reader, configured with the specification of each
-/// of `fields`, which [`field_spec`] builds into `home`. A field whose name an
-/// earlier field has is reported ([`MintError::FieldDeclaredTwice`]) and left
-/// out.
+/// Adds to `list`, techy's list parser of the key-value argument at `site`, the
+/// specification of the value of each of `keys`: the key's value is a declared
+/// argument, built as one ([`argument_spec_of`]) under the key's name. It also
+/// adds the specification of the value of every other key, which the default
+/// value parser of the list reads; `additional_keys` states whether a use may write
+/// such a key. It returns the parser with the records of
+/// these values. A key whose name an earlier key has is reported
+/// ([`MintError::KeyDeclaredTwice`]) and left out.
+///
+/// The records of the tack-on fields that a value declares are left out: a
+/// [`FieldRecord`] gives the position of a tack-on argument among the
+/// construct's own arguments, and a value has none.
+// The minting builds this reader, not the argument's parser object, for the reason given
+// on `tack_on_reader`: the specifications of the values are built from declarations,
+// against the registry's scoped packages.
+fn list_with_keys(
+    mut list: KeyValsArgumentParser<Flm>,
+    keys: &[KeyValsKey],
+    additional_keys: bool,
+    site: ArgSite<'_>,
+    home: &mut FieldsHome<'_>,
+    scopes: &Scopes<'_>,
+    errors: &mut Vec<MintError>,
+) -> (KeyValsArgumentParser<Flm>, ListValues) {
+    let mut declared = Vec::new();
+    for (position, key) in keys.iter().enumerate() {
+        if keys[..position].iter().any(|earlier| earlier.name == key.name) {
+            errors.push(MintError::KeyDeclaredTwice {
+                owner: site.def.owner.clone(),
+                callable: site.def.element.name.clone(),
+                index: site.index,
+                field: site.field.map(str::to_string),
+                name: key.name.clone(),
+            });
+            continue;
+        }
+        let name = Some(key.name.as_str());
+        let built = argument_spec_of(&key.value, name, Some(&list), site, home, scopes, errors);
+        declared.push(ValueRecord {
+            spec: Arc::clone(&built.spec),
+            record: arg_record(&key.value, site, errors),
+            as_typed: key.value.opaque_wrapper
+                || key.value.kind.std_kind().is_some_and(ArgStdKind::keeps_as_typed),
+            list: built.list,
+        });
+        list = list.with_key(key.name.as_str(), built.spec);
+    }
+    let other = Arc::new(ArgumentSpec::new_unnamed(list.value_parser()));
+    let list = list.with_unknown_key_value(Arc::clone(&other));
+    let other = ValueRecord { spec: other, record: ArgRecord::default(), as_typed: false, list: None };
+    (list, ListValues { declared, other: Box::new(other), additional_keys })
+}
+
+/// Builds the reader of the tack-on argument at `site`: techy's tack-on
+/// reader, configured with the specification of each of `fields`, which
+/// [`field_spec`] builds into `home`, with the record of each field's
+/// specification. A field whose name an earlier field has is reported
+/// ([`MintError::FieldDeclaredTwice`]) and left out.
 // The minting builds this reader, not the argument's parser object: the fields'
 // specifications are minted into the registry's fields package, and a parser object,
 // built before any registry exists and shared across registries, cannot hold them.
 fn tack_on_reader(
     fields: &[TackOnField],
-    within: Option<&str>,
+    site: ArgSite<'_>,
     home: &mut FieldsHome<'_>,
-    def: &ElementDef,
-    arg_index: usize,
     scopes: &Scopes<'_>,
     errors: &mut Vec<MintError>,
-) -> TackOnFieldsArgumentParser<Flm> {
+) -> (TackOnFieldsArgumentParser<Flm>, Vec<FieldRecord>) {
+    let ArgSite { def, field: within, index: arg_index } = site;
     let mut parser = TackOnFieldsArgumentParser::<Flm>::new(FlmCallableType::Macro);
+    let mut records = Vec::new();
     for (position, field) in fields.iter().enumerate() {
         if fields[..position].iter().any(|earlier| earlier.name == field.name) {
             errors.push(MintError::FieldDeclaredTwice {
@@ -1042,13 +1320,56 @@ fn tack_on_reader(
             continue;
         }
         let spec = field_spec(field, home, def, arg_index, scopes, errors);
+        records.push(FieldRecord {
+            index: arg_index,
+            name: field.name.clone(),
+            spec: Arc::clone(&spec),
+        });
         parser = if field.repeatable {
             parser.with_repeatable_field(field.name.as_str(), spec)
         } else {
             parser.with_field(field.name.as_str(), spec)
         };
     }
-    parser
+    (parser, records)
+}
+
+// --- the command for the text of a template -----------------------------------------------
+
+/// The command that holds, in a formula, a text that a template writes there: the
+/// macro whose declaration states it ([`ElementDef::holds_template_text`]).
+///
+/// The [instantiation](mod@crate::lang::rewrites::userdefs::instantiate) of a
+/// template builds a use of this command for each such text.
+/// [`BuiltLang::template_text_command`](crate::lang::BuiltLang::template_text_command)
+/// returns the one of a language.
+#[derive(Debug, Clone)]
+pub struct TemplateTextCommand {
+    /// The feature that declares the command.
+    pub owner: FeatureName,
+    /// The name of the command, without its backslash.
+    pub name: Name,
+    /// The specification of the command, which a use of it records.
+    pub spec: Arc<dyn CallableSpec<Flm>>,
+}
+
+/// Whether `def` has the form that a command for the text of a template requires
+/// ([`ElementDef::holds_template_text`]).
+fn has_template_text_form(def: &ElementDef) -> bool {
+    let SyntaxDef::Macro { args } = &def.syntax else {
+        return false;
+    };
+    let [arg] = args.as_slice() else {
+        return false;
+    };
+    def.names.len() == 1
+        && def.modes.contains(&Mode::Math)
+        && arg.kind.std_kind() == Some(&ArgStdKind::Mandatory)
+        && arg.mode == Some(Mode::Text)
+        && arg.layout == ArgLayout::Inline
+        && !arg.opaque_wrapper
+        && arg.scoped.is_empty()
+        && arg.events.is_empty()
 }
 
 // --- package minting ----------------------------------------------------------------
@@ -1077,11 +1398,24 @@ pub struct MintedProviders {
     /// build lists it so that a [reading session](crate::dump::session) can
     /// find those specifications when it reads a serialized tree.
     pub fields: Arc<Package<Flm>>,
+    /// The techy package holding the specifications of the elements that no
+    /// document writes and whose nodes take arguments
+    /// ([`UNWRITTEN_PACKAGE_NAME`], [`SyntaxDef::Unwritten`]), each under the
+    /// key that the feature, the element's name and the declaration's key
+    /// make. It is never on the scope stack; the language build lists it, as
+    /// it lists the fields package, and gives a program a specification by
+    /// those three names
+    /// ([`BuiltLang::unwritten_spec`](crate::lang::BuiltLang::unwritten_spec)).
+    pub unwritten: Arc<Package<Flm>>,
     /// Every command name the features' techy packages register, with the
     /// feature whose definition applies: the one registered last among those
     /// that declare the name ordinarily, or, when every declaration of the
     /// name is weak ([`ElementDef::weak`]), the one registered last.
     pub symbols: BTreeMap<Symbol, FeatureName>,
+    /// The command that holds the text of a template in a formula
+    /// ([`ElementDef::holds_template_text`]); `None` when no declaration states
+    /// it.
+    pub template_text: Option<Arc<TemplateTextCommand>>,
     /// The problems found; empty when every declaration was sound.
     pub errors: Vec<MintError>,
 }
@@ -1092,7 +1426,9 @@ impl fmt::Debug for MintedProviders {
             .field("packages", &self.packages.len())
             .field("scoped", &self.scoped.keys().collect::<Vec<_>>())
             .field("fallback", &self.fallback)
+            .field("unwritten", &self.unwritten.len())
             .field("symbols", &self.symbols.len())
+            .field("template_text", &self.template_text)
             .field("errors", &self.errors)
             .finish()
     }
@@ -1199,39 +1535,54 @@ pub fn mint_packages(
     // per weakness and distinct set of parsing modes its declarations name.
     let mut minted_packages: Vec<(FeatureName, bool, Arc<Package<Flm>>)> =
         Vec::with_capacity(owners.len());
-    let fields = Package::new_shared(FIELDS_PACKAGE_NAME, |fields| {
-        let mut home = FieldsHome { package: fields, element: &structural.field };
-        for index in order {
-            let package = &scoped_packages[index];
-            let minted = Package::new_shared(package.name.as_str(), |pkg| {
-                for def in &package.elements {
-                    if is_weak(def) {
-                        errors.push(MintError::WeakInScopedPackage {
-                            owner: package.owner.clone(),
-                            package: package.name.clone(),
-                            element: def.element.name.clone(),
-                        });
-                    }
-                    let scopes = Scopes { minted: &scoped, declared: &declared, peers: &peers };
-                    insert_element(pkg, def, &scopes, &mut errors, &mut home);
-                }
-            });
-            scoped.insert(package.name.clone(), minted);
-        }
-        for owner in &owners {
-            let groups = mode_groups(owner, elements);
-            for (position, (weak, group)) in groups.iter().enumerate() {
-                let name = package_name(owner, position);
-                let minted = Package::new_shared(name.as_str(), |pkg| {
-                    for def in group {
+    let mut template_text: Option<Arc<TemplateTextCommand>> = None;
+    let mut fields = None;
+    let unwritten = Package::new_shared(UNWRITTEN_PACKAGE_NAME, |unwritten| {
+        fields = Some(Package::new_shared(FIELDS_PACKAGE_NAME, |fields| {
+            let mut home = FieldsHome { package: fields, element: &structural.field };
+            for index in order {
+                let package = &scoped_packages[index];
+                let minted = Package::new_shared(package.name.as_str(), |pkg| {
+                    for def in &package.elements {
+                        if is_weak(def) {
+                            errors.push(MintError::WeakInScopedPackage {
+                                owner: package.owner.clone(),
+                                package: package.name.clone(),
+                                element: def.element.name.clone(),
+                            });
+                        }
+                        if def.holds_template_text {
+                            errors.push(MintError::TemplateTextForm {
+                                owner: package.owner.clone(),
+                                element: def.element.name.clone(),
+                            });
+                        }
                         let scopes = Scopes { minted: &scoped, declared: &declared, peers: &peers };
-                        insert_element(pkg, def, &scopes, &mut errors, &mut home);
+                        insert_element(pkg, unwritten, def, &scopes, &mut errors, &mut home);
                     }
                 });
-                minted_packages.push((owner.clone(), *weak, minted));
+                scoped.insert(package.name.clone(), minted);
             }
-        }
+            for owner in &owners {
+                let groups = mode_groups(owner, elements);
+                for (position, (weak, group)) in groups.iter().enumerate() {
+                    let name = package_name(owner, position);
+                    let minted = Package::new_shared(name.as_str(), |pkg| {
+                        for def in group {
+                            let scopes =
+                                Scopes { minted: &scoped, declared: &declared, peers: &peers };
+                            insert_element(pkg, unwritten, def, &scopes, &mut errors, &mut home);
+                        }
+                    });
+                    for def in group.iter().filter(|def| def.holds_template_text) {
+                        record_template_text(&mut template_text, def, &minted, &mut errors);
+                    }
+                    minted_packages.push((owner.clone(), *weak, minted));
+                }
+            }
+        }));
     });
+    let fields = fields.expect("the unwritten package's builder builds the fields package");
 
     // Clash detection over the packages' own symbol enumeration, per mode.
     let mut symbols: BTreeMap<Symbol, FeatureName> = BTreeMap::new();
@@ -1394,7 +1745,33 @@ pub fn mint_packages(
         minted_packages.into_iter().partition(|(_, weak, _)| *weak);
     let packages = weak.into_iter().chain(ordinary).map(|(_, _, package)| package).collect();
 
-    MintedProviders { packages, scoped, fallback, fields, symbols, errors }
+    MintedProviders { packages, scoped, fallback, fields, unwritten, symbols, template_text, errors }
+}
+
+/// Records in `recorded` that the command of `def`, whose specification `package` holds,
+/// holds the text of a template in a formula, or reports to `errors` why it does not: the
+/// declaration does not have the form, or `recorded` holds a command already.
+fn record_template_text(
+    recorded: &mut Option<Arc<TemplateTextCommand>>,
+    def: &ElementDef,
+    package: &Package<Flm>,
+    errors: &mut Vec<MintError>,
+) {
+    let (owner, name) = (def.owner.clone(), def.names.first());
+    let command = name.filter(|_| has_template_text_form(def)).and_then(|name| {
+        let spec = package.get(FlmCallableType::Macro, name.as_str())?;
+        Some(TemplateTextCommand { owner: owner.clone(), name: name.clone(), spec: Arc::clone(spec) })
+    });
+    match (command, &*recorded) {
+        (None, _) => {
+            errors.push(MintError::TemplateTextForm { owner, element: def.element.name.clone() });
+        }
+        (Some(second), Some(first)) => errors.push(MintError::TemplateTextTwice {
+            first: (first.owner.clone(), first.name.clone()),
+            second: (second.owner, second.name),
+        }),
+        (Some(command), None) => *recorded = Some(Arc::new(command)),
+    }
 }
 
 /// Whether adding `chain` to the feature order makes no cycle: the explicit
@@ -1418,7 +1795,7 @@ fn agrees_with_explicit_order(
 /// included.
 fn scoped_dependencies(package: &ScopedPackageDef) -> Vec<&Name> {
     /// Collects the packages an argument list refers to, a tack-on field's
-    /// arguments included.
+    /// arguments and the value of a key of a key-value argument included.
     fn named_by<'d>(args: &'d [ArgDef], out: &mut Vec<&'d Name>) {
         for arg in args {
             out.extend(arg.scoped.iter());
@@ -1427,12 +1804,19 @@ fn scoped_dependencies(package: &ScopedPackageDef) -> Vec<&Name> {
                     named_by(&field.args, out);
                 }
             }
+            for key in arg.kind.key_vals_keys().unwrap_or_default() {
+                named_by(std::slice::from_ref(&key.value), out);
+            }
         }
     }
     let mut out = Vec::new();
     for def in &package.elements {
         match &def.syntax {
-            SyntaxDef::Macro { args } | SyntaxDef::Inclusion { args } | SyntaxDef::Specials { args, .. } => named_by(args, &mut out),
+            SyntaxDef::Macro { args }
+            | SyntaxDef::Inclusion { args }
+            | SyntaxDef::Placing { args }
+            | SyntaxDef::Specials { args, .. }
+            | SyntaxDef::Unwritten { args, .. } => named_by(args, &mut out),
             SyntaxDef::Environment { args, body } => {
                 named_by(args, &mut out);
                 out.extend(body.scoped.iter());
@@ -1628,10 +2012,13 @@ fn package_name(owner: &FeatureName, position: usize) -> String {
 // --- element insertion ------------------------------------------------------------------
 
 /// Builds one element declaration into `pkg`, one specification per name it is
-/// written under. `fields` is the fields package, which receives the
-/// specifications of its tack-on fields ([`FieldsHome`]).
+/// written under, or, for a declaration of form [`SyntaxDef::Unwritten`], one
+/// specification into `unwritten`, the unwritten package. `fields` is the
+/// fields package, which receives the specifications of its tack-on fields
+/// ([`FieldsHome`]).
 fn insert_element(
     pkg: &mut Package<Flm>,
+    unwritten: &mut Package<Flm>,
     def: &ElementDef,
     scopes: &Scopes<'_>,
     errors: &mut Vec<MintError>,
@@ -1640,15 +2027,15 @@ fn insert_element(
     match &def.syntax {
         SyntaxDef::Macro { args } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
-            let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(MacroSpec::<Flm>::new(args.specs));
-            insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.records, errors);
+            let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(MacroSpec::<Flm>::new(args.specs.clone()));
+            insert_callables(pkg, def, CallableKind::Macro, &syntax, &args, errors);
         }
         SyntaxDef::Inclusion { args } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
-            match InputSpec::new(args.specs) {
+            match InputSpec::new(args.specs.clone()) {
                 Ok(spec) => {
                     let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(spec);
-                    insert_callables(pkg, def, CallableKind::Macro, &syntax, &args.records, errors);
+                    insert_callables(pkg, def, CallableKind::Macro, &syntax, &args, errors);
                 }
                 Err(detail) => errors.push(MintError::NoReferenceArgument {
                     owner: def.owner.clone(),
@@ -1657,17 +2044,24 @@ fn insert_element(
                 }),
             }
         }
+        SyntaxDef::Placing { args } => {
+            let args = argument_specs_of(args, None, fields, def, scopes, errors);
+            let syntax: Arc<dyn CallableSpec<Flm>> = Arc::new(PlacingSpec::new(args.specs.clone()));
+            insert_callables(pkg, def, CallableKind::Macro, &syntax, &args, errors);
+        }
         SyntaxDef::Specials { trigger, args } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             let syntax: Arc<dyn CallableSpec<Flm>> =
-                Arc::new(SpecialsSpec::<Flm>::new(args.specs));
-            insert_specials(pkg, def, trigger, &syntax, &args.records, errors);
+                Arc::new(SpecialsSpec::<Flm>::new(args.specs.clone()));
+            insert_specials(pkg, def, trigger, &syntax, args, errors);
         }
         SyntaxDef::Environment { args, body } => {
             let args = argument_specs_of(args, None, fields, def, scopes, errors);
             let environment =
                 FlmEnvironment::new(args.specs, Arc::clone(&def.element), body.clone())
-                    .with_arg_records(args.records);
+                    .with_arg_records(args.records)
+                    .with_fields(args.fields)
+                    .with_lists(args.lists);
             insert_environment(pkg, def, environment, body, scopes, errors);
         }
         SyntaxDef::Synthesized => {
@@ -1678,17 +2072,84 @@ fn insert_element(
                 });
             }
         }
+        SyntaxDef::Unwritten { key, .. } => {
+            if !def.names.is_empty() {
+                errors.push(MintError::UnwrittenWithNames {
+                    owner: def.owner.clone(),
+                    element: def.element.name.clone(),
+                });
+            }
+            let package_key = unwritten_key(&def.owner, &def.element.name, key);
+            if unwritten.get(FlmCallableType::Macro, &package_key).is_some() {
+                errors.push(MintError::UnwrittenKeyTwice {
+                    owner: def.owner.clone(),
+                    element: def.element.name.clone(),
+                    key: key.clone(),
+                });
+                return;
+            }
+            let mut callable = unwritten_callable(def, fields, scopes, errors);
+            if let Some(provenance) = unwritten.provenance_for(FlmCallableType::Macro, package_key.as_str()) {
+                callable = callable.with_provenance(provenance);
+            }
+            unwritten.insert(FlmCallableType::Macro, package_key, callable);
+        }
+    }
+}
+
+/// Builds the specification of `def`, a declaration of form [`SyntaxDef::Unwritten`]. `home`
+/// and `scopes` are as for [`argument_specs_of`].
+fn unwritten_callable(
+    def: &ElementDef,
+    home: &mut FieldsHome<'_>,
+    scopes: &Scopes<'_>,
+    errors: &mut Vec<MintError>,
+) -> FlmCallable {
+    let args = argument_specs_of(def.syntax.args(), None, home, def, scopes, errors);
+    FlmCallable::new(MacroSpec::<Flm>::new(args.specs), Arc::clone(&def.element))
+        .with_arg_records(args.records)
+        .with_fields(args.fields)
+        .with_lists(args.lists)
+}
+
+/// Builds the specification of `def`, a declaration of form [`SyntaxDef::Unwritten`], outside
+/// the packages of any language. `scoped` are the scoped packages of a built language, which
+/// the arguments of `def` may refer to, and `structural` its structural elements.
+///
+/// The specification is for the nodes of a tree that is not serialized: no package holds it, so
+/// a serialized tree cannot refer to it.
+///
+/// # Errors
+///
+/// The problems of the declaration, such as an argument that refers to a scoped package that
+/// `scoped` does not hold.
+pub(crate) fn mint_unwritten(
+    def: &ElementDef,
+    scoped: &BTreeMap<Name, Arc<Package<Flm>>>,
+    structural: &StructuralElements,
+) -> Result<Arc<dyn CallableSpec<Flm>>, Vec<MintError>> {
+    let mut errors = Vec::new();
+    let mut fields = Package::new(FIELDS_PACKAGE_NAME);
+    let mut home = FieldsHome { package: &mut fields, element: &structural.field };
+    let (declared, peers) = (BTreeSet::new(), BTreeSet::new());
+    let scopes = Scopes { minted: scoped, declared: &declared, peers: &peers };
+    let callable = unwritten_callable(def, &mut home, &scopes, &mut errors);
+    if errors.is_empty() {
+        Ok(Arc::new(callable))
+    } else {
+        Err(errors)
     }
 }
 
 /// Inserts a macro specification under each of the declaration's names,
-/// restricted to its parsing modes, holding the records of its arguments.
+/// restricted to its parsing modes, holding the records of its arguments
+/// `args`, of their tack-on fields and of the lists among them.
 fn insert_callables(
     pkg: &mut Package<Flm>,
     def: &ElementDef,
     kind: CallableKind,
     syntax: &Arc<dyn CallableSpec<Flm>>,
-    records: &[ArgRecord],
+    args: &MintedArgs,
     errors: &mut Vec<MintError>,
 ) {
     if def.names.is_empty() {
@@ -1698,7 +2159,9 @@ fn insert_callables(
     let callable_type = kind.callable_type();
     for name in &def.names {
         let mut callable = FlmCallable::new(Arc::clone(syntax), Arc::clone(&def.element))
-            .with_arg_records(records.to_vec());
+            .with_arg_records(args.records.clone())
+            .with_fields(args.fields.clone())
+            .with_lists(args.lists.clone());
         if let Some(provenance) = pkg.provenance_for(callable_type, name.as_str()) {
             callable = callable.with_provenance(provenance);
         }
@@ -1708,13 +2171,13 @@ fn insert_callables(
 
 /// Inserts a special-character-sequence specification under the declaration's
 /// trigger, restricted to its parsing modes, holding the records of its
-/// arguments.
+/// arguments `args`, of their tack-on fields and of the lists among them.
 fn insert_specials(
     pkg: &mut Package<Flm>,
     def: &ElementDef,
     trigger: &str,
     syntax: &Arc<dyn CallableSpec<Flm>>,
-    records: &[ArgRecord],
+    args: MintedArgs,
     errors: &mut Vec<MintError>,
 ) {
     if !def.names.is_empty() {
@@ -1724,7 +2187,9 @@ fn insert_specials(
         });
     }
     let mut callable = FlmCallable::new(Arc::clone(syntax), Arc::clone(&def.element))
-        .with_arg_records(records.to_vec());
+        .with_arg_records(args.records)
+        .with_fields(args.fields)
+        .with_lists(args.lists);
     if let Some(provenance) = pkg.provenance_for_specials(FlmCallableType::Specials, trigger) {
         callable = callable.with_provenance(provenance);
     }
@@ -1798,7 +2263,8 @@ fn insert_in_modes<M>(
 /// ([`BodyDef::mode`]) alike, through [`region_delta`]. `Math` enters
 /// mathematics; `Text` carries the event [`FlmEvent::ExitMathContext`], which
 /// restores the innermost enclosing non-mathematics context, with its mode and
-/// its token rules. That change makes `\text{…}`
+/// its token rules, or those of the standard state of the parse where
+/// mathematics is the outermost context. That change makes `\text{…}`
 /// inside mathematics hold ordinary document content, and changes nothing
 /// outside mathematics. The events a declaration lists of its own
 /// ([`ArgDef::events`], [`BodyDef::events`]) are added after this one by

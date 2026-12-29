@@ -4,6 +4,7 @@
 // arrived. A file that is a text (`textOf`) is shown as text: a LaTeX file highlighted by
 // the library highlight.js, any other with the colors and styles of its terminal sequences,
 // which the library ansi_up turns into HTML. A file that is not a text shows `none` instead.
+// The text is shown at the level of the zoom of the HTML output (`zoom.tsx`).
 
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -13,6 +14,7 @@ import latex from 'highlight.js/lib/languages/latex';
 import { entryBytes } from '../requests';
 import { languageOf, textOf } from '../state/build';
 import { preview, viewer } from '../state/store';
+import { htmlZoom, useViewZoom, zoomHtml } from '../zoom';
 
 hljs.registerLanguage('latex', latex);
 
@@ -51,6 +53,8 @@ export function TextView({ mediaType, none }: {
     });
   }, [revision]);
   const html = useMemo(() => (typeof text === 'string' ? htmlOf(text, mediaType) : ''), [text, mediaType]);
+  const zoom = htmlZoom.value;
+  useViewZoom(typeof text === 'string' ? zoom : null, zoomHtml);
   if (text === null) return <>{none}</>;
   return (
     <main class="flm-output flm-text-output">
@@ -60,6 +64,7 @@ export function TextView({ mediaType, none }: {
       <pre
         class="flm-text"
         data-wrap={viewer.value.settings.wrapLines}
+        style={{ zoom: String(zoom) }}
         tabIndex={0}
         role="region"
         aria-label="Text output"

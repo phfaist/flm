@@ -6,9 +6,9 @@
 # page's own DOM:
 #
 #   - the sidebar's entries and the content's headings carry their levels, and are set
-#     by the groups of the levels: in the sample (the top heading level 0, the
+#     by the groups of the levels: in the sample (the root heading level 0, the
 #     navigation heading level 1), and in `levels.flm`, a document with the levels 0 to
-#     3 (the top heading level 0, the navigation heading level 2), where the entries
+#     3 (the root heading level 0, the navigation heading level 2), where the entries
 #     below a unit's entry fold;
 #   - in `levels.flm`, the setting `css`, written with the selector of the group `top`,
 #     reaches the page in a `<style>` element after the template's stylesheet and sets
@@ -155,7 +155,7 @@ def check_sample(browser, base):
     page.screenshot(path=str(OUT / 'top.png'))
 
     # The sidebar's entries and the content's headings, set by the groups of their levels.
-    # The sample's top heading level is 0 (its parts) and its navigation heading level 1.
+    # The sample's root heading level is 0 (its parts) and its navigation heading level 1.
     check_groups(page, 'the sample', navigation=1, levels={'0', '1', '2'})
     family = page.evaluate("() => getComputedStyle(document.body).fontFamily")
     check('the text is set in the font family of the settings', family.startswith('Georgia'), family)

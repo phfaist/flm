@@ -10,8 +10,12 @@
 //! comments and nested list nodes by their kind (`kind`), arguments by name
 //! (`args`), children, the body of an environment-shaped node (`body`), a
 //! presentation node's payload through [`PresPayload::project`], and, on
-//! request, spans as `line:col`. It never shows a parsing state, a techy
-//! specification or a node id. Because the vocabulary belongs to this library
+//! request, spans as `line:col`. A table that refers to a node shows the
+//! node's address: the identifier of its tree and the index of the node in
+//! that tree ([`ProjectCx::node_ref`]). A projection never shows a parsing
+//! state, a techy specification, or the tag that techy adds to the identifier
+//! of a node ([`NodeId`](crate::model::addr::NodeId)), which can differ between
+//! two runs of the same input. Because the vocabulary belongs to this library
 //! rather than to techy, a change in techy's serialized layout does not change
 //! a golden file. A projection cannot be read back into a tree; the wire form
 //! of [`crate::dump::session`] is the form that reads back.
@@ -81,10 +85,17 @@
 //! A table projects under its name: `{"<table name>": <projection>}`. The
 //! table's own [`Table::project`] produces the inner projection and renders
 //! the addresses it holds through [`ProjectCx`]: node references as
-//! `elem@line:col` ([`node_ref_value`]) and tree references as the tree id's
-//! display ([`tree_ref_value`]). [`TableProjection`] is the implementation of
-//! [`ProjectCx`] the library uses, and [`TreeSource`] supplies the trees the
-//! node references are resolved in.
+//! `ELEMENT@LINE:COL tree#N/NODE` ([`ProjectCx::node_ref`] describes this form),
+//! and tree references as the tree id's display ([`tree_ref_value`]). Two
+//! implementations of [`ProjectCx`] are provided:
+//!
+//! - [`TableProjection`] serves an inspection dump or a test, which reads the
+//!   tables of a finished run. It resolves node references in the trees that a
+//!   [`TreeSource`] supplies, and writes a [synthesized
+//!   value](crate::guide::concepts_overview#synthesized-values) as a tree.
+//! - [`StageProjection`] serves a stage that reads a table as plain data. It
+//!   resolves node references in the trees of the stage's context, and writes a
+//!   synthesized value as its plain text.
 //!
 //! Positions use the source's line and column numbering (1-based unless the
 //! source sets other offsets). A span is `L:C-L:C` from its start to its
@@ -95,14 +106,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use techy::core::node::{BodySlotExt, NodeId, NodeKind, NodeRef, NodeTree};
+use techy::core::node::{BodySlotExt, NodeKind, NodeRef, NodeTree};
 use techy::latexlike::MathGroupForm;
 use techy::serialize::SerialValue;
 use techy::source::LineIndexCache;
 
 use crate::model::addr::{NodeAddr, TreeId};
 use crate::model::doc::DocContent;
-use crate::core::run::Run;
+use crate::core::run::{Run, StageCx};
 use crate::core::data::table::{ProjectCx, Table};
 use crate::lang::ext::{PresPayload, TextSourceMap};
 use crate::lang::flm::{Flm, FlmCallableType, FlmGroupType};
@@ -325,17 +336,19 @@ impl Projector {
         )
     }
 
-    /// Renders a reference to a node of `tree` as `elem@line:col`: the node's
-    /// element and the position where its span starts. This is how a table entry
-    /// that points at a node is shown. A node id that `tree` does not hold
-    /// renders as `?@<the id's numeric index>`.
-    pub fn node_ref(&self, tree: &NodeTree<Flm>, node: NodeId) -> SerialValue {
-        match tree.get(node) {
-            Some(node) => {
-                text(format!("{}@{}", node.ext().element.name.as_str(), self.position(node.span())))
-            }
-            None => text(format!("?@{}", node.index())),
-        }
+    /// Renders the address of a node as `ELEMENT@LINE:COL tree#N/NODE`, the
+    /// form that [`ProjectCx::node_ref`] describes. This is how a table entry
+    /// that points at a node is shown.
+    ///
+    /// `tree` is the tree that `addr` designates, or `None` if the caller does
+    /// not have it. The address is rendered as `? tree#N/NODE` if `tree` is
+    /// `None` or does not contain the node.
+    pub fn node_ref(&self, tree: Option<&NodeTree<Flm>>, addr: NodeAddr) -> SerialValue {
+        let description = match tree.and_then(|tree| tree.get(addr.node)) {
+            Some(node) => format!("{}@{}", node.ext().element.name.as_str(), self.position(node.span())),
+            None => String::from("?"),
+        };
+        text(format!("{description} {}/{}", addr.tree, addr.node.index()))
     }
 
     /// Renders a reference to a tree as the tree id's display form (`tree#0`
@@ -484,27 +497,26 @@ impl TreeSource for BTreeMap<TreeId, Arc<NodeTree<Flm>>> {
 /// The context through which a table projects itself: a [`Projector`] and the
 /// trees ([`TreeSource`]) in which the table's node references are resolved.
 ///
-/// This is the implementation of [`ProjectCx`] the library uses, so that every
-/// table's [`project`](Table::project) renders node addresses and tree ids in
-/// the projection's vocabulary. Create one with
-/// [`Projector::table_projection`], or let [`Projector::table`] create it.
+/// This is the implementation of [`ProjectCx`] for a caller that inspects the
+/// tables of a finished run, such as `flm dump` or a test. Every table's
+/// [`project`](Table::project) then renders node addresses and tree ids in the
+/// projection's vocabulary. Create one with [`Projector::table_projection`], or
+/// let [`Projector::table`] create it. A stage that reads a table as plain data
+/// uses [`StageProjection`].
 pub struct TableProjection<'a> {
     projector: &'a Projector,
     trees: &'a dyn TreeSource,
 }
 
 impl ProjectCx for TableProjection<'_> {
-    /// Renders the address as `elem@line:col`, looking the node up in the tree
-    /// the address designates. An address whose tree is not in the
-    /// [`TreeSource`] renders as `?@<tree>/<node index>`. This happens when a
+    /// Renders the address in the form that [`ProjectCx::node_ref`] describes,
+    /// looking the node up in the [`TreeSource`]. The description is `?` for a
+    /// node that the [`TreeSource`] does not contain. This happens when a
     /// table stores the address of a node in a synthesized value, which
     /// [`crate::model::addr`] forbids, or of a tree the source does not hold;
     /// the projection then shows the error instead of hiding it.
     fn node_ref(&self, addr: NodeAddr) -> SerialValue {
-        match self.trees.tree_of(addr.tree) {
-            Some(tree) => self.projector.node_ref(tree, addr.node),
-            None => text(format!("?@{}/{}", addr.tree, addr.node.index())),
-        }
+        self.projector.node_ref(self.trees.tree_of(addr.tree), addr)
     }
 
     fn tree_ref(&self, id: TreeId) -> SerialValue {
@@ -514,6 +526,46 @@ impl ProjectCx for TableProjection<'_> {
     /// Projects the tree inline, as [`Projector::tree`] does.
     fn tree(&self, tree: &NodeTree<Flm>) -> SerialValue {
         self.projector.tree(tree)
+    }
+}
+
+/// The context through which a table projects itself for a stage that reads the
+/// table as plain data: node references are resolved in the trees of the
+/// stage's context ([`StageCx`]).
+///
+/// The composers of the feature [`compose`](crate::stdlib::features::compose)
+/// use it for the tables that a compose template reads, and the crate `flm-ext`
+/// for the tables that a stage of an extension reads.
+///
+/// - A node address is written in the form that [`ProjectCx::node_ref`]
+///   describes, such as `flm.heading@1:1 tree#0/5`. The description is `?` for a
+///   node that the stage's context does not contain.
+/// - A tree identifier is written as its display ([`tree_ref_value`]).
+/// - A [synthesized value](crate::guide::concepts_overview#synthesized-values)
+///   is written as its plain text (the default of [`ProjectCx::tree`]). A
+///   [`TableProjection`] writes the tree in full.
+///
+/// Pass it to [`TableType::project`](crate::core::data::table::TableType::project)
+/// with a table that the stage reads by name
+/// ([`ComputedView::get_erased`](crate::core::data::store::ComputedView::get_erased)).
+pub struct StageProjection<'r, 'a> {
+    cx: &'r StageCx<'a>,
+}
+
+impl<'r, 'a> StageProjection<'r, 'a> {
+    /// Creates the context for the stage whose context is `cx`.
+    pub fn new(cx: &'r StageCx<'a>) -> StageProjection<'r, 'a> {
+        StageProjection { cx }
+    }
+}
+
+impl ProjectCx for StageProjection<'_, '_> {
+    fn node_ref(&self, addr: NodeAddr) -> SerialValue {
+        node_ref_value(self.cx.tree(addr.tree).as_deref(), addr, &ProjectOptions::default())
+    }
+
+    fn tree_ref(&self, id: TreeId) -> SerialValue {
+        tree_ref_value(id)
     }
 }
 
@@ -579,10 +631,10 @@ pub fn project_table(name: &str, projection: SerialValue) -> SerialValue {
     map(vec![(name, projection)])
 }
 
-/// Renders a reference to a node of `tree` as `elem@line:col`, with a projector
-/// built for this call ([`Projector::node_ref`]).
-pub fn node_ref_value(tree: &NodeTree<Flm>, node: NodeId, options: &ProjectOptions) -> SerialValue {
-    Projector::new(*options).node_ref(tree, node)
+/// Renders the address of a node of `tree` as `ELEMENT@LINE:COL tree#N/NODE`,
+/// with a projector built for this call ([`Projector::node_ref`]).
+pub fn node_ref_value(tree: Option<&NodeTree<Flm>>, addr: NodeAddr, options: &ProjectOptions) -> SerialValue {
+    Projector::new(*options).node_ref(tree, addr)
 }
 
 /// Renders a reference to a tree as the tree id's display form, `tree#0` or

@@ -16,6 +16,7 @@ use std::hash::{Hash, Hasher};
 use crate::core::settings::named::{self, NamedEntry};
 use crate::lang::mint::ArgLayout;
 use crate::model::names::Name;
+use crate::stdlib::features::headings::{ListHeadingSettings, BACKMATTER};
 use crate::stdlib::features::lists::holds_placeholder;
 use crate::stdlib::features::numbering::{NumberTemplate, PluralWords, PrefixWords, Within};
 use crate::stdlib::features::refs::CAPITAL_VARIANT;
@@ -50,6 +51,17 @@ pub enum XnotePlacement {
     /// content, or, for content holding paragraphs, a block of its own, which
     /// ends the paragraph it is written in.
     InPlace,
+}
+
+impl XnotePlacement {
+    /// Returns the text that represents the placement in settings data: `list` or
+    /// `in-place`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            XnotePlacement::List => "list",
+            XnotePlacement::InPlace => "in-place",
+        }
+    }
 }
 
 /// One xnote kind: one way of being an xnote, a piece of text set apart from
@@ -96,8 +108,13 @@ pub enum XnotePlacement {
 ///   in place ([`XnotePlacement`]).
 /// - [`layout`](XnoteKind::layout): how the content argument is laid out:
 ///   inferred from what the author wrote by default, or fixed.
-/// - [`title`](XnoteKind::title) and [`title_level`](XnoteKind::title_level):
-///   the heading placed above the kind's list, and its level.
+/// - [`heading_title`](XnoteKind::heading_title),
+///   [`heading_kind`](XnoteKind::heading_kind),
+///   [`heading_labels`](XnoteKind::heading_labels) and
+///   [`document_heading`](XnoteKind::document_heading): the heading of the
+///   kind's list, its heading kind, its labels, and whether it is a heading of
+///   the document (see [the heading of a
+///   list](crate::stdlib::features::headings::list)).
 /// - [`backlink`](XnoteKind::backlink): the text of the link from the entry
 ///   of a listed xnote back to its mark, `↩`.
 /// - [`latex_command`](XnoteKind::latex_command): the LaTeX command to which
@@ -115,9 +132,9 @@ pub enum XnotePlacement {
 /// (see [the template
 /// language](crate::guide::concepts_overview#the-template-language-shared-by-features)).
 /// For a numbered kind it is a number template; for an unnumbered kind it is
-/// a fixed mark, and an unnumbered kind whose mark holds a number placeholder
-/// such as `#{arabic}` is refused when the registry is built, since it has no
-/// number to write ([`XnoteKind::validate`]). The
+/// a fixed mark, and an unnumbered kind whose mark holds a placeholder, such as
+/// `#{arabic}`, is refused when the registry is built, since it has no number
+/// to write ([`XnoteKind::validate`]). The
 /// [`number_format`](XnoteKind::number_format) and [`within`](XnoteKind::within)
 /// of an unnumbered kind are ignored, neither compiled nor checked, so that
 /// switching a kind between numbered and unnumbered needs no other change.
@@ -143,13 +160,14 @@ pub enum XnotePlacement {
 /// // The default kind.
 /// let footnote = XnoteKind::footnote();
 /// assert_eq!(footnote.commands, ["footnote"]);
-/// assert_eq!(footnote.title.as_deref(), Some("Footnotes"));
+/// assert_eq!(footnote.heading_title.as_deref(), Some("Footnotes"));
+/// assert_eq!(footnote.heading_kind, "backmatter");
 ///
 /// // A second numbered kind, listed after the footnotes.
 /// let endnote = XnoteKind::numbered("endnote", PrefixWords::new("Endnote~", "Endnotes~"))
 ///     .commands(["endnote"])
 ///     .label_type("en");
-/// assert_eq!(endnote.title.as_deref(), Some("Endnotes"));
+/// assert_eq!(endnote.heading_title.as_deref(), Some("Endnotes"));
 ///
 /// // An unnumbered kind shown where it is written, with no mark.
 /// let sidenote = XnoteKind::unnumbered("sidenote", PrefixWords::new("Side note~", "Side notes~"))
@@ -162,6 +180,16 @@ pub enum XnotePlacement {
 /// // A kind whose content is always paragraphs.
 /// let long = XnoteKind::footnote().layout(ArgLayout::Blocks);
 /// assert_eq!(long.layout, ArgLayout::Blocks);
+///
+/// // The list of the footnotes under a heading of the document, a section
+/// // `Notes` listed in the table of contents, which `\ref{sec:notes}` refers
+/// // to.
+/// let notes = XnoteKind::footnote()
+///     .heading_title("Notes")
+///     .heading_kind("section")
+///     .heading_labels(["sec:notes"])
+///     .document_heading(true);
+/// assert!(notes.document_heading);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[derive(schemars::JsonSchema)]
@@ -204,19 +232,49 @@ pub struct XnoteKind {
     /// empty one: with it, an in-place xnote is always a block of its own,
     /// `\footnote{}` included.
     pub layout: ArgLayout,
-    /// The heading placed above the kind's list, as FLM text; `None` for no
-    /// heading. The constructors set the plural word, capitalized and without
-    /// the non-breaking space (`Footnotes`).
+    /// The title of the heading of the kind's list, as FLM text; `None` for
+    /// no heading, in either form. The constructors set the plural word,
+    /// capitalized and without the non-breaking space (`Footnotes`).
+    ///
+    /// With [`document_heading`](XnoteKind::document_heading) false, the
+    /// title is written with the list, when the list has entries, at the
+    /// level of the [heading kind](XnoteKind::heading_kind); it has no
+    /// number, no anchor and no label, and no table of contents lists it. With
+    /// `document_heading` true, it is the title of a heading of the document.
     ///
     /// The title is compiled when the registry is built, and a title that is
     /// not valid FLM fails the build. It is read in the language of a counter
     /// style's number template, with no placeholder available: `#` starts a
     /// placeholder there, so a literal `#` is written `\#` or `##`, and a
-    /// placeholder such as `#{n}` fails the build.
-    pub title: Option<String>,
-    /// The level of the heading above the list, counted from zero like every
-    /// heading level; 2 by default.
-    pub title_level: u8,
+    /// placeholder such as `#{n}` fails the build. A title requires the
+    /// `headings` feature: in a registry without it, the build fails unless
+    /// the title is `None`.
+    pub heading_title: Option<String>,
+    /// The name of the heading kind of the heading of the kind's list, a
+    /// heading kind of the `headings` feature: `backmatter` by default
+    /// ([`BACKMATTER`]). The title of the list has the level of the heading
+    /// kind; a document heading is a heading of the kind in every respect. The
+    /// numbering and the listing in a table of contents that the heading kind
+    /// states apply to a document heading alone.
+    pub heading_kind: String,
+    /// The labels of the document heading of the kind's list, each written
+    /// `type:label`, of a type that the [heading
+    /// kind](XnoteKind::heading_kind) accepts; none by default. Labels require
+    /// [`document_heading`](XnoteKind::document_heading): the title of a list
+    /// has no label.
+    pub heading_labels: Vec<String>,
+    /// Whether the heading of the kind's list is a heading of the document:
+    /// `false` by default, and the heading is then the title of the list.
+    ///
+    /// With `true`, the node that stands for the list in a tree of the
+    /// document holds a heading of the [heading kind](XnoteKind::heading_kind),
+    /// with the title and the labels. The heading is always present, also
+    /// above a list with no entry. Its number, its anchor, its labels and its
+    /// line in the table of contents are those of any heading of its kind,
+    /// where the list stands: after the content, or at the use of
+    /// `\printxnotes` that shows the list. The list is then shown without its
+    /// title. It has no effect for a kind shown in place, which has no list.
+    pub document_heading: bool,
     /// The text of the link from a listed xnote back to its mark: `↩`.
     pub backlink: String,
     /// The LaTeX command to which the style file's default definition of
@@ -240,20 +298,22 @@ impl XnoteKind {
     /// A numbered xnote kind named `name` with the reference words `words`:
     /// no command, the label type `name`, numbered through the document, the
     /// number written `#{arabic}` in a reference and in the mark, listed, the
-    /// layout inferred from the content, the title made of the plural word
-    /// capitalized, at level 2, the back-link `↩`, the LaTeX command
-    /// `footnote`. The builder methods change each of these.
+    /// layout inferred from the content, the heading of the list titled with
+    /// the plural word capitalized, of the heading kind `backmatter`, with no
+    /// label, written as the title of the list and not as a heading of the
+    /// document, the back-link `↩`, the LaTeX command `footnote`. The builder
+    /// methods change each of these.
     ///
     /// The title is computed from `words` here, once: a kind whose words are
-    /// changed afterwards keeps its title until [`title`](XnoteKind::title())
-    /// sets another.
+    /// changed afterwards keeps its title until
+    /// [`heading_title`](XnoteKind::heading_title()) sets another.
     pub fn numbered(name: impl Into<Name>, words: PrefixWords) -> XnoteKind {
         let name = name.into();
         XnoteKind {
             label_type: name.as_str().to_string(),
             name,
             commands: Vec::new(),
-            title: Some(plural_title(&words)),
+            heading_title: Some(plural_title(&words)),
             words,
             numbered: true,
             number_format: NumberTemplate::formats("#{arabic}"),
@@ -261,7 +321,9 @@ impl XnoteKind {
             mark: NumberTemplate::formats("#{arabic}"),
             placement: XnotePlacement::List,
             layout: ArgLayout::InlineOrBlocks,
-            title_level: 2,
+            heading_kind: String::from(BACKMATTER),
+            heading_labels: Vec::new(),
+            document_heading: false,
             backlink: String::from("\u{21a9}"),
             latex_command: String::from("footnote"),
         }
@@ -277,8 +339,9 @@ impl XnoteKind {
     /// The default xnote kind, `footnote`: written `\footnote`, the words
     /// `Footnote~` and `Footnotes~` (the capital variant the same), the label
     /// type `fn`, numbered through the document, `#{arabic}` in a reference and
-    /// in the mark, listed, its layout inferred, the title `Footnotes` at
-    /// level 2, the back-link `↩`, the LaTeX command `footnote`.
+    /// in the mark, listed, its layout inferred, the heading of the list
+    /// titled `Footnotes`, of the heading kind `backmatter`, the back-link `↩`,
+    /// the LaTeX command `footnote`.
     pub fn footnote() -> XnoteKind {
         let words = PrefixWords::new("Footnote~", "Footnotes~")
             .with_variant(CAPITAL_VARIANT, PluralWords::new("Footnote~", "Footnotes~"));
@@ -329,23 +392,38 @@ impl XnoteKind {
         self
     }
 
-    /// Builder: the heading placed above the kind's list, as FLM text,
+    /// Builder: the title of the heading of the kind's list, as FLM text,
     /// compiled when the registry is built (a literal `#` is written `\#` or
-    /// `##`; see [`title`](XnoteKind::title)).
-    pub fn title(mut self, title: impl Into<String>) -> XnoteKind {
-        self.title = Some(title.into());
+    /// `##`; see [`heading_title`](XnoteKind::heading_title)).
+    pub fn heading_title(mut self, title: impl Into<String>) -> XnoteKind {
+        self.heading_title = Some(title.into());
         self
     }
 
-    /// Builder: no heading above the kind's list.
-    pub fn without_title(mut self) -> XnoteKind {
-        self.title = None;
+    /// Builder: no heading of the kind's list, in either form.
+    pub fn without_heading(mut self) -> XnoteKind {
+        self.heading_title = None;
         self
     }
 
-    /// Builder: the level of the heading above the list, counted from zero.
-    pub fn title_level(mut self, level: u8) -> XnoteKind {
-        self.title_level = level;
+    /// Builder: the heading kind of the heading of the kind's list
+    /// ([`heading_kind`](XnoteKind::heading_kind)).
+    pub fn heading_kind(mut self, kind: impl Into<String>) -> XnoteKind {
+        self.heading_kind = kind.into();
+        self
+    }
+
+    /// Builder: the labels of the document heading of the kind's list, each
+    /// written `type:label` ([`heading_labels`](XnoteKind::heading_labels)).
+    pub fn heading_labels(mut self, labels: impl IntoIterator<Item = impl Into<String>>) -> XnoteKind {
+        self.heading_labels = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Builder: whether the heading of the kind's list is a heading of the
+    /// document ([`document_heading`](XnoteKind::document_heading)).
+    pub fn document_heading(mut self, on: bool) -> XnoteKind {
+        self.document_heading = on;
         self
     }
 
@@ -364,6 +442,18 @@ impl XnoteKind {
         self
     }
 
+    /// Returns the four settings of the heading of the kind's list, which
+    /// stand at `xnotes.kinds.<name>`.
+    pub(crate) fn heading_settings(&self) -> ListHeadingSettings {
+        ListHeadingSettings {
+            at: format!("{}.kinds.{}", super::FEATURE, self.name),
+            title: self.heading_title.clone(),
+            kind: self.heading_kind.clone(),
+            labels: self.heading_labels.clone(),
+            document_heading: self.document_heading,
+        }
+    }
+
     /// Checks what can be checked of one xnote kind on its own;
     /// [`contribute_kind`](super::contribute_kind) calls it before it declares
     /// anything.
@@ -372,11 +462,12 @@ impl XnoteKind {
     ///
     /// A sentence describing the first problem found: a name, a label type or
     /// a LaTeX command that is empty or holds anything but ASCII letters; an
-    /// unnumbered kind whose mark holds a number placeholder. The number and
+    /// unnumbered kind whose mark holds a placeholder. The number and
     /// mark templates of a numbered kind are checked by the numbering feature,
     /// when the registry compiles the kind's counter styles; the title and an
     /// unnumbered kind's fixed mark are compiled, and checked, when the
-    /// registry is built.
+    /// registry is built, and so are the other settings of the heading of the
+    /// list ([`ListHeading::declare`](crate::stdlib::features::headings::ListHeading::declare)).
     pub fn validate(&self) -> Result<(), String> {
         let name = self.name.as_str();
         if name.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphabetic()) {
@@ -401,10 +492,10 @@ impl XnoteKind {
                  ASCII letters only, written without the backslash"
             ));
         }
-        if !self.numbered && names_number(&self.mark) {
+        if !self.numbered && holds_mark_placeholder(&self.mark) {
             return Err(format!(
-                "the mark `{}` of the unnumbered xnote kind `{name}` must not write a number, \
-                 since the kind is not numbered",
+                "Invalid mark ‘{}’ for unnumbered xnote kind ‘{name}’: the mark may not contain \
+                 a number or a placeholder",
                 self.mark.text()
             ));
         }
@@ -429,8 +520,10 @@ impl XnoteKind {
             mark,
             placement,
             layout,
-            title,
-            title_level,
+            heading_title,
+            heading_kind,
+            heading_labels,
+            document_heading,
             backlink,
             latex_command,
         } = self;
@@ -465,27 +558,32 @@ impl XnoteKind {
             ArgLayout::Blocks => 1,
             ArgLayout::InlineOrBlocks => 2,
         });
-        match title {
+        match heading_title {
             Some(title) => {
                 out.push(1);
                 push_text(out, title);
             }
             None => out.push(0),
         }
-        out.push(*title_level);
+        push_text(out, heading_kind);
+        push_len(out, heading_labels.len());
+        for label in heading_labels {
+            push_text(out, label);
+        }
+        out.push(u8::from(*document_heading));
         push_text(out, backlink);
         push_text(out, latex_command);
     }
 }
 
-/// Whether the mark template `mark` holds a number placeholder: a `#{…}` in a
-/// [`Formats`](NumberTemplate::Formats) template, or one of the five
+/// Whether the mark template `mark` holds a placeholder: a `#{…}` or a
+/// `#[…]{…}` in a [`Formats`](NumberTemplate::Formats) template, or one of the five
 /// characters that represent the number in an
 /// [`Initial`](NumberTemplate::Initial) one.
-// An unnumbered kind has no number to write, so a mark naming one is refused.
+// An unnumbered kind has no number to write, so a mark with a placeholder is refused.
 // The placeholder test is the lists feature's, which refuses the same mistake,
 // and the five characters are every number format of a single-letter template.
-fn names_number(mark: &NumberTemplate) -> bool {
+fn holds_mark_placeholder(mark: &NumberTemplate) -> bool {
     match mark {
         NumberTemplate::Formats(text) => holds_placeholder(text),
         NumberTemplate::Initial(text) => text.chars().any(|ch| matches!(ch, 'a' | 'A' | 'i' | 'I' | '1')),
@@ -508,7 +606,8 @@ fn plural_title(words: &PrefixWords) -> String {
 
 /// The configuration of the [`XnotesFeature`](super::XnotesFeature): the xnote
 /// kinds an author writes, in the order in which their lists are placed after
-/// the content.
+/// the content, and whether the command `\printxnotes` places them elsewhere
+/// ([`print_command`](XnotesConfig::print_command)).
 ///
 /// The default ([`XnotesConfig::new`]) declares one xnote kind,
 /// [`XnoteKind::footnote`]: `\footnote{…}`, numbered, listed after the
@@ -565,6 +664,17 @@ pub struct XnotesConfig {
         with = "std::collections::BTreeMap<String, XnoteKind>"
     )]
     pub kinds: Vec<XnoteKind>,
+    /// Whether the command `\printxnotes` is a command of the language;
+    /// `false` by default, and the command is then unknown.
+    ///
+    /// `\printxnotes` shows, where it is written, the list of every xnote kind
+    /// that has a list, in the order of the kinds; `\printxnotes[<names>]`
+    /// shows the lists of the kinds that its optional argument names,
+    /// separated by commas, in the order written. A list that the author
+    /// places in this way is written there, as part of the document's
+    /// content, and a template does not place it. The command is declared
+    /// only in a registry that has the `pieces` feature.
+    pub print_command: bool,
 }
 
 impl Default for XnotesConfig {
@@ -574,19 +684,27 @@ impl Default for XnotesConfig {
 }
 
 impl XnotesConfig {
-    /// The default configuration: a single xnote kind, [`XnoteKind::footnote`].
+    /// The default configuration: a single xnote kind, [`XnoteKind::footnote`],
+    /// and no command `\printxnotes`.
     pub fn new() -> XnotesConfig {
-        XnotesConfig { kinds: vec![XnoteKind::footnote()] }
+        XnotesConfig { kinds: vec![XnoteKind::footnote()], print_command: false }
     }
 
     /// A configuration declaring no xnote kind at all.
     pub fn empty() -> XnotesConfig {
-        XnotesConfig { kinds: Vec::new() }
+        XnotesConfig { kinds: Vec::new(), print_command: false }
     }
 
     /// Builder: adds the xnote kind `kind` after the kinds already declared.
     pub fn kind(mut self, kind: XnoteKind) -> XnotesConfig {
         self.kinds.push(kind);
+        self
+    }
+
+    /// Builder: sets whether the command `\printxnotes` is a command of the
+    /// language ([`print_command`](XnotesConfig::print_command)).
+    pub fn print_command(mut self, on: bool) -> XnotesConfig {
+        self.print_command = on;
         self
     }
 
@@ -636,17 +754,18 @@ impl XnotesConfig {
     /// digest, and what `Hash` hashes.
     ///
     /// Every xnote kind is written out in order, every field of it, each text
-    /// preceded by its length, so two configurations give the same bytes
-    /// exactly when they are equal. Fields that have no effect (an unnumbered
-    /// kind's number format) are written too: a digest that differs where
-    /// nothing else does only prevents the reuse of a cached result, and never
-    /// produces a wrong one.
+    /// preceded by its length, then [`print_command`](XnotesConfig::print_command),
+    /// so two configurations give the same bytes exactly when they are equal.
+    /// Fields that have no effect (an unnumbered kind's number format) are
+    /// written too: a digest that differs where nothing else does only
+    /// prevents the reuse of a cached result, and never produces a wrong one.
     pub fn digest_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         push_len(&mut out, self.kinds.len());
         for kind in &self.kinds {
             kind.digest_into(&mut out);
         }
+        out.push(u8::from(self.print_command));
         out
     }
 }
@@ -714,8 +833,10 @@ mod tests {
         assert!(kind.within.is_none());
         assert_eq!(kind.placement, XnotePlacement::List);
         assert_eq!(kind.layout, ArgLayout::InlineOrBlocks);
-        assert_eq!(kind.title.as_deref(), Some("Footnotes"));
-        assert_eq!(kind.title_level, 2);
+        assert_eq!(kind.heading_title.as_deref(), Some("Footnotes"));
+        assert_eq!(kind.heading_kind, BACKMATTER);
+        assert!(kind.heading_labels.is_empty());
+        assert!(!kind.document_heading);
         assert_eq!(kind.backlink, "\u{21a9}");
         assert_eq!(kind.latex_command, "footnote");
         assert_eq!(config.validate(), Ok(()));
@@ -724,10 +845,10 @@ mod tests {
     #[test]
     fn the_default_title_is_the_plural_word_capitalized() {
         let kind = XnoteKind::numbered("endnote", PrefixWords::new("endnote~", "endnotes~"));
-        assert_eq!(kind.title.as_deref(), Some("Endnotes"));
+        assert_eq!(kind.heading_title.as_deref(), Some("Endnotes"));
         let words = PrefixWords::new("n.~", "nn.~").with_variant(CAPITAL_VARIANT, PluralWords::new("Note~", "Notes~"));
-        assert_eq!(XnoteKind::unnumbered("aside", words).title.as_deref(), Some("Notes"));
-        assert_eq!(XnoteKind::numbered("x", PrefixWords::default()).title.as_deref(), Some(""));
+        assert_eq!(XnoteKind::unnumbered("aside", words).heading_title.as_deref(), Some("Notes"));
+        assert_eq!(XnoteKind::numbered("x", PrefixWords::default()).heading_title.as_deref(), Some(""));
     }
 
     #[test]
@@ -745,8 +866,6 @@ mod tests {
             XnotesConfig::new().kind(XnoteKind::numbered("other", words()).commands(["footnote"]))
         ));
         assert!(refused(XnotesConfig::new().kind(XnoteKind::numbered("other", words()).label_type("fn"))));
-        let level_zero = XnoteKind::numbered("other", words()).title_level(0);
-        assert_eq!(level_zero.validate(), Ok(()), "a title level of 0 is accepted");
         let marked = XnoteKind::unnumbered("aside", words()).mark(NumberTemplate::formats("(#{alph})"));
         assert!(refused(XnotesConfig::empty().kind(marked)));
         let marked = XnoteKind::unnumbered("aside", words()).mark(NumberTemplate::initial("(a)"));
@@ -775,7 +894,7 @@ mod tests {
     fn the_digest_bytes_change_with_every_field() {
         let base = XnotesConfig::new();
         let kind = XnoteKind::footnote;
-        let one = |kind: XnoteKind| XnotesConfig { kinds: vec![kind] };
+        let one = |kind: XnoteKind| XnotesConfig::empty().kind(kind);
         let changed = [
             one(kind().commands(["fn", "footnote"])),
             one(XnoteKind { words: PrefixWords::new("Note~", "Notes~"), ..kind() }),
@@ -787,13 +906,16 @@ mod tests {
             one(kind().mark(NumberTemplate::formats("[#{arabic}]"))),
             one(kind().placement(XnotePlacement::InPlace)),
             one(kind().layout(ArgLayout::Blocks)),
-            one(kind().title("Notes")),
-            one(kind().without_title()),
-            one(kind().title_level(3)),
+            one(kind().heading_title("Notes")),
+            one(kind().without_heading()),
+            one(kind().heading_kind("section")),
+            one(kind().heading_labels(["sec:notes"])),
+            one(kind().document_heading(true)),
             one(kind().backlink("back")),
             one(kind().latex_command("endnote")),
             XnotesConfig::empty(),
             base.clone().kind(XnoteKind::numbered("endnote", PrefixWords::new("E~", "Es~"))),
+            base.clone().print_command(true),
         ];
         for other in &changed {
             assert_ne!(other.digest_bytes(), base.digest_bytes(), "{other:?}");

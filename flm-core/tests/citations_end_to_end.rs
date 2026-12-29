@@ -229,10 +229,12 @@ fn the_missing_key_is_reported_by_every_workflow_and_the_heading_above_the_root_
                 run.diagnostics().iter().filter(|d| d.identifier() == identifier).count()
             };
             assert_eq!(count("flm.citations.no-entry"), 1, "{} under {workflow}", case.name);
-            // The section is above a root of 2; the text output and the page
-            // choose a heading's tag, so they report it, and `check` renders
-            // nothing (the inventory of what `check` does not see).
-            let above = usize::from(case.root == 2 && (workflow == text::WORKFLOW || workflow == html::WORKFLOW));
+            // The section and the titles of the lists of footnotes and of cited
+            // works, all at level 1, are above a root of 2; the text output and
+            // the page choose a heading's tag, so they report each of them, and
+            // `check` renders nothing (the inventory of what `check` does not
+            // see).
+            let above = 3 * usize::from(case.root == 2 && (workflow == text::WORKFLOW || workflow == html::WORKFLOW));
             assert_eq!(count("flm.pres.heading-above-root"), above, "{} under {workflow}", case.name);
             // The figure's image has no inspector to measure it: each output
             // that writes it reports its unknown size.

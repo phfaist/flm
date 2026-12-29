@@ -78,7 +78,9 @@
 //! - A **listed** xnote leaves its **xnote mark** where it is written: a
 //!   superscript (the xnote's number, for a numbered xnote kind) linked to the
 //!   xnote. Its content is shown in the xnote kind's **list**, placed after
-//!   the document's content. A listed xnote is inline content attached to the
+//!   the document's content, or where the author writes `\printxnotes` when
+//!   the setting [`print_command`](XnotesConfig::print_command) is on
+//!   ([`PRINT_COMMAND`]). A listed xnote is inline content attached to the
 //!   word before it: a space written before `\footnote` is removed.
 //! - An **in-place** xnote is shown where it is written, in brackets, with its
 //!   mark at the head: as inline content where its content is inline, and as
@@ -118,11 +120,14 @@
 //!
 //! - **The elements.** One element value of [`XNOTE`] (`flm.xnotes.xnote`)
 //!   per configured xnote kind that has commands, carrying an
-//!   [`XnoteElement`]; and four synthesized elements, which no document can
+//!   [`XnoteElement`]; and five synthesized elements, which no document can
 //!   write: the list of each xnote kind ([`list_element_name`],
-//!   `flm.xnotes.<kind>.list`), an entry of a list ([`ENTRY`]), the content
-//!   pointer an entry holds ([`CONTENT_POINTER`]), and the node that
-//!   represents an xnote in content shown again ([`MARK_OF`]).
+//!   `flm.xnotes.<kind>.list`), the list marker of each xnote kind that has a
+//!   list, which stands for the list in a tree of the document
+//!   ([`marker_element_name`], `flm.xnotes.<kind>.list-marker`), an entry of a
+//!   list ([`ENTRY`]), the content pointer an entry holds
+//!   ([`CONTENT_POINTER`]), and the node that represents an xnote in content
+//!   shown again ([`MARK_OF`]).
 //! - **The service slot of xnote kinds**, [`KINDS_SLOT`] (`flm.xnotes.kinds`,
 //!   declared with
 //!   [`service_slot`](crate::core::registry::FeatureBuilder::service_slot)),
@@ -139,15 +144,24 @@
 //!   reference points. It finds xnotes by the reference kind of their points,
 //!   never by element, so the xnotes of a kind another feature contributes are
 //!   collected like `\footnote` (see [`XnoteSource`]).
-//! - **The list of each xnote kind.** A *piece*, a document-level
-//!   [synthesized value](crate::guide::concepts_overview#synthesized-values)
-//!   that a backend places beside the document's content
-//!   ([`Piece`]), held in the table
-//!   `flm.xnotes.list.<kind>` ([`piece_table`]) and built by the stage
-//!   `flm.xnotes.build-list.<kind>` ([`ListBuilder`]); it is declared to the
-//!   `pieces` feature as placed after the content and on by default.
-//!   The documentation of [`contribute_kind`] lists every declaration made
-//!   for a list.
+//! - **The table of the effective settings**, [`EFFECTIVE_SETTINGS`]
+//!   (`flm.xnotes.effective-settings`, an [`XnotesEffectiveSettings`]): where the xnotes of
+//!   each xnote kind are shown (see [The table of the effective
+//!   settings](#the-table-of-the-effective-settings) below). The stage
+//!   [`EFFECTIVE_SETTINGS_STAGE`] writes it.
+//! - **The list of each xnote kind.** A document-level [synthesized
+//!   value](crate::guide::concepts_overview#synthesized-values) ([`Piece`]),
+//!   held in the table `flm.xnotes.list.<kind>` ([`piece_table`]) and built by
+//!   the stage `flm.xnotes.build-list.<kind>` ([`ListBuilder`]). The list of a
+//!   kind that has one is declared to the `pieces` feature as a piece that is
+//!   a tree of the document, `flm.xnotes.list.<kind>` ([`piece_name`]),
+//!   placed after the content and on by default: every document gains a tree
+//!   holding the kind's list marker, and the marker's rule ([`marker_rule_name`])
+//!   writes the list where the marker stands. The documentation of
+//!   [`contribute_kind`] lists every declaration made for a list.
+//! - **The command `\printxnotes`** ([`PRINT_COMMAND`]), with which an author
+//!   places the lists in the content, where the setting
+//!   [`print_command`](XnotesConfig::print_command) is on.
 //! - **For a numbered xnote kind, a counter and two counter styles**, declared
 //!   to the numbering feature (see [Numbers, references and
 //!   anchors](#numbers-references-and-anchors) below).
@@ -163,9 +177,14 @@
 //!   every element that has no rule of its own there:
 //!   - [`XNOTE_RULE`] ([`XnoteRule`]): an xnote becomes its mark for a listed
 //!     xnote kind, and the bracketed xnote for an in-place one;
+//!   - `flm.xnotes.<kind>.list-marker.lower.default` ([`marker_rule_name`], one per
+//!     xnote kind that has a list): the list marker becomes a block holding
+//!     the marker's content (the document heading of the list, if it has one)
+//!     and the list;
 //!   - `flm.xnotes.<kind>.list.lower.default` ([`ListRule`], one per xnote
-//!     kind): the list becomes a block holding the title as a heading and a
-//!     labeled list, one entry per xnote, labeled with its mark;
+//!     kind): the list becomes the title as a heading, unless the heading is
+//!     a heading of the document, and a labeled list, one entry per xnote,
+//!     labeled with its mark;
 //!   - [`POINTER_RULE`] ([`PointerRule`]): a content pointer becomes the
 //!     content it refers to;
 //!   - [`MARK_OF_RULE`] ([`MarkOfRule`]): the node representing an xnote in
@@ -178,8 +197,9 @@
 //!   the same shapes with no bracket text and with a link back from each
 //!   entry to its mark. The `latex-recomposed` backend has rules of its own
 //!   for every element but the entry ([`latex`]): an xnote becomes the
-//!   command `\flmXN<kind>`, and the list, the content pointer and the node
-//!   representing an xnote in content shown again become nothing.
+//!   command `\flmXN<kind>`, and the list marker, the list, the content
+//!   pointer and the node representing an xnote in content shown again become
+//!   nothing.
 //! - **The stylesheet** [`STYLE`] (`flm.xnotes.style`) of the HTML page
 //!   ([`html::stylesheet`]).
 //! - **The settings**: the fields of [`XnotesConfig`] written as data, one
@@ -203,9 +223,11 @@
 //!   (`footnote`), carrying the xnote's labels. The xnote of a numbered xnote
 //!   kind counts in the kind's counter, `flm.xnotes.<kind>`, which the
 //!   [`numbering`](crate::stdlib::features::numbering) feature counts; its
-//!   anchor is built from its number (`fn-1`, or `fn-2-1` for a kind numbered
-//!   within sections), a `\ref` to it prints the kind's word and the number
-//!   (`Footnote 1`), and `\ref[noprefix]` prints the number alone (`1`). The
+//!   anchor is its first label (`fn-caveat` for `\label{fn:caveat}`), or,
+//!   without a label, is built from its number (`fn-1`, or `fn-2-1` for a
+//!   kind numbered within sections); a `\ref` to it prints the kind's word
+//!   and the number (`Footnote 1`), and `\ref[noprefix]` prints the number
+//!   alone (`1`). The
 //!   xnote of an unnumbered xnote kind takes its first label as its anchor,
 //!   or else an anchor built from its position (`sn--1kzmq`); a `\ref` to it
 //!   prints its content where the content is inline, and otherwise prints the
@@ -278,6 +300,21 @@
 //! aspect returns [`copied_as`], so that its xnotes are shown in a copy as
 //! `\footnote`'s are.
 //!
+//! # The table of the effective settings
+//!
+//! The table `flm.xnotes.effective-settings` ([`EFFECTIVE_SETTINGS`]) contains the
+//! placement of each xnote kind of the registry, including the xnote kinds that other
+//! features contribute. A compose template that lists the table in its description
+//! ([`Template::reads`](crate::stdlib::features::compose::Template::reads)) receives it as a
+//! map with the form of the setting `kinds`:
+//!
+//! - `kinds.NAME.placement`: Where the xnotes of the kind `NAME` are shown, `list` or
+//!   `in-place` ([`XnotePlacement`]). The xnote kinds are in the order of the service slot
+//!   [`KINDS_SLOT`].
+//!
+//! The table contains no other setting of the feature. The stage
+//! [`EFFECTIVE_SETTINGS_STAGE`] writes the table.
+//!
 //! # Interactions with other features
 //!
 //! - **`numbering`** numbers the xnotes of numbered kinds. Without it, those
@@ -290,11 +327,15 @@
 //! - **`refpoints`** writes the table of reference points
 //!   ([`REFPOINTS`](crate::stdlib::features::refpoints::REFPOINTS)) from
 //!   which the collect stage finds the xnotes.
-//! - **`pieces`** declares the service slot the lists are declared to.
-//!   Without it, no backend places a list. A render leaves one xnote kind's
-//!   list out through the render options
+//! - **`pieces`** declares the service slot the lists are declared to, adds
+//!   to each document the tree of each list, and declares the command
+//!   `\printxnotes`. Without it, no document holds a list, and the command
+//!   is unknown. A render leaves one xnote kind's list out through the render
+//!   options
 //!   [`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions),
-//!   with the piece's name `flm.xnotes.list.<kind>`.
+//!   with the piece's name `flm.xnotes.list.<kind>`; a list that an author
+//!   places with `\printxnotes` is part of the content, and is written
+//!   whatever the render selects.
 //! - **`lowering`, `html`, `latex` and `latex-recomposed`** own the
 //!   presentation elements, the backends and the LaTeX constructs the rules
 //!   use, and `numbering` and `refs` own the tables the rules read. The
@@ -310,7 +351,8 @@
 //!
 //! Every condition is reported under `flm.xnotes.*`, and the documentation
 //! of each states what the feature does after reporting it:
-//! [`BadLabelArgument`], [`NoNumbering`], [`Empty`], [`PointerRefused`],
+//! [`BadLabelArgument`], [`NoNumbering`], [`Empty`], [`OutsideDocument`],
+//! [`UnknownKind`], [`ListInsideNote`], [`PointerRefused`],
 //! [`EntryOutsideList`], [`Unpaired`], and [`StageFailed`] (a stage of the
 //! feature could not read or write a table it declared).
 //!
@@ -320,21 +362,23 @@
 //!   [`XnotesFeature`] and [`feature`].
 //! - Names: [`FEATURE`], [`XNOTE`], [`LABELS_ARG`], [`XNOTE_ARG`],
 //!   [`ENTRY`], [`CONTENT_POINTER`], [`MARK_OF`], [`KINDS_SLOT`],
-//!   [`COLLECT`], [`STYLE`], the rule names [`XNOTE_RULE`], [`ENTRY_RULE`],
-//!   [`POINTER_RULE`], [`MARK_OF_RULE`], the roles and kind tokens
-//!   [`MARK_ROLE`], [`INPLACE_ROLE`], [`ENTRY_MARK_ROLE`], [`KIND_XNOTES`],
-//!   [`LINK_KIND`], [`BACKLINK_KIND`]; the heading name [`TITLE_HEADING`];
-//!   the names per xnote
-//!   kind [`list_element_name`], [`piece_name`], [`piece_table`],
-//!   [`builder_name`], [`counter_name`], [`style_name`],
-//!   [`mark_style_name`], [`list_rule_name`].
+//!   [`PRINT_COMMAND`], [`PRINT`], [`PRINT_KINDS_ARG`],
+//!   [`COLLECT`], [`EFFECTIVE_SETTINGS_STAGE`], [`STYLE`], the rule names
+//!   [`XNOTE_RULE`], [`ENTRY_RULE`], [`POINTER_RULE`], [`MARK_OF_RULE`], the
+//!   roles and kind tokens [`MARK_ROLE`], [`INPLACE_ROLE`], [`CONTENT_ROLE`],
+//!   [`ENTRY_MARK_ROLE`], [`KIND_XNOTES`], [`LINK_KIND`], [`BACKLINK_KIND`];
+//!   the names per xnote kind [`list_element_name`], [`marker_element_name`],
+//!   [`piece_name`], [`piece_table`], [`builder_name`], [`counter_name`],
+//!   [`style_name`], [`mark_style_name`], [`list_rule_name`],
+//!   [`marker_rule_name`].
 //! - The element and its aspects: [`XnoteElement`], [`XnotesListElement`],
 //!   [`XnoteSource`], [`XnoteOf`], [`ref_points`],
 //!   [`regions_apart_from_text`], [`labels_of`] and [`Rejected`],
 //!   [`MarkOf`] and [`copied_as`].
 //! - Declaring an xnote kind: [`contribute_kind`].
-//! - The table and the stages: [`XNOTES`], [`Xnotes`], [`XnoteRecord`],
-//!   [`ListBuilder`].
+//! - The tables and the stages: [`XNOTES`], [`Xnotes`], [`XnoteRecord`],
+//!   [`ListBuilder`]; [`EFFECTIVE_SETTINGS`], [`XnotesEffectiveSettings`],
+//!   [`EffectiveXnoteKind`].
 //! - Lowering: the rules [`XnoteRule`], [`ListRule`], [`PointerRule`],
 //!   [`MarkOfRule`], [`EntryRule`]; the staging helpers [`stage_mark`],
 //!   [`stage_in_place`], [`stage_mark_text`], [`append_to_last_paragraph`],
@@ -342,18 +386,21 @@
 //!   ([`stage_latex`]) and [`latex_rendered`], which also holds the
 //!   definition piece of the rendered LaTeX.
 //! - Diagnostics: [`BadLabelArgument`], [`NoNumbering`], [`Empty`],
-//!   [`PointerRefused`], [`EntryOutsideList`], [`Unpaired`],
-//!   [`StageFailed`].
+//!   [`OutsideDocument`], [`UnknownKind`], [`ListInsideNote`],
+//!   [`PointerRefused`], [`EntryOutsideList`], [`Unpaired`], [`StageFailed`].
 
 mod config;
 mod diagnostics;
+mod effective_settings;
 mod kinds;
 mod labels;
 mod list;
 mod lower;
 mod mark_of;
+mod marker;
 mod marks;
 mod pointer;
+mod print;
 mod stages;
 pub mod html;
 pub mod latex;
@@ -363,7 +410,7 @@ use std::sync::Arc;
 
 use techy::core::node::NodeRef;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::data::table::TableHandle;
 use crate::core::lowering::{DefaultMark, LoweringDecl, LoweringRule, NodeRegion};
 use crate::core::piece::Piece;
@@ -383,16 +430,21 @@ use crate::stdlib::features::refs::{self, LabelUse};
 
 pub use config::{XnoteKind, XnotePlacement, XnotesConfig};
 pub use diagnostics::{
-    BadLabelArgument, Empty, EntryOutsideList, NoNumbering, PointerRefused, Unpaired,
+    BadLabelArgument, Empty, EntryOutsideList, ListInsideNote, NoNumbering, OutsideDocument,
+    PointerRefused, UnknownKind, Unpaired,
+};
+pub use effective_settings::{
+    EffectiveXnoteKind, XnotesEffectiveSettings, EFFECTIVE_SETTINGS, EFFECTIVE_SETTINGS_STAGE,
 };
 pub use kinds::contribute_kind;
 pub use labels::{labels_of, Rejected};
-pub use list::{list_rule_name, ListRule, TITLE_HEADING};
+pub use list::{list_rule_name, ListRule};
 pub use lower::{
     append_to_last_paragraph, stage_in_place, stage_mark, stage_mark_text, Brackets, EntryRule,
     XnoteRule,
 };
 pub use mark_of::{copied_as, MarkOf, MarkOfRule};
+pub use marker::{marker_element_name, marker_rule_name};
 pub use pointer::PointerRule;
 pub use stages::{ListBuilder, StageFailed, XnoteRecord, Xnotes, XNOTES};
 pub use latex::stage_latex;
@@ -409,14 +461,14 @@ fn settings() -> SettingsDecl {
             "The kinds of xnote (notes set apart from the running text, such as footnotes): \
             for each kind, its commands, the words a reference writes, its label type, whether \
             it is numbered, its number and mark templates, where its notes are shown, how its \
-            content is laid out, the title of its list, the text of the link back to the mark \
-            and the LaTeX command it is handed to. Fixed when the registry is built: it cannot \
-            vary per document or per render.",
+            content is laid out, the heading of its list (`heading_title`, or null for no \
+            heading, `heading_kind`, `heading_labels` and `document_heading`), the text of the \
+            link back to the mark and the LaTeX command it is handed to. Fixed when the \
+            registry is built: it cannot vary per document or per render.",
         )
-        .merge_entries("kinds", || crate::core::settings::named::to_data(&XnotesConfig::default().kinds, "name"))
-        .remove_false("kinds")
+        .collection("kinds", Entries::Records, || crate::core::settings::named::to_data(&XnotesConfig::default().kinds, "name"))
         .markup("kinds.*.words")
-        .markup("kinds.*.title")
+        .markup("kinds.*.heading_title")
         .markup("kinds.*.backlink")
         .markup("kinds.*.number_format")
         .markup("kinds.*.mark")
@@ -484,7 +536,8 @@ pub const POINTER_RULE: &str = "flm.xnotes.content-pointer.lower.default";
 /// The `xnotes` feature declares the slot (any number of values, in
 /// contribution order) and contributes its configured kinds;
 /// [`contribute_kind`] contributes any other ([`crate::core::services`]
-/// describes service slots). The collect stage reads it, and so does a build
+/// describes service slots). The collect stage and the stage
+/// [`EFFECTIVE_SETTINGS_STAGE`] read it, and so does a build
 /// hook of the feature that compiles, once the registry is built, the mark of
 /// every unnumbered xnote kind (its [`mark`](XnoteKind::mark) template, which
 /// holds no number and so writes the same text beside every xnote).
@@ -501,6 +554,11 @@ pub const MARK_ROLE: &str = "flm.xnotes.xnote.mark";
 /// The role of the span or the block holding an in-place xnote,
 /// `flm.xnotes.xnote.inplace`.
 pub const INPLACE_ROLE: &str = "flm.xnotes.xnote.inplace";
+
+/// The role of the span holding the content of an in-place xnote whose content
+/// is inline, beside its mark, `flm.xnotes.xnote.content`. An in-place xnote
+/// that is a block holds its paragraphs with no such span.
+pub const CONTENT_ROLE: &str = "flm.xnotes.xnote.content";
 
 /// The role of the mark beside an entry of a list of xnotes,
 /// `flm.xnotes.entry.mark`.
@@ -535,6 +593,51 @@ pub const XNOTE_RULE: &str = "flm.xnotes.xnote.lower.default";
 /// its list becomes nothing and is reported.
 pub const ENTRY_RULE: &str = "flm.xnotes.entry.lower.default";
 
+/// The command `printxnotes`, written `\printxnotes` or
+/// `\printxnotes[<names>]`, with which an author places the lists of xnotes in
+/// the document's content: a command of the language only where the setting
+/// [`print_command`](XnotesConfig::print_command) is on, in a registry that
+/// has the `pieces` feature.
+///
+/// Without an argument, a use shows the list of every xnote kind that has one
+/// ([`XnotePlacement::List`]), in the order of the kinds. With the optional
+/// argument [`PRINT_KINDS_ARG`], it shows the lists of the kinds that the
+/// argument names, separated by commas, in the order written; a name is the
+/// name of a kind in the service slot [`KINDS_SLOT`], including the kinds that
+/// other features contribute.
+///
+/// - The use shows the whole list of the document, the xnotes written after
+///   it included. It is written there, as part of the document's content, and
+///   nowhere else: no backend places it after the content, and a template does
+///   not place it, since the list is then among neither the pieces of the
+///   render nor the regions of the HTML page.
+/// - A name that is not the name of an xnote kind is reported
+///   ([`UnknownKind`]); the use shows the lists of its other names.
+/// - A kind shown in place has no list: the use shows nothing for it and
+///   reports nothing.
+/// - A list shown by a second use is reported
+///   ([`PieceShownTwice`](crate::stdlib::backends::pieces::PieceShownTwice)),
+///   and that use does not show it.
+/// - A use that shows a list inside content that the list holds is reported
+///   ([`ListInsideNote`]), and shows no list of that kind; a document heading
+///   of that list stands at the use all the same. Such a use stands in an
+///   xnote of the kind, or in an xnote of another kind whose list the list
+///   holds: a footnote that shows the list of endnotes and an endnote that
+///   shows the list of footnotes are two such uses. The content of an xnote
+///   of a listed kind written inside another xnote is held by the list of its
+///   own kind alone.
+/// - The recomposed LaTeX writes nothing at the use: LaTeX sets each xnote
+///   where its command is written.
+pub const PRINT_COMMAND: &str = "printxnotes";
+
+/// The name of the element of the command `\printxnotes` ([`PRINT_COMMAND`]),
+/// `flm.xnotes.print`.
+pub const PRINT: &str = "flm.xnotes.print";
+
+/// The name of the optional argument of `\printxnotes`, `kinds`: the names of
+/// the xnote kinds whose lists the use shows, separated by commas.
+pub const PRINT_KINDS_ARG: &str = "kinds";
+
 /// The name of the list element of the xnote kind `kind`,
 /// `flm.xnotes.<kind>.list`: a synthesized element, which no document can
 /// write, with one element value per xnote kind, carrying an
@@ -543,15 +646,19 @@ pub fn list_element_name(kind: &str) -> ElementName {
     ElementName::from(format!("flm.xnotes.{kind}.list"))
 }
 
-/// The name of the piece holding the list of the xnote kind `kind`, which is
-/// also the name of the table holding it: `flm.xnotes.list.<kind>`.
+/// The name of the piece of the list of the xnote kind `kind`, which is also
+/// the name of the table holding the list: `flm.xnotes.list.<kind>`. For a
+/// kind that has a list, the piece is a tree of the document, holding the
+/// kind's list marker ([`marker_element_name`]); for a kind shown in place,
+/// it is a value read from the table, which is always empty.
 pub fn piece_name(kind: &str) -> Name {
     Name::from(format!("flm.xnotes.list.{kind}"))
 }
 
 /// The table of the list of the xnote kind `kind`, `flm.xnotes.list.<kind>`
 /// ([`piece_name`]): the table that the kind's builder ([`ListBuilder`])
-/// writes, and from which the backends place the list after the content.
+/// writes, and from which the rule of the kind's list marker
+/// ([`marker_rule_name`]) writes the list where the marker stands.
 ///
 /// The rest of the pipeline reads the list from this table only, so the
 /// stage that writes the table decides the list. To build one xnote kind's
@@ -736,8 +843,8 @@ pub struct XnoteOf {
 ///    [`label_type`](XnoteKind::label_type) alone. For a numbered xnote kind,
 ///    the point counts in the kind's counter ([`counter_name`]), advancing it
 ///    by one, and is shown in the reference style ([`style_name`]); its anchor
-///    is built from its number, `fn-1` (from its first label where it has no
-///    number), and it shows no content. For an unnumbered xnote kind, the
+///    is its first label or else is built from its number (`fn-1`), and it
+///    shows no content. For an unnumbered xnote kind, the
 ///    point counts in no counter, its anchor is its first label or else is
 ///    built from its position (`fn--3kzmq`), and a reference to it shows
 ///    `content`.
@@ -928,7 +1035,8 @@ fn entry_element() -> Arc<ElementSpec> {
 /// [`KINDS_SLOT`], every configured xnote kind through [`contribute_kind`],
 /// one element value of [`XNOTE`] per xnote kind that has commands, the
 /// synthesized elements [`ENTRY`], [`MARK_OF`] and [`CONTENT_POINTER`], the
-/// table [`XNOTES`] and the collect stage that writes it, the lowering rules
+/// table [`XNOTES`] and the collect stage that writes it, the table
+/// [`EFFECTIVE_SETTINGS`] and the stage that writes it, the lowering rules
 /// of those elements on every backend, and the stylesheet [`STYLE`]. The
 /// [module documentation](self) describes what each does.
 ///
@@ -1114,10 +1222,20 @@ impl FlmFeature for XnotesFeature {
         let fixed_marks = Arc::new(marks::FixedMarks::default());
         b.finalizer(Arc::new(marks::DeclareFixedMarks { marks: Arc::clone(&fixed_marks) }))?;
         b.stage(Arc::new(stages::Collect { marks: fixed_marks }))?;
+        b.table(
+            EFFECTIVE_SETTINGS,
+            "Where the xnotes of each xnote kind of the registry are shown, in the form of the \
+             setting `kinds` of the `xnotes` feature. The table also contains the kinds that \
+             other features contribute, and no other setting.",
+        )?;
+        b.stage(Arc::new(effective_settings::WriteEffectiveSettings))?;
         let with_element = self.config.kinds.iter().any(|kind| !kind.commands.is_empty());
         html::register(b, with_element)?;
         latex_rendered::register(b, with_element)?;
         latex::register(b, with_element)?;
+        if self.config.print_command {
+            print::declare_print_command(b)?;
+        }
         b.digest_input(&self.config.digest_bytes())?;
         Ok(())
     }

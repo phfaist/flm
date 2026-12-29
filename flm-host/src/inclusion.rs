@@ -36,26 +36,35 @@
 //! the whole exchange, including the checks the library makes on a heading input's command
 //! and label.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use flm_core::core::schema::SchemaChecker;
 use flm_core::lang::{FlmParsing, IncludedFile, IncludedFileProblem, InputError, InputHeading, InputResolver};
+use flm_core::stdlib::features::metadata::{DeclaredFields, MetaPath, TITLE_KEY};
 
 use crate::files::BuildFiles;
-use crate::report::ContentOffsets;
-use crate::seed::{self, Node, SeedError};
+use crate::place::ContentOffsets;
+use crate::seed;
+use crate::yaml::{self, Node, YamlError};
 
 /// The host's [input resolver](InputResolver), reading through the file reader of one build:
 /// see the [module documentation](self).
 pub struct Inclusion {
     files: BuildFiles,
+    /// The declared fields the metadata of an included file is read with.
+    fields: DeclaredFields,
+    /// Checks each value of that metadata against the schema of its field.
+    checker: Arc<dyn SchemaChecker>,
     /// The content of each file read, with the byte offset at which it starts.
     offsets: Mutex<ContentOffsets>,
 }
 
 impl Inclusion {
-    /// Returns the input resolver that reads through `files`, the file reader of one build.
-    pub fn new(files: BuildFiles) -> Inclusion {
-        Inclusion { files, offsets: Mutex::new(ContentOffsets::new()) }
+    /// Returns the input resolver that reads through `files`, the file reader of one build,
+    /// and reads the metadata of an included file with the declared fields `fields`, each value
+    /// checked against its field's schema with `checker`.
+    pub fn new(files: BuildFiles, fields: DeclaredFields, checker: Arc<dyn SchemaChecker>) -> Inclusion {
+        Inclusion { files, fields, checker, offsets: Mutex::new(ContentOffsets::new()) }
     }
 
     /// Returns, for each file this resolver has read, by the file's name, its content and the
@@ -63,6 +72,42 @@ impl Inclusion {
     /// ([`Split::content_offset`](seed::Split::content_offset)).
     pub fn content_offsets(&self) -> ContentOffsets {
         self.offsets.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Returns the heading of a heading input: what `input_as` gives, with the file's title,
+    /// read from its metadata as a primary file's is, with this resolver's declared fields
+    /// and checker ([`seed::read_metadata`]); a file without a title gives an empty title. A
+    /// problem in the metadata is added to `problems`.
+    fn input_heading(
+        &self,
+        input_as: seed::InputAs,
+        metadata: &[(String, Node)],
+        name: &str,
+        problems: &mut Vec<IncludedFileProblem>,
+    ) -> InputHeading {
+        let title = match seed::read_metadata(metadata, name, &self.fields, self.checker.as_ref()) {
+            Ok(meta) => meta.text_at(&MetaPath::of(TITLE_KEY)),
+            Err(errors) => {
+                problems.extend(errors.values.into_iter().map(problem));
+                problems
+                    .extend(errors.schemas.into_iter().map(|message| problem(YamlError { place: None, detail: message })));
+                None
+            }
+        };
+        let (title, title_at) = match title {
+            Some(title) => {
+                let at = title.place.map(|place| (place.line as usize, place.column as usize));
+                (title.text, at)
+            }
+            None => (String::new(), None),
+        };
+        InputHeading {
+            command: input_as.heading,
+            title,
+            title_at,
+            label: input_as.label,
+            numbered: input_as.numbered,
+        }
     }
 }
 
@@ -77,7 +122,7 @@ impl InputResolver for Inclusion {
         let (content, first_line, front_matter) = match seed::split(&text) {
             Ok(split) => {
                 let mut offsets = self.offsets.lock().unwrap_or_else(PoisonError::into_inner);
-                offsets.insert(name.clone(), &split);
+                offsets.insert(name.clone(), split.content, split.content_offset(), split.content_line);
                 let front_matter = split.front_matter.map(|fm| (fm, split.front_matter_line));
                 (split.content.to_string(), split.content_line, front_matter)
             }
@@ -89,13 +134,13 @@ impl InputResolver for Inclusion {
         let mut own_parsing = None;
         let mut heading = None;
         if let Some((front_matter, line)) = front_matter {
-            match seed::read_front_matter(front_matter, line) {
+            match yaml::read(front_matter, line) {
                 Ok(root) => {
                     let (included, errors) = seed::read_included(&root);
                     problems.extend(errors.into_iter().map(problem));
                     own_parsing = included.parsing;
                     if let Some(input_as) = included.input_as {
-                        heading = Some(input_heading(input_as, &included.metadata, &name, &mut problems));
+                        heading = Some(self.input_heading(input_as, &included.metadata, &name, &mut problems));
                     }
                 }
                 Err(error) => problems.push(problem(error)),
@@ -112,58 +157,26 @@ impl InputResolver for Inclusion {
     }
 }
 
-/// Returns the heading of a heading input: what `input_as` gives, with the file's title,
-/// read from its metadata as a primary file's is ([`seed::read_metadata`]); a file without
-/// a title gives an empty title. A problem in the metadata is added to `problems`.
-fn input_heading(
-    input_as: seed::InputAs,
-    metadata: &[(String, Node)],
-    name: &str,
-    problems: &mut Vec<IncludedFileProblem>,
-) -> InputHeading {
-    let title = match seed::read_metadata(metadata, name) {
-        Ok(meta) => meta.title,
-        Err(errors) => {
-            problems.extend(errors.into_iter().map(problem));
-            None
-        }
-    };
-    let (title, title_at) = match title {
-        Some(title) => {
-            let at = title.place.map(|place| (place.line as usize, place.column as usize));
-            (title.text, at)
-        }
-        None => (String::new(), None),
-    };
-    InputHeading {
-        command: input_as.heading,
-        title,
-        title_at,
-        label: input_as.label,
-        numbered: input_as.numbered,
-    }
-}
-
 /// Returns `base` with the keys written in `node` replacing its values; `node` is a
 /// `parsing` map that the block step ([`flm_ext::block::read`]) read without a problem.
 ///
 /// # Errors
 ///
-/// A [`SeedError`] at `node` when the combined settings cannot be read. The checks of
+/// A [`YamlError`] at `node` when the combined settings cannot be read. The checks of
 /// the block step rule this out: each key they accept holds a value of its
 /// setting's type, regardless of the other keys.
-fn over(base: &FlmParsing, node: &Node) -> Result<FlmParsing, SeedError> {
+fn over(base: &FlmParsing, node: &Node) -> Result<FlmParsing, YamlError> {
     let mut value = serde_json::to_value(base).expect("the parsing settings are plain data");
     if let (Some(target), serde_json::Value::Object(written)) = (value.as_object_mut(), node.to_json()) {
         target.extend(written);
     }
     serde_json::from_value(value)
-        .map_err(|error| SeedError::at(node.place, format!("each setting under `parsing` must hold a value of its type: {error}")))
+        .map_err(|error| YamlError::at(node.place, format!("each setting under `parsing` must hold a value of its type: {error}")))
 }
 
 /// Returns a problem of the front matter as the library takes it, at its place in the
 /// file (line 1, column 1 when the place is not known).
-fn problem(error: SeedError) -> IncludedFileProblem {
+fn problem(error: YamlError) -> IncludedFileProblem {
     let (line, column) = error.place.map_or((1, 1), |place| (place.line as usize, place.column as usize));
     IncludedFileProblem { line, column, message: error.detail }
 }

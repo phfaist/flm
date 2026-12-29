@@ -4,17 +4,19 @@
 //! A fragment is one piece of source as the parser delivered it (its tree, its
 //! source, its parse diagnostics); a tree is one placement of a fragment's node
 //! tree in a document, numbered by the document's arena; a document is its
-//! content (the tree arena, the traversal list and the resolution map) and the
-//! option values bound on it, and nothing else. See [documents, fragments, and
-//! the corpus](crate::guide::concepts_overview#documents-fragments-and-the-corpus).
+//! content (the tree arena, the traversal list and the resolution map), the
+//! option values bound on it and the diagnostics of its assembly, and nothing
+//! else. See [documents, fragments, and the
+//! corpus](crate::guide::concepts_overview#documents-fragments-and-the-corpus).
 //!
 //! A [`Fragment`] also records how the content at its top level is laid out
 //! ([`FragmentLayout`]). It is shared as `Arc<Fragment>` and has no identifier
 //! of its own: its identity is the shared pointer, so one fragment may be used
 //! by several documents at once.
 //!
-//! A document ([`Doc`]) holds its content ([`DocContent`]) and the option values
-//! set on it ([`OptionValues`]). The content has exactly three parts:
+//! A document ([`Doc`]) holds its content ([`DocContent`]), the option values
+//! set on it ([`OptionValues`]) and the diagnostics of its assembly. The
+//! content has exactly three parts:
 //!
 //! - the **tree arena**, which numbers every tree added to the document with a
 //!   [`TreeId`] in the order the trees are added; adding one `Arc<Fragment>`
@@ -31,7 +33,11 @@
 //!
 //! The usual way to build a document's content is [`assemble`], which parses a
 //! primary file and the files it includes; [`DocContent::place`],
-//! [`DocContent::add_tree`] and [`DocContent::resolve`] build one tree by tree.
+//! [`DocContent::place_first`], [`DocContent::add_tree`] and
+//! [`DocContent::resolve`] build one tree by tree. [`make_doc`] makes a
+//! document of the content: it runs the assembly stages of a registry, which
+//! add the trees of the features before or after the trees of the content, or
+//! at the uses of their placing commands in these trees.
 //!
 //! # The walk
 //!
@@ -62,13 +68,16 @@
 //! the run that computed them, not to the document: one document may be
 //! rendered to several formats, or checked and then rendered, and nothing
 //! about it may depend on which plan runs. The diagnostics of the parse are
-//! kept in the fragment ([`Fragment::diags`]). Synthesized values (small trees
-//! a stage builds while a run is under way) are not part of the arena either;
-//! the run numbers them (see [`TreeId`]).
+//! kept in the fragment ([`Fragment::diags`]), and those of the assembly
+//! stages, which ran when the document was made, in the document
+//! ([`Doc::assembly_diags`]). Synthesized values (small trees a stage builds
+//! while a run is under way) are not part of the arena either; the run
+//! numbers them (see [`TreeId`]).
 //!
 //! [`assemble`]: crate::model::assemble::assemble
+//! [`make_doc`]: crate::core::assembly::make_doc
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -238,9 +247,10 @@ impl std::error::Error for PlacementError {}
 /// parts and the walk that they define.
 ///
 /// [`assemble`](crate::model::assemble::assemble) builds the content of a
-/// document from its files; [`DocContent::place`], [`DocContent::add_tree`]
-/// and [`DocContent::resolve`] build it tree by tree; [`Doc::new`] and
-/// [`Doc::with_options`] make a document of it.
+/// document from its files; [`DocContent::place`],
+/// [`DocContent::place_first`], [`DocContent::add_tree`] and
+/// [`DocContent::resolve`] build it tree by tree;
+/// [`make_doc`](crate::core::assembly::make_doc) makes a document of it.
 #[derive(Default)]
 pub struct DocContent {
     arena: Vec<Arc<Fragment>>,
@@ -304,6 +314,24 @@ impl DocContent {
         id
     }
 
+    /// Adds a tree for each of `fragments` to the arena, in order, and lists
+    /// these trees first, in the same order, so that the walk visits them
+    /// before every tree listed so far; returns their [`TreeId`]s, in order.
+    ///
+    /// The trees take the next identifiers of the arena, as for
+    /// [`DocContent::place`]: the identifiers of the trees added earlier do
+    /// not change. [`make_doc`](crate::core::assembly::make_doc) lists this
+    /// way the trees that the assembly stages add before the author's trees.
+    ///
+    /// # Panics
+    ///
+    /// Panics under the same condition as [`DocContent::add_tree`].
+    pub fn place_first(&mut self, fragments: impl IntoIterator<Item = Arc<Fragment>>) -> Vec<TreeId> {
+        let ids: Vec<TreeId> = fragments.into_iter().map(|fragment| self.add_tree(fragment)).collect();
+        self.traversal.splice(0..0, ids.iter().copied());
+        ids
+    }
+
     /// Adds a tree for `fragment` to the arena without appending it to the
     /// traversal list; returns the tree's [`TreeId`].
     ///
@@ -337,8 +365,15 @@ impl DocContent {
     ///
     /// [`assemble`](crate::model::assemble::assemble) places the tree of every
     /// included file that opens with a heading at the node of its `\input`
-    /// command. A program that embeds the library may also use this to build a
-    /// document from several fragments.
+    /// command, and [`make_doc`](crate::core::assembly::make_doc) places the
+    /// tree that an assembly stage returns for a site at the node of the
+    /// placing command. A program that embeds the library may also use this to
+    /// build a document from several fragments.
+    ///
+    /// `resolve` accepts any node of another tree as `site`. A run of the
+    /// document finds the node again by the mark of a placing node
+    /// ([`is_placing`](crate::lang::placing::is_placing)): a tree placed at a
+    /// node without the mark is not a tree of the run.
     ///
     /// # Errors
     ///
@@ -636,38 +671,32 @@ impl<'d, S: WalkSource + ?Sized> Iterator for Walk<'d, S> {
 }
 
 /// A document: its [content](DocContent) together with the option values set
-/// on it.
+/// on it and the diagnostics of its assembly.
 ///
 /// A `Doc` does not change once built, and several runs may share one, for
 /// example to render the same document in two formats, or to check it and then
 /// render it. What a run computes (tables of data, the diagnostics of its
 /// stages) is kept by that run, not here. A run is constructed over a document
 /// with [`Run::new`](crate::core::run::Run::new).
-#[derive(Debug, Default)]
+///
+/// A program makes a document with
+/// [`make_doc`](crate::core::assembly::make_doc), from its content, the option
+/// values set on it and a registry: the assembly stages of the registry add
+/// their trees to the content, and the document keeps the diagnostics of the
+/// assembly. It is the only way to make a `Doc`, so every document holds the
+/// trees that the features of its registry add.
+#[derive(Debug)]
 pub struct Doc {
     content: DocContent,
     options: OptionValues,
+    diags: FlmDiagnostics,
 }
 
 impl Doc {
-    /// A document holding `content`, with no option value set on it. A stage
-    /// then reads, for each option type, the value set on the render request,
-    /// or else the type's default.
-    pub fn new(content: DocContent) -> Doc {
-        Doc { content, options: OptionValues::new() }
-    }
-
     /// A document holding `content`, with the option values `options` set on
-    /// it.
-    ///
-    /// The values are not checked here. Constructing a run over this document
-    /// ([`Run::new`](crate::core::run::Run::new)) checks them against the
-    /// option types the registry declares, and fails with
-    /// [`RunError::DocumentOption`](crate::core::run::RunError::DocumentOption)
-    /// when a value is set for an option type that no feature declares or that
-    /// cannot be set on a document. See [`crate::model::options`].
-    pub fn with_options(content: DocContent, options: OptionValues) -> Doc {
-        Doc { content, options }
+    /// it and the diagnostics `diags` of its assembly.
+    pub(crate) fn assembled(content: DocContent, options: OptionValues, diags: FlmDiagnostics) -> Doc {
+        Doc { content, options, diags }
     }
 
     /// The document's content: its trees, their order, and which node places
@@ -679,5 +708,35 @@ impl Doc {
     /// The option values set on this document.
     pub fn options(&self) -> &OptionValues {
         &self.options
+    }
+
+    /// The diagnostics of the assembly of this document: those that the
+    /// assembly stages reported when the document was made, and those that
+    /// [`make_doc`](crate::core::assembly::make_doc) reported about them.
+    ///
+    /// Every run of the document reports them, after the diagnostics of the
+    /// parse ([`Run::diagnostics`](crate::core::run::Run::diagnostics)).
+    pub fn assembly_diags(&self) -> &FlmDiagnostics {
+        &self.diags
+    }
+
+    /// Returns the diagnostics that the document holds before any run, as the
+    /// collections that hold them: the parse diagnostics of each fragment
+    /// that the document's walk reaches, in that order and once per fragment
+    /// however many times it is placed, then the diagnostics of its assembly
+    /// ([`Doc::assembly_diags`]).
+    ///
+    /// Every run of the document reports them in this order, before the
+    /// diagnostics that the run produces
+    /// ([`Run::diagnostics`](crate::core::run::Run::diagnostics)); a program
+    /// that makes no run of the document reads them here.
+    pub fn held_diagnostics(&self) -> impl Iterator<Item = &FlmDiagnostics> + '_ {
+        let mut seen = BTreeSet::new();
+        self.content
+            .walk_trees()
+            .filter_map(|tree| self.content.fragment(tree))
+            .filter(move |fragment| seen.insert(Arc::as_ptr(fragment)))
+            .map(|fragment| fragment.diags())
+            .chain(std::iter::once(&self.diags))
     }
 }

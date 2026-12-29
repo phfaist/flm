@@ -3,19 +3,26 @@
 //! own reference template, and the optional argument of an `\item`, which
 //! may give the item's tag.
 //!
-//! Both are key-value arguments, read as the heading commands read theirs
-//! ([`parse_keyval_drop_annotations`]); each also has a short form, a bracket
-//! holding no `=` outside braces. The readers ([`list_options`],
-//! [`item_options`]) report nothing: they return what they could read and,
-//! separately, what they could not, which the list's lowering rule reports
-//! ([`UnknownKey`](super::UnknownKey), [`MissingValue`](super::MissingValue),
-//! [`BadLabelForm`](super::BadLabelForm)).
+//! Both are key-value arguments with a plain form
+//! ([`ArgStdKind::KeyVals`](crate::lang::mint::ArgStdKind::KeyVals)): the
+//! parser records a bracket that holds a comma or a `=` outside braces,
+//! commands and formulas as a list of entries, and any other bracket as one
+//! content, the short form. The readers ([`list_options`], [`item_options`])
+//! read what the parser recorded ([`key_vals_argument`]) and report nothing:
+//! they return what they could read and, separately, what they could not,
+//! which the list's lowering rule reports
+//! ([`NotALabelForm`](super::NotALabelForm),
+//! [`MissingValue`](super::MissingValue),
+//! [`BadLabelForm`](super::BadLabelForm)). They skip an entry with a key that
+//! the construct does not have: the [check of the
+//! keys](crate::lang::mint::keyvals#the-check-of-the-keys) reports it.
 
 use techy::core::node::{NodeRef, NodeSlice};
-use techy::extract::parse_keyval_drop_annotations;
+use techy::extract::KeyValsArgument;
 
 use crate::lang::Flm;
-use crate::lang::copy::{WrittenPiece, key_value_pieces, trim_pieces};
+use crate::lang::copy::{WrittenPiece, trim_pieces};
+use crate::lang::mint::key_vals_argument;
 use crate::lang::text::{is_blank, is_space};
 
 use super::{LABEL_KEY, OPTIONS_ARG, REF_KEY, TAG_KEY};
@@ -55,10 +62,9 @@ pub struct OwnLabel<'t> {
     /// What the author wrote: the short form, or the value of `label=`.
     pub written: String,
     /// The label's content, in order, as the bracket writes it: the nodes of
-    /// a short form (`[-]`), or the value of `label=` (braced or not, since
-    /// braces only delimit a value) as nodes of the document and text split
-    /// off a run of characters that also holds the key (`label=*`), with the
-    /// whitespace at either end dropped. The reference point of an untagged
+    /// a short form (`[-]`), or the nodes of the value of `label=` (braced or
+    /// not, since braces only delimit a value), with the whitespace at either
+    /// end dropped. The reference point of an untagged
     /// item of an unnumbered list copies it into the content the point
     /// carries, so that a reference to the item shows the label.
     pub pieces: Vec<WrittenPiece<'t>>,
@@ -68,9 +74,9 @@ pub struct OwnLabel<'t> {
 /// order written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum OptionProblem {
-    /// A key the construct does not declare, or a bracket that is neither a
-    /// short form nor key-values, as written.
-    UnknownKey(String),
+    /// The plain form of a list's bracket, as written, where it is no short
+    /// label form.
+    NotALabelForm(String),
     /// A known key written without a value.
     MissingValue(String),
     /// A short label form holding more than one of the five number
@@ -118,8 +124,7 @@ impl ListOptions<'_> {
 /// is written.
 #[derive(Debug, Clone)]
 pub struct ItemTag<'t> {
-    /// The tag's content, in order: nodes of the document, and text split off
-    /// a run of characters that also holds the key (`tag=Custom`).
+    /// The tag's content, in order: nodes of the document.
     pub pieces: Vec<WrittenPiece<'t>>,
 }
 
@@ -134,20 +139,25 @@ pub struct ItemOptions<'t> {
     pub(super) problems: Vec<OptionProblem>,
 }
 
-/// The content nodes of `node`'s bracket [`OPTIONS_ARG`], or `None` where it
-/// is absent or holds nothing but whitespace ([`is_blank`]: `~` and `\ `
-/// included) and comments — which is as if it were absent.
-fn bracket<'t>(node: &NodeRef<'t, Flm>) -> Option<NodeSlice<'t, Flm>> {
-    let content = node.argument_content_nodes_named(OPTIONS_ARG).ok()??;
-    let blank = content.iter().all(|child| child.is_comment() || is_blank(&child));
-    (!blank).then_some(content)
+/// `node`'s bracket [`OPTIONS_ARG`], as the parser recorded it: its plain
+/// form or its list of entries. `None` where the bracket is absent, and where
+/// its plain form holds nothing but whitespace ([`is_blank`]: `~` and `\ `
+/// included) and comments, which is as if it were absent.
+fn bracket<'t>(node: &NodeRef<'t, Flm>) -> Option<KeyValsArgument<'t, Flm>> {
+    match key_vals_argument(node, OPTIONS_ARG).ok()?? {
+        KeyValsArgument::Plain(content) => {
+            let blank = content.iter().all(|child| child.is_comment() || is_blank(&child));
+            (!blank).then_some(KeyValsArgument::Plain(content))
+        }
+        list => Some(list),
+    }
 }
 
-/// Whether a run of sibling nodes holds a `=` outside every group and
-/// command: such a bracket is read as key-values rather than as a short
-/// form.
-fn holds_equals(nodes: &NodeSlice<'_, Flm>) -> bool {
-    nodes.iter().any(|node| node.chars().is_some_and(|text| text.contains('=')))
+/// The nodes of the content of a value, as written pieces, with the
+/// whitespace at either end dropped (a node that is whitespace, such as `~`,
+/// included).
+fn value_pieces<'t>(content: NodeSlice<'t, Flm>) -> Vec<WrittenPiece<'t>> {
+    trim_pieces(content.iter().map(WrittenPiece::Node).collect())
 }
 
 /// The source text of a run of whole nodes of the document, in order. A
@@ -159,15 +169,13 @@ fn written_text<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>) -> String
     nodes.into_iter().map(|node| node.span_content().to_string()).collect()
 }
 
-/// The text of the value of `label=`, from the nodes the key-value reader
-/// returns for it: a run of characters as the tree holds it, a group or a
-/// command as its source text, a comment as nothing.
+/// The text of the value of `label=`, from the nodes of its content: a run of
+/// characters as the tree holds it, a group or a command as its source text,
+/// a comment as nothing.
 ///
-/// The characters are taken from the tree because the reader splits a run
-/// holding the key and the value, and a piece of a run the block-structure
-/// pass changed keeps the span of the whole run, key included; a group or a
-/// command is always a whole node of the document, whose source text is what
-/// the template compiler reads back as FLM. The compiler makes the same
+/// The characters are taken from the tree, where the block-structure pass
+/// has resolved them; the source text of a group or a command is what the
+/// template compiler reads back as FLM. The compiler makes the same
 /// typographic substitutions the block-structure pass makes, so `label=--` and
 /// `label={--}` both write a dash.
 fn template_text<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>>) -> String {
@@ -245,71 +253,64 @@ pub fn short_form_ref(text: &str) -> Option<String> {
 /// what could not be read.
 ///
 /// A bracket holding nothing but whitespace (`~` and `\ ` included) and
-/// comments is read as if it were not written. A bracket holding no `=`
-/// outside braces and consisting only of the characters `[]().:-+*aAiI1`
-/// (after one enclosing pair of braces is taken off, which is how a `]` is
-/// written inside the bracket) is a **short form** of `label=` — see
+/// comments is read as if it were not written. A bracket holding no comma
+/// and no `=` outside braces, commands and formulas is the plain form of the
+/// argument. Where it consists only of the characters `[]().:-+*aAiI1` (after
+/// one enclosing pair of braces is taken off, which is how a `]` is written
+/// inside the bracket), it is a **short form** of `label=` — see
 /// [`short_form`] — which also gives the list a reference template
-/// ([`short_form_ref`]). Any other bracket is read as key-values, whose keys
-/// are `label` and `ref`, each value a template as written (one enclosing
-/// pair of braces taken off, the text trimmed; its characters as the tree
-/// holds them, so that a dash the block-structure pass wrote for `--` stays a
-/// dash): `label=` alone sets the label template and, the same text, the
-/// reference template; `ref=` sets the reference template. An unknown key, a
-/// known key with no value, and a short form holding more than one number
-/// character are recorded as problems and give no template; a later `label=`
-/// or `ref=` replaces an earlier one.
+/// ([`short_form_ref`]). Any other bracket is a list of entries, whose keys
+/// are `label` and `ref`, each value a template as written (one enclosing pair
+/// of braces taken off, the text trimmed; its characters as the tree holds
+/// them, so that a dash the block-structure pass wrote for `--` stays a dash):
+/// `label=` alone sets the label template and, the same text, the reference
+/// template; `ref=` sets the reference template. A known key with no value, a
+/// plain form that is no short form, and a short form holding more than one
+/// number character are recorded as problems and give no template; a later
+/// `label=` or `ref=` replaces an earlier one. An entry with another key is
+/// skipped: the [check of the
+/// keys](crate::lang::mint::keyvals#the-check-of-the-keys) reports it.
 pub fn list_options<'t>(node: &NodeRef<'t, Flm>) -> ListOptions<'t> {
     let mut options = ListOptions::default();
-    let Some(content) = bracket(node) else { return options };
-    if !holds_equals(&content) {
-        // A lone group protects what it holds, `[{[-]}]`.
-        let unwrapped = match (content.len(), content.first()) {
-            (1, Some(group)) if group.is_group() => written_text(group.children().iter()),
-            _ => written_text(content.iter()),
-        };
-        let written = unwrapped.trim_matches(is_space).to_string();
-        let pieces = trim_pieces(content.iter().map(WrittenPiece::Node).collect());
-        match (short_form(&written), short_form_ref(&written)) {
-            (Some(Ok(template)), Some(ref_template)) => {
-                options.label = Some(OwnLabel { template, ref_template, written, pieces })
+    let list = match bracket(node) {
+        None => return options,
+        Some(KeyValsArgument::List(list)) => list,
+        // The parser has taken a lone group off, `[{[-]}]`.
+        Some(KeyValsArgument::Plain(content)) => {
+            let written = written_text(content.iter()).trim_matches(is_space).to_string();
+            let pieces = value_pieces(content);
+            match (short_form(&written), short_form_ref(&written)) {
+                (Some(Ok(template)), Some(ref_template)) => {
+                    options.label = Some(OwnLabel { template, ref_template, written, pieces })
+                }
+                (Some(Err((first, second))), _) => {
+                    options.problems.push(OptionProblem::BadLabelForm { written, first, second })
+                }
+                _ => options.problems.push(OptionProblem::NotALabelForm(written)),
             }
-            (Some(Err((first, second))), _) => {
-                options.problems.push(OptionProblem::BadLabelForm { written, first, second })
-            }
-            _ => options.problems.push(OptionProblem::UnknownKey(written)),
+            return options;
         }
-        return options;
-    }
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        let written = written_text(content.iter()).trim_matches(is_space).to_string();
-        options.problems.push(OptionProblem::UnknownKey(written));
-        return options;
     };
-    for entry in keyvals.iter() {
-        let key = entry.key();
-        if key.is_empty() {
+    for entry in list.iter() {
+        // An entry with another key is reported by the check of the keys.
+        let Some(key) = [LABEL_KEY, REF_KEY].into_iter().find(|&known| entry.key().is_ok_and(|key| key == known))
+        else {
             continue;
-        }
-        if key != LABEL_KEY && key != REF_KEY {
-            options.problems.push(OptionProblem::UnknownKey(key.to_string()));
+        };
+        let Some(content) = entry.value().and_then(|value| value.content()) else {
+            options.problems.push(OptionProblem::MissingValue(key.to_string()));
             continue;
-        }
-        match (entry.value(), entry.value_content()) {
-            (Some(_), Some(unwrapped)) if key == REF_KEY => {
-                options.ref_label = Some(template_text(unwrapped.iter()).trim_matches(is_space).to_string());
-            }
-            (Some(value), Some(unwrapped)) => {
-                let written = template_text(unwrapped.iter()).trim_matches(is_space).to_string();
-                let pieces = key_value_pieces(&content, value);
-                options.label = Some(OwnLabel {
-                    template: written.clone(),
-                    ref_template: written.clone(),
-                    written,
-                    pieces,
-                });
-            }
-            _ => options.problems.push(OptionProblem::MissingValue(key.to_string())),
+        };
+        let written = template_text(content.iter()).trim_matches(is_space).to_string();
+        if key == REF_KEY {
+            options.ref_label = Some(written);
+        } else {
+            options.label = Some(OwnLabel {
+                template: written.clone(),
+                ref_template: written.clone(),
+                written,
+                pieces: value_pieces(content),
+            });
         }
     }
     options
@@ -321,37 +322,30 @@ pub fn list_options<'t>(node: &NodeRef<'t, Flm>) -> ListOptions<'t> {
 ///
 /// A bracket holding nothing but whitespace (`~` and `\ ` included) and
 /// comments is read as if it were not written: it gives no tag. A bracket
-/// holding no `=` outside braces is the tag whole — `\item[My tag]` is
-/// `\item[tag={My tag}]`. Any other bracket is read as key-values, whose one
-/// key is `tag`, its value the tag's content, FLM; `tag={a=b}` protects a `=`
-/// in braces. An unknown key and a `tag` with no value are recorded as
-/// problems; a later `tag=` replaces an earlier one.
+/// holding no comma and no `=` outside braces, commands and formulas is the
+/// tag whole — `\item[My tag]` is `\item[tag={My tag}]`, and a tag that holds
+/// a comma or a `=` is written in braces, `\item[{a, b}]`. Any other bracket
+/// is a list of entries, whose one key is `tag`, its value the tag's content,
+/// FLM; `tag={a=b}` protects a `=` in braces. A `tag` with no value is recorded
+/// as a problem; a later `tag=` replaces an earlier one. An entry with another
+/// key is skipped, as [`list_options`] does.
 pub fn item_options<'t>(node: &NodeRef<'t, Flm>) -> ItemOptions<'t> {
     let mut options = ItemOptions::default();
-    let Some(content) = bracket(node) else { return options };
-    if !holds_equals(&content) {
-        options.tag = Some(ItemTag { pieces: content.iter().map(WrittenPiece::Node).collect() });
-        return options;
-    }
-    let Ok(keyvals) = parse_keyval_drop_annotations(content) else {
-        let written = written_text(content.iter()).trim_matches(is_space).to_string();
-        options.problems.push(OptionProblem::UnknownKey(written));
-        return options;
+    let list = match bracket(node) {
+        None => return options,
+        Some(KeyValsArgument::List(list)) => list,
+        Some(KeyValsArgument::Plain(content)) => {
+            options.tag = Some(ItemTag { pieces: content.iter().map(WrittenPiece::Node).collect() });
+            return options;
+        }
     };
-    for entry in keyvals.iter() {
-        let key = entry.key();
-        if key.is_empty() {
-            continue;
-        }
-        if key != TAG_KEY {
-            options.problems.push(OptionProblem::UnknownKey(key.to_string()));
-            continue;
-        }
-        let Some(value) = entry.value() else {
-            options.problems.push(OptionProblem::MissingValue(key.to_string()));
+    // An entry with another key is reported by the check of the keys.
+    for entry in list.iter().filter(|entry| entry.key().is_ok_and(|key| key == TAG_KEY)) {
+        let Some(content) = entry.value().and_then(|value| value.content()) else {
+            options.problems.push(OptionProblem::MissingValue(TAG_KEY.to_string()));
             continue;
         };
-        options.tag = Some(ItemTag { pieces: key_value_pieces(&content, value) });
+        options.tag = Some(ItemTag { pieces: value_pieces(content) });
     }
     options
 }

@@ -26,7 +26,7 @@
 //! line's content is written after the line's tag and its `\\`.
 
 use techy::core::node::{BuildId, NodeRef};
-use techy::latexlike::{InvocationSyntaxData, MathGroupForm};
+use techy::latexlike::MathGroupForm;
 
 use crate::core::lowering::{Lower, LowerCx, LowerError, Lowerer, Lowering};
 use crate::lang::Flm;
@@ -34,6 +34,7 @@ use crate::lang::mint::is_math_text_command;
 use crate::model::element::{element_of, element_value};
 use crate::model::names::{ElementName, Name};
 use crate::stdlib::backends::lowering::{copy_subtree_verbatim, lower_run};
+use crate::stdlib::backends::pres::read::call_as_written;
 use crate::stdlib::backends::pres::{
     self, MathDisplay, MathPassthroughPayload, MathTextPayload, recompose_source,
 };
@@ -175,7 +176,7 @@ fn stage_node(
         return Ok(());
     }
     if node.callable().is_some_and(|callable| !callable.arguments.is_empty()) {
-        body.push(lw.text(cx, &macro_call(&node))?);
+        body.push(lw.text(cx, &call_as_written(&node))?);
         return stage_arguments(cx, lw, &node, body);
     }
     body.push(copy_subtree_verbatim(cx, node)?);
@@ -186,19 +187,6 @@ fn stage_node(
 /// the [`Lowerer`] mutably while it goes through them.
 fn children_of<'t>(node: &NodeRef<'t, Flm>) -> Vec<NodeRef<'t, Flm>> {
     node.children().iter().collect()
-}
-
-/// The beginning of a macro call as written: the escape character, the name,
-/// and the whitespace after the name, which belongs to the call and not to
-/// the argument that follows it.
-fn macro_call(node: &NodeRef<'_, Flm>) -> String {
-    let name = node.name().unwrap_or_default();
-    match node.invocation_syntax() {
-        Some(InvocationSyntaxData::Macro { escape_char, post_space }) => {
-            format!("{escape_char}{name}{}", post_space.resolve(node.span().source()))
-        }
-        _ => format!("\\{name}"),
-    }
 }
 
 /// Walks the arguments of `node` in the order they were written and appends
@@ -357,6 +345,11 @@ impl Lower for EnvironmentRule {
         // a table borrows the façade the staging needs.
         let frames = line_frames(lw.get(ANCHORS)?, lw.get(COUNTERS)?, lw.addr(), &node)
             .map_err(|error| LowerError::structure(error.to_string()))?;
+        // A numbered line inside a synthesized value that copies no line of
+        // the document has no number: reported once for each such line.
+        for condition in frames.iter().filter_map(|frame| frame.outside.clone()) {
+            lw.error(condition, node.span().clone());
+        }
         let mut body = Vec::new();
         let mut rule = NewlineRule::default();
         for frame in &frames {

@@ -37,7 +37,9 @@ use crate::model::addr::NodeAddr;
 use crate::model::aspects::PointId;
 use crate::model::element::element_value;
 use crate::stdlib::backends::lowering::lower_run;
-use crate::stdlib::features::numbering::{Counters, FormatError, FormatOptions, NumberSegment};
+use crate::stdlib::features::numbering::{
+    Counters, FormatError, FormatOptions, NumberSegment, OutsideDocument, OwnNumber,
+};
 use crate::stdlib::features::refs::Anchors;
 
 use super::MathEnvironment;
@@ -55,12 +57,15 @@ pub fn formula_display(node: &NodeRef<'_, Flm>) -> bool {
 }
 
 /// The frame of one equation line of a display-math environment, as
-/// [`line_frames`] computes it: the line, its anchor, and what it shows at its
-/// tag's place.
+/// [`line_frames`] computes it: the line, its reference point, its anchor, and
+/// what it shows at its tag's place.
 #[derive(Debug, Clone)]
 pub struct LineFrame<'t> {
     /// The line as [`equation_lines`] read it.
     pub line: EquationLine<'t>,
+    /// The line's reference point: the address of the environment and the
+    /// index of the line among its lines.
+    pub point: PointId,
     /// The line's anchor from the anchors table; `None` where no references
     /// feature is registered (the table is absent), or where the table holds
     /// no anchor for the line, as for a line of content copied to be shown
@@ -68,6 +73,14 @@ pub struct LineFrame<'t> {
     pub anchor: Option<String>,
     /// What the line shows at its tag's place.
     pub shows: LineShows<'t>,
+    /// The condition to report for the line: [`OutsideDocument`] for a
+    /// numbered line of an environment inside a
+    /// [synthesized value](crate::guide::concepts_overview#synthesized-values)
+    /// that copies no line of the document, which shows an empty number;
+    /// `None` otherwise. The caller reports it at the environment's node, as
+    /// [`own_number`](crate::stdlib::features::numbering::own_number) does
+    /// for a rule's own node.
+    pub outside: Option<OutsideDocument>,
 }
 
 /// What an equation line shows at its tag's place ([`LineFrame::shows`]).
@@ -83,8 +96,9 @@ pub enum LineShows<'t> {
     /// writes before it; empty where no numbering feature is registered (the
     /// counter table is absent), or where the table holds no number for the
     /// line. A line of content copied to be shown again shows the number of
-    /// the line it copies
-    /// ([`Counters::own_point`]).
+    /// the line it copies ([`Counters::resolve_own`]); a line inside a
+    /// synthesized value that copies none shows an empty number, and its
+    /// frame carries the condition to report ([`LineFrame::outside`]).
     Number(Vec<NumberSegment>),
     /// The author's `\tag`: its content nodes, and whether the star was
     /// written (`\tag*{…}`). A line shows the tag written on it even where it
@@ -112,6 +126,11 @@ pub enum LineShows<'t> {
 /// caller's feature declares the two tables as optional reads and as peer
 /// tables of its own.
 ///
+/// Each line's anchor is read with [`Anchors::id`], the references feature's
+/// read of a node's own point, so a line inside a
+/// [synthesized value](crate::guide::concepts_overview#synthesized-values)
+/// has no anchor and nothing is reported.
+///
 /// A processing feature's rule (or stage) of `flm.math.environment` calls it
 /// first, then writes each line around its frame. A line shows its `\tag` when
 /// one is written; otherwise its number when the line can be numbered (an
@@ -121,9 +140,17 @@ pub enum LineShows<'t> {
 /// whose lines cannot be numbered.
 ///
 /// The number of a line is asked for by the line's point and by the place of
-/// `node` ([`Counters::own_point`]): an environment of content copied to be
-/// shown again (in a heading's title shown in a table of contents, for
-/// instance) shows the numbers of the environment it copies, and no anchor.
+/// `node` ([`Counters::resolve_own`], the decision that
+/// [`own_number`](crate::stdlib::features::numbering::own_number) makes for
+/// a rule's own node): an environment of content copied to be shown again (in
+/// a heading's title shown in a table of contents, for instance) shows the
+/// numbers of the environment it copies, and no anchor. A numbered line of an
+/// environment inside a synthesized value that copies no line of the
+/// document shows an empty number, and its frame carries the condition
+/// [`OutsideDocument`] ([`LineFrame::outside`]): `line_frames` reports
+/// nothing, since it is given the tables as values, and a rule that calls it
+/// reports each frame's condition at `node`. A stage reads the document's
+/// trees, whose lines never carry it.
 ///
 /// # Errors
 ///
@@ -146,11 +173,18 @@ pub fn line_frames<'t>(
     for (index, line) in equation_lines(node).into_iter().enumerate() {
         let point = PointId { addr, index: index as u32 };
         let anchor = anchors.and_then(|anchors| anchors.id(point)).map(String::from);
+        let mut outside = None;
         let shows = match &line.tag {
             Some(tag) => LineShows::Tag { starred: tag.star, content: tag.content.clone() },
             None if numbered && !line.nonumber => {
-                let written = counters
-                    .and_then(|counters| counters.format(counters.own_point(point, node.span()), &options));
+                let written = counters.and_then(|counters| match counters.resolve_own(point, node) {
+                    OwnNumber::Point(point) => counters.format(point, &options),
+                    OwnNumber::Nothing => None,
+                    OwnNumber::Outside(condition) => {
+                        outside = Some(condition);
+                        None
+                    }
+                });
                 let number = match written {
                     None => Vec::new(),
                     Some(written) => written?,
@@ -159,7 +193,7 @@ pub fn line_frames<'t>(
             }
             None => LineShows::Nothing,
         };
-        frames.push(LineFrame { line, anchor, shows });
+        frames.push(LineFrame { line, point, anchor, shows, outside });
     }
     Ok(frames)
 }
@@ -221,10 +255,30 @@ pub fn stage_tag_content(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use techy::core::node::NodeId;
+    use techy::source::Source;
+
     use super::*;
+    use crate::lang::{FlmOrigin, LangInputs, ParseOptions, build_language, parse_fragment};
+    use crate::model::addr::TreeId;
+    use crate::model::doc::FragmentLayout;
+
+    /// The root's id of a parse under the bare language: a point needs a node
+    /// address, and node ids come from trees only.
+    fn root_id() -> NodeId {
+        let lang = build_language(LangInputs::new());
+        let source = Arc::new(Source::new("x").with_origin(FlmOrigin::none()));
+        let fragment =
+            parse_fragment(&lang, source, FragmentLayout::default(), &ParseOptions::default())
+                .expect("a parse of `x`");
+        fragment.tree().root().id()
+    }
 
     fn frame(shows: LineShows<'static>) -> LineFrame<'static> {
-        LineFrame { line: EquationLine::default(), anchor: None, shows }
+        let point = PointId { addr: NodeAddr::new(TreeId::tree(0), root_id()), index: 0 };
+        LineFrame { line: EquationLine::default(), point, anchor: None, shows, outside: None }
     }
 
     #[test]

@@ -35,12 +35,30 @@
 //! `terminator`). The [documentation of `ArgStdKind`](ArgStdKind#the-kind-as-data)
 //! lists each kind's name and parameters, and what reading a kind refuses.
 //!
-//! Every kind can be written this way. Four of the forms that the structured
+//! Every kind can be written this way. Six of the forms that the structured
 //! syntax writes have no code: a group read as plain characters
-//! (`chars-group`), a group of `key=value` pairs (`key-vals`), a tack-on
-//! argument with its fields (`tack-on`, [`TackOn`](ArgStdKind::TackOn)), and
-//! a terminated argument with an opener or a terminator head (`terminated`
-//! with `opener` or `head`).
+//! (`chars-group`), a group of `key=value` pairs (`key-vals`), the value of
+//! one key of such a group (`key-value`), a list of items separated by commas
+//! (`comma-list`), a tack-on argument with its fields (`tack-on`,
+//! [`TackOn`](ArgStdKind::TackOn)), and a terminated argument with an opener
+//! or a terminator head (`terminated` with `opener` or `head`).
+//!
+//! A key-value argument ([`KeyVals`](ArgStdKind::KeyVals)) lists its keys
+//! under `keys`, each a map of the key's `name`, the `value` it takes (one
+//! argument, a code or an argument's map as below; by default, one `{…}` group
+//! or everything up to the next comma) and its `docs` (empty by default). With
+//! `plain_form`, a bracket with no comma and no `=` outside braces, commands
+//! and formulas is one content: `{syntax: key-vals, plain_form: true, keys:
+//! [{name: tag}, {name: formula, value: {syntax: key-value, mode: math}}]}`
+//! accepts `[tag=A, formula=x+y]` and `[A]`. The keys that the list declares are
+//! the keys that a use may write; with `additional_keys: true`, a use may write
+//! any key, and the value of a key that the list does not declare is read in the
+//! default form.
+//!
+//! A comma-separated argument ([`CommaList`](ArgStdKind::CommaList)) is a
+//! `{…}` group, or a `[…]` group with `optional`; with `chars` its items are
+//! read as plain characters: `{syntax: comma-list, optional: true}` accepts
+//! `[a, b]`.
 //!
 //! A tack-on argument lists its fields under `fields`, each a map of the
 //! field's `name` (without the backslash), its `args` (an argument list in any
@@ -144,7 +162,7 @@ use serde_json::Value;
 use techy::latexlike::Mode;
 
 use crate::lang::flm::FlmEvent;
-use crate::lang::mint::decl::{ArgDef, ArgLayout, TackOnField};
+use crate::lang::mint::decl::{ArgDef, ArgLayout, KeyValsKey, TackOnField};
 use crate::lang::mint::parsers::ArgStdKind;
 use crate::model::names::Name;
 
@@ -613,8 +631,36 @@ pub(crate) enum ArgStdKindData {
         #[schemars(length(min = 1), inner(pattern(ONE_CHARACTER)))]
         markers: Vec<String>,
     },
-    /// An optional `[key=value,…]` group.
-    KeyVals {},
+    /// An optional `[key=value,…]` group, read as a list of entries: a key
+    /// alone, or a key and its value.
+    KeyVals {
+        /// Whether an argument that holds no comma and no `=` outside braces,
+        /// commands and formulas is read as one content. `false` by default.
+        #[serde(default, skip_serializing_if = "is_false")]
+        plain_form: bool,
+        /// The declared keys, each with a distinct name. None by default.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<KeyValsKeyData>,
+        /// Whether a use may write keys that `keys` does not declare. The
+        /// value of such a key is one `{…}` group or the content up to the
+        /// next comma. `false` by default.
+        #[serde(default, skip_serializing_if = "is_false")]
+        additional_keys: bool,
+    },
+    /// The value of a key: one `{…}` group, or the content up to the next
+    /// comma.
+    KeyValue {},
+    /// A list of items separated by commas.
+    CommaList {
+        /// Whether the list is an optional `[…]` group rather than a
+        /// mandatory `{…}` group. `false` by default.
+        #[serde(default, skip_serializing_if = "is_false")]
+        optional: bool,
+        /// Whether each item is read as plain characters, kept as written.
+        /// `false` by default.
+        #[serde(default, skip_serializing_if = "is_false")]
+        chars: bool,
+    },
     /// A `{…}` group read as plain characters, kept as written.
     CharsGroup {},
     /// Verbatim text between a pair of delimiters.
@@ -693,6 +739,31 @@ fn no_arguments() -> ArgListData {
     ArgListData::List(Vec::new())
 }
 
+// One key of a key-value argument, as data, in the structured syntax
+// `key-vals`: its name, the declaration of its value, and its documentation.
+// This is a plain comment, not documentation, for the reason given on
+// `TackOnFieldData`.
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeyValsKeyData {
+    /// The key's name, as it is written before the `=`.
+    name: String,
+    /// The declaration of the key's value: an argument, as one entry of an
+    /// argument list. By default, the value is one `{…}` group or the content
+    /// up to the next comma, laid out inline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<ArgData>,
+    /// The key's documentation. Empty by default.
+    #[serde(default)]
+    docs: String,
+}
+
+/// Whether a flag of a structured syntax has its default value, `false`, and
+/// is therefore not written.
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// The pattern of a character in a structured syntax: one character, not
 /// whitespace.
 const ONE_CHARACTER: &str = r"^\S$";
@@ -721,7 +792,22 @@ impl From<ArgStdKind> for ArgStdKindData {
             ArgStdKind::Embellishments { markers } => {
                 ArgStdKindData::Embellishments { markers: markers.into_iter().map(String::from).collect() }
             }
-            ArgStdKind::KeyVals => ArgStdKindData::KeyVals {},
+            ArgStdKind::KeyVals { plain_form, keys, additional_keys } => ArgStdKindData::KeyVals {
+                plain_form,
+                keys: keys
+                    .iter()
+                    .map(|key: &KeyValsKey| KeyValsKeyData {
+                        name: key.name.clone(),
+                        // The default declaration of a value is not written.
+                        value: (key.value != ArgDef::new(ArgStdKind::KeyValue))
+                            .then(|| ArgData::Declared(ArgDataFields::from(&key.value))),
+                        docs: key.docs.clone(),
+                    })
+                    .collect(),
+                additional_keys,
+            },
+            ArgStdKind::KeyValue => ArgStdKindData::KeyValue {},
+            ArgStdKind::CommaList { optional, chars } => ArgStdKindData::CommaList { optional, chars },
             ArgStdKind::CharsGroup => ArgStdKindData::CharsGroup {},
             ArgStdKind::Verbatim { delimiters } => ArgStdKindData::Verbatim {
                 delimiters: delimiters.map(|(open, close)| pair(open, close)),
@@ -787,7 +873,11 @@ impl TryFrom<ArgStdKindData> for ArgStdKind {
                     .collect::<Result<Vec<char>, String>>()?;
                 ArgStdKind::Embellishments { markers }
             }
-            ArgStdKindData::KeyVals {} => ArgStdKind::KeyVals,
+            ArgStdKindData::KeyVals { plain_form, keys, additional_keys } => {
+                ArgStdKind::KeyVals { plain_form, keys: key_vals_keys(keys)?, additional_keys }
+            }
+            ArgStdKindData::KeyValue {} => ArgStdKind::KeyValue,
+            ArgStdKindData::CommaList { optional, chars } => ArgStdKind::CommaList { optional, chars },
             ArgStdKindData::CharsGroup {} => ArgStdKind::CharsGroup,
             ArgStdKindData::Verbatim { delimiters } => ArgStdKind::Verbatim {
                 delimiters: delimiters.as_deref().map(delimiter_pair).transpose()?,
@@ -814,6 +904,28 @@ impl TryFrom<ArgStdKindData> for ArgStdKind {
             }
         })
     }
+}
+
+/// Reads the keys of a structured syntax `key-vals`: each key's name; the
+/// declaration of its value, read as one argument ([`ArgDef`] from
+/// [`ArgData`]), or the default form where the key gives none; and its
+/// documentation. That the keys' names are distinct is checked by the
+/// minting, as for keys declared in Rust
+/// ([`MintError::KeyDeclaredTwice`](crate::lang::mint::MintError::KeyDeclaredTwice)).
+fn key_vals_keys(keys: Vec<KeyValsKeyData>) -> Result<Vec<KeyValsKey>, String> {
+    keys.into_iter()
+        .map(|data| {
+            let key = KeyValsKey::new(data.name).docs(data.docs);
+            match data.value {
+                None => Ok(key),
+                Some(value) => {
+                    let value = ArgDef::try_from(value)
+                        .map_err(|error| format!("in the value of the key ‘{}’, {error}", key.name))?;
+                    Ok(key.value(value))
+                }
+            }
+        })
+        .collect()
 }
 
 /// Reads the fields of a structured syntax `tack-on`: each field's name; its
@@ -1708,5 +1820,55 @@ mod tests {
         );
         let written = serde_json::to_value(ArgDataFields::from(&declared)).unwrap();
         assert_eq!(arg(written), declared);
+    }
+
+    #[test]
+    fn the_kinds_of_lists_are_read_and_written_back_the_same() {
+        let arg = |data| ArgDef::try_from(serde_json::from_value::<ArgData>(data).unwrap()).unwrap();
+        let declared = arg(serde_json::json!({
+            "syntax": "key-vals",
+            "name": "options",
+            "plain_form": true,
+            "keys": [
+                { "name": "alt", "docs": "A short text." },
+                { "name": "formula", "value": { "syntax": "key-value", "mode": "math" } },
+                { "name": "inner", "value": { "syntax": "key-vals", "keys": [{ "name": "x", "value": "{" }] } },
+            ],
+            "additional_keys": true,
+        }));
+        let inner = ArgStdKind::KeyVals {
+            plain_form: false,
+            keys: vec![KeyValsKey::new("x").value(ArgDef::new(ArgStdKind::Mandatory))],
+            additional_keys: false,
+        };
+        assert_eq!(
+            declared,
+            ArgDef::named(
+                "options",
+                ArgStdKind::KeyVals {
+                    plain_form: true,
+                    keys: vec![
+                        KeyValsKey::new("alt").docs("A short text."),
+                        KeyValsKey::new("formula").value(ArgDef::new(ArgStdKind::KeyValue).mode(Mode::Math)),
+                        KeyValsKey::new("inner").value(ArgDef::new(inner)),
+                    ],
+                    additional_keys: true,
+                },
+            )
+        );
+        let written = |declared: &ArgDef| serde_json::to_value(ArgDataFields::from(declared)).unwrap();
+        assert_eq!(arg(written(&declared)), declared);
+
+        let bare = arg(serde_json::json!({ "syntax": "key-vals" }));
+        let kind = ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: false };
+        assert_eq!(bare, ArgDef::new(kind));
+        assert_eq!(arg(written(&bare)), bare);
+
+        for (optional, chars) in [(false, false), (false, true), (true, false), (true, true)] {
+            let list = ArgDef::named("rows", ArgStdKind::CommaList { optional, chars });
+            let data = written(&list);
+            assert_eq!(data["syntax"], "comma-list");
+            assert_eq!(arg(data), list);
+        }
     }
 }

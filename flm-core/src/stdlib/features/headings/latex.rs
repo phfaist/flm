@@ -194,6 +194,7 @@ use crate::core::lowering::{
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
+use crate::model::aspects::PointId;
 use crate::model::element::element_value;
 use crate::model::names::ElementName;
 use crate::model::names::Name;
@@ -335,8 +336,9 @@ impl Lower for HeadingLatexRule {
         // is what decides whether an empty group is written.
         let write_empty_group = hook;
         let mut labels = Vec::new();
-        for written in refs::label_uses(&node) {
-            labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
+        let point = PointId { addr: lw.addr(), index: 0 };
+        for (mention, written) in refs::label_uses(&node).iter().enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &written.text)?);
         }
         let labels = stage_label_group(cx, lw, labels, write_empty_group)?;
         if !hook {
@@ -427,8 +429,8 @@ pub fn latex_rule() -> LoweringRule {
 /// lowered through the lowering rules, and nothing around it. It produces no
 /// element of its own and is the default on that backend only.
 ///
-/// The number node occurs only inside what the default heading rule writes
-/// before a title. This backend writes a heading back as its sectioning command
+/// The number node occurs only in what [`HeadingRule`](super::HeadingRule)
+/// writes before a title. This backend writes a heading back as its sectioning command
 /// through [`latex_rule`] and leaves the numbering to LaTeX, so the node never
 /// reaches it. The rule exists because a plan checks that its backend can lower
 /// every element a document may hold.

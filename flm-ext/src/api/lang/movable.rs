@@ -32,7 +32,7 @@ pub struct TiedNode<'t> {
 /// movable. What differs: the nodes are the extension API's. The list is
 /// bounded by the content given, such as the value of one key: an element
 /// gives the nodes of the value
-/// ([`KeyValEntry::value_pieces`](crate::api::techy::extract::KeyValEntry::value_pieces)).
+/// ([`ParsedKeyValValue::content`](crate::api::techy::extract::ParsedKeyValValue::content)).
 pub fn tied_nodes<'t>(nodes: &[Box<dyn Node<'t> + 't>]) -> Vec<TiedNode<'t>> {
     // One node at a time: each node returned is of the tree of the node given
     // that holds it, and the order is the one a single call gives.

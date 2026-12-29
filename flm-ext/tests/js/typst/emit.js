@@ -3,23 +3,27 @@
 // Typst's math delimiters, the fixture's callout, and the `[unsupported: …]`
 // stand-in for every other presentation element, as the text backend writes it.
 //
-// What it reads of the prelude: `cx.trees()` (the frozen trees, `[id, tree]` in
-// document order); `lowered.tree(id)` (a lowered tree, or null) and its
+// What it reads of the prelude: `content_trees_outside_pieces(cx, trees, lowered)`
+// (the frozen trees of the document's content, `[id, tree]` in document order,
+// without the own trees of the pieces, which it does not write, and without the
+// trees that those place); `lowered.tree(id)` (a lowered tree, or null) and its
 // `root()`; and per node `element_name()`, `payload()`, `body()`, `children()`,
 // `is_chars()`, `chars()`, `span_content()`, `slot_count()`,
 // `slot_content_nodes(index)`.
 import { PAR, BLOCK, BLOCK_HEADING, SPAN, LIST, VERBATIM, MATH_PASSTHROUGH, MATH_TEXT, LINK, UNSUPPORTED, DROPPED } from "flm:stdlib/backends/pres";
 import { PARBREAK } from "flm:lang/structural";
+import { content_trees_outside_pieces } from "flm:stdlib/backends/pieces";
 
 const CALLOUT = "typst.pres.callout";
 
 // Document text, with Typst's markup characters escaped.
 function escape(text) { return text.replace(/[\\*_`#$@<>\[\]~]/g, c => "\\" + c); }
 
-// The document: every tree of the run in document order, one blank line between two.
-export function emit(cx, lowered) {
+// The document: every tree of the content in document order, one blank line
+// between two; `trees` is the table `flm.pieces.trees` as data.
+export function emit(cx, lowered, trees) {
   const parts = [];
-  for (const [id] of cx.trees()) {
+  for (const [id] of content_trees_outside_pieces(cx, trees, lowered)) {
     const tree = lowered.tree(id);
     if (tree !== null) parts.push(blocks(tree.root().children()));
   }

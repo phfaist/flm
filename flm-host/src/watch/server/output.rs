@@ -1,18 +1,24 @@
 //! The output of the last build, served by path, and the waiting page served at `/` before
 //! any build has given an output.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use flm_core::stdlib::backends::html::escape::escape_text_into;
+use flm_core::stdlib::backends::html::page::DEF_ATTRIBUTE;
+use flm_core::stdlib::backends::html::stages::MEDIA_TYPE as HTML_MEDIA_TYPE;
 use tiny_http::{Method, Request};
 
 use super::Shared;
 use super::http::reply;
-use crate::stdpkg::preview::{SCRIPT_TEXT, STYLE_TEXT};
+use crate::output::NamedFile;
+use crate::preview::{SCRIPT, SCRIPT_TEXT, STYLE_TEXT};
 
 /// Answers a request outside the server's own addresses, at the address path `path`: a file
 /// of the output the server holds (with the header `Server-Timing` identifying the server
-/// and the build: [`served_by`]), the waiting page at `/` before any output, or "not found".
+/// and the build: [`served_by`]), the entry file with the page script added when it is a
+/// page that lacks it ([`entry_bytes`]), the waiting page at `/` before any output, or
+/// "not found".
 pub(super) fn serve(shared: &Shared, request: Request, path: &str) {
     if !matches!(request.method(), Method::Get | Method::Head) {
         reply(request, 405, None, None, b"");
@@ -25,11 +31,17 @@ pub(super) fn serve(shared: &Shared, request: Request, path: &str) {
     };
     match (&output, name.as_str()) {
         (Some((build, output)), name) => {
-            let file = if name.is_empty() { output.entry() } else { output.files.get(name) };
+            let entry = output.entry();
+            let file = if name.is_empty() { entry } else { output.files.get(name) };
             match file {
                 Some(file) => {
                     let served_by = served_by(&shared.server, *build);
-                    reply(request, 200, Some(&file.media_type), Some(&served_by), &file.bytes)
+                    let bytes = if entry.is_some_and(|entry| entry.path == file.path) {
+                        entry_bytes(file)
+                    } else {
+                        Cow::Borrowed(file.bytes.as_slice())
+                    };
+                    reply(request, 200, Some(&file.media_type), Some(&served_by), &bytes)
                 }
                 None => reply(request, 404, None, None, b""),
             }
@@ -44,9 +56,43 @@ pub(super) fn serve(shared: &Shared, request: Request, path: &str) {
 /// the server's identifier and the build's number. A page reads it from the answer that
 /// carried it (the navigation entry's `serverTiming` in the browser), and so learns which
 /// server and which build it shows without inferring them from the stream's first
-/// `hello`; the bytes of the answer stay the build's.
+/// `hello`. The bytes of the answer stay the build's, save those of the output's entry file
+/// when it is a page that lacks the page script: the server adds the page script and its
+/// stylesheet after them ([`entry_bytes`]).
 pub(super) fn served_by(server: &str, build: u64) -> String {
     format!("flm-server;desc=\"{server}\", flm-build;desc=\"{build}\"")
+}
+
+/// The bytes with which the server answers a request of the output's entry file `entry`:
+/// the build's bytes, followed by a `<style>` holding the page script's stylesheet
+/// ([`STYLE_TEXT`]) and a `<script>` holding the page script ([`SCRIPT_TEXT`]) when the
+/// entry file is a page (`text/html`) that does not carry the page script
+/// ([`carries_page_script`]); the build's bytes alone otherwise.
+///
+/// A page built by the preview carries the page script when its compose template writes
+/// the page's scripts. One whose compose template writes none, such as the template `none`,
+/// would otherwise stay as it is through every later build, since the page script is what
+/// brings the page up to date or loads it anew; with it, the page also gets the marks of
+/// problems, Inspect and the click to the source. A browser places the two elements,
+/// written after the end of the page, at the end of the page's `body`; the page script
+/// does not depend on its place in the page. The files written beside the page, and those
+/// written to disk, stay as built.
+fn entry_bytes(entry: &NamedFile) -> Cow<'_, [u8]> {
+    if entry.media_type != HTML_MEDIA_TYPE || carries_page_script(&entry.bytes) {
+        return Cow::Borrowed(entry.bytes.as_slice());
+    }
+    let mut bytes = entry.bytes.clone();
+    bytes.extend_from_slice(format!("<style>\n{STYLE_TEXT}</style>\n<script>\n{SCRIPT_TEXT}</script>\n").as_bytes());
+    Cow::Owned(bytes)
+}
+
+/// Whether the page `page` carries the page script: whether it holds the attribute that the
+/// HTML backend writes on the element of each style or script definition
+/// ([`DEF_ATTRIBUTE`]) with the page script's identifier ([`SCRIPT`]) as its value,
+/// `data-flm-def="flm.preview.script"`.
+fn carries_page_script(page: &[u8]) -> bool {
+    let marker = format!("{DEF_ATTRIBUTE}=\"{SCRIPT}\"");
+    page.windows(marker.len()).any(|window| window == marker.as_bytes())
 }
 
 /// The path, relative to the output, of the file that the address path `path` designates:

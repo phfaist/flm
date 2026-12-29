@@ -62,9 +62,12 @@
 //! included content. The later passes and stages therefore process the
 //! included content as if it were written in the including file.
 //!
-//! For a heading input, the node of the `\input` command has the empty node
-//! slot [`PLACED_SLOT`] instead, and [`is_placing`] returns `true` for this
-//! node.
+//! For a heading input, the node of the `\input` command has instead the
+//! mark of a placing node, the empty node slot
+//! [`PLACED_SLOT`](crate::lang::placing::PLACED_SLOT), and
+//! [`is_placing`](crate::lang::placing::is_placing) returns `true` for this
+//! node: the tree of the heading input is placed at it ([placing
+//! nodes](crate::lang::placing#placing-nodes-and-their-mark)).
 //!
 //! # Errors
 //!
@@ -109,6 +112,7 @@ use techy::source::SourceSpan;
 use crate::lang::flm::Flm;
 use crate::lang::mint::specs::FlmCallable;
 use crate::lang::origin::{FlmOrigin, FlmSource, FlmSpan};
+use crate::lang::placing::placed_mark;
 use crate::lang::rules::FlmParsing;
 
 /// The name of the argument of an inclusion macro that contains the reference
@@ -126,13 +130,6 @@ pub const REFERENCE_ARGUMENT: &str = "reference";
 /// an argument; see [the module
 /// documentation](self#the-content-of-a-content-input-in-the-tree).
 pub const ATTACHED_SLOT: &str = "attached";
-
-/// The name of the empty node slot that marks the node of an `\input` command
-/// that included a heading input (`placed`).
-///
-/// The tree of the heading input is placed in the document at this node
-/// ([`is_placing`]).
-pub const PLACED_SLOT: &str = "placed";
 
 /// The maximum depth of an included file (32).
 ///
@@ -490,7 +487,7 @@ pub struct InputTooDeep {
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.input.in-definition",
-    message = "‘\\input’ must not appear in the template or default argument values of a \
+    message = "‘\\input’ may not appear in the template or default argument values of a \
                user-defined command or environment"
 )]
 pub struct InputInDefinition;
@@ -834,15 +831,6 @@ pub fn is_input(node: &NodeRef<'_, Flm>) -> bool {
         .is_some_and(|callable| (&**callable.syntax() as &dyn Any).is::<InputSpec>())
 }
 
-/// Returns whether `node` is the node of an inclusion macro that included a
-/// heading input.
-///
-/// The tree of the heading input is placed in the document at this node
-/// ([`DocContent::resolve`](crate::model::doc::DocContent::resolve)).
-pub fn is_placing(node: &NodeRef<'_, Flm>) -> bool {
-    is_input(node) && node.slot_content_nodes_named(PLACED_SLOT).is_ok()
-}
-
 /// Returns the included content of a content input: the nodes in the node
 /// slot [`ATTACHED_SLOT`] of `node`.
 ///
@@ -898,15 +886,7 @@ impl ConstructParser<Flm> for InputParser<'_> {
             None => Attached::Nothing,
         };
         let slots = match attached {
-            Attached::Placed => {
-                let offset = children.len() as u32;
-                ParsedSlots::new(vec![ParsedSlot::new(
-                    ChildRegion::new(offset..offset, ContentNodes::InRegion(0..0)),
-                    PLACED_SLOT,
-                    SlotRole::Hidden,
-                    BodyMarker::not_body(),
-                )])
-            }
+            Attached::Placed => placed_mark(children.len()),
             Attached::Content(nodes) => {
                 let offset = children.len() as u32;
                 let count = nodes.len() as u32;

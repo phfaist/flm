@@ -1,7 +1,7 @@
 //! The guest's own types of `flm:lang/rewrites/userdefs` ([`Expansion`],
 //! [`StagedNodes`], [`CompiledTemplate`], [`TemplateLanguage`],
-//! [`Definition`], [`ExtraValues`]), the handler
-//! trait [`Expand`], and the record-and-lend method
+//! [`Definition`], [`TemplateValue`], [`ArgumentValues`], [`ExtraValues`]), the handler
+//! traits [`Expand`] and [`PlaceholderFunction`], and the record-and-lend method
 //! `UserDefinition::element_def_with`, the twin of the prelude's fragment
 //! `lang-rewrites-userdefs.js`: it records the hook under the element's name
 //! and lends it, in every run of `register`.
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{emit_from_value, emit_to_value, get, not_shape, object};
+use super::{emit_from_value, emit_to_value, get, not_shape, object, single};
 #[cfg(feature = "native")]
 use crate::adapter::dispatch::{entry, extra, lend_durable_token};
 #[cfg(feature = "native")]
@@ -26,12 +26,15 @@ use crate::adapter::durable::{DurableKind, DurableToken};
 use crate::adapter::handles::{Handle, HandleKind};
 #[cfg(feature = "native")]
 use crate::adapter::values::push_staged;
-use crate::adapter::values::{durable_from_value, durable_to_value, handle_to_value, is_durable, JsonForm};
+use crate::adapter::values::{
+    durable_from_value, durable_to_value, handle_to_value, is_durable, template_map_entries, template_map_to_value, JsonForm,
+    CONTENT_KEY, HANDLE_KEY,
+};
 #[cfg(feature = "native")]
 use crate::api;
 #[cfg(feature = "native")]
 use crate::binding::natives::{self, Act};
-use crate::api::lang::rewrites::userdefs::{DefinitionKind, DefinitionModes, ExpandPolicy, PlaceholderRef};
+use crate::api::lang::rewrites::userdefs::{DefinitionKind, DefinitionModes, ExpandPolicy, ExtraPlaceholder, PlaceholderRef, Shape};
 use crate::api::model::aspects::BlockRole;
 use crate::guest::abi;
 #[cfg(not(feature = "native"))]
@@ -41,7 +44,7 @@ use crate::guest::lang::mint::{ArgDef, ElementDef};
 use crate::guest::lang::rewrites::userdefs::{ExpandCx, Expander, PlaceholderBindings, Staged, UserDefinition, ValueBindings};
 use crate::guest::registry;
 use crate::guest::lang::BuiltLang;
-use crate::guest::techy::node::{Node, Tree};
+use crate::guest::techy::node::{Node, Nodes, Tree};
 use crate::runtime::ExtError;
 
 /// Mirrors [`Expand`](crate::api::lang::rewrites::userdefs::Expand): the
@@ -60,6 +63,27 @@ pub trait Expand: Send + Sync {
     ///
     /// What the hook answers.
     fn expand(&self, node: &Node, cx: &mut ExpandCx, xp: &mut Expander) -> Result<Expansion, ExtError>;
+}
+
+/// Mirrors [`PlaceholderFunction`](crate::api::lang::rewrites::userdefs::PlaceholderFunction):
+/// what a placeholder `#[f]{a, b}` of a template calls, registered with
+/// [`FeatureBuilder::placeholder_function`](crate::guest::core::registry::FeatureBuilder::placeholder_function).
+/// A function or a closure of the form of [`call`](PlaceholderFunction::call) is one.
+pub trait PlaceholderFunction: Send + Sync {
+    /// Mirrors [`PlaceholderFunction::call`](crate::api::lang::rewrites::userdefs::PlaceholderFunction::call):
+    /// the value of the placeholder for the values `values` of its references, in the
+    /// order written.
+    ///
+    /// # Errors
+    ///
+    /// What the function answers.
+    fn call(&self, values: &[TemplateValue]) -> Result<TemplateValue, ExtError>;
+}
+
+impl<F: Fn(&[TemplateValue]) -> Result<TemplateValue, ExtError> + Send + Sync> PlaceholderFunction for F {
+    fn call(&self, values: &[TemplateValue]) -> Result<TemplateValue, ExtError> {
+        self(values)
+    }
 }
 
 /// Mirrors [`Expansion`](crate::api::lang::rewrites::userdefs::Expansion):
@@ -166,7 +190,7 @@ pub struct CompiledTemplate {
 
 impl CompiledTemplate {
     /// Mirrors [`CompiledTemplate::placeholders`](crate::api::lang::rewrites::userdefs::CompiledTemplate::placeholders):
-    /// every placeholder of the template, in the tree's storage order, each
+    /// every reference of the template, in the tree's storage order, each
     /// with the text of its substitution argument; asked of the host on the
     /// template's handle, or on its durable token, which the host resolves in
     /// the running call.
@@ -384,13 +408,201 @@ impl From<ValueBindings> for PlaceholderBindings {
     }
 }
 
+/// Mirrors [`TemplateValue`](crate::api::lang::rewrites::userdefs::TemplateValue):
+/// what a reference of a template stands for in one use of the template. The
+/// guest's own, because content is a sequence of lent nodes ([`Nodes`]). Data converts
+/// into a value ([`From`]): `null` is the absent value, a string is a text.
+///
+/// A number need not be an integer (`6.5`), and a map can hold any key (`$x`, `@handle`),
+/// wherever a value crosses: in a placeholder function ([`PlaceholderFunction`]), in
+/// [`ValueBindings::with_value`] and [`ExtraValues::value`], and in [`ArgumentValues`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TemplateValue {
+    /// No value: a missing key, or `null` in data.
+    #[default]
+    Absent,
+    /// FLM content: the nodes, in order.
+    Content(Nodes),
+    /// A truth value.
+    Bool(bool),
+    /// A number.
+    Number(serde_json::Number),
+    /// A text: characters, which are never parsed as markup.
+    Text(String),
+    /// A list of values.
+    List(Vec<TemplateValue>),
+    /// A map: each key once, with its value, in the order of the data.
+    Map(Vec<(String, TemplateValue)>),
+}
+
+impl From<Value> for TemplateValue {
+    fn from(data: Value) -> TemplateValue {
+        match data {
+            Value::Null => TemplateValue::Absent,
+            Value::Bool(value) => TemplateValue::Bool(value),
+            Value::Number(number) => TemplateValue::Number(number),
+            Value::String(text) => TemplateValue::Text(text),
+            Value::Array(items) => TemplateValue::List(items.into_iter().map(TemplateValue::from).collect()),
+            Value::Object(entries) => TemplateValue::Map(entries.into_iter().map(|(key, value)| (key, value.into())).collect()),
+        }
+    }
+}
+
+/// The value as data: content as the handle of its sequence, or its parts under the
+/// key `@content` when the extension joined them, and a map that holds a key of this
+/// form as its entries under the key `@map`; the host's `template_value_from_value`.
+impl JsonForm for TemplateValue {
+    fn to_value(&self) -> Value {
+        match self {
+            TemplateValue::Absent => Value::Null,
+            TemplateValue::Content(nodes) => match nodes.to_value() {
+                parts @ Value::Array(_) => json!({ CONTENT_KEY: parts }),
+                sequence => sequence,
+            },
+            TemplateValue::Bool(value) => Value::Bool(*value),
+            TemplateValue::Number(number) => Value::Number(number.clone()),
+            TemplateValue::Text(text) => Value::String(text.clone()),
+            TemplateValue::List(items) => Value::Array(items.iter().map(JsonForm::to_value).collect()),
+            TemplateValue::Map(entries) => {
+                template_map_to_value(entries.iter().map(|(key, value)| (key.clone(), value.to_value())).collect())
+            }
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        Ok(match value {
+            Value::Array(items) => TemplateValue::List(items.iter().map(JsonForm::from_value).collect::<Result<_, _>>()?),
+            Value::Object(_) if single(value, &[HANDLE_KEY]).is_some() => TemplateValue::Content(Nodes::from_value(value)?),
+            Value::Object(_) if is_durable(value) => return Err(not_shape("the value of a placeholder", "data or content", value)),
+            Value::Object(map) => {
+                let entries = template_map_entries(map)?.into_iter();
+                let entries = entries.map(|(key, item)| Ok((key.to_string(), TemplateValue::from_value(item)?)));
+                TemplateValue::Map(entries.collect::<Result<_, ExtError>>()?)
+            }
+            scalar => TemplateValue::from(scalar.clone()),
+        })
+    }
+}
+
+/// The api's `TemplateValue`, each node copied out of the table; the host's
+/// `template_value_from_value`.
+#[cfg(feature = "native")]
+impl<'c> IntoApi<'c> for &TemplateValue {
+    type Api = api::lang::rewrites::userdefs::TemplateValue<'c>;
+
+    fn into_api(self, table: &mut CallTable<'c>) -> Result<Self::Api, ExtError> {
+        use api::lang::rewrites::userdefs::TemplateValue as Api;
+        Ok(match self {
+            TemplateValue::Absent => Api::Absent,
+            TemplateValue::Content(nodes) => Api::Content(nodes.into_api(table)?),
+            TemplateValue::Bool(value) => Api::Bool(*value),
+            TemplateValue::Number(number) => Api::Number(number.clone()),
+            TemplateValue::Text(text) => Api::Text(text.clone()),
+            TemplateValue::List(items) => Api::List(items.iter().map(|item| item.into_api(table)).collect::<Result<_, _>>()?),
+            TemplateValue::Map(entries) => {
+                let entries = entries.iter().map(|(key, value)| Ok((key.clone(), value.into_api(table)?)));
+                Api::Map(entries.collect::<Result<_, ExtError>>()?)
+            }
+        })
+    }
+}
+
+/// The guest's `TemplateValue`, its content lent as a sequence; the host's
+/// `template_value_to_value`.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::lang::rewrites::userdefs::TemplateValue<'c>> for TemplateValue {
+    fn from_api(api: api::lang::rewrites::userdefs::TemplateValue<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        use api::lang::rewrites::userdefs::TemplateValue as Api;
+        Ok(match api {
+            Api::Absent => TemplateValue::Absent,
+            Api::Content(nodes) => TemplateValue::Content(FromApi::from_api(nodes, table)?),
+            Api::Bool(value) => TemplateValue::Bool(value),
+            Api::Number(number) => TemplateValue::Number(number),
+            Api::Text(text) => TemplateValue::Text(text),
+            Api::List(items) => {
+                TemplateValue::List(items.into_iter().map(|item| FromApi::from_api(item, table)).collect::<Result<_, _>>()?)
+            }
+            Api::Map(entries) => {
+                let entries = entries.into_iter().map(|(key, value)| Ok((key, FromApi::from_api(value, table)?)));
+                TemplateValue::Map(entries.collect::<Result<_, ExtError>>()?)
+            }
+        })
+    }
+}
+
+/// Mirrors [`ArgumentValue`](crate::api::lang::rewrites::userdefs::ArgumentValue): the value
+/// of one argument in a use of a definition. The guest's own, because its value is the
+/// guest's [`TemplateValue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgumentValue {
+    /// The declared name of the argument (`given` for `#{given}`), if it has one.
+    pub name: Option<String>,
+    /// The number that a template writes for the argument (`1` for `#1`); `None` for an
+    /// argument before the definition's argument number offset, which no number refers to.
+    pub number: Option<usize>,
+    /// The value: for an argument that the use writes, content, or a list of content for a
+    /// comma-separated argument, or a map for a key-value argument (a key without `=` is
+    /// `true` in it); the value of the default for one that the use leaves out; the absent
+    /// value for one that has no default either.
+    pub value: TemplateValue,
+}
+
+/// `{"name", "number", "value"}`, the name and the number each `null` where there is none.
+impl JsonForm for ArgumentValue {
+    fn to_value(&self) -> Value {
+        json!({ "name": self.name, "number": self.number, "value": self.value.to_value() })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the value of an argument";
+        let map = object(WHAT, value)?;
+        Ok(ArgumentValue { name: get(WHAT, map, "name")?, number: get(WHAT, map, "number")?, value: get(WHAT, map, "value")? })
+    }
+}
+
+/// Mirrors [`ArgumentValues`](crate::api::lang::rewrites::userdefs::ArgumentValues): the
+/// values that one use of a definition gives to its arguments and its body, which
+/// [`Expander::argument_values`] answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgumentValues {
+    /// The value of each declared argument, in the order of the declaration.
+    pub arguments: Vec<ArgumentValue>,
+    /// The value of the body: content in a use of an environment, and the absent value in a
+    /// use of any other kind of definition.
+    pub body: TemplateValue,
+}
+
+/// `{"arguments", "body"}`; the host's `IntoReply for ArgumentValues`.
+impl JsonForm for ArgumentValues {
+    fn to_value(&self) -> Value {
+        json!({ "arguments": self.arguments.to_value(), "body": self.body.to_value() })
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ExtError> {
+        const WHAT: &str = "the values of the arguments";
+        let map = object(WHAT, value)?;
+        Ok(ArgumentValues { arguments: get(WHAT, map, "arguments")?, body: get(WHAT, map, "body")? })
+    }
+}
+
+/// The api's `ArgumentValues`, the content of each value lent as a sequence.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::lang::rewrites::userdefs::ArgumentValues<'c>> for ArgumentValues {
+    fn from_api(api: api::lang::rewrites::userdefs::ArgumentValues<'c>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        let arguments = api.arguments.into_iter().map(|argument| {
+            Ok(ArgumentValue { name: argument.name, number: argument.number, value: FromApi::from_api(argument.value, table)? })
+        });
+        Ok(ArgumentValues { arguments: arguments.collect::<Result<_, ExtError>>()?, body: FromApi::from_api(api.body, table)? })
+    }
+}
+
 /// Mirrors [`ExtraValues`](crate::api::lang::rewrites::userdefs::ExtraValues):
 /// the values a hook computed for the extra placeholders of a template, each
 /// under the placeholder's name and the text of its substitution argument
 /// (`None` for a placeholder written without one); a pair given twice keeps
 /// the later value. The guest's own: it holds the compiled templates (a
 /// variant's template or default value, or a template that
-/// `compile_template_with` answered) and the trees it is given, in the order
+/// `compile_template_with` answered), the trees and the values it is given, in the order
 /// given, and the host builds the values from them when
 /// [`over`](ExtraValues::over) is called.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -407,6 +619,8 @@ enum ExtraValue {
     Template(CompiledTemplate),
     /// A tree, whose root's children are substituted.
     Tree(Tree),
+    /// A value of any type.
+    Value(TemplateValue),
     /// No value.
     NoValue,
 }
@@ -432,6 +646,15 @@ impl ExtraValues {
     /// argument whose text is `substitution`, the tree `tree`.
     pub fn tree(self, name: &str, substitution: Option<&str>, tree: &Tree) -> ExtraValues {
         self.push(name, substitution, ExtraValue::Tree(*tree))
+    }
+
+    /// Mirrors [`ExtraValues::value`](crate::api::lang::rewrites::userdefs::ExtraValues::value):
+    /// gives the extra placeholder `name`, written with the substitution
+    /// argument whose text is `substitution`, the value `value`, below which a reference may
+    /// write a path and which a loop `\Foreach` reads. The nodes of its content are copied
+    /// when [`over`](ExtraValues::over) is called, which fails where they cannot be.
+    pub fn value(self, name: &str, substitution: Option<&str>, value: TemplateValue) -> ExtraValues {
+        self.push(name, substitution, ExtraValue::Value(value))
     }
 
     /// Mirrors [`ExtraValues::no_value`](crate::api::lang::rewrites::userdefs::ExtraValues::no_value):
@@ -473,7 +696,7 @@ impl ExtraValues {
 }
 
 /// A list of `{"name", "substitution", "value"}`, the value `{"template":
-/// template}`, `{"tree": tree}` or `"no-value"`; the host's
+/// template}`, `{"tree": tree}`, `{"value": value}` or `"no-value"`; the host's
 /// `extra_values_from_value`.
 impl JsonForm for ExtraValues {
     fn to_value(&self) -> Value {
@@ -481,6 +704,7 @@ impl JsonForm for ExtraValues {
             let value = match value {
                 ExtraValue::Template(template) => json!({ "template": template.to_value() }),
                 ExtraValue::Tree(tree) => json!({ "tree": tree.to_value() }),
+                ExtraValue::Value(value) => json!({ "value": value.to_value() }),
                 ExtraValue::NoValue => Value::String("no-value".to_string()),
             };
             json!({ "name": name, "substitution": substitution, "value": value })
@@ -502,10 +726,13 @@ impl JsonForm for ExtraValues {
                     ExtraValue::Template(CompiledTemplate::from_value(&form["template"])?)
                 }
                 Some(Value::Object(form)) if form.len() == 1 && form.contains_key("tree") => ExtraValue::Tree(Tree::from_value(&form["tree"])?),
+                Some(Value::Object(form)) if form.len() == 1 && form.contains_key("value") => {
+                    ExtraValue::Value(TemplateValue::from_value(&form["value"])?)
+                }
                 other => {
                     return Err(not_shape(
                         &format!("the field `value` of {WHAT}"),
-                        "`{\"template\": template}`, `{\"tree\": tree}` or `\"no-value\"`",
+                        "`{\"template\": template}`, `{\"tree\": tree}`, `{\"value\": value}` or `\"no-value\"`",
                         other.unwrap_or(&Value::Null),
                     ))
                 }
@@ -517,8 +744,8 @@ impl JsonForm for ExtraValues {
 }
 
 /// The api's `ExtraValues`, given the values in order: each template the
-/// entry of its handle or the durable template its token names, each tree
-/// copied out of the table; the host's `extra_values_from_value`.
+/// entry of its handle or the durable template its token names, each tree and the nodes of
+/// each value copied out of the table; the host's `extra_values_from_value`.
 #[cfg(feature = "native")]
 impl<'c> IntoApi<'c> for &ExtraValues {
     type Api = api::lang::rewrites::userdefs::ExtraValues;
@@ -533,6 +760,7 @@ impl<'c> IntoApi<'c> for &ExtraValues {
                     let tree = tree.into_api(table)?;
                     values.tree(name, substitution, &*tree)
                 }
+                ExtraValue::Value(value) => values.value(name, substitution, value.into_api(table)?)?,
                 ExtraValue::NoValue => values.no_value(name, substitution),
             };
         }
@@ -567,8 +795,8 @@ pub struct Definition {
     pub overrides: bool,
     /// Its documentation.
     pub docs: String,
-    /// The extra placeholders, as `(name, substitution)`.
-    pub extra_placeholders: Vec<(String, bool)>,
+    /// The extra placeholders.
+    pub extra_placeholders: Vec<ExtraPlaceholder>,
 }
 
 impl Definition {
@@ -673,19 +901,24 @@ impl Definition {
     }
 
     /// Mirrors `Definition::extra_placeholder`.
-    pub fn extra_placeholder(mut self, name: impl Into<String>, substitution: bool) -> Definition {
-        self.extra_placeholders.push((name.into(), substitution));
+    pub fn extra_placeholder(self, name: impl Into<String>, substitution: bool) -> Definition {
+        self.extra_placeholder_with_shape(name, substitution, Shape::Content)
+    }
+
+    /// Mirrors `Definition::extra_placeholder_with_shape`: adds an extra placeholder whose
+    /// values have the shape `shape` ([`Shape::Unknown`] where nothing is known of them).
+    pub fn extra_placeholder_with_shape(mut self, name: impl Into<String>, substitution: bool, shape: Shape) -> Definition {
+        self.extra_placeholders.push(ExtraPlaceholder { name: name.into(), substitution, shape });
         self
     }
 }
 
 /// `{"kind", "name", "args", "content", "modes", "defaults",
 /// "argument_number_offset", "block_role", "expand", "overrides", "docs",
-/// "extra_placeholders": [{"name", "substitution"}]}`; the host's
+/// "extra_placeholders": [{"name", "substitution", "shape"}]}`; the host's
 /// `definition_from_value` and `definition_to_value`.
 impl JsonForm for Definition {
     fn to_value(&self) -> Value {
-        let extras: Vec<Value> = self.extra_placeholders.iter().map(|(name, substitution)| json!({ "name": name, "substitution": substitution })).collect();
         json!({
             "kind": self.kind.to_value(),
             "name": self.name,
@@ -698,7 +931,7 @@ impl JsonForm for Definition {
             "expand": self.expand.to_value(),
             "overrides": self.overrides,
             "docs": self.docs,
-            "extra_placeholders": extras,
+            "extra_placeholders": self.extra_placeholders.to_value(),
         })
     }
 
@@ -729,11 +962,7 @@ impl JsonForm for Definition {
         }
         definition.overrides = get::<Option<bool>>(WHAT, map, "overrides")?.unwrap_or(false);
         definition.docs = get::<Option<String>>(WHAT, map, "docs")?.unwrap_or_default();
-        for extra in get::<Option<Vec<Value>>>(WHAT, map, "extra_placeholders")?.unwrap_or_default() {
-            const EXTRA: &str = "an extra placeholder";
-            let extra = object(EXTRA, &extra)?;
-            definition.extra_placeholders.push((get(EXTRA, extra, "name")?, get::<Option<bool>>(EXTRA, extra, "substitution")?.unwrap_or(false)));
-        }
+        definition.extra_placeholders = get::<Option<_>>(WHAT, map, "extra_placeholders")?.unwrap_or_default();
         Ok(definition)
     }
 }
@@ -762,8 +991,8 @@ impl<'c> IntoApi<'c> for &Definition {
         if !self.docs.is_empty() {
             definition = definition.docs(self.docs.clone());
         }
-        for (name, substitution) in &self.extra_placeholders {
-            definition = definition.extra_placeholder(name.clone(), *substitution);
+        for ExtraPlaceholder { name, substitution, shape } in &self.extra_placeholders {
+            definition = definition.extra_placeholder_with_shape(name.clone(), *substitution, shape.clone().into());
         }
         Ok(definition)
     }
@@ -786,7 +1015,15 @@ impl<'c> FromApi<'c, &api::lang::rewrites::userdefs::Definition> for Definition 
             expand: api.expand,
             overrides: api.overrides,
             docs: api.docs.clone(),
-            extra_placeholders: api.extra_placeholders.iter().map(|extra| (extra.name.clone(), extra.substitution)).collect(),
+            extra_placeholders: api.extra_placeholders.iter().map(ExtraPlaceholder::from_core).collect(),
         })
+    }
+}
+
+/// An owned definition, as an item of a list is answered.
+#[cfg(feature = "native")]
+impl<'c> FromApi<'c, api::lang::rewrites::userdefs::Definition> for Definition {
+    fn from_api(api: api::lang::rewrites::userdefs::Definition, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        FromApi::from_api(&api, table)
     }
 }

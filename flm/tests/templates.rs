@@ -4,7 +4,7 @@
 //! the recomposed LaTeX's
 //! `simple` compiled under both engines, with and without metadata, written in a folder and
 //! under a file's name; the LaTeX for LuaLaTeX's `none`, the settings of its `simple`, and
-//! its `simple` compiled under `lualatex`; and the files that the compose templates of an extension ship (the
+//! its `simple` and its `technical-record` compiled under `lualatex`; and the files that the compose templates of an extension ship (the
 //! extensions `pair`, `fancy` and `iconic` of `tests/documents/outputs/_flmextensions/`):
 //! one file two outputs' templates share, a page's stylesheet, applied as a template, and
 //! logo, and a folder of icons shipped whole.
@@ -256,11 +256,14 @@ fn render_with_nothing_named_gives_a_latex_rendered_document() {
 }
 
 #[test]
-fn the_none_template_gives_the_latex_rendered_body() {
+fn the_none_template_gives_the_latex_rendered_content_and_the_pieces_alone() {
     let dir = rendered("rendered-none", PAPER, &["-p", "latex-rendered", "paper.flm", "-t", "none", "-o", "out/"]);
     let body = std::fs::read_to_string(dir.join("out/index.tex")).unwrap();
     assert!(!body.contains("\\documentclass") && !body.contains("\\begin{document}"), "{body}");
-    assert!(body.contains("\\flmxHeading[") && body.contains("Hello world"), "{body}");
+    let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("{needle} in {body}"));
+    // The title before the content, and the note's text in the list of footnotes after it.
+    assert!(at("role=flm.metadata.title") < at("\\flmxHeading["));
+    assert!(at("\\flmxHeading[") < at("Hello world") && at("Hello world") < at("A note."));
 }
 
 #[test]
@@ -331,6 +334,35 @@ fn the_simple_latex_rendered_document_compiles_under_lualatex() {
         let dir = rendered(&format!("compile-rendered-{name}"), text, &["-p", "latex-rendered", "paper.flm", "-o", "out/"]);
         let out = dir.join("out");
         compiles("lualatex", &out, "index.tex", name);
+    }
+}
+
+#[test]
+fn the_technical_record_compiles_under_lualatex() {
+    if !enabled() {
+        println!("skipped: set {ENABLE_VARIABLE} to run the LaTeX compilation checks");
+        return;
+    }
+    // Two authors who share an affiliation, a row of the table that shows a piece and one
+    // that shows a text, an abstract of two paragraphs, a table of contents, and numbered
+    // headings of the looks on a line of their own and in the paragraph.
+    let record = "---\ntitle: A \\emph{fine} record on \\(x^2\\)\n\
+        author: [{name: Ann, affiliation: [Institute A, Institute B], email: ann@example.org}, {name: Bob, affiliation: Institute A}]\n\
+        date: 30 September 2026\nabstract: \"The first part.\\n\\nThe second part.\"\nmethod: By \\emph{hand}\nrecord: R_42\n\
+        flm:\n  features:\n    headings: {numbering: all-numbered}\n    pieces: {include: [flm.toc]}\n    \
+        metadata: {fields: {method: {type: string, x-flm-marks: [markup]}}, pieces: {method: {content: '#{method}'}}}\n---\n\
+        \\section{One}\n\nHello \\textbf{world}\\footnote{A note.}, with \\(a+b\\).\n\n\\subsection{Two}\n\nText.\n\n\
+        \\subsubsection{Three}\n\nText.\n\n\\paragraph{Four}\n\nText.\n";
+    let settings = |settings: &str| format!("compose.template_config={{latex-rendered: {{technical-record: {{{settings}}}}}}}");
+    let defaults = settings("");
+    let every = settings(
+        "collection: Lab notes, series: Proofs, record_id_field: record, metadata_fields: [method, record, date], \
+         margin_numbers: false, titleblock_toc: true",
+    );
+    for (name, text, settings) in [("record", record, &defaults), ("settings", record, &every), ("bare", "Hello world.\n", &defaults)] {
+        let args = ["-p", "latex-rendered", "-t", "technical-record", "-O", settings, "paper.flm", "-o", "out/"];
+        let dir = rendered(&format!("compile-technical-record-{name}"), text, &args);
+        compiles("lualatex", &dir.join("out"), "index.tex", name);
     }
 }
 

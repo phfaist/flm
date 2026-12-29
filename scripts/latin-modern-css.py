@@ -2,7 +2,7 @@
 """Write the stylesheet of the Latin Modern fonts that the compose template `article` of the
 HTML output embeds in its page:
 
-    flm-host/src/stdpkg/compose_standard/templates/html/article/latin-modern/latin-modern.css
+    flm-host/src/compose_minijinja/templates/html/article/latin-modern/latin-modern.css
 
 The fonts are the OpenType files of the package `lm` of CTAN, downloaded from CTAN at each
 run. Each one is changed in two ways: its no-break space is given the glyph of its space,
@@ -23,7 +23,7 @@ import urllib.request
 from fontTools.ttLib import TTFont
 
 SOURCE = "https://mirrors.ctan.org/fonts/lm/fonts/opentype/public/lm/"
-TARGET = "flm-host/src/stdpkg/compose_standard/templates/html/article/latin-modern/latin-modern.css"
+TARGET = "flm-host/src/compose_minijinja/templates/html/article/latin-modern/latin-modern.css"
 
 # The family in the stylesheet, the weight, the style, and the file of CTAN.
 FACES = [

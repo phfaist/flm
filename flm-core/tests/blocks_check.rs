@@ -32,7 +32,7 @@ use techy::core::node::{
 use techy::core::token::GroupRule;
 use techy::core::Lang;
 use techy::error::DiagnosticInfo;
-use techy::latexlike::{InvocationSyntaxData, MacroSpec, Mode};
+use techy::latexlike::{InvocationSyntaxData, MacroSpec, MathGroupForm, Mode};
 use techy::source::{Source, SourceSpan};
 
 use common::blocks::{Site, element_with_role, env_of, run, text_of, toy_lang, toy_lang_with};
@@ -219,6 +219,24 @@ fn the_mathematics_around_a_text_region_stays_exempt() {
         "{}",
         laid.dump()
     );
+}
+
+#[test]
+fn text_placed_directly_in_a_formula_is_not_held_to_the_text_rules() {
+    // Text read in text mode that stands in a formula, as the template
+    // `\(#1\)` of a user definition places it: the pass copies the formula.
+    let lang = toy_lang();
+    let mut site = Site::new(&lang, "a  b");
+    let text = site.text(0..4);
+    let form = FlmGroupType::Math(MathGroupForm::Inline);
+    let formula = site.stage(NodeKind::group(GroupData::new(form, "\\(", "\\)")), 0..4, vec![text]);
+    let paragraph = site.paragraph(0..4, vec![formula]);
+    let root = site.stage(NodeKind::list(), 0..4, vec![paragraph]);
+    let tree = site.finish(root);
+    assert_eq!(kinds(&check_block_contract(&tree)), Vec::<&str>::new());
+    // The pass resolves the argument of a text command in a formula.
+    let fragment = common::parse(&lang, "\\(\\textarg{a  b}\\)");
+    assert_eq!(kinds(&check_block_contract(fragment.tree())), ["WhitespaceNotCollapsed"]);
 }
 
 #[test]
@@ -684,18 +702,6 @@ fn whitespace_beside_a_displayed_item_in_inline_content_is_a_violation() {
     assert_eq!(beside_displayed(Holder::Group, &["a", "D", " b"]), [violation("\" b\"")]);
     assert_eq!(beside_displayed(Holder::Root, &["a ", "D", "b"]), [violation("\"a \"")]);
     assert_eq!(beside_displayed(Holder::Root, &["a", "D", "b"]), Vec::new());
-}
-
-#[test]
-fn two_adjacent_text_siblings_are_a_violation() {
-    let lang = toy_lang();
-    let mut site = Site::new(&lang, "ab");
-    let a = site.text(0..1);
-    let b = site.text(1..2);
-    let paragraph = site.paragraph(0..2, vec![a, b]);
-    let root = site.stage(NodeKind::list(), 0..2, vec![paragraph]);
-    let tree = site.finish(root);
-    assert_eq!(kinds(&check_block_contract(&tree)), ["AdjacentText"]);
 }
 
 #[test]

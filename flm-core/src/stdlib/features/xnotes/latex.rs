@@ -89,11 +89,11 @@
 //! value](crate::guide::concepts_overview#synthesized-values) (the template
 //! of a user definition kept as a call, which the style file holds, or a
 //! list's own label template) is written as its command there too: LaTeX
-//! sets the note wherever the value is used, and no missing record is
-//! reported. The other outputs write no mark for an xnote in content that the
-//! run builds itself, apart from the document's trees (such as a list's own
-//! label template), and report that the table of xnotes holds no record for
-//! it.
+//! sets the note wherever the value is used, and nothing is reported. The
+//! other outputs write no mark for an xnote in content that the run builds
+//! itself, apart from the document's trees (such as a list's own label
+//! template), and report it as
+//! [`OutsideDocument`](super::OutsideDocument).
 //!
 //! # Numbers in LaTeX and in FLM
 //!
@@ -166,17 +166,19 @@
 //!
 //! # The list, the content pointer and content shown again
 //!
-//! The recomposed LaTeX places no list of xnotes by default: LaTeX sets each
-//! xnote where its command is written, and the backend places only the
-//! document-level pieces ([`Piece`](crate::core::piece::Piece)) that a render
-//! request lists for it
+//! The recomposed LaTeX writes no list of xnotes: LaTeX sets each xnote where
+//! its command is written. The list marker of every kind that has a list
+//! ([`marker_element_name`]), which stands where the list is placed, after
+//! the content or at a use of `\printxnotes`, has a rule on this backend,
+//! [`MarkerLatexRule`], which writes nothing; the backend writes the tree of
+//! the marker after the content only where a render request lists the list's
+//! piece for it
 //! ([`PiecesRenderOptions`](crate::stdlib::backends::pieces::PiecesRenderOptions)).
-//! The list element of every kind ([`list_element_name`]) still has a rule on
-//! this backend, [`ListLatexRule`], which writes nothing, so that a list a
-//! render places anyway writes nothing, and because a plan checks that its
-//! backend can lower every element the registry holds; so do the content
-//! pointer that the lists hold ([`PointerLatexRule`]) and the node that
-//! represents an xnote in content shown again ([`MarkOfLatexRule`]), which
+//! The list element of every kind ([`list_element_name`]) also has a rule on
+//! this backend, [`ListLatexRule`], which writes nothing, because a plan
+//! checks that its backend can lower every element the registry holds; so do
+//! the content pointer that the lists hold ([`PointerLatexRule`]) and the node
+//! that represents an xnote in content shown again ([`MarkOfLatexRule`]), which
 //! the title of a heading and the caption of a float as shown again hold.
 //!
 //! # Registration
@@ -188,8 +190,8 @@
 //! feature registers its own rules (the xnote's, the content pointer's, the
 //! mark-of node's) with these peer declarations, and
 //! [`contribute_kind`](super::contribute_kind) registers the list rule of
-//! each xnote kind with them, on behalf of the feature that contributes the
-//! kind. A registry without the LaTeX features therefore
+//! each xnote kind, and the marker rule of each kind that has a list, with
+//! them, on behalf of the feature that contributes the kind. A registry without the LaTeX features therefore
 //! builds, with the rules set aside (excluded from rule selection), and a
 //! feature whose own rule calls [`stage_latex`] declares nothing more.
 
@@ -202,6 +204,7 @@ use crate::core::lowering::{
 };
 use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::Flm;
+use crate::model::aspects::PointId;
 use crate::model::element::element_value;
 use crate::model::names::{ElementName, Name, RuleName};
 use crate::stdlib::backends::latex::construct::{ARG_SLOT, MACRO, RAW};
@@ -213,7 +216,7 @@ use crate::stdlib::features::refs::{self, LabelUse, SAFE_LABELS, SafeLabels};
 
 use super::config::XnoteKind;
 use super::lower::{report_empty, report_labels, Content};
-use super::{labels_of, list_element_name, XnoteElement, CONTENT_POINTER, MARK_OF, XNOTE};
+use super::{labels_of, list_element_name, marker_element_name, XnoteElement, CONTENT_POINTER, MARK_OF, XNOTE};
 
 /// The name of the recomposition rule of an xnote (its lowering rule on the
 /// `latex-recomposed` backend), `flm.xnotes.xnote.lower.latex-recomposed`
@@ -309,7 +312,9 @@ pub fn definition_piece(kind: &XnoteKind) -> LatexPreambleDef {
 /// function once for each, each xnote written as a command of its own.
 /// `labels` are the labels that the caller's element read for the xnote, the
 /// ones it passed to the [`ref_points`](super::ref_points) call of that
-/// xnote.
+/// xnote, and `point` is the xnote's own reference point, the first of the two
+/// that this call returned: the address of `node` and the index of the point
+/// among the reference points of `node`.
 ///
 /// **What the calling rule must declare.** It must declare that it produces
 /// `flm.pres.latex.macro` and `flm.pres.latex.raw` (a raw node: LaTeX text
@@ -353,6 +358,7 @@ pub fn stage_latex(
     node: &NodeRef<'_, Flm>,
     kind: &XnoteKind,
     nth: usize,
+    point: PointId,
     labels: &[LabelUse],
 ) -> Result<Vec<BuildId>, LowerError> {
     // Written wherever it is lowered, a value included: the template of a
@@ -362,8 +368,8 @@ pub fn stage_latex(
     let mut group = Vec::new();
     if !labels.is_empty() {
         let mut staged = Vec::new();
-        for label in labels {
-            staged.push(refs::stage_label(cx, lw, &label.text, label.label.as_ref())?);
+        for (mention, label) in labels.iter().enumerate() {
+            staged.push(refs::stage_label(cx, lw, point, mention, &label.text)?);
         }
         group = refs::stage_label_group(cx, lw, staged, false)?;
     }
@@ -410,21 +416,50 @@ impl Lower for XnoteLatexRule {
         let kind = Arc::clone(&value.kind);
         report_labels(lw, &node, &kind);
         let (labels, _) = labels_of(&node);
-        // The element carries one xnote, the first of its kind.
-        Ok(Lowering::Emit(stage_latex(cx, lw, &node, &kind, 0, &labels)?))
+        // The element carries one xnote, the first of its kind, whose own
+        // point is the node's first.
+        let point = PointId { addr: lw.addr(), index: 0 };
+        Ok(Lowering::Emit(stage_latex(cx, lw, &node, &kind, 0, point, &labels)?))
     }
 }
 
 /// The lowering rule of an xnote kind's list element on the
 /// `latex-recomposed` backend ([`list_rule_name`]): it writes nothing. LaTeX
-/// sets each xnote where its command is written, so a list of xnotes, placed
-/// only where a render request lists it for this backend, writes nothing; the
-/// rule also exists because a plan checks that its backend can lower every
-/// element the registry holds.
+/// sets each xnote where its command is written, so a list of xnotes writes
+/// nothing; the rule exists because a plan checks that its backend can lower
+/// every element the registry holds.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ListLatexRule;
 
 impl Lower for ListLatexRule {
+    fn lower(
+        &self,
+        _node: NodeRef<'_, Flm>,
+        _cx: &mut LowerCx<'_>,
+        _lw: &mut dyn Lowerer,
+    ) -> Result<Lowering, LowerError> {
+        Ok(Lowering::Emit(Vec::new()))
+    }
+}
+
+/// The name of the lowering rule of the list marker of the xnote kind `kind`
+/// on the `latex-recomposed` backend,
+/// `flm.xnotes.<kind>.list-marker.lower.latex-recomposed` ([`MarkerLatexRule`]).
+pub fn marker_rule_name(kind: &str) -> RuleName {
+    RuleName::from(format!("{}.lower.latex-recomposed", marker_element_name(kind)))
+}
+
+/// The lowering rule of an xnote kind's list marker
+/// ([`marker_element_name`]) on the `latex-recomposed` backend
+/// ([`marker_rule_name`]): it writes nothing, and reads nothing. LaTeX sets
+/// each xnote where its command is written, so the list of an xnote kind is
+/// written neither after the content nor at a use of `\printxnotes`; the rule
+/// also exists because a plan checks that its backend can lower every element
+/// the registry holds.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MarkerLatexRule;
+
+impl Lower for MarkerLatexRule {
     fn lower(
         &self,
         _node: NodeRef<'_, Flm>,
@@ -573,6 +608,23 @@ pub fn list_latex_rule(kind: &str) -> LoweringRule {
     )
 }
 
+/// The lowering rule of the list marker of the xnote kind `kind` on the
+/// `latex-recomposed` backend ([`MarkerLatexRule`], [`marker_rule_name`]),
+/// marked default on that backend only.
+pub fn marker_latex_rule(kind: &str) -> LoweringRule {
+    LoweringRule::new(
+        marker_rule_name(kind),
+        marker_element_name(kind),
+        LoweringDecl::new(),
+        Arc::new(MarkerLatexRule),
+        DefaultMark::OnBackends(vec![BACKEND.into()]),
+    )
+    .docs(
+        "the list marker of a kind's xnotes lowers to nothing, because LaTeX sets each xnote \
+         where its command is written",
+    )
+}
+
 /// Registers the `xnotes` feature's own recomposition rules: the content
 /// pointer's ([`pointer_latex_rule`]), the one of the node that represents an
 /// xnote in content shown again ([`mark_of_latex_rule`]), and, where the
@@ -613,6 +665,22 @@ pub(super) fn declare_kind(b: &mut FeatureBuilder<'_>, kind: &XnoteKind) -> Resu
     declare_peers(b)?;
     b.peer_slot::<LatexPreambleDef>(preamble::SLOT, Arc::new(definition_piece(kind)))?;
     b.lowering_rule(list_latex_rule(kind.name.as_str()))
+}
+
+/// Declares the rule of the list marker of the xnote kind `kind`, a kind that
+/// has a list, on the `latex-recomposed` backend ([`marker_latex_rule`]), on
+/// behalf of the feature that `b` registers, with the peer declarations it
+/// needs ([`declare_peers`]). [`contribute_kind`](super::contribute_kind)
+/// calls it once per kind that has a list.
+///
+/// # Errors
+///
+/// The [`BuildError`] of the registry builder when a declaration is made
+/// in a [registration round](crate::core::registry::builder#the-two-registration-rounds)
+/// that does not accept it (from a finalizer, for instance).
+pub(super) fn declare_marker(b: &mut FeatureBuilder<'_>, kind: &XnoteKind) -> Result<(), BuildError> {
+    declare_peers(b)?;
+    b.lowering_rule(marker_latex_rule(kind.name.as_str()))
 }
 
 /// Makes, on behalf of the feature that `b` registers, a peer declaration

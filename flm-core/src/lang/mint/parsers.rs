@@ -19,9 +19,10 @@
 //! extend them with what FLM needs to know about an argument or a body beyond
 //! reading it: what identifies the parser in the [registry
 //! digest](crate::model::digest) (the hash of everything about a registry that
-//! can change what processing produces), and a short description. For an argument, they also return which tack-on fields it
-//! declares, and how the [recomposed LaTeX
-//! backend](crate::stdlib::backends::latex_recomposed) takes the argument
+//! can change what processing produces), and a short description. For an
+//! argument, they also return which tack-on fields it declares, how a template
+//! reads its value where this value is not content, and how the [recomposed
+//! LaTeX backend](crate::stdlib::backends::latex_recomposed) takes the argument
 //! when it keeps a [user definition](crate::lang::rewrites::userdefs::Definition)
 //! as a LaTeX command instead of expanding its uses. The library reads a
 //! parser only through these methods and never tests which parser type it
@@ -32,17 +33,22 @@ use std::sync::Arc;
 
 use techy::core::constructs::{
     ArgumentParser, ConstructParserResult, EmbellishmentsArgumentParser, GroupArgumentParser,
-    MarkerArgumentParser, OptionalGroupArgumentParser, ParseContext, ParsedArgumentNodes,
-    TackOnFieldsArgumentParser, TerminatedArgumentParser,
+    KeyValsArgumentParser, KeyValsSyntax, KeyValsValueGroup, MarkerArgumentParser,
+    OptionalGroupArgumentParser, ParseContext, ParsedArgumentNodes, TackOnFieldsArgumentParser,
+    TerminatedArgumentParser,
 };
 use techy::core::specs::ArgumentSpec;
 use techy::core::token::GroupRule;
-use techy::latexlike::{argument_specs, EnvironmentBehavior};
+use techy::latexlike::{argument_specs, standalone_arguments_form, EnvironmentBehavior};
+use techy::serialize::{
+    DeserializeContext, DeserializeError, SerialValue, SerializeContext, SerializeError,
+};
 
-use crate::lang::chars_group::FlmCharsGroupArgumentParser;
+use crate::lang::chars_group::{FlmCharsGroupArgumentParser, FlmCharsListArgumentParser};
 use crate::lang::flm::{Flm, FlmCallableType, FlmGroupType};
-use crate::lang::mint::decl::{ArgDef, TackOnField};
+use crate::lang::mint::decl::{ArgDef, KeyValsKey, TackOnField};
 use crate::lang::mint::opaque::OpaqueWrapperReader;
+use crate::lang::mint::value_reader::{ArgumentValueReader, ListValueReader};
 use crate::lang::verbatim::{
     FlmRawTerminatedArgumentParser, FlmVerbatimArgumentParser, FlmVerbatimBehavior,
 };
@@ -58,10 +64,11 @@ use crate::lang::verbatim::{
 /// are its content, or reports the argument absent. This trait adds the
 /// questions that minting, the registry build, the JSON schema of the
 /// settings and the `userdefs` feature ask of an argument, one method each:
-/// its identity, its tack-on fields, the shape of a definition written back,
-/// and its description. The standard kinds ([`ArgStdKind`]) implement them; a
-/// feature whose syntax the standard kinds cannot express writes a parser of
-/// its own and implements them itself.
+/// its identity, its tack-on fields, its declared keys, the reader of its value
+/// in a template, the shape of a definition written back, and its
+/// description. The standard kinds ([`ArgStdKind`]) implement them; a feature
+/// whose syntax the standard kinds cannot express writes a parser of its own
+/// and implements them itself.
 ///
 /// An argument declaration ([`ArgDef`]) holds the parser as a shared object,
 /// `Arc<dyn FlmArgumentParser>`. Minting applies what the declaration holds
@@ -187,6 +194,33 @@ pub trait FlmArgumentParser: ArgumentParser<Flm> + Send + Sync {
         None
     }
 
+    /// Returns the [keys](KeyValsKey) the argument declares, when it is a
+    /// key-value argument ([`ArgStdKind::KeyVals`]). The default returns
+    /// `None`, for every other argument.
+    ///
+    /// A parser of a feature's own keeps the default; declare a key-value
+    /// argument with [`ArgStdKind::KeyVals`]. As for a tack-on argument,
+    /// minting builds the reader of a key-value argument itself: the value of
+    /// each key is declared as an argument, whose specification minting
+    /// builds, and the reader holds these specifications.
+    fn key_vals_keys(&self) -> Option<&[KeyValsKey]> {
+        None
+    }
+
+    /// Returns the reader of the argument's value in a use of a [user
+    /// definition](crate::lang::rewrites::userdefs::Definition), when this
+    /// value is not content. The default returns `None`: the value of the
+    /// argument is content, the nodes that the author writes in it.
+    ///
+    /// A key-value argument ([`ArgStdKind::KeyVals`]) and a comma-separated
+    /// argument ([`ArgStdKind::CommaList`]) return a reader: their values are a
+    /// map and a list (see [`value_reader`](super::value_reader)). Return one
+    /// from a parser of a feature's own whose argument is a structure that a
+    /// template reads in parts.
+    fn value_reader(&self) -> Option<&dyn ArgumentValueReader> {
+        None
+    }
+
     /// Returns how a user definition that declares this argument is written
     /// back as a LaTeX definition, when the [recomposed LaTeX
     /// backend](crate::stdlib::backends::latex_recomposed) keeps the
@@ -225,8 +259,10 @@ pub enum DefinitionShape {
     /// The definition takes the argument as a value: each call writes, in one
     /// brace group, what the use site wrote for the argument, so the
     /// argument's delimiters in the source never reach LaTeX. A tack-on
-    /// argument, which no template may refer to, contributes no group. Every
-    /// standard kind returns this, except
+    /// argument, which no template may refer to, contributes no group; neither
+    /// does an argument whose value is a list or a map
+    /// ([`value_reader`](FlmArgumentParser::value_reader)), since a definition
+    /// that reads it is not kept. Every standard kind returns this, except
     /// [`ArgStdKind::Terminated`].
     Value,
     /// No shape of a kept definition expresses the argument. A user
@@ -306,7 +342,9 @@ impl IntoFlmArgumentParser for Arc<dyn FlmArgumentParser> {
 /// | [`OptionalAnyDelimitedGroup`](ArgStdKind::OptionalAnyDelimitedGroup) | `optional-any-delimited-group` | none |
 /// | [`BracedOnly`](ArgStdKind::BracedOnly) | `braced-only` | none |
 /// | [`Embellishments`](ArgStdKind::Embellishments) | `embellishments` | `markers`: the marker characters, a list of at least one (`["^", "_"]`) |
-/// | [`KeyVals`](ArgStdKind::KeyVals) | `key-vals` | none |
+/// | [`KeyVals`](ArgStdKind::KeyVals) | `key-vals` | `plain_form`: `true` or `false`, `false` by default; `keys`: a list of maps `{"name", "value", "docs"}`, one per key, none by default: `name`, the key's name; `value`, the declaration of the key's value, as one argument of an argument list, the default form ([`KeyValue`](ArgStdKind::KeyValue)) by default; `docs`, empty by default; `additional_keys`: `true` or `false`, `false` by default |
+/// | [`KeyValue`](ArgStdKind::KeyValue) | `key-value` | none |
+/// | [`CommaList`](ArgStdKind::CommaList) | `comma-list` | `optional`: `true` or `false`, `false` by default; `chars`: `true` or `false`, `false` by default |
 /// | [`CharsGroup`](ArgStdKind::CharsGroup) | `chars-group` | none |
 /// | [`Verbatim`](ArgStdKind::Verbatim) | `verbatim` | `delimiters`: the prescribed pair, as for `delimited-group`; absent for a closing delimiter matched to whichever opening one is found |
 /// | [`TackOn`](ArgStdKind::TackOn) | `tack-on` | `fields`: a list of maps `{"name", "args", "repeatable", "docs"}`, one per field: `name`, the field's name without the backslash; `args`, the field's arguments as an argument list ([`ArgListData`](crate::lang::mint::ArgListData)), none by default; `repeatable`, `false` by default; `docs`, empty by default |
@@ -327,9 +365,13 @@ impl IntoFlmArgumentParser for Arc<dyn FlmArgumentParser> {
 ///   empty, and an `opener` that begins with `repeat_char`;
 /// - a `tack-on` field's argument that cannot be read (its position and the
 ///   field's name are given); that the fields' names are distinct is checked
-///   by the minting (see [`TackOn`](ArgStdKind::TackOn)).
+///   by the minting (see [`TackOn`](ArgStdKind::TackOn));
+/// - the `value` of a key of `key-vals` that cannot be read (the key's name
+///   is given); that the keys' names are distinct is checked by the minting
+///   (see [`KeyVals`](ArgStdKind::KeyVals)).
 ///
-/// Three kinds have no argument code ([`KeyVals`](ArgStdKind::KeyVals),
+/// Five kinds have no argument code ([`KeyVals`](ArgStdKind::KeyVals),
+/// [`KeyValue`](ArgStdKind::KeyValue), [`CommaList`](ArgStdKind::CommaList),
 /// [`CharsGroup`](ArgStdKind::CharsGroup), [`TackOn`](ArgStdKind::TackOn)),
 /// and the codes of [`Terminated`](ArgStdKind::Terminated) set neither its
 /// opener nor its terminator head: settings write those with the structured
@@ -337,7 +379,8 @@ impl IntoFlmArgumentParser for Arc<dyn FlmArgumentParser> {
 ///
 /// Two kinds are equal (`PartialEq`) when they are the same kind with equal
 /// parameters; two tack-on fields are equal when their names, arguments,
-/// repetition and documentation are.
+/// repetition and documentation are, and two keys when their names, the
+/// declarations of their values and their documentation are.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[derive(schemars::JsonSchema)]
 #[serde(
@@ -411,17 +454,116 @@ pub enum ArgStdKind {
         /// The marker characters, at least one.
         markers: Vec<char>,
     },
-    /// An optional `[key=value,…]` group.
+    /// A **key-value argument**: an optional `[key=value, key, …]` group,
+    /// read as a list during the parse.
     ///
-    /// Parsed like [`ArgStdKind::Optional`]; the element that declares the
-    /// argument reads the keys and values out of it. Declaring this kind
-    /// rather than [`ArgStdKind::Optional`] records what the argument is for.
-    /// The values are FLM markup. A group whose values the document shows (an
-    /// item's tag, a heading's `alt=`) is laid out by the [block-structure
-    /// pass](crate::lang::rewrites::blocks) as any content. An element that
-    /// reads the values as data declares the argument with
-    /// [`ArgDef::with_opaque_wrapper`], so that they are kept as written.
-    KeyVals,
+    /// The list is a sequence of **entries** separated by commas. An entry is
+    /// a key alone (a **bare key**, as `draft`), or a key, a `=` and a value
+    /// (`width=3cm`). A comma or a `=` counts only at the top level of the
+    /// list: inside a `{…}` group and inside an argument of a command it is
+    /// content. Whitespace and comments around a key and around a value are
+    /// not part of them. techy's
+    /// [`KeyValsArgumentParser`]
+    /// reads the argument, and its documentation gives the complete rules and
+    /// the nodes that it records: one node for each entry, for each key and
+    /// for each value.
+    ///
+    /// The kind states which keys a use may write: the keys that it declares
+    /// ([`keys`](ArgStdKind::KeyVals::keys)), or any key, where it accepts
+    /// [additional keys](ArgStdKind::KeyVals::additional_keys). The value of a
+    /// declared key is read as its declaration says ([`KeyValsKey::value`]).
+    /// The value of any other key is read in the default form
+    /// ([`ArgStdKind::KeyValue`]) and laid out inline. After a
+    /// value, only whitespace and comments may precede the next comma:
+    /// `[alt={a} b]` is reported by the parser
+    /// ([`UnexpectedContentAfterValue`](techy::core::constructs::UnexpectedContentAfterValue)).
+    ///
+    /// An entry with a key that a use may not write is reported as the error
+    /// `flm.key-vals.unknown-key` by the [check of the
+    /// keys](crate::lang::mint::keyvals#the-check-of-the-keys), after the parse,
+    /// for every construct alike. Unless the argument accepts additional keys, an
+    /// empty key (`[=x]`) and a key that is not plain text are reported too: they
+    /// are not declared keys. A key written several times is not an error: the last
+    /// entry counts. The construct that declares the argument reads the entries of
+    /// the keys it knows
+    /// ([`key_vals_argument`](crate::lang::mint::key_vals_argument)), and reports
+    /// a missing value and a value that it does not accept.
+    ///
+    /// A list is data that its construct reads. The [block-structure
+    /// pass](crate::lang::rewrites::blocks) keeps its keys and its separators
+    /// as written and lays out the content of each value as the value's
+    /// declaration says. An element that reads every value as data declares
+    /// the argument with [`ArgDef::with_opaque_wrapper`], so that the whole
+    /// list is kept as written.
+    ///
+    /// The template of a [user
+    /// definition](crate::lang::rewrites::userdefs::Definition) that declares
+    /// the argument reads it as a map, by its keys (`#{o.width}`; see
+    /// [`value_reader`](super::value_reader)). A template that reads a key which
+    /// a use may not write is refused.
+    ///
+    /// Its keys must have distinct names. Minting reports a declaration that
+    /// breaks this rule
+    /// ([`MintError::KeyDeclaredTwice`](crate::lang::mint::MintError::KeyDeclaredTwice)).
+    KeyVals {
+        /// Whether the argument also takes a **plain form**: an argument that
+        /// holds no comma and no `=` at its top level is then read as one
+        /// content, as an [`Optional`](ArgStdKind::Optional) argument is, and
+        /// laid out as the argument's own declaration says. `\item[My tag]`
+        /// is the plain form of `\item[tag={My tag}]`. A plain content that
+        /// holds a comma or a `=` is written in braces: `[{a, b}]`.
+        plain_form: bool,
+        /// The declared keys, in no particular order.
+        keys: Vec<KeyValsKey>,
+        /// Whether a use may write keys that [`keys`](ArgStdKind::KeyVals::keys)
+        /// does not declare. If `false`, an entry with another key is an error.
+        /// An argument that declares no key and does not accept additional keys
+        /// accepts no key.
+        ///
+        /// Set it for an argument whose keys the declaration cannot list, such
+        /// as that of a user definition whose template passes the keys on to
+        /// another command (`\section[#{o}]{#{title}}`).
+        additional_keys: bool,
+    },
+    /// The **default form of the value of a key**
+    /// ([`KeyValsKey::value`]): one `{…}` group, whose content is the value,
+    /// or everything up to the next comma of the list. Whitespace and
+    /// comments around the value are not part of it. A value with nothing in
+    /// it (`key=`) is an empty value.
+    ///
+    /// It is the kind of a key's value unless the key needs another parser. As
+    /// the kind of an argument of a command, it reads the same form, up to the
+    /// next comma.
+    KeyValue,
+    /// A **comma-separated argument**: a list of items separated by commas,
+    /// as the citation keys of `\cite{knuth, lamport}`.
+    ///
+    /// The argument is read as a key-value argument is
+    /// ([`ArgStdKind::KeyVals`]), by the same parser, with no values: each
+    /// item is recorded as the key of an entry, and a `=` is an ordinary
+    /// character. A comma inside a `{…}` group or inside an argument of a
+    /// command belongs to its item. Whitespace and comments around an item
+    /// are not part of it, and an item with nothing in it is no item.
+    /// [`key_vals_argument`](crate::lang::mint::key_vals_argument) returns the
+    /// list. The template of a [user
+    /// definition](crate::lang::rewrites::userdefs::Definition) that declares
+    /// the argument reads it as a list of items (see
+    /// [`value_reader`](super::value_reader)).
+    CommaList {
+        /// Whether the list is an optional `[…]` group (`true`) or a
+        /// mandatory `{…}` group (`false`). A mandatory list is always
+        /// written in braces: a single token does not count.
+        optional: bool,
+        /// Whether the items are read as plain characters, as the content of
+        /// a characters-only group is ([`ArgStdKind::CharsGroup`]): an escape
+        /// character and a special character sequence are ordinary
+        /// characters, comments and nested groups are still recognized, and
+        /// the placeholders of a user definition's template too. A nested
+        /// group is read as plain characters as well. The reader places the
+        /// list under an opaque wrapper, as the reader of a characters-only
+        /// group does.
+        chars: bool,
+    },
     /// A mandatory `{…}` group read as plain characters, as in
     /// `\label{sec:intro}`. An escape character and a special character
     /// sequence are ordinary characters inside it; comments and nested groups
@@ -560,10 +702,23 @@ impl ArgStdKind {
     /// itself ([`FlmArgumentParser::tack_on_fields`]). The reader of a
     /// characters-only group places what it reads under an opaque wrapper
     /// ([`OpaqueWrapperReader`]).
+    ///
+    /// For a key-value argument, it is techy's list parser with no key
+    /// declared, which reads every value in the default form: the
+    /// specifications of the values exist only once minting has built them,
+    /// and minting builds the reader of such an argument itself, from the same
+    /// parser ([`list_parser`](Self::list_parser),
+    /// [`list_reader`](Self::list_reader)). For the default form of a value,
+    /// it is the default value parser of such a list.
     fn reader(&self) -> Arc<dyn ArgumentParser<Flm>> {
         match self {
             ArgStdKind::Mandatory => preset("m"),
-            ArgStdKind::Optional | ArgStdKind::KeyVals => preset("o"),
+            ArgStdKind::Optional => preset("o"),
+            ArgStdKind::KeyVals { .. } | ArgStdKind::CommaList { .. } => {
+                let list = self.list_parser().expect("the two kinds of this arm are lists");
+                self.list_reader(list)
+            }
+            ArgStdKind::KeyValue => list_of(ListDelimiters::Brackets, true).value_parser(),
             ArgStdKind::Star => preset("s"),
             ArgStdKind::Marker { marker } => Arc::new(MarkerArgumentParser::new(marker.clone())),
             ArgStdKind::DelimitedGroup { open, close } => {
@@ -611,11 +766,90 @@ impl ArgStdKind {
         }
     }
 
+    /// Returns whether techy's list parser reads this kind: a key-value
+    /// argument or a comma-separated argument.
+    pub(crate) fn is_list(&self) -> bool {
+        self.list_delimiters().is_some()
+    }
+
+    /// Returns the opening and the closing delimiter of a key-value argument or
+    /// of a comma-separated argument, and `None` for any other kind.
+    pub(crate) fn list_delimiters(&self) -> Option<(char, char)> {
+        match self {
+            ArgStdKind::KeyVals { .. } | ArgStdKind::CommaList { optional: true, .. } => {
+                Some(ListDelimiters::Brackets.pair())
+            }
+            ArgStdKind::CommaList { optional: false, .. } => Some(ListDelimiters::Braces.pair()),
+            _ => None,
+        }
+    }
+
+    /// Returns whether the reader of this kind keeps the content of the argument
+    /// as typed: it places it under an opaque wrapper (a characters-only group,
+    /// a comma-separated argument of plain characters) or in a verbatim group (a
+    /// verbatim argument, a raw terminated argument).
+    pub(crate) fn keeps_as_typed(&self) -> bool {
+        matches!(
+            self,
+            ArgStdKind::CharsGroup
+                | ArgStdKind::CommaList { chars: true, .. }
+                | ArgStdKind::Verbatim { .. }
+                | ArgStdKind::Terminated { raw: true, .. }
+        )
+    }
+
+    /// Returns techy's list parser of a key-value argument or of a
+    /// comma-separated argument, with FLM's syntax of a list
+    /// ([`list_of`]) and no key declared; `None` for any other kind.
+    ///
+    /// Minting adds the specification of each declared key's value to the
+    /// returned parser, and [`list_reader`](Self::list_reader) completes it.
+    pub(crate) fn list_parser(&self) -> Option<KeyValsArgumentParser<Flm>> {
+        match self {
+            ArgStdKind::KeyVals { plain_form, .. } => {
+                let list = list_of(ListDelimiters::Brackets, true);
+                Some(if *plain_form { list.with_plain_form(Some(FlmGroupType::Content)) } else { list })
+            }
+            ArgStdKind::CommaList { optional: true, .. } => Some(list_of(ListDelimiters::Brackets, false)),
+            ArgStdKind::CommaList { optional: false, .. } => Some(list_of(ListDelimiters::Braces, false)),
+            _ => None,
+        }
+    }
+
+    /// Returns the reader of this kind of list around `list`, the parser of
+    /// [`list_parser`](Self::list_parser) with its keys: `list` itself, or,
+    /// for a list of plain characters, `list` run under the characters-only
+    /// state and placed under an opaque wrapper.
+    pub(crate) fn list_reader(&self, list: KeyValsArgumentParser<Flm>) -> Arc<dyn ArgumentParser<Flm>> {
+        match self {
+            ArgStdKind::CommaList { chars: true, .. } => {
+                Arc::new(OpaqueWrapperReader::new(Arc::new(FlmCharsListArgumentParser::new(list))))
+            }
+            _ => Arc::new(list),
+        }
+    }
+
+    /// Returns the reader of [`FlmArgumentParser::value_reader`]: that of a
+    /// key-value argument or of a comma-separated argument, and `None` for
+    /// any other kind.
+    fn value_reader(&self) -> Option<ListValueReader> {
+        let delimiters = self.list_delimiters()?;
+        Some(match self {
+            ArgStdKind::KeyVals { keys, additional_keys, .. } => {
+                ListValueReader::of_entries(delimiters, keys, *additional_keys)
+            }
+            _ => ListValueReader::of_items(delimiters),
+        })
+    }
+
     /// Returns the identity bytes of [`FlmArgumentParser::identity`]: the
     /// kind's word, then the characters the kind holds (a marker, a pair, the
     /// markers of embellishments), a verbatim argument's prescribed pair, a
     /// tack-on argument's fields (each field's name, its arguments' names and
-    /// identities, and whether it may repeat), or a terminated argument's
+    /// identities, and whether it may repeat), a key-value argument's plain
+    /// form, keys (each key's name and the identity of its value's
+    /// declaration) and whether it accepts additional keys, the two settings
+    /// of a comma-separated argument, or a terminated argument's
     /// configuration (its terminator, its repeat character or none, its
     /// opener, its terminator head, and whether it is raw).
     fn identity(&self) -> Vec<u8> {
@@ -643,7 +877,22 @@ impl ArgStdKind {
                 put(&mut out, "embellishments");
                 put(&mut out, &markers.iter().collect::<String>());
             }
-            ArgStdKind::KeyVals => put(&mut out, "keyvals"),
+            ArgStdKind::KeyVals { plain_form, keys, additional_keys } => {
+                put(&mut out, "keyvals");
+                put_count(&mut out, usize::from(*plain_form));
+                put_count(&mut out, keys.len());
+                for key in keys {
+                    put(&mut out, &key.name);
+                    put_arg_identity(&mut out, &key.value);
+                }
+                put_count(&mut out, usize::from(*additional_keys));
+            }
+            ArgStdKind::KeyValue => put(&mut out, "keyvalue"),
+            ArgStdKind::CommaList { optional, chars } => {
+                put(&mut out, "comma-list");
+                put_count(&mut out, usize::from(*optional));
+                put_count(&mut out, usize::from(*chars));
+            }
             ArgStdKind::CharsGroup => put(&mut out, "chars"),
             ArgStdKind::Verbatim { delimiters } => {
                 put(&mut out, "verbatim");
@@ -704,7 +953,15 @@ impl ArgStdKind {
                     names.join(", ")
                 )
             }
-            ArgStdKind::KeyVals => String::from("an optional `[key=value,…]` group"),
+            ArgStdKind::KeyVals { .. } => String::from("an optional `[key=value,…]` group"),
+            ArgStdKind::KeyValue => {
+                String::from("the value of a key: a `{…}` group, or the content up to the next comma")
+            }
+            ArgStdKind::CommaList { optional, chars } => {
+                let group = if *optional { "an optional `[…]` group" } else { "a mandatory `{…}` group" };
+                let items = if *chars { ", each read as plain characters" } else { "" };
+                format!("{group} of items separated by commas{items}")
+            }
             ArgStdKind::CharsGroup => {
                 String::from("a `{…}` group read as plain characters, kept as written")
             }
@@ -778,12 +1035,14 @@ pub(crate) fn code_span(text: &str) -> String {
 struct StdArgumentParser {
     kind: ArgStdKind,
     reader: Arc<dyn ArgumentParser<Flm>>,
+    value_reader: Option<ListValueReader>,
 }
 
 impl StdArgumentParser {
     fn new(kind: ArgStdKind) -> StdArgumentParser {
         let reader = kind.reader();
-        StdArgumentParser { kind, reader }
+        let value_reader = kind.value_reader();
+        StdArgumentParser { kind, reader, value_reader }
     }
 }
 
@@ -805,6 +1064,24 @@ impl ArgumentParser<Flm> for StdArgumentParser {
     fn can_match_empty(&self) -> bool {
         self.reader.can_match_empty()
     }
+
+    // The reader of a key-value argument holds the specifications of its values, by which
+    // a serialized tree refers to them.
+    fn serialize_nested_argument_spec(
+        &self,
+        argument_spec: &Arc<ArgumentSpec<Flm>>,
+        cx: &mut SerializeContext<'_, Flm>,
+    ) -> Result<Option<SerialValue>, SerializeError> {
+        self.reader.serialize_nested_argument_spec(argument_spec, cx)
+    }
+
+    fn deserialize_nested_argument_spec(
+        &self,
+        value: &SerialValue,
+        cx: &mut DeserializeContext<'_, Flm>,
+    ) -> Result<Arc<ArgumentSpec<Flm>>, DeserializeError> {
+        self.reader.deserialize_nested_argument_spec(value, cx)
+    }
 }
 
 impl FlmArgumentParser for StdArgumentParser {
@@ -819,10 +1096,22 @@ impl FlmArgumentParser for StdArgumentParser {
         }
     }
 
-    /// Every standard kind but one is taken as a value: a key-value argument
-    /// is a value like any other (the recomposed definition does not read its
-    /// keys separately), and a verbatim argument is the characters the use
-    /// site wrote between its delimiters. A terminated argument has no shape:
+    fn key_vals_keys(&self) -> Option<&[KeyValsKey]> {
+        match &self.kind {
+            ArgStdKind::KeyVals { keys, .. } => Some(keys),
+            _ => None,
+        }
+    }
+
+    fn value_reader(&self) -> Option<&dyn ArgumentValueReader> {
+        self.value_reader.as_ref().map(|reader| reader as &dyn ArgumentValueReader)
+    }
+
+    /// Every standard kind but one is taken as a value, whatever its form in
+    /// the source: the value is the content that the use site wrote, which for
+    /// a verbatim argument is the characters between its delimiters. A
+    /// definition that reads the value of a key-value argument or of a
+    /// comma-separated argument is not kept. A terminated argument has no shape:
     /// a LaTeX command defined by the recomposed definition cannot read an
     /// argument up to a terminator.
     fn definition_shape(&self) -> DefinitionShape {
@@ -873,6 +1162,49 @@ const ANY_DELIMITED_PAIRS: [(char, char); 4] = [('{', '}'), ('[', ']'), ('(', ')
 /// The rules of [`ANY_DELIMITED_PAIRS`].
 fn any_delimited_rules() -> Vec<Arc<GroupRule<Flm>>> {
     ANY_DELIMITED_PAIRS.into_iter().map(|(open, close)| group_rule(open, close)).collect()
+}
+
+/// The delimiters of a list: an optional `[…]` group, or a mandatory `{…}`
+/// group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListDelimiters {
+    /// An optional `[…]` group.
+    Brackets,
+    /// A mandatory `{…}` group.
+    Braces,
+}
+
+impl ListDelimiters {
+    /// The opening and the closing delimiter.
+    fn pair(self) -> (char, char) {
+        match self {
+            ListDelimiters::Brackets => ('[', ']'),
+            ListDelimiters::Braces => ('{', '}'),
+        }
+    }
+}
+
+/// Returns techy's list parser with FLM's syntax of a list: entries separated
+/// by `,`; with `values`, a key and its value separated by `=`, and without,
+/// no values; whitespace and comments left out around keys and values; and a
+/// `{…}` pair that protects a value. The pair is the list's own, so that it
+/// protects a value also where the value is read under a state for which a
+/// brace is an ordinary character.
+///
+/// The node of a value has the form that the language family gives to
+/// arguments recorded without an invocation
+/// ([`standalone_arguments_form`]).
+fn list_of(delimiters: ListDelimiters, values: bool) -> KeyValsArgumentParser<Flm> {
+    let syntax = KeyValsSyntax {
+        key_value_separator: values.then_some('='),
+        ..KeyValsSyntax::new(KeyValsValueGroup::Rules(vec![group_rule('{', '}')]))
+    };
+    let (open, close) = delimiters.pair();
+    let list = match delimiters {
+        ListDelimiters::Brackets => KeyValsArgumentParser::any_of([group_rule(open, close)], syntax).optional(),
+        ListDelimiters::Braces => KeyValsArgumentParser::new(FlmGroupType::Content, syntax),
+    };
+    list.with_standalone_arguments_form(standalone_arguments_form())
 }
 
 // --- identity bytes --------------------------------------------------------------------------
@@ -1024,7 +1356,26 @@ mod tests {
             ArgStdKind::Mandatory,
             ArgStdKind::Optional,
             ArgStdKind::Star,
-            ArgStdKind::KeyVals,
+            ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: false },
+            ArgStdKind::KeyVals { plain_form: true, keys: Vec::new(), additional_keys: false },
+            ArgStdKind::KeyVals { plain_form: false, keys: vec![KeyValsKey::new("alt")], additional_keys: false },
+            ArgStdKind::KeyVals { plain_form: false, keys: vec![KeyValsKey::new("tag")], additional_keys: false },
+            ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: true },
+            // The declaration of a key's value is part of the identity.
+            ArgStdKind::KeyVals {
+                plain_form: false,
+                keys: vec![KeyValsKey::new("alt").value(ArgDef::new(ArgStdKind::KeyValue).mode(Mode::Math))],
+                additional_keys: false,
+            },
+            ArgStdKind::KeyVals {
+                plain_form: false,
+                keys: vec![KeyValsKey::new("alt").value(ArgDef::new(ArgStdKind::BracedOnly))],
+                additional_keys: false,
+            },
+            ArgStdKind::KeyValue,
+            ArgStdKind::CommaList { optional: false, chars: false },
+            ArgStdKind::CommaList { optional: true, chars: false },
+            ArgStdKind::CommaList { optional: false, chars: true },
             ArgStdKind::CharsGroup,
             ArgStdKind::Verbatim { delimiters: None },
             ArgStdKind::Verbatim { delimiters: Some(('{', '}')) },
@@ -1131,7 +1482,12 @@ mod tests {
     #[test]
     fn a_use_site_may_leave_out_exactly_the_optional_shapes() {
         assert!(object(ArgStdKind::Optional).can_match_empty());
-        assert!(object(ArgStdKind::KeyVals).can_match_empty());
+        let list = ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: false };
+        assert!(object(list).can_match_empty());
+        assert!(object(ArgStdKind::KeyValue).can_match_empty());
+        assert!(object(ArgStdKind::CommaList { optional: true, chars: false }).can_match_empty());
+        assert!(!object(ArgStdKind::CommaList { optional: false, chars: false }).can_match_empty());
+        assert!(!object(ArgStdKind::CommaList { optional: false, chars: true }).can_match_empty());
         assert!(object(ArgStdKind::Star).can_match_empty());
         assert!(!object(ArgStdKind::Mandatory).can_match_empty());
         assert!(!object(ArgStdKind::CharsGroup).can_match_empty());

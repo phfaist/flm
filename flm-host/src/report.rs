@@ -23,7 +23,9 @@
 //!   group, an argument; the first frame is often at the diagnostic's own place and repeats
 //!   the `at` line), or a place where the content that holds the problem is shown again as
 //!   a copy (for example the content that a `\ref` displays; see [`flm_core::lang::copy`]),
-//!   with the title `a copy of this content, shown here`.
+//!   with the title `a copy of this content, shown here`. A frame whose place is nowhere is
+//!   not listed: the place of a node that the library built from no text, such as the
+//!   place of a list of notes in a tree of its own.
 //! - The last line, `in content made from it`, gives the position in the content the library
 //!   made, when the problem is there.
 //!
@@ -106,15 +108,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flm_core::dump::{Meta, ProjectOptions, project_diagnostic};
 use flm_core::lang::{FlmDiagnostic, FlmOrigin, FlmSource, FlmSpan};
 use flm_core::progress::{Count, Expected, LogLevel, RowId, RowSnapshot, RowState, Snapshot, estimate};
-use flm_core::techy::error::Severity;
+use flm_core::techy::error::{Severity, TraceFrame};
 use flm_core::techy::serialize::SerialValue;
 use flm_core::techy::source::{LineIndexCache, SourceOrigin, SourceProvenance};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::seed::Split;
-use crate::session::Problem;
+use crate::place::{ContentOffsets, Problem};
 
 /// A position in a file, as a person counts it: the file's name, and the line and column
 /// counted from 1.
@@ -175,9 +176,16 @@ fn severity_word(severity: Severity) -> &'static str {
 }
 
 /// Whether a span points nowhere: an empty source without a file path, the span of a
-/// problem with no place in any document.
+/// problem with no place in any document, or of a node that the library built from no
+/// text (such as the place of a list of notes in a tree of its own).
 fn is_nowhere(span: &FlmSpan) -> bool {
     span.source().content().is_empty() && span.source().origin().canonical_path().is_none()
+}
+
+/// Returns the frames of `diagnostic` that a report lists, in order: every frame of its
+/// traceback but those whose place is nowhere ([`is_nowhere`]).
+fn listed_frames(diagnostic: &FlmDiagnostic) -> impl Iterator<Item = &TraceFrame<FlmOrigin>> {
+    diagnostic.frames().iter().filter(|frame| !is_nowhere(frame.span()))
 }
 
 /// Returns `diagnostic` laid out as text, without a final line break: the severity and the
@@ -191,7 +199,7 @@ pub fn diagnostic(diagnostic: &FlmDiagnostic) -> String {
     if let Some(lead) = &lead {
         text.push_str(&format!("\n  at {}", Position::of(lead, &mut cache).text()));
     }
-    for frame in diagnostic.frames() {
+    for frame in listed_frames(diagnostic) {
         text.push_str(&format!("\n  inside {}: {}", Position::of(frame.span(), &mut cache).text(), frame.title()));
     }
     if shows_made_from(span, lead.as_ref()) {
@@ -340,74 +348,6 @@ impl Excerpt {
     }
 }
 
-/// The content of each file the library parsed, by the file's name: where the content starts
-/// in the file, and its text. [`Record::of_diagnostic`] reads it to count the byte offsets of
-/// a diagnostic's places from the top of each file.
-///
-/// The library parses a file's content, the text below its front matter, into a source of
-/// its own, and counts the byte offsets of a place in that source from the start of the
-/// content. The content starts after the front matter's closing `---` line
-/// ([`Split::content_offset`]). The library also parses, under the file's name, texts that
-/// are not the file's content: the document's title, author or date, written in the front
-/// matter, and the heading that a file included with `\input` opens with, made from the
-/// file's title. A place in such a text gets no byte offset, since the library counts its
-/// byte offsets from the start of that text ([`ContentOffsets::offset_of`]).
-/// [`session::build`](crate::session::build) records the content of the input and of every
-/// file it included ([`Built::content_offsets`](crate::session::Built::content_offsets)).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContentOffsets {
-    files: BTreeMap<String, FileContent>,
-}
-
-/// The content of one file, as [`ContentOffsets`] records it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FileContent {
-    /// The byte offset in the file at which the content starts.
-    offset: usize,
-    /// The line of the file at which the content starts, counted from 1.
-    line: usize,
-    /// The content's text.
-    text: Arc<str>,
-}
-
-impl ContentOffsets {
-    /// Returns an empty list, with which no place gets a byte offset.
-    pub fn new() -> ContentOffsets {
-        ContentOffsets::default()
-    }
-
-    /// Records the content of the file `file` as `split`, the file's text split by
-    /// [`seed::split`](crate::seed::split), gives it: the byte offset and the line at which
-    /// the content starts, and its text. It replaces what was recorded for that file. `file`
-    /// is the file's name as a diagnostic shows it: the canonical path of the source the
-    /// library parses the content into.
-    pub fn insert(&mut self, file: impl Into<String>, split: &Split<'_>) {
-        let content =
-            FileContent { offset: split.content_offset(), line: split.content_line as usize, text: Arc::from(split.content) };
-        self.files.insert(file.into(), content);
-    }
-
-    /// Records every file of `other`, replacing what was recorded for the same files.
-    pub fn extend(&mut self, other: ContentOffsets) {
-        self.files.extend(other.files);
-    }
-
-    /// Returns the byte offset in its file at which the text of `source` starts, when
-    /// `source` holds the content recorded for that file: its canonical path is the file's
-    /// name, its text is the content, and its first character is at the line and the column
-    /// where the content starts (the content's first line, column 1). The byte offset in the
-    /// file of a place in `source` is then its byte offset in `source` plus the offset
-    /// returned, and it agrees with the place's line and column. Returns `None` for any
-    /// other source.
-    pub fn offset_of(&self, source: &FlmSource) -> Option<usize> {
-        let content = self.files.get(source.origin().canonical_path()?)?;
-        let holds = source.line_number_offset() == content.line
-            && source.column_number_offset() == 1
-            && source.content() == &*content.text;
-        holds.then_some(content.offset)
-    }
-}
-
 /// The severity of a [`Record`]: `error`, `warning` or `note`, as the diagnostic's
 /// severity is written in the [projection](flm_core::dump::project) and at the head of the
 /// text of [`diagnostic`].
@@ -440,8 +380,8 @@ impl From<Severity> for RecordSeverity {
 ///
 /// Only a place in a file's parsed content has a byte offset and an end. A place in a file's
 /// front matter or in an extension's manifest has neither: a problem with a value of the
-/// front matter or of the manifest's `flm.use`, a warning about a setting, a problem in the
-/// document's title, author or date, or in the title of a file included with `\input` that
+/// front matter or of the manifest's `flm.use`, a warning about a setting, a problem in a
+/// text of the document's metadata (such as its title), or in the title of a file included with `\input` that
 /// opens with a heading (see "Records" in the [module documentation](self)).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Place {
@@ -562,7 +502,8 @@ pub enum Record {
         /// The leading position ([`lead_position`]), when one is known.
         #[serde(skip_serializing_if = "Option::is_none")]
         place: Option<Place>,
-        /// The frames of the traceback, in order; empty when there are none.
+        /// The frames of the traceback, in order, but those whose place is nowhere, as
+        /// the `inside` lines of [`diagnostic`] give them; empty when there are none.
         frames: Vec<Frame>,
         /// The position in the content the library made, when the problem is in such
         /// content: the place of the `in content made from it` line of [`diagnostic`].
@@ -670,8 +611,9 @@ impl Record {
     }
 
     /// Returns `diagnostic` as a record: the identifier and the data of its condition, as
-    /// [`project_diagnostic`] gives them, its message, its leading position, its frames, and
-    /// the position in the content the library made, when [`diagnostic`] shows one.
+    /// [`project_diagnostic`] gives them, its message, its leading position, its frames but
+    /// those whose place is nowhere, and the position in the content the library made, when
+    /// [`diagnostic`] shows one.
     /// `offsets` holds the content of each file the library parsed; a place in one of those
     /// contents gets its byte offset counted from the top of its file ([`ContentOffsets`]).
     pub fn of_diagnostic(diagnostic: &FlmDiagnostic, offsets: &ContentOffsets) -> Record {
@@ -697,9 +639,7 @@ impl Record {
             data,
             message: diagnostic.message(),
             place: lead.as_ref().map(|lead| placer.place(lead)),
-            frames: diagnostic
-                .frames()
-                .iter()
+            frames: listed_frames(diagnostic)
                 .map(|frame| Frame { place: placer.place(frame.span()), title: frame.title().to_string() })
                 .collect(),
             made_from: shows_made_from(span, lead.as_ref()).then(|| placer.place(span)),
@@ -864,105 +804,8 @@ mod tests {
     use std::sync::Arc;
 
     use flm_core::lang::{FlmOrigin, FlmSource, FlmSpan};
-    use flm_core::progress::Scope;
-    use serde_json::{Value, json};
 
-    use super::{Excerpt, Reported};
-    use crate::files::MemoryFiles;
-    use crate::session::{Built, Input, Request, build, prepare};
-
-    /// A request for a text render of `doc/paper.flm`.
-    fn paper() -> Request {
-        let mut request = Request::new(Input::File(String::from("doc/paper.flm")));
-        request.default_math = crate::seed::MathChoice::processor("passthrough");
-        request.profile = Some(String::from("text"));
-        request
-    }
-
-    /// The build of a text render of `doc/paper.flm` holding `text`.
-    fn built(text: &str) -> Built {
-        let prepared = prepare(paper(), Arc::new(MemoryFiles::new().with("doc/paper.flm", text)), &[], &Scope::none())
-            .expect("prepared");
-        build(&prepared, &Scope::none()).expect("built")
-    }
-
-    /// Every diagnostic of `built` as the preview's stream carries it, as JSON.
-    fn reported(built: &Built) -> Vec<Value> {
-        built
-            .diagnostics
-            .iter()
-            .map(|entry| serde_json::to_value(Reported::of_diagnostic(entry, &built.content_offsets)).expect("JSON"))
-            .collect()
-    }
-
-    #[test]
-    fn a_diagnostic_with_frames_is_its_record_with_its_bytes_and_its_excerpt() {
-        let text = "---\ntitle: T\n---\n\\section*{See \\ref{nowhere}}\\label{sec:e}\n\nSee \\ref{sec:e}.\n";
-        let built = built(text);
-        let found = reported(&built);
-        // The report raised inside the copy of the title that the reference
-        // shows, whose frame names that reference.
-        let (diagnostic, entry) = built
-            .diagnostics
-            .iter()
-            .zip(&found)
-            .find(|(_, entry)| entry["frames"][0]["place"]["line"] == 6)
-            .unwrap_or_else(|| panic!("a report framed by the reference: {found:?}"));
-        let record = serde_json::to_value(super::Record::of_diagnostic(diagnostic, &built.content_offsets)).unwrap();
-        // The record's own keys, as `--json-messages` writes them.
-        for key in ["kind", "severity", "id", "data", "message", "place", "frames"] {
-            assert_eq!(entry[key], record[key], "{key}: {entry}");
-        }
-        assert_eq!(entry["kind"], "diagnostic");
-        assert_eq!(entry["place"]["line"], 4);
-        assert_eq!(entry["place"]["column"], 15);
-        assert_eq!(entry["frames"][0]["place"]["line"], 6);
-        assert_eq!(entry["frames"][0]["place"]["column"], 5);
-        assert!(entry["frames"][0]["title"].is_string(), "{entry}");
-        // The bytes are counted in the content below the front matter, the offset from the
-        // top of the file.
-        let content = &text[text.find("\\section").unwrap()..];
-        let start = entry["bytes"]["start"].as_u64().unwrap() as usize;
-        let end = entry["bytes"]["end"].as_u64().unwrap() as usize;
-        assert!(content[start..end].starts_with("\\ref{nowhere}"), "{entry}");
-        assert_eq!(entry["place"]["offset"].as_u64().unwrap() as usize, start + text.find("\\section").unwrap());
-        assert_eq!(entry["excerpt"]["line"], 4);
-        assert_eq!(entry["excerpt"]["before"], "\\section*{See ");
-        assert!(entry["excerpt"]["covered"].as_str().unwrap().starts_with("\\ref{nowhere}"), "{entry}");
-        assert_eq!(
-            format!("{}{}{}", entry["excerpt"]["before"].as_str().unwrap(), entry["excerpt"]["covered"].as_str().unwrap(), entry["excerpt"]["after"].as_str().unwrap()),
-            "\\section*{See \\ref{nowhere}}\\label{sec:e}"
-        );
-    }
-
-    #[test]
-    fn a_problem_of_a_stopped_build_is_its_record_alone() {
-        let files = MemoryFiles::new().with("doc/paper.flm", "---\ntitle: A title\nauthor: {affiliation: A}\n---\nText.\n");
-        let error = prepare(paper(), Arc::new(files), &[], &Scope::none()).expect_err("a problem of the front matter");
-        let entry = serde_json::to_value(Reported::of_problem(&error.problems[0])).expect("JSON");
-        assert_eq!(
-            entry,
-            json!({
-                "kind": "problem",
-                "severity": "error",
-                "message": error.problems[0].detail,
-                "place": {"file": "doc/paper.flm", "line": 3, "column": 9}
-            })
-        );
-    }
-
-    #[test]
-    fn the_excerpt_of_a_problem_on_part_of_a_line_cuts_the_line_around_it() {
-        let found = reported(&built("---\ntitle: T\n---\nHello.\n\nA \\nosuchmacro here.\n"));
-        let error = found.iter().find(|entry| entry["severity"] == "error").expect("an error");
-        assert_eq!(error["excerpt"]["line"], 6, "{error}");
-        assert_eq!(error["excerpt"]["before"], "A ", "{error}");
-        assert_eq!(error["excerpt"]["covered"].as_str().unwrap().trim_end(), "\\nosuchmacro", "{error}");
-        assert_eq!(
-            format!("{}{}", error["excerpt"]["covered"].as_str().unwrap(), error["excerpt"]["after"].as_str().unwrap()),
-            "\\nosuchmacro here."
-        );
-    }
+    use super::Excerpt;
 
     #[test]
     fn the_excerpt_of_a_problem_over_several_lines_is_its_first_line() {

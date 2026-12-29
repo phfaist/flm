@@ -7,15 +7,18 @@
 //! A package declares the service in its `host` list; a handler calls it as
 //! `cx.host("download").call("get", { url })`. The loader of a preparation offers it when the
 //! program gave a downloader ([`Request::downloads`](crate::session::Request::downloads),
-//! [`packages::loader`](crate::packages::loader)); without one, the loader refuses a
+//! [`prepare`](crate::session::prepare)); without one, the loader refuses a
 //! package that declares it, as it refuses any service the program does not offer.
 //!
 //! # The method `get`
 //!
-//! `get { url }` downloads the file at `url`, an address that begins with `https://`,
-//! through the program's downloads ([`Downloads::get`]), by the rules of
-//! [`crate::download`]: the file is kept in the program's cache, shared by documents. It
-//! answers:
+//! `get { url }` reads the file at `url`, an address that begins with `https://`, as the
+//! path of the root `https` with this address, through the reader of qualified paths that
+//! the host gives the service ([`QualifiedPathReader`]). The reader of a preparation,
+//! [`Roots`](crate::roots::Roots), reads it through the program's downloads
+//! ([`Downloads::get`](crate::download::Downloads::get)), by the rules of
+//! [`crate::download`]: the file is kept in the program's cache, shared by documents. The
+//! service answers:
 //!
 //! ```json
 //! { "content": { "text": "…" }, "media_type": "text/css", "warning": "…" }
@@ -36,32 +39,35 @@
 //! # Failures
 //!
 //! An unknown method and an argument of the wrong shape are refused; so are an address that
-//! does not begin with `https://` and a failed request with no kept copy, with the text of
-//! [`DownloadError`](crate::download::DownloadError).
+//! does not begin with `https://`, a file that the reader fails to read, with the text of the
+//! reader's error (for `Roots`, the text of
+//! [`DownloadError`](crate::download::DownloadError): a failed request, or a build in
+//! [offline mode](crate::download#the-offline-mode), with no kept copy), and an address
+//! at which the reader finds no file.
+
+use std::sync::Arc;
 
 use flm_core::progress::Scope;
 use flm_ext::host::{HostAnswer, HostCaller, HostService, HostServiceError, download};
+use flm_ext::paths::{QualifiedPath, Root};
 use serde_json::{Map, Value};
 
-use crate::cache::ServiceCaches;
-use crate::download::Downloads;
-use crate::host_cache::content_value;
+use crate::host_content::content_value;
+use crate::path_reader::QualifiedPathReader;
 
-/// The host service `download` over the program's downloads. See the
+/// The host service `download` over a reader of qualified paths. See the
 /// [module documentation](self).
 #[derive(Clone, Debug)]
 pub struct DownloadService {
-    /// The program's downloads.
-    downloads: Downloads,
-    /// The handle of the registry's caches, through which a download opens its cache.
-    caches: ServiceCaches,
+    /// The reader of qualified paths, which serves the root `https`.
+    reader: Arc<dyn QualifiedPathReader>,
 }
 
 impl DownloadService {
-    /// Returns the service downloading through `downloads` ([`Downloads::get`]), which
-    /// keeps the files in the caches of `caches`.
-    pub fn new(downloads: Downloads, caches: ServiceCaches) -> DownloadService {
-        DownloadService { downloads, caches }
+    /// Returns the service reading the file at an address through `reader`, under the root
+    /// `https`.
+    pub fn new(reader: Arc<dyn QualifiedPathReader>) -> DownloadService {
+        DownloadService { reader }
     }
 }
 
@@ -80,11 +86,19 @@ impl HostService for DownloadService {
             None => return Err(refused(String::from("missing argument ‘url’"))),
             Some(value) => value.as_str().ok_or_else(|| refused(String::from("‘url’ must be a text")))?,
         };
-        let downloaded = self.downloads.get(&self.caches, url).map_err(|error| refused(error.to_string()))?;
+        let Some(address) = url.strip_prefix("https:").filter(|address| address.starts_with("//")) else {
+            // The words of `DownloadErrorKind::Address` (its `Display` in `download.rs`), which
+            // this module does not name.
+            return Err(refused(format!("Unsupported address ‘{url}’: addresses must begin with ‘https://’")));
+        };
+        let path = QualifiedPath::new(Root::Https, address).map_err(|error| refused(error.to_string()))?;
+        let Some(file) = self.reader.read(&path).map_err(|error| refused(error.to_string()))? else {
+            return Err(refused(format!("Missing file ‘{url}’")));
+        };
         let mut answer = Map::new();
-        answer.insert(String::from("content"), content_value(downloaded.bytes));
-        answer.insert(String::from("media_type"), downloaded.media_type.map_or(Value::Null, Value::String));
-        if let Some(warning) = downloaded.warning {
+        answer.insert(String::from("content"), content_value(file.bytes));
+        answer.insert(String::from("media_type"), file.media_type.map_or(Value::Null, Value::String));
+        if let Some(warning) = file.warning {
             answer.insert(String::from("warning"), Value::String(warning));
         }
         Ok(HostAnswer::Data(Value::Object(answer)))

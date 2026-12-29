@@ -64,7 +64,7 @@ A formula \(x = y \text{ where y is marked}\) in the text.
 A user definition’s template: .
 
 Footnotes
----------
+=========
 
 ¹ Holding a passage, , and
 

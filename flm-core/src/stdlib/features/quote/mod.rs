@@ -144,8 +144,8 @@
 //! same value written as data is the feature's settings: the settings key
 //! `environments` maps each environment's name to its [`QuoteEnvironment`],
 //! and a host that combines several sources of settings combines that map
-//! one environment at a time
-//! ([`SettingsDecl::merge_entries`](crate::core::settings::SettingsDecl::merge_entries)).
+//! one environment at a time, and each environment one field at a time
+//! ([`SettingsDecl::collection`](crate::core::settings::SettingsDecl::collection)).
 //! The feature feeds the configuration into the [registry
 //! digest](crate::model::digest), the number that changes whenever something
 //! about the registry that can change what processing produces changes
@@ -235,7 +235,7 @@ mod lower;
 
 use std::sync::Arc;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::lowering::{DefaultMark, LoweringDecl, LoweringRule};
 use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature};
 
@@ -259,8 +259,7 @@ fn settings() -> SettingsDecl {
             absent, such content is an error). Fixed when the registry is built: it cannot vary \
             per document or per render.",
         )
-        .merge_entries("environments", || serde_json::to_value(&QuoteConfig::default().environments).map_err(|error| error.to_string()))
-        .remove_false("environments")
+        .collection("environments", Entries::Records, || serde_json::to_value(&QuoteConfig::default().environments).map_err(|error| error.to_string()))
 }
 
 /// The element type shared by every quote environment, `flm.quote`. Each

@@ -35,14 +35,19 @@
 //! computes](crate::guide::extending#templates-with-values-the-feature-computes).
 
 use std::fmt;
+use std::sync::Arc;
 
 use techy::core::node::{BuildId, NodeBuildError, NodeRef, NodeSlice, NodeTree};
 use techy::transform::{RestageContext, RestageError};
 
+use crate::lang::copy::CopyError;
 use crate::lang::flm::Flm;
 use crate::lang::BuiltLang;
-use crate::lang::origin::FlmDiagnostic;
+use crate::lang::mint::{ArgumentValueError, ArgumentValueReader};
+use crate::lang::origin::{FlmDiagnostic, FlmSpan};
+use crate::lang::rewrites::userdefs::definition::{ArgumentValues, ModeVariant};
 use crate::lang::rewrites::userdefs::template::{CompiledTemplate, PlaceholderTarget};
+use crate::lang::rewrites::userdefs::values::TemplateValue;
 
 /// The context through which an expansion hook builds the nodes that replace a
 /// use site.
@@ -61,8 +66,11 @@ pub type ExpandCx<'t> = RestageContext<'t, Flm, (), ()>;
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExpandPolicy {
-    /// The use sites are expanded in every plan, by the rewrite stage
-    /// `flm.userdefs.expand-always`.
+    /// The use sites are expanded in every plan. The rewrite stage
+    /// `flm.userdefs.expand-always` expands those that a document holds. Where a
+    /// plan expands the use sites of a `per-plan` definition, the rewrite stage
+    /// `flm.userdefs.expand` expands with them the `always` use sites that the
+    /// template of that definition holds.
     Always,
     /// The use sites are expanded or kept in the tree, depending on the
     /// lowering rule of the definition in the plan. On most backends, the
@@ -79,7 +87,9 @@ pub enum ExpandPolicy {
 
 /// An `ExpandSet` is a set of [expansion policies](ExpandPolicy). The caller of
 /// the [expand pass](super::expand) passes an `ExpandSet`, and the pass expands
-/// only the use sites whose expansion policy is in the set.
+/// only the use sites whose expansion policy is in the set. Inside the instance of
+/// a `per-plan` definition that the pass expands, the set is
+/// [`Both`](ExpandSet::Both) ([`within_instance`](ExpandSet::within_instance)).
 ///
 /// The [`userdefs` feature](crate::stdlib::features::userdefs) runs the expand
 /// pass in two rewrite stages: `flm.userdefs.expand-always` runs it with
@@ -91,7 +101,9 @@ pub enum ExpandPolicy {
 pub enum ExpandSet {
     /// The set that contains [`ExpandPolicy::Always`] alone.
     Always,
-    /// The set that contains [`ExpandPolicy::PerPlan`] alone.
+    /// The set that contains [`ExpandPolicy::PerPlan`] alone. The `always` use sites
+    /// that an instance holds are expanded with it: the stage that expands the `always`
+    /// use sites of a document runs before, and does not see them.
     PerPlan,
     /// The set that contains both policies.
     Both,
@@ -104,6 +116,19 @@ impl ExpandSet {
             ExpandSet::Always => policy == ExpandPolicy::Always,
             ExpandSet::PerPlan => policy == ExpandPolicy::PerPlan,
             ExpandSet::Both => true,
+        }
+    }
+
+    /// Returns the set of the policies that the expand pass expands inside the instance
+    /// of a definition that a run with this set expands. For
+    /// [`Always`](ExpandSet::Always), it is the same set: a plan that keeps the
+    /// `per-plan` use sites keeps those that the template of an `always` definition
+    /// holds too. For the other two sets, it is [`Both`](ExpandSet::Both), so that an
+    /// instance of a `per-plan` definition holds no use site.
+    pub fn within_instance(self) -> ExpandSet {
+        match self {
+            ExpandSet::Always => ExpandSet::Always,
+            ExpandSet::PerPlan | ExpandSet::Both => ExpandSet::Both,
         }
     }
 }
@@ -149,15 +174,22 @@ pub enum ExpandError {
     /// Building a node directly with the node builder of the [`ExpandCx`]
     /// failed.
     Build(NodeBuildError),
+    /// Reading the value of an argument that is not content failed
+    /// ([`ArgumentValueReader::read`]). For instance, the [recursion
+    /// guard](crate::lang::guard) stopped the copy of the content of an item.
+    ArgumentValue(ArgumentValueError),
     /// A placeholder of a template has no value at this instantiation, for
     /// instance because the placeholder bindings returned
     /// [`PlaceholderValue::Unresolvable`] for it.
     ///
     /// The function [`instantiate`](fn@super::instantiate) returns this error.
     /// [`Expander::instantiate`] reports it as a problem in the document
-    /// (`flm.userdefs.bad-placeholder`). An expansion hook therefore receives
-    /// this error only if it instantiates a template by other means, for
-    /// instance with the function `instantiate`.
+    /// (`flm.userdefs.bad-placeholder`), and does not return this error.
+    /// An expansion hook receives this error from
+    /// [`Expander::argument_values`], when the use leaves out an argument whose
+    /// default value refers to an extra placeholder. It also receives this
+    /// error when it instantiates a template by other means than the expander,
+    /// for instance with the function `instantiate`.
     BadPlaceholder {
         /// The placeholder as written, without the leading `#`, for instance
         /// `1` or `body`.
@@ -188,6 +220,9 @@ impl ExpandError {
                 RestageError::Visitor(inner) => inner.descent_refusal(),
                 _ => None,
             },
+            ExpandError::ArgumentValue(ArgumentValueError::Copy(CopyError::NestingTooDeep { detail })) => {
+                Some(detail)
+            }
             _ => None,
         }
     }
@@ -218,6 +253,12 @@ impl From<RestageError<ExpandError>> for ExpandError {
     }
 }
 
+impl From<ArgumentValueError> for ExpandError {
+    fn from(error: ArgumentValueError) -> ExpandError {
+        ExpandError::ArgumentValue(error)
+    }
+}
+
 impl From<NodeBuildError> for ExpandError {
     fn from(error: NodeBuildError) -> ExpandError {
         ExpandError::Build(error)
@@ -235,6 +276,7 @@ impl fmt::Display for ExpandError {
                 other => write!(f, "{other}"),
             },
             ExpandError::Build(error) => write!(f, "Failed to build the expanded nodes: {error}"),
+            ExpandError::ArgumentValue(error) => write!(f, "Failed to read the value of an argument: {error}"),
             ExpandError::BadPlaceholder { reference } => {
                 write!(f, "Missing value for placeholder ‘#{reference}’")
             }
@@ -295,11 +337,12 @@ pub trait Expand: Send + Sync {
 /// hook at a use site.
 ///
 /// With an `Expander`, a hook instantiates a compiled template at the use site
-/// ([`instantiate`](Expander::instantiate)), replaces the use site by its
-/// literal source text and reports a problem ([`recover`](Expander::recover)),
-/// or reports a diagnostic without replacing anything
-/// ([`diagnose`](Expander::diagnose)). The expand pass implements this trait,
-/// and passes itself to [`Expand::expand`].
+/// ([`instantiate`](Expander::instantiate)), reads the values of the arguments
+/// of a definition ([`argument_values`](Expander::argument_values)), replaces
+/// the use site by its literal source text and reports a problem
+/// ([`recover`](Expander::recover)), or reports a diagnostic without replacing
+/// anything ([`diagnose`](Expander::diagnose)). The expand pass implements this
+/// trait, and passes itself to [`Expand::expand`].
 pub trait Expander {
     /// Returns the current expansion depth: 0 at the top level of the tree, and
     /// one more within each template instance that the pass is expanding. For
@@ -317,13 +360,14 @@ pub trait Expander {
     /// [`Expansion::Emit`].
     ///
     /// The instantiation replaces each placeholder by the value that `bindings`
-    /// returns for it, and each conditional by the branch that its test
-    /// selects. Content written at the use site is inserted as the parser read
-    /// it, and is not parsed again. The nodes of the template are copied onto a
-    /// new source created for this use site: this source contains the text of
-    /// the template and records the position of the use site. The method then
-    /// expands the instance one level deeper, so that the use sites in the
-    /// template and in the substituted content are expanded too.
+    /// returns for it, each conditional by the branch that its test selects,
+    /// and each loop by a copy of its body for each item. Content written at
+    /// the use site is inserted as the parser read it, and is not parsed again.
+    /// The nodes of the template are copied onto a new source created for this
+    /// use site: this source contains the text of the template and records the
+    /// position of the use site. The method then expands the instance one level
+    /// deeper, so that the use sites in the template and in the substituted
+    /// content are expanded too.
     ///
     /// Two problems in the document are reported at the use site. In both
     /// cases, the method replaces the use site by its literal source text and
@@ -338,6 +382,17 @@ pub trait Expander {
     ///   or inside a default value. The method reports
     ///   `flm.userdefs.bad-placeholder`.
     ///
+    /// A placeholder whose value is a list or a map that its place does not
+    /// accept is reported at the use site too (`flm.userdefs.unwritable-value`), and so
+    /// are a text or a truth value inside a formula, in a language that states
+    /// no command for it (`flm.userdefs.text-in-formula`), and a placeholder
+    /// whose [function](super::function) returns an error
+    /// (`flm.userdefs.placeholder-function-failed`). The method writes nothing
+    /// in place of this placeholder, and still returns the instantiated
+    /// template. Content or a text that a conditional `\IfBoolean…` tests and that is
+    /// not a truth value is reported at the use site as well
+    /// (`flm.userdefs.bad-truth-value`), and the test does not hold.
+    ///
     /// # Errors
     ///
     /// Returns an [`ExpandError`], which ends the expand pass, if the recursion
@@ -350,6 +405,29 @@ pub trait Expander {
         template: &CompiledTemplate,
         bindings: &dyn PlaceholderBindings,
     ) -> Result<Vec<BuildId>, ExpandError>;
+
+    /// Returns the value of each argument and of the body at the use site `site` of a
+    /// definition, whose templates for the parsing mode of `site` are `variant`. A hook
+    /// computes the value of an [extra placeholder](super::Definition::extra_placeholders)
+    /// from them.
+    ///
+    /// The values are those of
+    /// [`ModeVariant::argument_values`](super::ModeVariant::argument_values), read under the
+    /// recursion guard of the expand pass. The problems that this function reports are reported
+    /// at the use site.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExpandError::BadPlaceholder`] when the use site leaves out an argument whose
+    /// default value refers to an extra placeholder. This is a problem in the document: a hook
+    /// reports it with [`recover`](Expander::recover)
+    /// ([`bad_placeholder`](ExpandError::bad_placeholder) gives the reference). Any other
+    /// [`ExpandError`] ends the expand pass.
+    fn argument_values(
+        &mut self,
+        site: NodeRef<'_, Flm>,
+        variant: &ModeVariant,
+    ) -> Result<ArgumentValues, ExpandError>;
 
     /// Reports a problem in the document at the use site `site`: records
     /// `diagnostic`, and returns a text node that contains the literal source
@@ -384,10 +462,20 @@ pub trait Expander {
 /// [`PlaceholderBindings::value`] returns it.
 ///
 /// The value also determines the outcome of the conditionals that test the
-/// placeholder. `\IfNoValue…` holds only for
+/// placeholder. `\IfProvided…`, which tests an argument or the body, holds only for
+/// [`Provided`](PlaceholderValue::Provided), [`Marker`](PlaceholderValue::Marker) and
+/// [`ProvidedArgument`](PlaceholderValue::ProvidedArgument). `\IfNoValue…` holds only for
 /// [`NoValue`](PlaceholderValue::NoValue). `\IfBoolean…` holds for
-/// [`Provided`](PlaceholderValue::Provided), [`Tree`](PlaceholderValue::Tree)
-/// and [`Substitution`](PlaceholderValue::Substitution).
+/// [`Marker`](PlaceholderValue::Marker). Otherwise, `\IfBoolean…` and `\ifblank` read the
+/// content that is substituted for the placeholder, or the data itself for
+/// [`Data`](PlaceholderValue::Data) and for the value of an argument that is not content
+/// ([`ConditionalTest`](super::template::ConditionalTest) states the answers).
+///
+/// A placeholder can have a path below its name (`#{author.0.name}`). The bindings
+/// return the value of the name, and the instantiation follows the path. A path
+/// leads somewhere in a [`Data`](PlaceholderValue::Data) value and in the value of an
+/// argument that is not content; below any other value it leads to no value. The
+/// conditionals test what the path leads to.
 #[derive(Debug, Clone, Copy)]
 pub enum PlaceholderValue<'a> {
     /// The placeholder has no value, and nothing is substituted. For an
@@ -401,9 +489,31 @@ pub enum PlaceholderValue<'a> {
     /// live for the lifetime `'a`, such as the nodes of a tree that an
     /// expansion hook built.
     Provided(NodeSlice<'a, Flm>),
+    /// The nodes of a marker that the use site writes, such as the star of `\section*`
+    /// ([`ArgStdKind::Star`](crate::lang::mint::ArgStdKind::Star),
+    /// [`ArgStdKind::Marker`](crate::lang::mint::ArgStdKind::Marker)). They are substituted
+    /// as those of [`Provided`](PlaceholderValue::Provided) are. The value is separate because
+    /// `\IfBoolean…` holds for a written marker, whatever its characters.
+    Marker(NodeSlice<'a, Flm>),
+    /// An argument that the use site writes and whose value is not content
+    /// ([`FlmArgumentParser::value_reader`](crate::lang::mint::FlmArgumentParser::value_reader)).
+    /// The instantiation reads its value with `reader`, and follows the path of the
+    /// placeholder in it. It substitutes what it finds there as it does for
+    /// [`Data`](PlaceholderValue::Data) without a written form.
+    ProvidedArgument {
+        /// The use site.
+        site: NodeRef<'a, Flm>,
+        /// The position of the argument at the use site, counting from zero.
+        index: usize,
+        /// The reader of the value, which the kind of the argument states.
+        reader: &'a dyn ArgumentValueReader,
+    },
     /// A compiled template that is instantiated in place of the placeholder,
     /// with its own placeholders replaced in turn. This is the value of an
-    /// argument that the use site leaves out and that has a default value.
+    /// argument that the use site leaves out and that has a default value. The
+    /// default value of an argument whose value is not content is read with the
+    /// reader of the argument, as [`ProvidedArgument`](PlaceholderValue::ProvidedArgument)
+    /// is.
     Default(&'a CompiledTemplate),
     /// Content that an expansion hook computed, as a finished tree: the
     /// children of the root of the tree are substituted, with their own
@@ -416,6 +526,29 @@ pub enum PlaceholderValue<'a> {
     /// computed content, return a compiled template in
     /// [`Default`](PlaceholderValue::Default).
     Tree(&'a NodeTree<Flm>),
+    /// A value of any type: content, a truth value, a number, a text, a list or a
+    /// map. The instantiation follows the path of the placeholder in this value, and
+    /// substitutes what it finds there:
+    ///
+    /// | The value | Substituted for the placeholder |
+    /// |---|---|
+    /// | [`Absent`](TemplateValue::Absent) | nothing, as for [`NoValue`](PlaceholderValue::NoValue) |
+    /// | [`Content`](TemplateValue::Content) | its nodes, as for [`Tree`](PlaceholderValue::Tree) |
+    /// | [`Text`](TemplateValue::Text) | its characters |
+    /// | [`Bool`](TemplateValue::Bool), [`Number`](TemplateValue::Number) | its characters: `true`, `false`, `3` |
+    /// | [`List`](TemplateValue::List), [`Map`](TemplateValue::Map) | nothing, with the Error `flm.userdefs.unwritable-value` |
+    ///
+    /// In a formula, the characters of a text and of a truth value are the argument of the
+    /// text command of the language
+    /// ([`BuiltLang::template_text_command`](crate::lang::BuiltLang::template_text_command)).
+    ///
+    /// A placeholder that stands alone as an entry of an argument that is a list is replaced by the
+    /// [entries](mod@super::instantiate#entries-of-a-list) that its value gives.
+    ///
+    /// Bindings that give a value a *written form*
+    /// ([`PlaceholderBindings::written_form`]) have this form substituted instead,
+    /// except for an absent value and in place of such an entry.
+    Data(&'a TemplateValue),
     /// The substitution argument of the placeholder (the content between the
     /// brackets of `#[…]{name}`), as parsed in the template. Its nodes are
     /// copied like the other nodes of the template, so in the expanded tree
@@ -443,13 +576,14 @@ pub enum PlaceholderValue<'a> {
 /// one instantiation, for instance at one use site of a user definition.
 ///
 /// When a template is compiled, each placeholder is resolved to its target
-/// ([`PlaceholderTarget`]): an argument, the body, or an extra placeholder
-/// whose value an expansion hook computes. During an instantiation, the
-/// bindings return the value of each target.
+/// ([`PlaceholderTarget`]): an argument, the body, an extra placeholder whose
+/// value an expansion hook or a feature computes, or the variable of a loop
+/// `\Foreach`. During an instantiation, the loop gives its variable the value,
+/// and the bindings return the value of every other target.
 ///
 /// The library provides three kinds of placeholder bindings:
 ///
-/// - [`DefinitionBindings`](super::DefinitionBindings) return the content of
+/// - [`DefinitionBindings`](super::DefinitionBindings) return the values of
 ///   the arguments and of the body at a use site of a user definition, and the
 ///   default values of the arguments that the use site leaves out.
 /// - [`ExtraValues::over`](super::ExtraValues::over) returns bindings that give
@@ -457,9 +591,9 @@ pub enum PlaceholderValue<'a> {
 ///   pass every other placeholder to other bindings, usually
 ///   `DefinitionBindings`.
 /// - [`ValueBindings`](super::ValueBindings) give each extra placeholder a
-///   finished tree. Use them for a template without arguments or body that a
-///   feature instantiates itself with [`instantiate`](fn@super::instantiate),
-///   for instance in a lowering rule.
+///   finished tree or another value. Use them for a template without arguments
+///   or body that a feature instantiates itself with
+///   [`instantiate`](fn@super::instantiate), for instance in a lowering rule.
 pub trait PlaceholderBindings {
     /// Returns the value of the placeholder target `target` at this
     /// instantiation.
@@ -469,9 +603,10 @@ pub trait PlaceholderBindings {
     /// written. The bindings of an extra placeholder can select the value with
     /// it; for instance, [`ExtraValues`](super::ExtraValues) stores each value
     /// under the name of the placeholder and the text of the substitution
-    /// argument. A placeholder of an argument or
-    /// of the body never has a substitution argument: the template compiler
-    /// rejects one.
+    /// argument. A placeholder of an argument or of the body never has a
+    /// substitution argument: the template compiler reads its bracket as the
+    /// name of a [function](super::function). A reference given to a function
+    /// has none either.
     ///
     /// The nodes of `substitution` are borrowed only for the duration of the
     /// call, so they cannot be returned in
@@ -486,6 +621,45 @@ pub trait PlaceholderBindings {
         target: &PlaceholderTarget,
         substitution: Option<NodeSlice<'_, Flm>>,
     ) -> PlaceholderValue<'a>;
+
+    /// Returns the *written form* of a value: the content that is substituted for a
+    /// placeholder whose value the bindings give as
+    /// [`Data`](PlaceholderValue::Data). The default implementation returns `None`:
+    /// the value then has no written form, and the instantiation substitutes what
+    /// the table of [`PlaceholderValue::Data`] states.
+    ///
+    /// `target` and `path` designate the value: the name of the placeholder, and the
+    /// steps below it. For the variable of a loop `\Foreach`, they designate the item in the
+    /// value to which the list of the loop refers: the placeholder `#{a.name}` in the item at
+    /// position 1 of `\Foreach{a}{#{author}}{…}` gives the target `author` and the path
+    /// `1`, `name`. `at` is the position of the placeholder in the template, the
+    /// position to give to a node that stands for the value. The children of the
+    /// root of the returned tree are substituted, like those of a
+    /// [`Tree`](PlaceholderValue::Tree).
+    ///
+    /// The instantiation calls this method for every value that is not absent, to
+    /// substitute the value, except where the placeholder stands alone as an
+    /// [entry](mod@super::instantiate#entries-of-a-list) of an argument that is a list:
+    /// the value itself gives the entries there. A conditional tests the value itself,
+    /// not its written form, and a [placeholder function](super::function) receives the
+    /// value itself. Implement it when a list or a map can be written, for instance as a
+    /// node that a command reads. Bindings whose
+    /// [`value`](PlaceholderBindings::value) passes a target to other bindings pass
+    /// it to them in this method too.
+    ///
+    /// # Errors
+    ///
+    /// Return an [`ExpandError`] for a fault in the program, for instance when the
+    /// content cannot be built. The error ends the instantiation.
+    fn written_form(
+        &self,
+        target: &PlaceholderTarget,
+        path: &[String],
+        at: &FlmSpan,
+    ) -> Result<Option<Arc<NodeTree<Flm>>>, ExpandError> {
+        let _ = (target, path, at);
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

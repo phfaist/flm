@@ -53,12 +53,12 @@ use crate::stdlib::backends::lowering::{lower_arg_named_or_nothing, lower_blocks
 use crate::stdlib::backends::pres::{
     self, BlockPayload, LinkPayload, SpanPayload, SpanStyle, spelling_identity,
 };
-use crate::stdlib::features::refs::{ANCHORS, REF_RESOLUTIONS, Resolution, SiteId};
+use crate::stdlib::features::refs::{ANCHORS, REF_RESOLUTIONS, Resolution, SiteId, own_anchor};
 
 use super::diagnostics::EmptyTerm;
 use super::html::STYLE;
 use super::elements::{
-    DEFTERM, SHOWN_ARG, TERM, TERM_ARG, decide_term,
+    DEFTERM, SHOWN_ARG, TERM, TERM_ARG, decide_term, reads_for_decision,
 };
 use super::lead_in::{LeadIn, stage_lead_in};
 
@@ -107,10 +107,11 @@ impl Lower for DefinitionRule {
         if term.is_none_or(|content| spelling_identity(content.iter()).is_empty()) {
             lw.error(EmptyTerm { what: String::from("defterm") }, node.span().clone());
         }
-        // The anchors table is absent in a registry holding no references
-        // feature: the definition is written with no anchor.
+        // The definition is written with no anchor where its point received none,
+        // where it is inside a synthesized value, and in a registry holding no
+        // references feature.
         let point = PointId { addr: lw.addr(), index: 0 };
-        let anchor = lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from);
+        let anchor = own_anchor(lw, point)?;
         lw.require(&Name::from(STYLE));
         let lead_in = stage_lead_in(&self.lead_in, &node, cx, lw)?;
         let body: Vec<NodeRef<'_, Flm>> =
@@ -192,7 +193,7 @@ impl Lower for TermRule {
         cx: &mut LowerCx<'_>,
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
-        let decision = decide_term(&node);
+        let decision = decide_term(lw, &node)?;
         // The author's text is what this shows in every case, so it is
         // lowered once, before anything is looked up. A text a parse recovery
         // left absent lowers to nothing and is not reported a second time.
@@ -257,10 +258,13 @@ impl Lower for TermRule {
 }
 
 /// The declaration of every rule that writes a term link as [`TermRule`]
-/// does: it reads the references feature's resolutions table optionally and
-/// produces a link or a span.
+/// does: it reads the references feature's resolutions table and tables of
+/// identities optionally and produces a link or a span.
 pub(super) fn term_decl() -> LoweringDecl {
-    LoweringDecl::new().reads_opt(REF_RESOLUTIONS).produces(pres::LINK).produces(pres::SPAN)
+    reads_for_decision(LoweringDecl::new())
+        .reads_opt(REF_RESOLUTIONS)
+        .produces(pres::LINK)
+        .produces(pres::SPAN)
 }
 
 /// The term link's general lowering rule, [`TERM_RULE`], the default on

@@ -1,0 +1,281 @@
+/* FLM supplies the structural styles. Keep the typography and spacing here
+   in its cascade layer, so a document's CSS can override them directly. */
+@layer flm {
+  :root {
+    --record-rule: color-mix(in srgb, var(--record-muted) 40%, white);
+    --record-secondary: color-mix(in srgb, var(--record-accent), var(--record-ink));
+    --record-sans: "Roboto", system-ui, sans-serif;
+    --record-small: .85rem;
+    --record-tight: .35rem;
+    --record-gap: 1.15rem;
+    --record-space: 2rem;
+    --record-label-width: 7rem;
+    --record-number-width: 4rem;
+    --record-heading-number-space: .7em;
+
+    --flm-page-family: "STIX Two Text", serif;
+    --flm-page-color: var(--record-ink);
+    --flm-page-padding: clamp(1rem, 5vw, 2rem);
+    --flm-page-padding-vertical: clamp(1.5rem, 6vw, 4rem);
+    --flm-page-measure: calc(40rem + 2 * var(--flm-page-padding));
+    --flm-block-spacing: .8em;
+    --flm-link-color: var(--record-accent);
+    --flm-link-hover-color: var(--record-secondary);
+    --flm-margin-note-color: var(--record-muted);
+    --record-heading-size: 1.45rem;
+    --record-subheading-size: 1.18rem;
+    --flm-heading-space-above: var(--record-space);
+    --flm-heading-space-below: .8rem;
+    --flm-metadata-title-size: clamp(1.7rem, 1.35rem + 2vw, 2.2rem);
+    --flm-metadata-title-line-height: 1.15;
+    --flm-metadata-title-space-below: 0;
+    --flm-metadata-line-size: 1em;
+    --flm-metadata-line-indent: 0;
+    --flm-metadata-line-space: 0;
+    --flm-metadata-author-detail-size: var(--record-small);
+  }
+
+  /* Reserve the side margins for numbers and notes only when they fit
+     alongside the centered reading column. */
+  body {
+    container: page / inline-size;
+  }
+  .flm-content {
+    --flm-margin-note-column: initial;
+    max-width: var(--flm-page-measure);
+    padding-inline: var(--flm-page-padding);
+    overflow-wrap: anywhere;
+  }
+  @container page (min-width: 60rem) {
+    .flm-content { --flm-margin-note-column: ; }
+  }
+  :target { scroll-margin-block-start: var(--record-gap); }
+  :focus-visible { outline: 2px solid var(--record-accent); outline-offset: .2em; }
+  .flm-pres-link { text-underline-offset: .15em; }
+
+  /* Title, byline and record details. */
+  .record-header, .record-footer {
+    font: var(--record-small)/1.4 var(--record-sans);
+  }
+  .record-header {
+    container-type: inline-size;
+    margin-block-end: var(--record-space);
+    border-block-end: 1px solid var(--record-rule);
+  }
+  .record-header > div { margin-block-end: var(--record-gap); }
+  .record-masthead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--record-tight) 1em;
+    color: var(--record-accent);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+  .record-masthead span {
+    margin-inline-start: auto;
+    color: var(--record-muted);
+    text-transform: none;
+  }
+  .record-masthead:has(+ .record-title) { margin-block-end: var(--record-space); }
+  .record-title .flm-pres-block.flm-metadata-title {
+    font-weight: normal;
+    letter-spacing: -.015em;
+    text-wrap: balance;
+  }
+  .flm-metadata-author { --flm-metadata-line-size: 1rem; }
+  .flm-metadata-author-name { display: inline-block; max-inline-size: 100%; }
+  .record-header .flm-metadata-author sup { line-height: 0; font-size: .7em; }
+  .record-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .15em 1em;
+    margin-block-start: var(--record-tight);
+    color: var(--record-muted);
+    font-size: var(--record-small);
+  }
+
+  .record-fields, .record-abstract, dl.record-contents {
+    display: grid;
+    gap: var(--record-tight) 4%;
+    margin: 0;
+    padding-block: var(--record-gap);
+    border-block-start: 1px solid var(--record-rule);
+  }
+  .record-fields {
+    border-color: var(--record-accent);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .record-abstract + dl.record-contents {
+    border-block-start: 0;
+    padding-block-start: 0;
+  }
+  .record-field, .record-abstract, dl.record-contents {
+    display: grid;
+    grid-template-columns: var(--record-label-width) minmax(0, 1fr);
+    column-gap: 0;
+  }
+  .record-header dt { color: var(--record-muted); padding-inline-end: .75em; }
+  .record-header dd { margin: 0; }
+  .record-abstract dd, dl.record-contents dd {
+    font: 0.85rem/1.55 var(--flm-page-family);
+  }
+  .record-footer {
+    margin-block-start: var(--record-space);
+    padding-block-start: var(--record-gap);
+    border-block-start: 1px solid var(--record-rule);
+    color: var(--record-muted);
+  }
+  @container (width < 35rem) {
+    .record-fields { grid-template-columns: 1fr; }
+  }
+  @container (width < 28rem) {
+    .record-abstract, dl.record-contents { grid-template-columns: 1fr; }
+    .record-field { grid-template-columns: min(40%, var(--record-label-width)) 1fr; }
+    .record-masthead:has(+ .record-title) { margin-block-end: var(--record-gap); }
+  }
+
+  /* Navigation and headings. */
+  .record-contents { --flm-toc-space-below: 0; }
+  dl.record-contents { --flm-list-entry-spacing: 0; }
+  details.record-contents {
+    margin-block-end: var(--record-space);
+    background-color: color-mix(in srgb, var(--record-muted) 7%, white);
+    line-height: 1.5;
+  }
+  .record-contents summary {
+    cursor: pointer;
+    padding: .65rem var(--record-gap);
+    font-family: var(--record-sans);
+    font-weight: bold;
+  }
+  /* Draw the arrow here: the size of the browser's own marker varies. */
+  .record-contents summary { list-style: none; }
+  .record-contents summary::-webkit-details-marker { display: none; }
+  .record-contents summary::before {
+    content: "";
+    display: inline-block;
+    margin-inline-end: .4em;
+    vertical-align: .06em;
+    border-block: .3em solid transparent;
+    border-inline-start: .5em solid var(--record-accent);
+  }
+  .record-contents[open] > summary::before { rotate: 90deg; }
+  .flm-toc-entry-number { color: var(--record-accent); }
+  details.record-contents .flm-toc {
+    margin-block-start: 0;
+    padding: 0 var(--record-gap) var(--record-gap);
+    font-size: .92rem;
+  }
+  .record-contents .flm-pres-link[data-flm-kind~="toc"] {
+    --flm-link-color: var(--record-ink);
+    display: block;
+  }
+  /* Hang numbers in the padding so wrapped lines align with the title. */
+  .record-contents li { --record-number-width: 1.5em; }
+  .record-contents li li { --record-number-width: 2.3em; }
+  .record-contents li li li { --record-number-width: 3.2em; }
+  .record-contents .flm-pres-link:has(> .flm-toc-entry-number) {
+    padding-inline-start: var(--record-number-width);
+  }
+  .record-contents .flm-toc-entry-number {
+    margin-inline-start: calc(-1 * var(--record-number-width));
+    margin-inline-end: .1em;
+    padding-inline-end: .4em;
+  }
+
+  /* Reset FLM's absolute-level sizes and italics before styling by depth. */
+{% set top = tables["flm.html.effective-settings"].root_heading_level %}
+  .flm-pres-block--heading[data-flm-level] {
+    font-family: var(--record-sans);
+    font-size: 1rem;
+    font-style: normal;
+    text-wrap: balance;
+  }
+  /* Let the heading set the gap even when the paragraph margin is larger. */
+  .flm-pres-block--heading + .flm-pres-par { margin-block-start: 0; }
+  .flm-pres-block--heading[data-flm-level="{{ top }}"] {
+    font-size: var(--record-heading-size);
+  }
+  .flm-pres-block--heading[data-flm-level="{{ top + 1 }}"] {
+    --flm-heading-space-above: 1.6rem;
+    --flm-heading-space-below: .6rem;
+    font-size: var(--record-subheading-size);
+    color: var(--record-secondary);
+  }
+  .flm-pres-block--heading[data-flm-level="{{ top + 2 }}"] {
+    --flm-heading-space-above: var(--record-gap);
+    --flm-heading-space-below: var(--record-tight);
+  }
+
+  /* Deeper headings run into the following paragraph when there is one. */
+  .flm-pres-block--heading:not(
+    [data-flm-level="{{ top }}"], [data-flm-level="{{ top + 1 }}"], [data-flm-level="{{ top + 2 }}"]
+  ) {
+    --flm-heading-space-above: var(--flm-block-spacing);
+    --flm-heading-space-below: var(--record-tight);
+    font-family: var(--flm-page-family);
+
+    &:has(+ .flm-pres-par) {
+      display: inline;
+      line-height: inherit;
+      margin-inline-end: .25em;
+      text-wrap: wrap;
+      & + .flm-pres-par { display: inline; }
+      /* Keep consecutive run-in paragraphs on separate lines. */
+      & + .flm-pres-par::after {
+        content: "";
+        display: block;
+        margin-block-end: var(--flm-block-spacing);
+      }
+    }
+  }
+
+  /* The number of a heading and its title are two spans with nothing between
+     them: the number keeps the distance. */
+  .flm-heading-number {
+    margin-inline-end: var(--record-heading-number-space);
+    color: var(--record-accent);
+  }
+  @container page (min-width: 50rem) {
+    .record-margin-numbers .flm-pres-block--heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+    }
+    /* The title takes the whole line, so the number stands to its left, in
+       the margin. */
+    .record-margin-numbers .flm-pres-block--heading .flm-heading-number {
+      display: inline-block;
+      flex: none;
+      white-space: nowrap;
+    }
+    .record-margin-numbers .flm-pres-block--heading .flm-heading-title {
+      flex: 0 0 100%;
+      min-width: 0;
+    }
+  }
+
+  /* Statements, proofs, equations and references. */
+  .flm-theorems-theorem { font-style: normal; }
+  .flm-theorems-theorem[data-flm-kind~="theoremlike"] { font-style: italic; }
+  .flm-theorems-theorem-heading,
+  :is([data-flm-kind~="theoremlike"]) [data-flm-style="emph"] {
+    font-style: normal;
+  }
+  .flm-theorems-theorem:not([data-flm-kind~="prooflike"]) > .flm-pres-par
+      > .flm-theorems-theorem-heading > .flm-theorems-name {
+    color: var(--record-accent);
+  }
+  .flm-theorems-theorem-closing--mark {
+    float: inline-end;
+    color: var(--record-accent);
+  }
+  .flm-math-formula {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+  span.flm-math-formula[data-flm-display="display"] { display: block; }
+  .flm-pres-span[data-flm-style="monospace"] { font-family: var(--flm-verbatim-family, monospace); }
+  .flm-citations-bibliography, [role="doc-endnotes"] { font-size: .92rem; }
+}

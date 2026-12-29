@@ -66,7 +66,10 @@
       "styles": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/CounterStyleDecl"
+          "$ref": "#/$defs/CounterStyleDecl",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The replacement counter styles. Each entry is used in place of the\ncounter style declared with the same name.\n\nIn settings data, the fields missing from an entry take the defaults\nof `CounterStyleDecl::new`, and not the values of the declared\ncounter style.",
         "x-flm-bind": "registry",
@@ -178,7 +181,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -731,7 +734,7 @@
         "additionalProperties": {
           "$ref": "#/$defs/SafeLabelMode"
         },
-        "description": "Per label type (`sec`, `eq`), how its labels are written; a type not\nlisted is `Safe`. Empty by default. A label\nwith no type belongs to none of these and is always written by its\nsafe label.\n\n**You own this: a type set to `Raw`.** Its labels\nare written as the document spelled them instead of as a generated\nsafe label. You must ensure that those labels are spellings LaTeX can\ncarry through its auxiliary file: a label holding a character LaTeX\ntreats specially cannot be read back, which the safe labels exist to\navoid.",
+        "description": "Per label type (`sec`, `eq`), how its labels are written; a type not\nlisted is `Safe`. Empty by default. A label\nwith no type belongs to none of these and is always written by its\nsafe label.\n\n**You own this: a type set to `Raw`.** Its labels\nare written as the text form of\ntheir identities instead of as generated safe labels: under the standard\nrule, the labels themselves. You must ensure that those labels are\nspellings LaTeX can carry through its auxiliary file: a label holding a\ncharacter LaTeX treats specially cannot be read back, which the safe\nlabels exist to avoid. Where another rule gives the identities a scope,\nthe scope is written too, and must also be text that LaTeX can carry.",
         "x-flm-bind": "render"
       },
       "protect": {
@@ -951,7 +954,7 @@
             "additionalProperties": {
               "$ref": "#/$defs/SafeLabelMode"
             },
-            "description": "Per label type (`sec`, `eq`), how its labels are written; a type not\nlisted is `Safe`. Empty by default. A label\nwith no type belongs to none of these and is always written by its\nsafe label.\n\n**You own this: a type set to `Raw`.** Its labels\nare written as the document spelled them instead of as a generated\nsafe label. You must ensure that those labels are spellings LaTeX can\ncarry through its auxiliary file: a label holding a character LaTeX\ntreats specially cannot be read back, which the safe labels exist to\navoid."
+            "description": "Per label type (`sec`, `eq`), how its labels are written; a type not\nlisted is `Safe`. Empty by default. A label\nwith no type belongs to none of these and is always written by its\nsafe label.\n\n**You own this: a type set to `Raw`.** Its labels\nare written as the text form of\ntheir identities instead of as generated safe labels: under the standard\nrule, the labels themselves. You must ensure that those labels are\nspellings LaTeX can carry through its auxiliary file: a label holding a\ncharacter LaTeX treats specially cannot be read back, which the safe\nlabels exist to avoid. Where another rule gives the identities a scope,\nthe scope is written too, and must also be text that LaTeX can carry."
           },
           "protect": {
             "type": "boolean",
@@ -971,10 +974,10 @@
           {
             "type": "string",
             "const": "raw",
-            "description": "The label as the document wrote it (`sec:intro`), byte for byte; no\nsafe label is allocated for it."
+            "description": "The text form of the label's\nidentity, which is the label itself, `sec:intro`, under the standard\nrule; no safe label is allocated for it."
           }
         ],
-        "description": "How the recomposed LaTeX writes the labels of one label type: by their\nsafe label, or as the document wrote them."
+        "description": "How the recomposed LaTeX writes the labels of one label type: by their\nsafe label, or by the text form of their identity."
       }
     }
   },
@@ -985,9 +988,12 @@
       "headings": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/HeadingDecl"
+          "$ref": "#/$defs/HeadingDecl",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
-        "description": "The heading kinds. The default is the five heading kinds `section`,\n`subsection`, `subsubsection`, `paragraph` and `subparagraph`.",
+        "description": "The heading kinds. The default is the five heading kinds `section`,\n`subsection`, `subsubsection`, `paragraph` and `subparagraph`, and the\nheading kind `backmatter`.",
         "x-flm-bind": "registry",
         "default": {
           "section": {
@@ -1118,6 +1124,25 @@
               "topic"
             ],
             "anchor_prefix": "sec"
+          },
+          "backmatter": {
+            "docs": "",
+            "level": 1,
+            "counter": null,
+            "style": null,
+            "within": null,
+            "number_format": {
+              "formats": "#{arabic}"
+            },
+            "title_number_format": "#{number}. ",
+            "skip_toc": false,
+            "run_in": false,
+            "ref_kind": "section",
+            "label_types": [
+              "sec",
+              "topic"
+            ],
+            "anchor_prefix": "sec"
           }
         },
         "x-flm-marks": [
@@ -1128,9 +1153,12 @@
       "commands": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/HeadingCommand"
+          "$ref": "#/$defs/HeadingCommand",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
-        "description": "The heading commands. The default is one heading command for each of the\nfive default heading kinds, with the name of the heading kind.",
+        "description": "The heading commands. The default is one heading command for each of the\nfive default heading kinds `section` to `subparagraph`, with the name of\nthe heading kind. The heading kind `backmatter` has no\ncommand.",
         "x-flm-bind": "registry",
         "default": {
           "section": {
@@ -1186,14 +1214,14 @@
             "additionalProperties": {
               "$ref": "#/$defs/HeadingDecl"
             },
-            "description": "The heading kinds. The default is the five heading kinds `section`,\n`subsection`, `subsubsection`, `paragraph` and `subparagraph`."
+            "description": "The heading kinds. The default is the five heading kinds `section`,\n`subsection`, `subsubsection`, `paragraph` and `subparagraph`, and the\nheading kind `backmatter`."
           },
           "commands": {
             "type": "object",
             "additionalProperties": {
               "$ref": "#/$defs/HeadingCommand"
             },
-            "description": "The heading commands. The default is one heading command for each of the\nfive default heading kinds, with the name of the heading kind."
+            "description": "The heading commands. The default is one heading command for each of the\nfive default heading kinds `section` to `subparagraph`, with the name of\nthe heading kind. The heading kind `backmatter` has no\ncommand."
           },
           "numbering": {
             "$ref": "#/$defs/HeadingNumbering",
@@ -1201,7 +1229,7 @@
             "default": "nothing-numbered"
           }
         },
-        "description": "The configuration of the `headings` feature. It contains the heading\nkinds (`HeadingDecl`), the heading commands (`HeadingCommand`), and the\nsetting `numbering`, with which the heading kinds\nthat are numbered are selected.\n\nA program passes the configuration to `Headings::new`, or to\n`StdlibConfig::headings`. The\nconfiguration is fixed when the registry is built (see settings, options and\nconfiguration).\n\nThe default configuration, `HeadingsConfig::new`, contains the five heading\nkinds `section`, `subsection`, `subsubsection`, `paragraph` and `subparagraph`\nat the levels 1 to 5, and one heading command with the same name for each\nheading kind. No heading kind is numbered by default. The submodule\n`numbers` describes the counters and the number formats of these heading\nkinds.\n\nWhen the registry is built, the `headings` feature checks the configuration\nwith `HeadingsConfig::validate`, and the registry build fails if the check\nfails. A heading kind without a heading command is accepted. No document can\nwrite a heading of such a kind, but a program can create one, for instance in\na stage."
+        "description": "The configuration of the `headings` feature. It contains the heading\nkinds (`HeadingDecl`), the heading commands (`HeadingCommand`), and the\nsetting `numbering`, with which the heading kinds\nthat are numbered are selected.\n\nA program passes the configuration to `Headings::new`, or to\n`StdlibConfig::headings`. The\nconfiguration is fixed when the registry is built (see settings, options and\nconfiguration).\n\nThe default configuration, `HeadingsConfig::new`, contains the five heading\nkinds `section`, `subsection`, `subsubsection`, `paragraph` and `subparagraph`\nat the levels 1 to 5, with one heading command with the same name for each,\nand the heading kind `backmatter` at the level 1, which has no\nheading command and no counter. No heading kind is numbered by default. The\nsubmodule `numbers` describes the counters and the number formats of these\nheading kinds.\n\nWhen the registry is built, the `headings` feature checks the configuration\nwith `HeadingsConfig::validate`, and the registry build fails if the check\nfails. A heading kind without a heading command is accepted: no document can\nwrite a heading of such a kind, but a program can create one with\n`heading_node`, for instance in a stage."
       },
       "HeadingDecl": {
         "type": "object",
@@ -1425,7 +1453,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -1530,7 +1558,10 @@
       "environments": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/ListKind"
+          "$ref": "#/$defs/ListKind",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The list kinds, by environment name.",
         "default": {
@@ -1727,13 +1758,16 @@
     }
   },
   "xnotes": {
-    "description": "The kinds of xnote (notes set apart from the running text, such as footnotes): for each kind, its commands, the words a reference writes, its label type, whether it is numbered, its number and mark templates, where its notes are shown, how its content is laid out, the title of its list, the text of the link back to the mark and the LaTeX command it is handed to. Fixed when the registry is built: it cannot vary per document or per render.",
+    "description": "The kinds of xnote (notes set apart from the running text, such as footnotes): for each kind, its commands, the words a reference writes, its label type, whether it is numbered, its number and mark templates, where its notes are shown, how its content is laid out, the heading of its list (`heading_title`, or null for no heading, `heading_kind`, `heading_labels` and `document_heading`), the text of the link back to the mark and the LaTeX command it is handed to. Fixed when the registry is built: it cannot vary per document or per render.",
     "type": "object",
     "properties": {
       "kinds": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/XnoteKind"
+          "$ref": "#/$defs/XnoteKind",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The xnote kinds, in the order in which their lists are placed.",
         "x-flm-bind": "registry",
@@ -1766,8 +1800,10 @@
             },
             "placement": "list",
             "layout": "inline-or-blocks",
-            "title": "Footnotes",
-            "title_level": 2,
+            "heading_title": "Footnotes",
+            "heading_kind": "backmatter",
+            "heading_labels": [],
+            "document_heading": false,
             "backlink": "↩"
           }
         },
@@ -1775,6 +1811,12 @@
           "merge-object-key-values",
           "remove-key-when-value-is-false"
         ]
+      },
+      "print_command": {
+        "type": "boolean",
+        "description": "Whether the command `\\printxnotes` is a command of the language;\n`false` by default, and the command is then unknown.\n\n`\\printxnotes` shows, where it is written, the list of every xnote kind\nthat has a list, in the order of the kinds; `\\printxnotes[<names>]`\nshows the lists of the kinds that its optional argument names,\nseparated by commas, in the order written. A list that the author\nplaces in this way is written there, as part of the document's\ncontent, and a template does not place it. The command is declared\nonly in a registry that has the `pieces` feature.",
+        "default": false,
+        "x-flm-bind": "registry"
       }
     },
     "additionalProperties": false,
@@ -1789,9 +1831,14 @@
               "$ref": "#/$defs/XnoteKind"
             },
             "description": "The xnote kinds, in the order in which their lists are placed."
+          },
+          "print_command": {
+            "type": "boolean",
+            "description": "Whether the command `\\printxnotes` is a command of the language;\n`false` by default, and the command is then unknown.\n\n`\\printxnotes` shows, where it is written, the list of every xnote kind\nthat has a list, in the order of the kinds; `\\printxnotes[<names>]`\nshows the lists of the kinds that its optional argument names,\nseparated by commas, in the order written. A list that the author\nplaces in this way is written there, as part of the document's\ncontent, and a template does not place it. The command is declared\nonly in a registry that has the `pieces` feature.",
+            "default": false
           }
         },
-        "description": "The configuration of the `XnotesFeature`: the xnote\nkinds an author writes, in the order in which their lists are placed after\nthe content.\n\nThe default (`XnotesConfig::new`) declares one xnote kind,\n`XnoteKind::footnote`: `\\footnote{…}`, numbered, listed after the\ncontent under the heading `Footnotes`. A second xnote kind is added by\nconfiguration, with no new syntax:\n\n`XnotesFeature::new` takes this value; the\nstandard features carry it as\n`StdlibConfig::xnotes`. It is a\nfeature's configuration: fixed when the registry is built, before any\ndocument is parsed (see settings, options and\nconfiguration),\nbecause the commands are part of the language, whether an xnote is a block\nis decided before a document's trees are frozen (no longer changed; see\nfrozen\ntrees),\nand the counters and\ncounter styles the feature declares depend on it. The feature therefore\nadds `digest_bytes` to the registry digest,\nthe fingerprint that decides whether a cached result may be reused.\n\nThe configuration is checked when the registry is built\n(`XnotesConfig::validate`): every xnote kind on its own\n(`XnoteKind::validate`), then two kinds of one name, two kinds sharing a\ncommand, and two kinds sharing a label type are refused. A kind with no\ncommand is accepted; no author can write its xnotes. A kind that another\nfeature contributes (`contribute_kind`) is\nchecked on its own only: nothing refuses that it shares a label type with\na configured kind."
+        "description": "The configuration of the `XnotesFeature`: the xnote\nkinds an author writes, in the order in which their lists are placed after\nthe content, and whether the command `\\printxnotes` places them elsewhere\n(`print_command`).\n\nThe default (`XnotesConfig::new`) declares one xnote kind,\n`XnoteKind::footnote`: `\\footnote{…}`, numbered, listed after the\ncontent under the heading `Footnotes`. A second xnote kind is added by\nconfiguration, with no new syntax:\n\n`XnotesFeature::new` takes this value; the\nstandard features carry it as\n`StdlibConfig::xnotes`. It is a\nfeature's configuration: fixed when the registry is built, before any\ndocument is parsed (see settings, options and\nconfiguration),\nbecause the commands are part of the language, whether an xnote is a block\nis decided before a document's trees are frozen (no longer changed; see\nfrozen\ntrees),\nand the counters and\ncounter styles the feature declares depend on it. The feature therefore\nadds `digest_bytes` to the registry digest,\nthe fingerprint that decides whether a cached result may be reused.\n\nThe configuration is checked when the registry is built\n(`XnotesConfig::validate`): every xnote kind on its own\n(`XnoteKind::validate`), then two kinds of one name, two kinds sharing a\ncommand, and two kinds sharing a label type are refused. A kind with no\ncommand is accepted; no author can write its xnotes. A kind that another\nfeature contributes (`contribute_kind`) is\nchecked on its own only: nothing refuses that it shares a label type with\na configured kind."
       },
       "XnoteKind": {
         "type": "object",
@@ -1852,22 +1899,30 @@
             "$ref": "#/$defs/ArgLayout",
             "description": "How the content argument is laid out:\n`InlineOrBlocks` by default, which makes\na note written on one run inline content and one holding a blank line\nor a block paragraphs. `Inline` refuses a blank\nline in the note, as every inline argument does.\n`Blocks` makes every note paragraphs, even an\nempty one: with it, an in-place xnote is always a block of its own,\n`\\footnote{}` included."
           },
-          "title": {
+          "heading_title": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The heading placed above the kind's list, as FLM text; `None` for no\nheading. The constructors set the plural word, capitalized and without\nthe non-breaking space (`Footnotes`).\n\nThe title is compiled when the registry is built, and a title that is\nnot valid FLM fails the build. It is read in the language of a counter\nstyle's number template, with no placeholder available: `#` starts a\nplaceholder there, so a literal `#` is written `\\#` or `##`, and a\nplaceholder such as `#{n}` fails the build.",
+            "description": "The title of the heading of the kind's list, as FLM text; `None` for\nno heading, in either form. The constructors set the plural word,\ncapitalized and without the non-breaking space (`Footnotes`).\n\nWith `document_heading` false, the\ntitle is written with the list, when the list has entries, at the\nlevel of the heading kind; it has no\nnumber, no anchor and no label, and no table of contents lists it. With\n`document_heading` true, it is the title of a heading of the document.\n\nThe title is compiled when the registry is built, and a title that is\nnot valid FLM fails the build. It is read in the language of a counter\nstyle's number template, with no placeholder available: `#` starts a\nplaceholder there, so a literal `#` is written `\\#` or `##`, and a\nplaceholder such as `#{n}` fails the build. A title requires the\n`headings` feature: in a registry without it, the build fails unless\nthe title is `None`.",
             "x-flm-marks": [
               "markup"
             ]
           },
-          "title_level": {
-            "type": "integer",
-            "format": "uint8",
-            "minimum": 0,
-            "maximum": 255,
-            "description": "The level of the heading above the list, counted from zero like every\nheading level; 2 by default."
+          "heading_kind": {
+            "type": "string",
+            "description": "The name of the heading kind of the heading of the kind's list, a\nheading kind of the `headings` feature: `backmatter` by default\n(`BACKMATTER`). The title of the list has the level of the heading\nkind; a document heading is a heading of the kind in every respect. The\nnumbering and the listing in a table of contents that the heading kind\nstates apply to a document heading alone."
+          },
+          "heading_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The labels of the document heading of the kind's list, each written\n`type:label`, of a type that the heading\nkind accepts; none by default. Labels require\n`document_heading`: the title of a list\nhas no label."
+          },
+          "document_heading": {
+            "type": "boolean",
+            "description": "Whether the heading of the kind's list is a heading of the document:\n`false` by default, and the heading is then the title of the list.\n\nWith `true`, the node that stands for the list in a tree of the\ndocument holds a heading of the heading kind,\nwith the title and the labels. The heading is always present, also\nabove a list with no entry. Its number, its anchor, its labels and its\nline in the table of contents are those of any heading of its kind,\nwhere the list stands: after the content, or at the use of\n`\\printxnotes` that shows the list. The list is then shown without its\ntitle. It has no effect for a kind shown in place, which has no list."
           },
           "backlink": {
             "type": "string",
@@ -1884,7 +1939,7 @@
         "required": [
           "words"
         ],
-        "description": "One xnote kind: one way of being an xnote, a piece of text set apart from\nthe running text (the footnotes written `\\footnote{…}`, the side notes a\nconfiguration adds, the notes another feature's elements carry; see the\nmodule documentation of the feature).\n\nAn xnote kind states, field by field:\n\n- `name`: what the kind is called, `footnote`. It is\n  made of ASCII letters only, because other names are derived from it: the\n  counter `flm.xnotes.<name>`, the list element, the LaTeX\n  command `\\flmXN<name>`.\n- `commands`: the commands with which an author\n  writes an xnote of the kind, without the backslash: `footnote`. Empty for\n  a kind that no author writes, which another feature contributes through\n  the service slot of xnote kinds\n  (`contribute_kind`).\n- `words`: the words a reference writes before an\n  xnote's number, `Footnote~` before one number and `Footnotes~` before\n  several. `\\ref{fn:x}` prints them (`Footnote~1`); the default title of\n  the list is made from them; and the accessible name of the link from a\n  mark to its xnote begins with them.\n- `label_type`: the only label type that an\n  xnote of the kind accepts, `fn` in `\\label{fn:x}`; also the prefix of\n  its anchors in the output (`fn-1`, `fnref--1kzmq`). It is made of ASCII\n  letters only, like the name, so that it can be written as the label type\n  of a `\\label` and begin an anchor.\n- `numbered`: whether the kind's xnotes are\n  counted, in document order, in a counter of the kind's own. A reference\n  to a numbered xnote shows its number; a reference to an unnumbered xnote\n  shows its content where that content is inline, and otherwise its label.\n- `number_format`: how a reference writes the\n  number of a numbered kind's xnote, `#{arabic}`.\n- `within`: the counter within which a numbered kind\n  is numbered, `None` for numbering through the whole document.\n- `mark`: what is shown in the running text where an\n  xnote was written. For a numbered kind it is a number template,\n  `#{arabic}` by default, and the mark is the xnote's number written\n  through it; for an unnumbered kind it is a fixed mark, a template with no\n  number placeholder (`*`, `\\dag`), or empty for no mark. In both cases\n  the template is FLM text, compiled when the registry is built.\n- `placement`: listed after the content, or shown\n  in place (`XnotePlacement`).\n- `layout`: how the content argument is laid out:\n  inferred from what the author wrote by default, or fixed.\n- `title` and `title_level`:\n  the heading placed above the kind's list, and its level.\n- `backlink`: the text of the link from the entry\n  of a listed xnote back to its mark, `↩`.\n- `latex_command`: the LaTeX command to which\n  the style file's default definition of `\\flmXN<name>` passes the xnote\n  (`footnote`), a command of the author's LaTeX that the author's own\n  preamble may redefine."
+        "description": "One xnote kind: one way of being an xnote, a piece of text set apart from\nthe running text (the footnotes written `\\footnote{…}`, the side notes a\nconfiguration adds, the notes another feature's elements carry; see the\nmodule documentation of the feature).\n\nAn xnote kind states, field by field:\n\n- `name`: what the kind is called, `footnote`. It is\n  made of ASCII letters only, because other names are derived from it: the\n  counter `flm.xnotes.<name>`, the list element, the LaTeX\n  command `\\flmXN<name>`.\n- `commands`: the commands with which an author\n  writes an xnote of the kind, without the backslash: `footnote`. Empty for\n  a kind that no author writes, which another feature contributes through\n  the service slot of xnote kinds\n  (`contribute_kind`).\n- `words`: the words a reference writes before an\n  xnote's number, `Footnote~` before one number and `Footnotes~` before\n  several. `\\ref{fn:x}` prints them (`Footnote~1`); the default title of\n  the list is made from them; and the accessible name of the link from a\n  mark to its xnote begins with them.\n- `label_type`: the only label type that an\n  xnote of the kind accepts, `fn` in `\\label{fn:x}`; also the prefix of\n  its anchors in the output (`fn-1`, `fnref--1kzmq`). It is made of ASCII\n  letters only, like the name, so that it can be written as the label type\n  of a `\\label` and begin an anchor.\n- `numbered`: whether the kind's xnotes are\n  counted, in document order, in a counter of the kind's own. A reference\n  to a numbered xnote shows its number; a reference to an unnumbered xnote\n  shows its content where that content is inline, and otherwise its label.\n- `number_format`: how a reference writes the\n  number of a numbered kind's xnote, `#{arabic}`.\n- `within`: the counter within which a numbered kind\n  is numbered, `None` for numbering through the whole document.\n- `mark`: what is shown in the running text where an\n  xnote was written. For a numbered kind it is a number template,\n  `#{arabic}` by default, and the mark is the xnote's number written\n  through it; for an unnumbered kind it is a fixed mark, a template with no\n  number placeholder (`*`, `\\dag`), or empty for no mark. In both cases\n  the template is FLM text, compiled when the registry is built.\n- `placement`: listed after the content, or shown\n  in place (`XnotePlacement`).\n- `layout`: how the content argument is laid out:\n  inferred from what the author wrote by default, or fixed.\n- `heading_title`,\n  `heading_kind`,\n  `heading_labels` and\n  `document_heading`: the heading of the\n  kind's list, its heading kind, its labels, and whether it is a heading of\n  the document (see the heading of a\n  list).\n- `backlink`: the text of the link from the entry\n  of a listed xnote back to its mark, `↩`.\n- `latex_command`: the LaTeX command to which\n  the style file's default definition of `\\flmXN<name>` passes the xnote\n  (`footnote`), a command of the author's LaTeX that the author's own\n  preamble may redefine."
       },
       "PrefixWords": {
         "type": "object",
@@ -1939,7 +1994,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -2163,7 +2218,10 @@
       "classes": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/TheoremClass"
+          "$ref": "#/$defs/TheoremClass",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The theorem classes, by name.",
         "default": {
@@ -2198,7 +2256,10 @@
       "kinds": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/TheoremKind"
+          "$ref": "#/$defs/TheoremKind",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The theorem kinds, by environment name.",
         "default": {
@@ -2819,7 +2880,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -2846,7 +2907,10 @@
       "environments": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/QuoteEnvironment"
+          "$ref": "#/$defs/QuoteEnvironment",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The quote environments, by name.",
         "default": {
@@ -2973,7 +3037,10 @@
       "annotators": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/Annotator"
+          "$ref": "#/$defs/Annotator",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The annotators, in order: the first is annotator 0. In settings, a map\nfrom each annotator's command name to its other fields.",
         "x-flm-bind": "registry",
@@ -3292,7 +3359,10 @@
       "types": {
         "type": "object",
         "additionalProperties": {
-          "$ref": "#/$defs/FloatType"
+          "$ref": "#/$defs/FloatType",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
         },
         "description": "The float types, in order; no two have the same name. In settings, a\nmap from each type's name to its fields.",
         "x-flm-bind": "registry",
@@ -3464,7 +3534,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -3552,7 +3622,7 @@
     }
   },
   "citations": {
-    "description": "Where the citation entries are shown (`placement`: `listed` after the content, or `in-place` in the citation marks), how a citation mark shows its numbers (`mark`: `bracketed` or `superscript`), the citation counter style (`style`: the number format, the delimiters, the texts joining several numbers, whether consecutive numbers make a range, and the words `\\R` writes), the heading above the list of cited works (`heading_title`, or null for no heading, and `heading_level`), and the text written between the numbers and a note (`note_separator`). Fixed when the registry is built: it cannot vary per document or per render.",
+    "description": "Where the citation entries are shown (`placement`: `listed` after the content, or `in-place` in the citation marks), how a citation mark shows its numbers (`mark`: `bracketed` or `superscript`), the citation counter style (`style`: the number format, the delimiters, the texts joining several numbers, whether consecutive numbers make a range, and the words `\\R` writes), the heading of the list of cited works (`heading_title`, or null for no heading, `heading_kind`, `heading_labels` and `document_heading`), the text written between the numbers and a note (`note_separator`), and whether the command `\\printbibliography` shows the list where it is written (`print_command`). Fixed when the registry is built: it cannot vary per document or per render.",
     "type": "object",
     "properties": {
       "placement": {
@@ -3622,20 +3692,32 @@
           "string",
           "null"
         ],
-        "description": "The title of the heading above the list of cited works, as FLM text:\n`References` by default; `None` for a list with no heading above it\n(`without_heading`).",
+        "description": "The title of the heading of the list of cited works, as FLM text:\n`References` by default; `None` for no heading, in either form\n(`without_heading`).\n\nWith `document_heading` false,\nthe title is written with the list, when the list has entries, at the\nlevel of the heading kind; it has no\nnumber, no anchor and no label, and no table of contents lists it. With\n`document_heading` true, it is the title of a heading of the document.\nThe title is compiled when the registry is built. A title requires the\n`headings` feature: in a registry without it, the build fails unless\nthe title is `None`.",
         "default": "References",
         "x-flm-bind": "registry",
         "x-flm-marks": [
           "markup"
         ]
       },
-      "heading_level": {
-        "type": "integer",
-        "format": "uint8",
-        "minimum": 0,
-        "maximum": 255,
-        "description": "The level of the heading above the list of cited works, counted from\nzero like every heading level; 2 by default, the level of the heading\nabove a list of footnotes. The feature passes it to the heading\nunchanged, and accepts every value. It has no effect on a list with no\nheading.",
-        "default": 2,
+      "heading_kind": {
+        "type": "string",
+        "description": "The name of the heading kind of the heading of the list of cited\nworks, a heading kind of the `headings` feature: `backmatter` by\ndefault (`BACKMATTER`). The title of the list has the level of the\nheading kind; a document heading is a heading of the kind in every\nrespect. The numbering and the listing in a table of contents that the\nheading kind states apply to a document heading alone.",
+        "default": "backmatter",
+        "x-flm-bind": "registry"
+      },
+      "heading_labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The labels of the document heading of the list of cited works, each\nwritten `type:label`, of a type that the heading\nkind accepts; none by default. Labels\nrequire `document_heading`: the\ntitle of a list has no label.",
+        "default": [],
+        "x-flm-bind": "registry"
+      },
+      "document_heading": {
+        "type": "boolean",
+        "description": "Whether the heading of the list of cited works is a heading of the\ndocument: `false` by default, and the heading is then the title of the\nlist.\n\nWith `true`, the node that stands for the list in a tree of the\ndocument holds a heading of the heading\nkind, with the title and the labels.\nThe heading is always present, also above a list with no entry. Its\nnumber, its anchor, its labels and its line in the table of contents\nare those of any heading of its kind, where the list stands: after the\ncontent, or at the use of `\\printbibliography`. The list is then shown\nwithout its title. It has no effect under the in-place placement, which\nhas no list.",
+        "default": false,
         "x-flm-bind": "registry"
       },
       "note_separator": {
@@ -3646,6 +3728,12 @@
         "x-flm-marks": [
           "markup"
         ]
+      },
+      "print_command": {
+        "type": "boolean",
+        "description": "Whether the command `\\printbibliography` is a command of the language;\n`false` by default, and the command is then unknown.\n\n`\\printbibliography`, which takes no argument, shows the list of cited\nworks where it is written: the whole list of the document, the works\ncited after the command included. A list that the author places in\nthis way is written there, as part of the document's content, and a\ntemplate does not place it. Under the in-place placement, the command\nshows nothing. The command is declared only in a registry that has the\n`pieces` feature.",
+        "default": false,
+        "x-flm-bind": "registry"
       }
     },
     "additionalProperties": false,
@@ -3718,24 +3806,39 @@
               "string",
               "null"
             ],
-            "description": "The title of the heading above the list of cited works, as FLM text:\n`References` by default; `None` for a list with no heading above it\n(`without_heading`).",
+            "description": "The title of the heading of the list of cited works, as FLM text:\n`References` by default; `None` for no heading, in either form\n(`without_heading`).\n\nWith `document_heading` false,\nthe title is written with the list, when the list has entries, at the\nlevel of the heading kind; it has no\nnumber, no anchor and no label, and no table of contents lists it. With\n`document_heading` true, it is the title of a heading of the document.\nThe title is compiled when the registry is built. A title requires the\n`headings` feature: in a registry without it, the build fails unless\nthe title is `None`.",
             "default": "References"
           },
-          "heading_level": {
-            "type": "integer",
-            "format": "uint8",
-            "minimum": 0,
-            "maximum": 255,
-            "description": "The level of the heading above the list of cited works, counted from\nzero like every heading level; 2 by default, the level of the heading\nabove a list of footnotes. The feature passes it to the heading\nunchanged, and accepts every value. It has no effect on a list with no\nheading.",
-            "default": 2
+          "heading_kind": {
+            "type": "string",
+            "description": "The name of the heading kind of the heading of the list of cited\nworks, a heading kind of the `headings` feature: `backmatter` by\ndefault (`BACKMATTER`). The title of the list has the level of the\nheading kind; a document heading is a heading of the kind in every\nrespect. The numbering and the listing in a table of contents that the\nheading kind states apply to a document heading alone.",
+            "default": "backmatter"
+          },
+          "heading_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The labels of the document heading of the list of cited works, each\nwritten `type:label`, of a type that the heading\nkind accepts; none by default. Labels\nrequire `document_heading`: the\ntitle of a list has no label.",
+            "default": []
+          },
+          "document_heading": {
+            "type": "boolean",
+            "description": "Whether the heading of the list of cited works is a heading of the\ndocument: `false` by default, and the heading is then the title of the\nlist.\n\nWith `true`, the node that stands for the list in a tree of the\ndocument holds a heading of the heading\nkind, with the title and the labels.\nThe heading is always present, also above a list with no entry. Its\nnumber, its anchor, its labels and its line in the table of contents\nare those of any heading of its kind, where the list stands: after the\ncontent, or at the use of `\\printbibliography`. The list is then shown\nwithout its title. It has no effect under the in-place placement, which\nhas no list.",
+            "default": false
           },
           "note_separator": {
             "type": "string",
             "description": "The text written between a group's numbers and its note, as FLM text:\n`; ` by default, as in `[1; Thm 4]`.",
             "default": "; "
+          },
+          "print_command": {
+            "type": "boolean",
+            "description": "Whether the command `\\printbibliography` is a command of the language;\n`false` by default, and the command is then unknown.\n\n`\\printbibliography`, which takes no argument, shows the list of cited\nworks where it is written: the whole list of the document, the works\ncited after the command included. A list that the author places in\nthis way is written there, as part of the document's content, and a\ntemplate does not place it. Under the in-place placement, the command\nshows nothing. The command is declared only in a registry that has the\n`pieces` feature.",
+            "default": false
           }
         },
-        "description": "The configuration of the `citations` feature: where the citation entries are\nshown, the form of a citation mark, the citation counter style, the heading\nof the list of cited works, and the text between the numbers and a note.\n\nIt is the plain Rust value the feature is constructed from\n(`Citations::new`), fixed when the registry is\nbuilt (configuration).\nIt enters the registry digest\n(`digest_bytes`), and its texts are\ncompiled when the registry is built: a text that is not valid FLM fails\nthe build with a message that identifies the text. The standard features\ntake it as\n`StdlibConfig::citations`.\n\nThe citation counter style is the feature's own: the counter styles a host\nsets in the numbering feature's configuration\n(`NumberingConfig::styles`)\ndo not replace it, and a host changes it here."
+        "description": "The configuration of the `citations` feature: where the citation entries are\nshown, the form of a citation mark, the citation counter style, the heading\nof the list of cited works, the text between the numbers and a note, and\nwhether the command `\\printbibliography` places the list in the content\n(`print_command`).\n\nIt is the plain Rust value the feature is constructed from\n(`Citations::new`), fixed when the registry is\nbuilt (configuration).\nIt enters the registry digest\n(`digest_bytes`), and its texts are\ncompiled when the registry is built: a text that is not valid FLM fails\nthe build with a message that identifies the text. The standard features\ntake it as\n`StdlibConfig::citations`.\n\nThe citation counter style is the feature's own: the counter styles a host\nsets in the numbering feature's configuration\n(`NumberingConfig::styles`)\ndo not replace it, and a host changes it here."
       },
       "CitationPlacement": {
         "oneOf": [
@@ -3844,7 +3947,7 @@
               "formats"
             ],
             "additionalProperties": false,
-            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled, and so is\na key in brackets, `#[…]{…}`, which only a within template accepts."
+            "description": "A number template in the template language: every `#{name}` is the\nnumber written in the format `name`, and the rest is written as given:\n`#{arabic}.` writes `3.` for the number three, and\n`\\textbf{#{arabic}}` writes it in bold. A `#{…}` whose name is not a\nnumber format is refused when the counter style is compiled. The bracket\nof `#[f]{arabic}` holds the name of a placeholder function, and a name\nthat no feature registers is refused too; the keys in brackets of a\nwithin template are not accepted here."
           },
           {
             "type": "object",
@@ -4199,7 +4302,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The default values of the arguments: template text, keyed by the\nargument's declared name or by the number a placeholder refers to it\nby. A default value replaces the placeholders of an argument that a use\nsite leaves out.",
+            "description": "The default values of the arguments: template text, keyed by the\nargument's declared name or by the number a placeholder refers to it\nby. A default value replaces the placeholders of an argument that a use\nsite leaves out. For a key-value argument or a comma-separated argument,\nit is the text between the delimiters of the argument, such as\n`numbered=false`.",
             "default": {},
             "x-flm-marks": [
               "markup"
@@ -5302,11 +5405,184 @@
           },
           {
             "type": "object",
-            "description": "An optional `[key=value,…]` group.",
+            "description": "An optional `[key=value,…]` group, read as a list of entries: a key\nalone, or a key and its value.",
             "properties": {
               "syntax": {
                 "type": "string",
                 "const": "key-vals"
+              },
+              "plain_form": {
+                "type": "boolean",
+                "description": "Whether an argument that holds no comma and no `=` outside braces,\ncommands and formulas is read as one content. `false` by default."
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/KeyValsKeyData"
+                },
+                "description": "The declared keys, each with a distinct name. None by default."
+              },
+              "additional_keys": {
+                "type": "boolean",
+                "description": "Whether a use may write keys that `keys` does not declare. The\nvalue of such a key is one `{…}` group or the content up to the\nnext comma. `false` by default."
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The argument's name, by which a user definition's template refers to\nit. No name by default.",
+                "default": null
+              },
+              "layout": {
+                "$ref": "#/$defs/ArgLayout",
+                "description": "How the argument's content is laid out: `inline` (running text with\nno paragraph, the default), `blocks` (paragraphs and other blocks), or\n`inline-or-blocks` (decided by the content); see `ArgLayout`.",
+                "default": "inline"
+              },
+              "opaque_wrapper": {
+                "type": "boolean",
+                "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
+              "docs": {
+                "type": "string",
+                "description": "Documentation of the argument. Empty by default.",
+                "default": ""
+              },
+              "mode": {
+                "description": "The parsing mode the argument is read in: `text` or `math`. Without\nit, the argument is read in the mode the command is written in; see\n`ArgDef::mode`.",
+                "enum": [
+                  "text",
+                  "math",
+                  null
+                ],
+                "default": null
+              },
+              "scoped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The argument's role: the registered name of what the argument holds,\nsuch as `flm.refs.target` for a label that a reference points to. No\nrole by default; see `ArgDef::role`.",
+                "default": null
+              }
+            },
+            "required": [
+              "syntax"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "The value of a key: one `{…}` group, or the content up to the next\ncomma.",
+            "properties": {
+              "syntax": {
+                "type": "string",
+                "const": "key-value"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The argument's name, by which a user definition's template refers to\nit. No name by default.",
+                "default": null
+              },
+              "layout": {
+                "$ref": "#/$defs/ArgLayout",
+                "description": "How the argument's content is laid out: `inline` (running text with\nno paragraph, the default), `blocks` (paragraphs and other blocks), or\n`inline-or-blocks` (decided by the content); see `ArgLayout`.",
+                "default": "inline"
+              },
+              "opaque_wrapper": {
+                "type": "boolean",
+                "description": "Whether the argument's content is placed under an opaque wrapper, so\nthat it is kept as written: no whitespace is collapsed and no\ntypographic substitution is made inside it. `false` by default; see\n`ArgDef::with_opaque_wrapper`.",
+                "default": false
+              },
+              "movable": {
+                "type": "boolean",
+                "description": "Whether the argument's content must be movable content: content shown\nonly away from where it is written, which may hold no footnote, no\nnumbered content and no labeled content. `false` by default; see\n`ArgDef::movable`.",
+                "default": false
+              },
+              "docs": {
+                "type": "string",
+                "description": "Documentation of the argument. Empty by default.",
+                "default": ""
+              },
+              "mode": {
+                "description": "The parsing mode the argument is read in: `text` or `math`. Without\nit, the argument is read in the mode the command is written in; see\n`ArgDef::mode`.",
+                "enum": [
+                  "text",
+                  "math",
+                  null
+                ],
+                "default": null
+              },
+              "scoped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The names of the scoped packages whose\ndeclarations are available inside the argument. None by default; see\n`ArgDef::scoped`.",
+                "default": []
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FlmEvent"
+                },
+                "description": "The state events the argument is read under, in the order\nlisted, each by its written name: `exit-math-context`,\n`standard-scope` or `standard-state`. None by default; see\n`ArgDef::event`.",
+                "default": []
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The argument's role: the registered name of what the argument holds,\nsuch as `flm.refs.target` for a label that a reference points to. No\nrole by default; see `ArgDef::role`.",
+                "default": null
+              }
+            },
+            "required": [
+              "syntax"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A list of items separated by commas.",
+            "properties": {
+              "syntax": {
+                "type": "string",
+                "const": "comma-list"
+              },
+              "optional": {
+                "type": "boolean",
+                "description": "Whether the list is an optional `[…]` group rather than a\nmandatory `{…}` group. `false` by default."
+              },
+              "chars": {
+                "type": "boolean",
+                "description": "Whether each item is read as plain characters, kept as written.\n`false` by default."
               },
               "name": {
                 "type": [
@@ -5726,6 +6002,35 @@
           }
         ]
       },
+      "KeyValsKeyData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The key's name, as it is written before the `=`."
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ArgData"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The declaration of the key's value: an argument, as one entry of an\nargument list. By default, the value is one `{…}` group or the content\nup to the next comma, laid out inline."
+          },
+          "docs": {
+            "type": "string",
+            "description": "The key's documentation. Empty by default.",
+            "default": ""
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
       "TackOnFieldData": {
         "type": "object",
         "additionalProperties": false,
@@ -5911,7 +6216,7 @@
           {
             "type": "string",
             "const": "always",
-            "description": "The use sites are expanded in every plan, by the rewrite stage\n`flm.userdefs.expand-always`."
+            "description": "The use sites are expanded in every plan. The rewrite stage\n`flm.userdefs.expand-always` expands those that a document holds. Where a\nplan expands the use sites of a `per-plan` definition, the rewrite stage\n`flm.userdefs.expand` expands with them the `always` use sites that the\ntemplate of that definition holds."
           },
           {
             "type": "string",
@@ -5923,10 +6228,403 @@
       }
     }
   },
-  "toc": {
-    "description": "The deepest heading level the table of contents lists (`depth`, 3 by default). Set on the document; a render request may set it again, and its value then replaces the document's for that render.",
+  "metadata": {
+    "description": "The declared fields of the document's metadata: for each key, the JSON Schema of its value, with marks (a text marked `markup` is FLM); and the pieces that show the metadata, each an FLM text with placeholders `#{path}` referring to it. By default, the title, the authors, the date and the abstract. Fixed when the registry is built: it cannot vary per document or per render.",
     "type": "object",
     "properties": {
+      "fields": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "The declared fields of the metadata: from each key to the JSON Schema of its value,\nwith marks (a text at a node marked `markup` is FLM). Merged entry by entry over the\nsources of settings, where another schema for a key replaces the one an earlier source\ndeclares, and `false` in place of a schema removes the field. The order written is\nkept, a key that several sources write standing where the first writes it. By default:\n`title`, `author`, `date` and `abstract`. A field that a piece shows can be removed only\nwith the piece.",
+        "x-flm-bind": "registry",
+        "default": {
+          "title": {
+            "description": "The title of the document, a text in FLM.",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "x-flm-marks": [
+              "markup"
+            ]
+          },
+          "author": {
+            "description": "The authors of the document: one author, or a list of authors. An author is a text in FLM, the author's name, or a map with the author's `name` and, as the author wishes, `affiliation`, `email` and `note`.",
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "description": "The author's name, a text in FLM.",
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ],
+                    "x-flm-marks": [
+                      "markup"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "The author's name, a text in FLM.",
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ],
+                        "x-flm-marks": [
+                          "markup"
+                        ]
+                      },
+                      "affiliation": {
+                        "description": "The author's affiliations: one text in FLM, or a list of texts.",
+                        "anyOf": [
+                          {
+                            "description": "A text in FLM.",
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ],
+                            "x-flm-marks": [
+                              "markup"
+                            ]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "description": "A text in FLM.",
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "x-flm-marks": [
+                                "markup"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "email": {
+                        "description": "The author's email address, a plain text, not FLM.",
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "note": {
+                        "description": "The notes about the author: one text in FLM, or a list of texts.",
+                        "anyOf": [
+                          {
+                            "description": "A text in FLM.",
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ],
+                            "x-flm-marks": [
+                              "markup"
+                            ]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "description": "A text in FLM.",
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "x-flm-marks": [
+                                "markup"
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "description": "The author's name, a text in FLM.",
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ],
+                      "x-flm-marks": [
+                        "markup"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "description": "The author's name, a text in FLM.",
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ],
+                          "x-flm-marks": [
+                            "markup"
+                          ]
+                        },
+                        "affiliation": {
+                          "description": "The author's affiliations: one text in FLM, or a list of texts.",
+                          "anyOf": [
+                            {
+                              "description": "A text in FLM.",
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "x-flm-marks": [
+                                "markup"
+                              ]
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "description": "A text in FLM.",
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ],
+                                "x-flm-marks": [
+                                  "markup"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "email": {
+                          "description": "The author's email address, a plain text, not FLM.",
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "note": {
+                          "description": "The notes about the author: one text in FLM, or a list of texts.",
+                          "anyOf": [
+                            {
+                              "description": "A text in FLM.",
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "x-flm-marks": [
+                                "markup"
+                              ]
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "description": "A text in FLM.",
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ],
+                                "x-flm-marks": [
+                                  "markup"
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "date": {
+            "description": "The date of the document, a text in FLM, as the author writes it.",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ],
+            "x-flm-marks": [
+              "markup"
+            ]
+          },
+          "abstract": {
+            "description": "The abstract of the document, a text in FLM laid out as blocks.",
+            "type": "string",
+            "x-flm-marks": [
+              "markup"
+            ],
+            "x-flm-markup": {
+              "layout": "blocks"
+            }
+          }
+        },
+        "x-flm-marks": [
+          "merge-object-key-values",
+          "remove-key-when-value-is-false"
+        ]
+      },
+      "pieces": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/PieceConfig",
+          "x-flm-marks": [
+            "merge-object-key-values"
+          ]
+        },
+        "description": "The pieces that show the metadata: from each name (ASCII letters, digits and hyphens)\nto the piece `flm.metadata.<name>`, whose content is an FLM text with placeholders\n`#{path}` referring to the values of the metadata. Merged entry by entry over the\nsources of settings, and within a piece field by field: a source that writes one field\nof a piece keeps its other fields. `false` in place of a piece removes the piece an\nearlier source declares. The pieces of one place are placed in the order written, a\nname that several sources write standing where the first writes it. By default:\n`title`, `author`, `date` and `abstract`, each showing the field of its name.",
+        "x-flm-bind": "registry",
+        "default": {
+          "title": {
+            "default_on": true,
+            "content": "#{title}",
+            "place": "before-content"
+          },
+          "author": {
+            "default_on": true,
+            "content": "\\authorbylines{#{author}}",
+            "place": "before-content"
+          },
+          "date": {
+            "default_on": true,
+            "content": "#{date}",
+            "place": "before-content"
+          },
+          "abstract": {
+            "default_on": true,
+            "content": "#{abstract}",
+            "place": "before-content"
+          }
+        },
+        "x-flm-marks": [
+          "merge-object-key-values",
+          "remove-key-when-value-is-false"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "$defs": {
+      "MetadataConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The declared fields of the metadata: from each key to the JSON Schema of its value,\nwith marks (a text at a node marked `markup` is FLM). Merged entry by entry over the\nsources of settings, where another schema for a key replaces the one an earlier source\ndeclares, and `false` in place of a schema removes the field. The order written is\nkept, a key that several sources write standing where the first writes it. By default:\n`title`, `author`, `date` and `abstract`. A field that a piece shows can be removed only\nwith the piece."
+          },
+          "pieces": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/PieceConfig"
+            },
+            "description": "The pieces that show the metadata: from each name (ASCII letters, digits and hyphens)\nto the piece `flm.metadata.<name>`, whose content is an FLM text with placeholders\n`#{path}` referring to the values of the metadata. Merged entry by entry over the\nsources of settings, and within a piece field by field: a source that writes one field\nof a piece keeps its other fields. `false` in place of a piece removes the piece an\nearlier source declares. The pieces of one place are placed in the order written, a\nname that several sources write standing where the first writes it. By default:\n`title`, `author`, `date` and `abstract`, each showing the field of its name."
+          }
+        },
+        "description": "The configuration of the `metadata` feature: the declared fields of the metadata, and the\npieces that show it. It is fixed when the registry is built and cannot vary per document or\nper render.\n\nThe default configuration declares the four fields `title`, `author`, `date` and\n`abstract`, and one piece of the same name for each."
+      },
+      "PieceConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The content of the piece: an FLM text with placeholders in the language of a user\ndefinition's template, `#{path}` referring to the value at that path of the\nmetadata (`\\paragraph*{Abstract.} #{abstract}`)."
+          },
+          "place": {
+            "$ref": "#/$defs/PiecePlace",
+            "description": "Where a backend places the piece: `before-content` (the default) or\n`after-content`.",
+            "default": "before-content"
+          },
+          "default_on": {
+            "type": "boolean",
+            "description": "Whether every render places the piece unless its options leave it out; `true` by\ndefault.",
+            "default": true
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "description": "One entry of the setting `pieces` of the `metadata` feature: a piece declared from a\ntemplate, `flm.metadata.<name>`."
+      },
+      "PiecePlace": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "before-content",
+            "description": "Before the document's content."
+          },
+          {
+            "type": "string",
+            "const": "after-content",
+            "description": "After the document's content."
+          }
+        ],
+        "description": "Where a backend places a piece: before or after the document's content.\nWritten in settings as `before-content` or `after-content`."
+      }
+    }
+  },
+  "toc": {
+    "description": "The heading of the table of contents (`heading_title`, or null for no heading, `heading_kind`, `heading_labels` and `document_heading`). Fixed when the registry is built: it cannot vary per document or per render.\n\nThe deepest heading level the table of contents lists (`depth`, 3 by default). Set on the document; a render request may set it again, and its value then replaces the document's for that render.",
+    "type": "object",
+    "properties": {
+      "heading_title": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The title of the heading of the table of contents, as FLM text:\n`Contents` by default; `None` for no heading, in either form\n(`without_heading`).\n\nWith `document_heading` false, the title\nis written with the table of contents, when a heading is listed, at the\nlevel of the heading kind; it has no number,\nno anchor and no label, and the table of contents does not list it.\nWith `document_heading` true, it is the title of a heading of the\ndocument. The title is compiled when the registry is built. A title\nrequires the `headings` feature: in a registry without it, the build\nfails unless the title is `None`.",
+        "default": "Contents",
+        "x-flm-bind": "registry",
+        "x-flm-marks": [
+          "markup"
+        ]
+      },
+      "heading_kind": {
+        "type": "string",
+        "description": "The name of the heading kind of the heading of the table of contents,\na heading kind of the `headings` feature: `backmatter` by default\n(`BACKMATTER`). The title has the level of the heading kind; a\ndocument heading is a heading of the kind in every respect. The\nnumbering and the listing in a table of contents that the heading kind\nstates apply to a document heading alone.",
+        "default": "backmatter",
+        "x-flm-bind": "registry"
+      },
+      "heading_labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The labels of the document heading of the table of contents, each\nwritten `type:label`, of a type that the heading\nkind accepts; none by default. Labels require\n`document_heading`: a heading that is\nnot a heading of the document has no label.",
+        "default": [],
+        "x-flm-bind": "registry"
+      },
+      "document_heading": {
+        "type": "boolean",
+        "description": "Whether the heading of the table of contents is a heading of the\ndocument: `false` by default, and the heading is then a title written\nabove the entries.\n\nWith `true`, the node that stands for the table of contents in a tree\nof the document, before the content, holds a heading of the heading\nkind, with the title and the labels. The\nheading is always present, also when no other heading is listed. Its\nnumber, its anchor, its labels and its own line in the table of\ncontents are those of any heading of its kind. It is part of the\ndocument in every render, also in a render that does not place the\ntable of contents: the headings that follow it are numbered after it.",
+        "default": false,
+        "x-flm-bind": "registry"
+      },
       "depth": {
         "type": "integer",
         "format": "uint32",
@@ -5938,6 +6636,39 @@
     },
     "additionalProperties": false,
     "$defs": {
+      "TocConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "heading_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title of the heading of the table of contents, as FLM text:\n`Contents` by default; `None` for no heading, in either form\n(`without_heading`).\n\nWith `document_heading` false, the title\nis written with the table of contents, when a heading is listed, at the\nlevel of the heading kind; it has no number,\nno anchor and no label, and the table of contents does not list it.\nWith `document_heading` true, it is the title of a heading of the\ndocument. The title is compiled when the registry is built. A title\nrequires the `headings` feature: in a registry without it, the build\nfails unless the title is `None`.",
+            "default": "Contents"
+          },
+          "heading_kind": {
+            "type": "string",
+            "description": "The name of the heading kind of the heading of the table of contents,\na heading kind of the `headings` feature: `backmatter` by default\n(`BACKMATTER`). The title has the level of the heading kind; a\ndocument heading is a heading of the kind in every respect. The\nnumbering and the listing in a table of contents that the heading kind\nstates apply to a document heading alone.",
+            "default": "backmatter"
+          },
+          "heading_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The labels of the document heading of the table of contents, each\nwritten `type:label`, of a type that the heading\nkind accepts; none by default. Labels require\n`document_heading`: a heading that is\nnot a heading of the document has no label.",
+            "default": []
+          },
+          "document_heading": {
+            "type": "boolean",
+            "description": "Whether the heading of the table of contents is a heading of the\ndocument: `false` by default, and the heading is then a title written\nabove the entries.\n\nWith `true`, the node that stands for the table of contents in a tree\nof the document, before the content, holds a heading of the heading\nkind, with the title and the labels. The\nheading is always present, also when no other heading is listed. Its\nnumber, its anchor, its labels and its own line in the table of\ncontents are those of any heading of its kind. It is part of the\ndocument in every render, also in a render that does not place the\ntable of contents: the headings that follow it are numbered after it.",
+            "default": false
+          }
+        },
+        "description": "The configuration of the `toc` feature: the heading of the table of\ncontents.\n\nIt is the plain Rust value the feature is constructed from\n(`Toc::new`), fixed when the registry is built\n(configuration).\nIt enters the registry digest\n(`digest_bytes`). The four settings of the\nheading are checked, and the title is compiled, when the registry is built:\na fault in one of them fails the build\n(`ListHeadingError`).\nThe standard features take the configuration as\n`StdlibConfig::toc`.\n\nThe deepest heading level listed is not part of the configuration: it is\nthe option `TocOptions::depth`, set on the\ndocument or on the render request."
+      },
       "TocOptions": {
         "type": "object",
         "additionalProperties": false,
@@ -6004,7 +6735,7 @@
             "default": []
           }
         },
-        "description": "The render option with which the pieces placed during a render are\nselected.\n\nA piece is placed during a render if it is listed in `include`, or if it is\nplaced by default\n(`PieceDecl::default_on`)\nand is not listed in `exclude`. A piece that is listed in both sets is\ntherefore placed. The two sets apply to every backend of the render.\n\nThe field `backends` restricts this selection for each\nbackend separately:\n\n- On a backend that has an entry in `backends`, only the selected pieces\n  listed in this entry are placed.\n- On a backend without an entry, all selected pieces are placed, unless the\n  pieces stage of the backend places only the pieces listed for it\n  (`PiecesStage::placing_only_named`).\n  In that case, no piece is placed on this backend.\n\nThe function `selected_pieces` applies these rules.\n\nThe option is set on the render request (`Bind::Render`). A piece that is\nnot placed during a render is not built: the stage that builds the content\nof the piece is not scheduled in the plan. A name in `include` or `exclude`\nthat is not the name of a piece defined in any feature is ignored, and\nreported as `flm.pieces.unknown-piece`\n(`UnknownPiece`)."
+        "description": "The render option with which the pieces placed during a render are\nselected.\n\nA piece is placed during a render if it is listed in `include`, or if it is\nplaced by default\n(`PieceDecl::default_on`)\nand is not listed in `exclude`. A piece that is listed in both sets is\ntherefore placed. The two sets apply to every backend of the render.\n\nThe field `backends` restricts this selection for each\nbackend separately:\n\n- On a backend that has an entry in `backends`, only the selected pieces\n  listed in this entry are placed.\n- On a backend without an entry, all selected pieces are placed, unless the\n  pieces stage of the backend places only the pieces listed for it\n  (`PiecesStage::placing_only_named`).\n  In that case, no piece is placed on this backend.\n\nThe function `selected_pieces` applies these rules.\n\nThe option is set on the render request (`Bind::Render`). A piece that is\na value and is not placed during a render is not built: the stage that\nbuilds the content of the piece is not scheduled in the plan. A piece that\nis a tree of the document and is not placed is written nowhere, but its\ntree remains a tree of the document. The selection does not apply to a\npiece that an author places with a command\n(`piece_command`). A name in `include` or\n`exclude` that is not the name of a piece defined in any feature is\nignored, and reported as `flm.pieces.unknown-piece`\n(`UnknownPiece`)."
       }
     }
   },
@@ -6859,7 +7590,7 @@
         "additionalProperties": {
           "type": "string"
         },
-        "description": "The tag a block heading of each heading kind is written with, keyed by\nthe heading kind's name (`section`), the tag written without angle\nbrackets (`h2`). Empty by default. A heading kind the map does not\nlist is written `<h1>` to `<h6>` by its level\n(`root_heading_level`).\n\nThe title above every list of xnotes (notes set apart from the running\ntext, such as footnotes; see\n`xnotes`) is a heading of the\nheading kind `xnotes`\n(`TITLE_HEADING`),\nfor every xnote kind: mapping `xnotes` to `h3` writes every such title\n`<h3>`.\n\nThe tag is not part of the HTML contract: the\nattributes a block heading carries (`data-flm-heading`,\n`data-flm-level`, `data-flm-toc`) are the same regardless of its tag. A\nheading of a run-in kind is written as a `<span>` carrying the same\nattributes inside its run-in decoration, never with this tag. A tag\nthat is not a writable HTML tag name\n(`is_valid_tag_name`) is reported as\n`flm.html.invalid-name`, and the heading is\nwritten with the tag of its level.",
+        "description": "The tag a block heading of each heading kind is written with, keyed by\nthe heading kind's name (`section`), the tag written without angle\nbrackets (`h2`). Empty by default. A heading kind the map does not\nlist is written `<h1>` to `<h6>` by its level\n(`root_heading_level`).\n\nThe title above a list of xnotes (notes set apart from the running\ntext, such as footnotes; see\n`xnotes`), above the list of cited\nworks or above the table of contents is a heading named after the\nheading kind of the list\n(`XnoteKind::heading_kind`,\n`CitationsConfig::heading_kind`,\n`TocConfig::heading_kind`,\n`backmatter` by default): mapping `backmatter` to `h3` writes every\nsuch title `<h3>`, with every heading of that kind.\n\nThe tag is not part of the HTML contract: the\nattributes a block heading carries (`data-flm-heading`,\n`data-flm-level`, `data-flm-toc`) are the same regardless of its tag. A\nheading of a run-in kind is written as a `<span>` carrying the same\nattributes inside its run-in decoration, never with this tag. A tag\nthat is not a writable HTML tag name\n(`is_valid_tag_name`) is reported as\n`flm.html.invalid-name`, and the heading is\nwritten with the tag of its level.",
         "default": {},
         "x-flm-bind": "render"
       },
@@ -6923,7 +7654,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The tag a block heading of each heading kind is written with, keyed by\nthe heading kind's name (`section`), the tag written without angle\nbrackets (`h2`). Empty by default. A heading kind the map does not\nlist is written `<h1>` to `<h6>` by its level\n(`root_heading_level`).\n\nThe title above every list of xnotes (notes set apart from the running\ntext, such as footnotes; see\n`xnotes`) is a heading of the\nheading kind `xnotes`\n(`TITLE_HEADING`),\nfor every xnote kind: mapping `xnotes` to `h3` writes every such title\n`<h3>`.\n\nThe tag is not part of the HTML contract: the\nattributes a block heading carries (`data-flm-heading`,\n`data-flm-level`, `data-flm-toc`) are the same regardless of its tag. A\nheading of a run-in kind is written as a `<span>` carrying the same\nattributes inside its run-in decoration, never with this tag. A tag\nthat is not a writable HTML tag name\n(`is_valid_tag_name`) is reported as\n`flm.html.invalid-name`, and the heading is\nwritten with the tag of its level.",
+            "description": "The tag a block heading of each heading kind is written with, keyed by\nthe heading kind's name (`section`), the tag written without angle\nbrackets (`h2`). Empty by default. A heading kind the map does not\nlist is written `<h1>` to `<h6>` by its level\n(`root_heading_level`).\n\nThe title above a list of xnotes (notes set apart from the running\ntext, such as footnotes; see\n`xnotes`), above the list of cited\nworks or above the table of contents is a heading named after the\nheading kind of the list\n(`XnoteKind::heading_kind`,\n`CitationsConfig::heading_kind`,\n`TocConfig::heading_kind`,\n`backmatter` by default): mapping `backmatter` to `h3` writes every\nsuch title `<h3>`, with every heading of that kind.\n\nThe tag is not part of the HTML contract: the\nattributes a block heading carries (`data-flm-heading`,\n`data-flm-level`, `data-flm-toc`) are the same regardless of its tag. A\nheading of a run-in kind is written as a `<span>` carrying the same\nattributes inside its run-in decoration, never with this tag. A tag\nthat is not a writable HTML tag name\n(`is_valid_tag_name`) is reported as\n`flm.html.invalid-name`, and the heading is\nwritten with the tag of its level.",
             "default": {}
           },
           "root_heading_level": {
@@ -6935,7 +7666,7 @@
             "default": 1
           }
         },
-        "description": "The render options of the HTML backend: the page's title and language, the\nsource-position attribute, the stop after a run-in heading, how stylesheets\nand scripts are delivered, the stylesheets and scripts the host adds to the\npage, how headings are tagged, and the heading level written as `<h1>`.\n\nThe option type is declared with `Bind::Render`, so its values come from\nthe render request rather than from the document (see settings, options and\nconfiguration).\nThe values are set on the plan request\n(`PlanRequest::render_options`),\nso two runs asking for different titles use two plans. The emit stages\n(`flm.html.emit`, `flm.html.emit-pieces`), the resolve stage\n`flm.html.resolve-definitions` and the regions stage `flm.html.regions` read\nthem; the final stage reads only the regions."
+        "description": "The render options of the HTML backend: the page's title and language, the\nsource-position attribute, the stop after a run-in heading, how stylesheets\nand scripts are delivered, the stylesheets and scripts the host adds to the\npage, how headings are tagged, and the heading level written as `<h1>`.\n\nThe option type is declared with `Bind::Render`, so its values come from\nthe render request rather than from the document (see settings, options and\nconfiguration).\nThe values are set on the plan request\n(`PlanRequest::render_options`),\nso two runs asking for different titles use two plans. The emit stages\n(`flm.html.emit`, `flm.html.emit-pieces`), the resolve stage\n`flm.html.resolve-definitions`, the regions stage `flm.html.regions` and the\nstage `flm.html.write-effective-settings` read them; the final stage reads\nonly the regions."
       },
       "DefinitionOverride": {
         "oneOf": [

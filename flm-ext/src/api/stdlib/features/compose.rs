@@ -27,13 +27,13 @@
 //!
 //! Across a binding, a module is an object with `name`, `describe(settings)`,
 //! `render(data, cx)` and, optionally, `files(data, cx)`. `describe` answers
-//! `{ accepts, requires, config }`; `files` answers a list of `{
+//! `{ accepts, requires, lowering, reads, config }`; `files` answers a list of `{
 //! name, extension, media_type, text }` (a file whose text the module
 //! computed) or `{ name, file, media_type }` (a file at a qualified path,
 //! `file` (`self:templates/html/logo.svg`), `media_type` optional); `data` is the [`TemplateContext`] as
 //! `{ html, regions: [[name, text], …], pieces: [{ name, place, text, words
-//! }, …], metadata, config, artifacts: [[name, path], …] }`; `cx` is a
-//! [`TemplateCx`].
+//! }, …], tables: { NAME: data, … }, metadata, config, artifacts: [[name,
+//! path], …] }`; `cx` is a [`TemplateCx`].
 
 use serde_json::{Map, Value};
 
@@ -113,14 +113,32 @@ pub trait TemplateModule: Send + Sync {
 /// and `artifacts` are the adapter's (the extension's package, the module's
 /// own engine, no text, no place, the files [`TemplateModule::files`]
 /// answers); `delimiters` is left out, since a module has no text to
-/// delimit. Across a binding, `{ accepts, requires, config }`, `accepts`
-/// `"all"` or a list of piece names, `requires` and `config` optional.
+/// delimit. Across a binding, `{ accepts, requires, lowering, reads, config }`,
+/// `accepts` `"all"` or a list of piece names, `requires`, `lowering`,
+/// `reads` and `config` optional.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TemplateDescription {
     /// The pieces it accepts.
     pub accepts: Accepts,
-    /// The pieces it requires.
+    /// The names of the pieces it requires. A name that is no piece of the
+    /// registry fails the render before the plan is built.
     pub requires: Vec<String>,
+    /// The names of the lowering rules it prefers for the backend of its
+    /// output, most preferred first. The rules that the workflow or the
+    /// caller prefers come before them; a name that is no lowering rule of
+    /// the registry fails the render before the plan is built.
+    pub lowering: Vec<String>,
+    /// The names of the tables that it reads
+    /// ([`Template::reads`](flm_core::stdlib::features::compose::Template::reads)):
+    /// each is given to [`TemplateModule::files`] and
+    /// [`TemplateModule::render`] in its data form, under its name in
+    /// [`TemplateContext::tables`]. A name that is no table of the registry
+    /// has no key there, nor has an external table for which the host
+    /// installed no value. In JavaScript and in WebAssembly, a table whose
+    /// data form holds bytes, as an
+    /// [`ArtifactSet`](flm_core::core::artifact::ArtifactSet) with a file
+    /// does, cannot be given: the template then fails.
+    pub reads: Vec<String>,
     /// The default of each of its own settings, which the render option
     /// `template_config` can change; the module reads them in `data.config`.
     /// It may depend on the feature's configuration.

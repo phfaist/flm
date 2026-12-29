@@ -21,6 +21,7 @@ mod common;
 use std::sync::Arc;
 
 use flm_core::core::artifact::ArtifactSet;
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{workflow_request, Overrides, Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
@@ -28,7 +29,8 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::{html, text};
 use flm_core::stdlib::features::blocks::BlocksConfig;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -103,7 +105,7 @@ fn run(registry: &Arc<FlmRegistry>, request: &PlanRequest, source: &str) -> Run 
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::build(registry, request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -282,7 +284,7 @@ export function names() {
     assert_eq!(names["media"], json!([flm_core::core::artifact::media_type_of("css"), Value::Null]));
     assert_eq!(
         names["tables"],
-        json!({ "LoweredTrees": "lowered-trees", "LoweredPieces": "lowered-pieces", "Regions": "regions", "ArtifactSet": "artifact-set" })
+        json!({ "LoweredTrees": "lowered-trees", "LoweredPieces": "lowered-pieces", "Regions": "regions", "ArtifactSet": "artifact-set", "Piece": "piece" })
     );
     assert_eq!(names["restage"], json!(["descend", { "emit": [] }]));
 }
@@ -345,10 +347,8 @@ import { Artifact, ArtifactId } from "flm:core/artifact";
 import { ALL } from "flm:stdlib/backends/pres";
 import { COMMENT, CONTAINER, GROUP, OPAQUE_WRAPPER, PARBREAK, TEXT } from "flm:lang/structural";
 
-// The lowered trees' table, as `lowered_table_name("bk")` answers it in
-// `register` (a function of the extension API is called from a handler,
-// never at a module's top level).
-const LOWERED = "flm.lowered.bk";
+// The lowered trees' table.
+const LOWERED = lowered_table_name("bk");
 
 const emit = {
   decl() { return new StageDecl("bk.emit", Effect.Compute, Scope.Document).writes("bk.output"); },
@@ -429,8 +429,9 @@ fn a_rewrite_stage_not_declared_by_the_rehearsal_is_the_handler_s_failure() {
     assert_eq!(text.trim_end(), "a -- b");
 }
 
-/// `__flm.lend_rewrite` called while no handler runs (at a module's top
-/// level) answers message 13, whose kind the default export throws here.
+/// `__flm.lend_rewrite` called at a module's top level, while the extension
+/// loads, is refused (a handler object belongs to a feature's registration);
+/// the default export throws the refusal's kind here.
 #[test]
 fn lending_a_rewrite_stage_outside_a_handler_is_refused() {
     let main = "const reply = JSON.parse(globalThis.__flm.lend_rewrite(\"{}\", \"{}\"));\n\

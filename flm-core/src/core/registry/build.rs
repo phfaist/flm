@@ -47,12 +47,13 @@
 //!    [`FlmRegistry::lang`]) from the element, fallback, scoped-package and
 //!    override declarations.
 //! 5. **Late initialization.** Every [`LateInit`](super::LateInit) hook runs
-//!    with the finished language. A hook that cannot do its work returns an
-//!    error, and the phase fails with one [`BuildError::LateInit`] per such
-//!    hook. A problem the hook reports about the configuration it prepares (for
-//!    example, a template that does not parse) does not fail the build: it
-//!    joins the registry's build diagnostics, which
-//!    [`FlmRegistry::build_diagnostics`] returns.
+//!    with the finished language. A hook that cannot do its work, or whose
+//!    configuration holds a text that does not compile and that its feature
+//!    cannot work without, returns an error, and the phase fails with one
+//!    [`BuildError::LateInit`] per such hook. A problem that leaves the
+//!    registry usable (a warning, or a fault in a user definition, which each
+//!    use reports again) does not fail the build: it joins the registry's
+//!    build diagnostics, which [`FlmRegistry::build_diagnostics`] returns.
 //!
 //! The build then computes the [registry digest](crate::model::digest) and
 //! numbers the collected declarations into the frozen [`FlmRegistry`]. The
@@ -481,9 +482,7 @@ impl RegistryBuilder {
             };
             if let Err(error) = declared.and_then(|()| feature.register(&mut builder)) {
                 roster.errors.push(match error {
-                    BuildError::Feature { feature, detail } => {
-                        BuildError::Feature { feature, detail }
-                    }
+                    error @ (BuildError::Feature { .. } | BuildError::Refused { .. }) => error,
                     other => {
                         BuildError::Feature { feature: name.clone(), detail: other.to_string() }
                     }
@@ -519,9 +518,7 @@ impl RegistryBuilder {
                     BuildError::ContributionAfterAssembly { feature, action } => {
                         BuildError::ContributionAfterAssembly { feature, action }
                     }
-                    BuildError::Feature { feature, detail } => {
-                        BuildError::Feature { feature, detail }
-                    }
+                    error @ (BuildError::Feature { .. } | BuildError::Refused { .. }) => error,
                     other => {
                         BuildError::Feature { feature: feature.clone(), detail: other.to_string() }
                     }
@@ -573,6 +570,7 @@ impl RegistryBuilder {
         let mut errors = validate::validate(&roster, &structural::NAMES);
         errors.extend(peer_errors);
         errors.extend(type_text_errors);
+        errors.extend(crate::core::piece::pieces_naming_one_element(&services));
         for (feature, name, rules) in unresolved {
             let stages = set_aside_stages
                 .iter()
@@ -646,6 +644,7 @@ impl RegistryBuilder {
             guard: inputs.guard,
             diagnostics_limit: inputs.diagnostics_limit,
             input_resolver: inputs.input_resolver.clone(),
+            placeholder_functions: roster.placeholder_functions.clone(),
         });
         if !lang.is_sound() {
             return Err(RegistryBuildError {
@@ -1001,15 +1000,18 @@ fn attach_aspects(
 /// The inputs, in order: the versions of this crate and of techy, the host's
 /// build identity, the parsing settings, the structural elements with their
 /// aspects, every feature's name and version, the element declarations
-/// (owner, callable names, syntax, element type name, aspects, modes and
-/// whether the declaration is weak; the
+/// (owner, callable names, syntax, element type name, aspects, modes,
+/// whether the declaration is weak and whether it holds the text of a
+/// template in a formula; the
 /// syntax covers the parser identity, mode, layout, opaque wrapper, scoped
 /// packages and state events of each argument and body, and the movable mark
-/// of each argument, as [`digest_syntax`] lists), the
-/// fallbacks, the scoped packages, the overrides, the rewrite stages with their
-/// refinements, the ordering edges, the option declarations, and every
-/// feature's own digest input. What stages compute and what backends emit are
-/// not inputs: they follow from these inputs.
+/// of each argument, as [`digest_syntax`] lists), the fallbacks, the scoped
+/// packages, the overrides, the placeholder functions (owner and name), the
+/// rewrite stages with their refinements, the
+/// assembly stages with their features and the placing commands they list,
+/// the ordering edges, the option declarations, and every feature's own
+/// digest input. What stages and placeholder functions compute and what
+/// backends emit are not inputs: they follow from these inputs.
 ///
 /// The only `Debug` texts used as inputs are those of plain derived data
 /// (techy's parse mode, FLM's state events ([`FlmEvent`]), and the parsing,
@@ -1050,9 +1052,10 @@ fn digest_of_roster(
         for aspect in aspects {
             hasher.write_str(aspect);
         }
-        // The mark is appended to the modes' text, in one input.
+        // The marks are appended to the modes' text, in one input.
         let weak = if def.weak { " weak" } else { "" };
-        hasher.write_str(&format!("{:?}{weak}", def.modes));
+        let holds_text = if def.holds_template_text { " holds-template-text" } else { "" };
+        hasher.write_str(&format!("{:?}{weak}{holds_text}", def.modes));
     };
     for def in &roster.elements {
         digest_def(&mut hasher, def);
@@ -1077,12 +1080,27 @@ fn digest_of_roster(
         hasher.write_str(&over.kind.to_string());
         hasher.write_str(over.name.as_str());
     }
+    for function in &roster.placeholder_functions {
+        hasher.write_str("placeholder function");
+        hasher.write_str(function.owner().as_str());
+        hasher.write_str(function.name().as_str());
+    }
     for record in &roster.stages {
         if let Some(rewrite) = &record.rewrite {
             hasher.write_str(rewrite.name.as_str());
             hasher.write_str(rewrite.publishes.as_str());
             hasher.write_str(&format!("{:?}", rewrite.refines));
             hasher.write_u64(u64::from(rewrite.default));
+        }
+    }
+    // In registration order, from which the registry's order of the assembly
+    // stages follows; that order is the order of the trees they add.
+    for entry in &roster.assembly_stages {
+        hasher.write_str(entry.owner.as_str());
+        hasher.write_str(entry.decl.name.as_str());
+        hasher.write_u64(entry.decl.placing_commands.len() as u64);
+        for command in &entry.decl.placing_commands {
+            hasher.write_str(command.as_str());
         }
     }
     for (owner, ordering) in &roster.orderings {
@@ -1110,7 +1128,8 @@ fn digest_of_roster(
 }
 
 /// Adds the form of a declared syntax to the digest: its kind, its trigger
-/// characters where it has some, and for each argument its name, its parser's
+/// characters where it has some, the key of a declaration of form
+/// [`SyntaxDef::Unwritten`], and for each argument its name, its parser's
 /// identity ([`FlmArgumentParser::identity`](crate::lang::mint::FlmArgumentParser::identity),
 /// which for a tack-on argument covers each field's name, arguments and
 /// repeatability), its mode, its layout, whether it is declared with an
@@ -1135,6 +1154,10 @@ fn digest_syntax(hasher: &mut Fnv1a64, syntax: &SyntaxDef) {
             hasher.write_str("inclusion");
             digest_args(hasher, args);
         }
+        SyntaxDef::Placing { args } => {
+            hasher.write_str("placing");
+            digest_args(hasher, args);
+        }
         SyntaxDef::Environment { args, body } => {
             hasher.write_str("environment");
             digest_args(hasher, args);
@@ -1146,6 +1169,11 @@ fn digest_syntax(hasher: &mut Fnv1a64, syntax: &SyntaxDef) {
             digest_args(hasher, args);
         }
         SyntaxDef::Synthesized => hasher.write_str("synthesized"),
+        SyntaxDef::Unwritten { key, args } => {
+            hasher.write_str("unwritten");
+            hasher.write_str(key);
+            digest_args(hasher, args);
+        }
     }
 }
 

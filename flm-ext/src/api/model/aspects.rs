@@ -156,7 +156,8 @@ pub enum AnchorPolicy<'t> {
         /// The content the identifier is encoded from.
         content: ContentRef<'t>,
     },
-    /// The prefix, a hyphen, and the number the document gave the point.
+    /// The point's first remaining label, else the prefix, a hyphen, and the
+    /// number the document gave the point.
     FromValue {
         /// The text written before the number.
         prefix: String,

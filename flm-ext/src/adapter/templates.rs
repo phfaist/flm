@@ -90,12 +90,16 @@ fn digest_of(template: &Template) -> Vec<u8> {
         Accepts::Only(names) => Value::from(names.iter().map(|name| name.to_string()).collect::<Vec<_>>()),
     };
     let requires: Vec<String> = template.requires.iter().map(|name| name.to_string()).collect();
+    let lowering: Vec<String> = template.lowering.iter().map(|name| name.to_string()).collect();
+    let reads: Vec<String> = template.reads.iter().map(|name| name.to_string()).collect();
     let delimiters = template.delimiters.as_ref().map(|d| json!([d.block, d.variable, d.comment]));
     let description = json!({
         "output": template.output,
         "engine": template.engine,
         "accepts": accepts,
         "requires": requires,
+        "lowering": lowering,
+        "reads": reads,
         "settings": template.settings.as_ref().map(canonical),
         "delimiters": delimiters,
     });

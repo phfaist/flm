@@ -145,8 +145,8 @@ that struct more fields.
 A fragment is one piece of source as the parser delivered it (its tree, its
 source, its parse diagnostics); a tree is one placement of a fragment's node tree
 in a document, numbered by the document's arena; a document is its content (the
-tree arena, the traversal list and the resolution map) and the option values bound
-on it, and nothing else.
+tree arena, the traversal list and the resolution map), the option values bound on
+it and the diagnostics of its assembly, and nothing else.
 
 A [`Fragment`](crate::model::doc::Fragment) also records how the content at its top
 level is laid out ([`FragmentLayout`](crate::model::doc::FragmentLayout): as blocks, as
@@ -176,6 +176,19 @@ that tree's nodes following that node immediately. Every notion of "earlier in t
 document" — numbering, note order, citation order — uses this one operation, so a
 placed tree needs no special case anywhere else.
 
+A program makes a document from its content, the option values set on it and a
+registry, with [`make_doc`](crate::core::assembly::make_doc), the only way to make a
+[`Doc`](crate::model::doc::Doc). `make_doc` runs the registry's *assembly stages*. An
+assembly stage is a stage that a feature registers to add trees to a document when the
+document is made. It adds each tree before the author's trees, after them, or at a use
+of a *placing command*. A placing command is a command whose node places a tree, as the
+node of an `\input` command places the tree of a file that opens with a heading. Every
+document therefore holds the trees that the features of its registry add. An added tree
+is a tree of the document in every respect: the rewrites run over it, and its headings
+are numbered in the order of the walk. The author's trees keep their identifiers, and
+the first tree of the walk is not always a tree of the author. With the standard
+features, it is the tree of the table of contents.
+
 A corpus is a set of documents processed separately whose cross-document references
 still resolve. The data from outside one document arrives as an external table
 ([`Externals`](crate::core::run::Externals)), a table that no stage of the run writes:
@@ -195,8 +208,15 @@ therefore cannot be used under another without notice.
   document order.
 - [`DocContent::resolve`](crate::model::doc::DocContent::resolve) — placing a tree
   at a node of another tree: how an `\input` of a file that opens with a heading
-  places that file's tree, and how a program embedding the library assembles a
-  document from several fragments.
+  places that file's tree, how a tree that an assembly stage returns for a use of a
+  placing command is placed there, and how a program embedding the library assembles
+  a document from several fragments.
+- [`make_doc`](crate::core::assembly::make_doc) and
+  [`AssemblyStage`](crate::core::assembly::AssemblyStage) — making a document, and the
+  assembly stages that add the trees of the features
+  ([making a document](crate::guide::document_model#making-a-document)).
+- [`crate::lang::placing`] and [`crate::stdlib::placing`] — placing commands, and how
+  a feature declares one.
 - [`assemble`](crate::model::assemble::assemble) — parsing a document's primary
   file together with the files it brings in with `\input`. The content of an
   included file is parsed at the place of its command, in the tree of the file that
@@ -259,10 +279,11 @@ and inside a label or a reference target.
 ## Opaque regions
 
 An opaque region is a part of a tree that the rewrite passes carry over untouched
-(mathematics and verbatim content, any run parsed in math mode, the content of an
-opaque wrapper); the lowering copies mathematics and verbatim content unchanged and
-writes an opaque wrapper through its children. A verbatim region is a run of raw text
-in which no markup character means anything, always inside a group of the verbatim
+(mathematics and verbatim content, the content of an opaque wrapper, the entries of a
+key-value or comma-separated argument except for the content of each value); the
+lowering copies mathematics and verbatim content unchanged and writes an opaque
+wrapper through its children. A verbatim region is a run of raw
+text in which no markup character means anything, always inside a group of the verbatim
 class ([verbatim regions](#verbatim-regions)).
 
 "Untouched" means: no text resolution, no paragraph building, no block-structure hook
@@ -271,29 +292,39 @@ paragraph-break marker removed or reported. Text resolution is the step that mer
 adjacent text, makes each run of whitespace one space and applies the typographic
 substitutions (`--` to a dash, `"` to a curly quote). The opaque regions there are:
 
-- the content of a mathematics group;
+- mathematics: the content of a mathematics group, an argument or a body read in
+  mathematics mode, and the top level of a fragment parsed in mathematics mode;
 - the content of a verbatim group, and a verbatim body;
 - the content of an opaque wrapper: an argument or a body whose declaration asks for
-  one, every characters-only group, such as the argument of `\label{…}`, and a proof
-  title that begins with a star;
-- any run parsed in mathematics mode.
+  one, every characters-only group, such as the argument of `\label{…}`, every
+  comma-separated argument whose items are plain characters, such as the targets of
+  `\ref{…}`, and a proof title that begins with a star;
+- the entries of a key-value argument or of a comma-separated argument, except for the
+  content of the value of each key.
 
 An **opaque wrapper** is a group of its own class with no delimiters, which the parser
 places around the content of an argument declared with
 [`ArgDef::with_opaque_wrapper`](crate::lang::mint::ArgDef::with_opaque_wrapper), of a
 body declared with
-[`BodyDef::with_opaque_wrapper`](crate::lang::mint::BodyDef::with_opaque_wrapper), and of
+[`BodyDef::with_opaque_wrapper`](crate::lang::mint::BodyDef::with_opaque_wrapper), of
 every characters-only group
-([`ArgStdKind::CharsGroup`](crate::lang::mint::ArgStdKind::CharsGroup)); the reader of a
+([`ArgStdKind::CharsGroup`](crate::lang::mint::ArgStdKind::CharsGroup)), and of every
+comma-separated argument whose items are plain characters
+([`ArgStdKind::CommaList`](crate::lang::mint::ArgStdKind::CommaList)); the reader of a
 proof's title places one around a title that begins with a star (see
 [`theorems`](crate::stdlib::features::theorems::elements#a-starred-title-is-kept-as-typed)).
-The content is parsed as usual, commands included; the wrapper only keeps it as written. It
-serves an argument whose text an element reads as typed: the keys of `\cite`, the label
-written in `\label` and in `\ref`, the target of `\hyperref`, a proof's back-reference. Two
-places that spell such a text alike then hold the same characters, and a quote or a dash in
-it is not turned into a typographic character. A group of `key=value` options is ordinary content unless its
-declaration asks for a wrapper, because the value of a key may be text the document
-shows, such as a heading's `alt=`.
+The content is parsed as usual, commands included; the wrapper only keeps it as
+written. It serves an argument whose text an element reads as typed: the keys of
+`\cite`, the label written in `\label` and in `\ref`, the target of `\hyperref`, a
+proof's back-reference. Two places that spell such a text alike then hold the same
+characters, and a quote or a dash in it is not turned into a typographic character.
+
+The entries of a [key-value argument or a comma-separated
+argument](crate::guide::extending#a-key-value-argument-and-a-comma-separated-argument)
+are data that the command reads. The block-structure pass keeps the keys, the items
+and the separators as written, and lays out only the content of each value, which may
+be text that the document shows, such as a heading's `alt=`. A list under an opaque
+wrapper is kept as written as a whole, its values included.
 
 Opacity belongs to the opaque *region*, not to the command that opened it. `\(x^2\)` and
 `\begin{equation}…\end{equation}` are two ways of writing mathematics; a rule
@@ -302,10 +333,10 @@ mathematics construct a feature adds later. Because the rule is attached to the
 region, mathematics content and verbatim content behave the same way however they
 are written.
 
-The parsing mode of the region decides, in both directions. A run parsed in
-mathematics mode is opaque wherever it occurs. A run parsed in *text* mode inside
-mathematics is ordinary content wherever it occurs: that is the argument of a text
-command of mathematics mode, such as `\text{…}`, `\textbf{…}` or `\mbox{…}`, which
+For mathematics, the parsing mode of the region decides, in both directions. A region of
+mathematics is opaque wherever it occurs. An argument or a body that a command
+of mathematics reads in *text* mode is ordinary content wherever it occurs: that is the
+argument of a text command, such as `\text{…}`, `\textbf{…}` or `\mbox{…}`, which
 the mathematics feature declares for mathematics mode with an argument read in text
 mode. Such an argument is laid out like any other inline content — its whitespace
 resolved, typographic substitution applied, a paragraph break in it reported —
@@ -315,9 +346,29 @@ and the exception for text inside mathematics does not reach inside it: in
 `\cite{manual:{$\text{x}$}}`, the argument of `\text` stands under the opaque wrapper
 of the keys, and is carried over as written.
 
+The mode of a region is that of what holds it: the root of the tree for the top level,
+the braces for a group, and for an argument or a body the mode that its declaration
+states, or without one the mode of the place where the command is written. The nodes in
+the region are not asked, because the template of a user definition can place content
+there that was read in the other mode:
+
+- *Text placed directly in a formula*, outside any argument read in text mode. For
+  instance, with a macro `\pair` defined for running text by the template `\(#1#2\)`, the
+  use `\pair{x}{y}` gives the formula `\(xy\)`. This text is a part of the formula, and
+  keeps the characters that the author wrote.
+- *Text read in mathematics mode and placed in running text.* For instance, with a macro
+  `\pp` defined by the template `#1`, whose argument is declared for mathematics mode, a
+  document that begins with `\pp{x} b -- c` is laid out as one that begins with
+  `x b -- c`. Only the characters read in mathematics mode are kept as the author wrote
+  them.
+
 The concept is used in two other places of the library. The checker that verifies
 a structured tree applies its content rules only to the content *outside* opaque
-regions, so an opaque region needs no exception. And at rendering, the lowering
+regions, so an opaque region needs no exception. Its rules on the characters of a text
+node, such as the rule that text holds no two consecutive spaces, apply to the text that
+the block-structure pass resolves: to the argument of `\text{…}` in a formula and to the
+value of a key, and not to text that stands directly in the formula, nor to the keys and
+the items of a list of entries. And at rendering, the lowering
 driver copies a node whose element carries the opaque-content aspect together with
 its whole subtree unchanged. It lowers nothing inside the subtree except a node that
 holds content (the argument of a text command), and it does not look inside the
@@ -629,8 +680,10 @@ parse → rewrite stages → (trees frozen) → resolution and check stages
       → lowering stages → emit stages → the artifact set a caller reads
 ```
 
-There are two kinds of stage accordingly. A **rewrite stage** runs before the
-trees are frozen and turns one tree into another; it reads no computed data at all,
+A plan schedules two kinds of stage accordingly. (An assembly stage runs when the
+document is made, before any run, and no plan schedules it: see [Documents, fragments,
+and the corpus](#documents-fragments-and-the-corpus).) A **rewrite stage** runs before
+the trees are frozen and turns one tree into another; it reads no computed data at all,
 so its results can be shared by every plan that runs the same rewrites. Every other
 stage runs after the trees are frozen and declares two things about itself: its
 [`Effect`](crate::core::stage::Effect) — `Compute` (data and diagnostics), `Check`
@@ -704,11 +757,11 @@ computed data:
 - No table installed into a run's store may be keyed by an address inside a value,
   because entries belonging to two different values would collide there without
   anything noticing.
-- A table that holds a value writes the value out in full when the table is
-  serialized for inspection
-  ([`Table::project`](crate::core::data::table::Table::project)), never as its
+- A table that holds a value writes the value itself when the table is serialized as
+  plain data ([`Table::project`](crate::core::data::table::Table::project)), never its
   identifier, because a reader of the serialized table has no way to resolve the
-  identifier.
+  identifier. The inspection dumps contain the value in full, and a stage of an
+  extension or a compose template reads its plain text.
 
 Every node a value copies from document content keeps its own span and its own
 source, so a diagnostic raised about the value still points at the place in the
@@ -725,9 +778,29 @@ an equation in a heading's title shown in the table of contents, has an address 
 own, which the numbering stage never read, but keeps the span of the node it copies;
 the rule that shows the node's number finds, by that span, the number the document gave
 the node it copies, and the copy is not counted again
-([`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point);
+([`own_number`](crate::stdlib::features::numbering::own_number);
 [The number of a copied node](crate::guide::numbering#the-number-of-a-copied-node)).
 The copy writes no anchor.
+
+A reference in a copy shown again refers to the label to which it refers where it is
+written. For instance, when a heading inside a `remark` contains `\ref{eq:x}`, and the title
+of this heading is shown in the table of contents, the reference shown there displays the
+number of the same equation as the one in the heading, also under a
+[rule](#reference-points-labels-and-anchors) that makes labels local to an environment. The
+identity of its target is found by the span of the node that it copies
+([`target_identity`](crate::stdlib::features::refs::target_identity)).
+
+A reference point inside a value has no anchor, and the missing anchor is not reported:
+the anchors table holds the points of the document's trees only, and nothing can link to
+a point inside a value. Content of a value that copies nothing of the document, such as a
+text of the metadata or a piece's template, is not counted either: a numbered node in it
+(an `equation`, a `theorem` of a numbered kind) has no number and is the Error
+[`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument), and an xnote in
+it is the Error
+[`xnotes::OutsideDocument`](crate::stdlib::features::xnotes::OutsideDocument). The
+outputs whose rules write FLM's numbers report them (HTML, plain text, rendered LaTeX);
+the recomposed LaTeX writes such a construct as its LaTeX command, which LaTeX numbers,
+and reports nothing ([pieces in the recomposed LaTeX](crate::guide::rendering#pieces-in-the-recomposed-latex)).
 
 A copy shown again holds no label of what it copies. A display-math environment is
 copied without the `\label` fields of its lines
@@ -853,21 +926,20 @@ The check has two callers, and both report each returned node as the Error
 node. The error contains the node, the reason, the command that holds the content, and
 the part of the command that holds it, each as the author wrote them.
 
-- **The block-structure pass**, for an argument whose whole content is movable. A
-  feature declares such an argument with
-  [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()), and the command's
-  specification records the mark beside the argument's layout. The
-  [block-structure pass](#paragraphs-blocks-and-displayed-items) checks the content of
-  every argument declared movable, as the tree it is given holds it, whatever the
-  argument's layout and wherever the command stands, and names the argument by its
-  name, or by its position where it has none.
-- **An element**, for a value that the element shows only away from where it is
-  written, such as the value of one key of a key-value argument. The element declares
-  its argument as an ordinary argument, picks the value out of it, calls
-  [`tied_nodes`](crate::lang::movable::tied_nodes) over the nodes of the value, and
-  names the key. The standard features call the check in two places: the headings
-  feature for the key `alt` of a heading, and the floats feature for the key `alt` of
-  a float's `\caption`.
+- **The block-structure pass**, for an argument, or the value of a key of a key-value
+  argument, whose whole content is movable. A feature declares it with
+  [`ArgDef::movable`](crate::lang::mint::ArgDef::movable()), on the argument or on the
+  declaration of the key's value, and the command's specification records the mark
+  beside the layout. The [block-structure
+  pass](#paragraphs-blocks-and-displayed-items) checks the content of everything
+  declared movable, as the tree it is given holds it, whatever the layout and wherever
+  the command stands. It names an argument by its name, or by its position where it
+  has none, and a value by its key.
+- **An element**, for a value that it reads itself and shows only away from where it
+  is written. The element calls [`tied_nodes`](crate::lang::movable::tied_nodes) over
+  the nodes of the value, and names the key. The standard features call the check in
+  two places: the headings feature for the key `alt` of a heading, and the floats
+  feature for the key `alt` of a float's `\caption`.
 
 Both callers check the tree the [plan](#stages-capabilities-and-plans) holds. A use
 site of a user definition that the plan expands is checked through its expansion: a
@@ -1085,36 +1157,57 @@ and definition pieces).
 
 ## Pieces
 
-A piece is a document-level synthesized value that a backend places before or after
-the document's content (the title, the list of footnotes, the bibliography), built
-once by its builder stage into a table named for the piece and rendered by each
-backend with its own rules.
+A piece is a part of the output that a backend places before or after the document's
+content: the title, the authors, the date, the abstract, the table of contents, the
+list of footnotes, the bibliography. A piece has one of two forms:
 
-The author does not write a piece where it appears. A stage of the feature that
-offers the piece, its *builder*, builds it once over the whole document and writes it
-into the piece's table. Other examples are a list of notes gathered from the text, a
-page's authors, and the table of contents, a list of the document's headings that the
-`toc` feature builds and that a render places only when asked (it is declared off by
-default).
+- **A value.** A stage of the feature that offers the piece, its *builder*, builds
+  the piece's content once over the whole document, as a [synthesized
+  value](#synthesized-values) made of document elements, and writes it into a table
+  named for the piece. Each backend brings the value up to date ([value
+  catch-up](#value-catch-up)) and lowers it with the ordinary lowering rules. The
+  title, the authors, the date and the abstract are values.
+- **A tree of the document.** The piece's content is a node that the `pieces` feature
+  adds to every document as a tree of its own, after the author's trees for a piece
+  placed after the content, before them for one placed before it. The tree is a tree
+  of the document in every respect: a heading in it is numbered in the document's
+  order, and each backend lowers it with the other trees. The table of contents, the
+  lists of notes and the bibliography are trees. Their node has no content, or
+  contains the heading of the list where a configuration makes that heading a heading
+  of the document. A builder writes the list once into a table, and the node's
+  lowering rule writes the list from that table where the node stands. The table of
+  contents is declared off by default: it is placed only when a render asks for it.
 
-The content of a piece is a [synthesized value](#synthesized-values) made of
-document elements, never a string or a tree of one backend's own. Each backend
-brings it up to date ([value catch-up](#value-catch-up)) and lowers it with the
-ordinary lowering rules, so one builder serves every backend, and a stage that
-replaces the builder changes the piece on every output at once. The feature declares
-the piece — its name, its table, its place, and whether a render places it by
-default — into a service slot that every backend's pieces stage reads, and a render
-option leaves a piece out or adds a piece declared as off by default.
+Either way, the content is made of document elements, never a string or a tree of one
+backend's own, so one builder serves every backend, and a stage that replaces the
+builder changes the piece on every output at once. A backend writes as the document's
+content every tree of the document except the trees that the pieces have of their own,
+and writes each piece, of either form, at its place. The feature declares the
+piece (its name, its form, its place, and whether a render places it by default) into
+a service slot that every backend's pieces stage reads, and a render option leaves a
+piece out or adds a piece declared as off by default. A render that leaves out a value
+does not build it; a piece that is a tree of the document is built in every render,
+since every tree of the document is lowered, and a render that leaves it out writes it
+nowhere. The recomposed LaTeX is the exception: it writes neither the table of contents,
+nor the lists of notes, nor the bibliography, which LaTeX makes itself, and builds none
+of them.
+
+An author can also place a piece that is a tree of the document with a command, such
+as `\printxnotes` or `\printbibliography`, where a configuration declares that
+command. The piece is then part of the content, written where the command stands, and
+is not among the pieces placed before or after the content.
 
 - [`crate::core::piece`] — [`Piece`](crate::core::piece::Piece),
-  [`PieceDecl`](crate::core::piece::PieceDecl) and
+  [`PieceDecl`](crate::core::piece::PieceDecl),
+  [`PieceForm`](crate::core::piece::PieceForm) and
   [`PiecePlace`](crate::core::piece::PiecePlace).
 - [`crate::stdlib::backends::pieces`] — the `pieces` feature, its render option,
-  [`selected_pieces`](crate::stdlib::backends::pieces::selected_pieces) and the
-  pieces stage of each backend,
-  [`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage).
-- [the rendering chapter](crate::guide::rendering#pieces) — where the text and HTML
-  backends place pieces.
+  [`selected_pieces`](crate::stdlib::backends::pieces::selected_pieces), the trees of
+  the pieces and the commands that place them
+  ([`trees`](crate::stdlib::backends::pieces::trees)), and the pieces stage of each
+  backend, [`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage).
+- [the rendering chapter](crate::guide::rendering#pieces) — the two forms, which
+  pieces a render builds, and where each backend places pieces.
 
 ## Features and packages
 
@@ -1566,15 +1659,18 @@ feature records them for every tree in the table
 
 A label is written after a construct, which reads it as a
 [field](#fields-data-a-construct-reads) and attaches it to its reference point; the
-label type, the part before the colon, must be one the point accepts, and a label
-may be written only once in a document. A construct that accepts labels declares the
-tack-on argument [`label_fields_arg`](crate::stdlib::features::refs::label_fields_arg)
+label type, the part before the colon, must be one the point accepts. Two reference
+points may not have labels with the same identity (explained below); by default, this
+means that they may not have the same written label. A construct that accepts labels
+declares the tack-on argument
+[`label_fields_arg`](crate::stdlib::features::refs::label_fields_arg)
 and reads its labels with [`label_uses`](crate::stdlib::features::refs::label_uses).
 
 The element of a reference point says how its anchor is formed
 ([`AnchorPolicy`](crate::model::aspects::AnchorPolicy)): `<type>-<label>` from the
 point's first label; `<prefix>--<title>` from a heading's title when it has no label;
-`<prefix>-<number>` from the number the document gave the point; or, for an
+`<prefix>-<number>` from the number the document gave an unlabeled theorem, float or
+numbered note; or, for an
 unlabeled equation line, `<prefix>--<position><four letters>` from its position. A
 point whose policy yields no identifier (a point with no label under the label-only
 policy, or the second of two labels that encode alike) has no anchor. The `refs`
@@ -1585,6 +1681,23 @@ A reference site is declared per occurrence through the
 [`Referencing`](crate::model::aspects::Referencing) aspect and resolved by the `refs`
 feature ([`RefSite`](crate::model::aspects::RefSite)).
 
+Two mentions of a label, for instance a `\label` and the target of a `\ref`, are the same
+label when their *identities* are equal. The identity of a label
+([`LabelIdentity`](crate::stdlib::features::refs::LabelIdentity)) consists of an optional
+scope, which is a text, and a label. The identities are computed by two stages, and stored
+in two tables: one for the labels of the reference points
+([`LABEL_IDENTITIES`](crate::stdlib::features::refs::LABEL_IDENTITIES)), and one for the
+targets of the reference sites
+([`TARGET_IDENTITIES`](crate::stdlib::features::refs::TARGET_IDENTITIES)). By the *standard
+rule*, which the two stages of the `refs` feature apply, the identity has no scope and
+contains the label as written. Two labels are then the same when their texts are equal. A
+feature can supply another rule, for instance one that makes the labels of equations local
+to the source in which they are written ([A rule for the identities of
+labels](crate::guide::extending#a-rule-for-the-identities-of-labels)). The rule decides
+which labels are duplicates, to which reference point a reference leads, and which labels
+share a safe label in the recomposed LaTeX. The anchor of a label whose identity has a scope
+contains the scope (`eq-x~~chapter_1`). Diagnostic messages contain the label as written.
+
 - [`RefPoint`](crate::model::aspects::RefPoint) and
   [`RefSite`](crate::model::aspects::RefSite) — a reference point and a reference
   site.
@@ -1594,6 +1707,9 @@ feature ([`RefSite`](crate::model::aspects::RefSite)).
 - [`ANCHORS`](crate::stdlib::features::refs::ANCHORS) — the table of anchors.
 - [`REFPOINTS`](crate::stdlib::features::refpoints::REFPOINTS) — the table of
   reference points.
+- [`LabelIdentity`](crate::stdlib::features::refs::LabelIdentity) — the identity of a
+  label; [`crate::stdlib::features::refs::identities`] — the tables of the identities and
+  the standard rule.
 - [`crate::stdlib::features::refs`] — the feature that resolves references.
 
 ## Counters and counter styles
@@ -1679,7 +1795,9 @@ standard commands and without the package.
 The structural elements are the elements of the node shapes no feature declares:
 text, comments, containers, groups of each class, paragraphs, paragraph breaks,
 template placeholders, the [fields](#fields-data-a-construct-reads) a construct absorbs
-after its arguments, and the macros and environments a parse could not attribute to
+after its arguments, the values of the keys of a [key-value
+argument](crate::guide::extending#a-key-value-argument-and-a-comma-separated-argument)
+(`flm.key-vals.value`), and the macros and environments a parse could not attribute to
 any feature; there is one element value per shape, every backend's [native
 set](#backends-lowering-and-outputs) holds the ones it writes as they are, and the
 lowering feature registers their default rules.
@@ -1739,17 +1857,31 @@ tree it was working on.
 ## The template language shared by features
 
 The template language is FLM text with placeholders (`#1`, `#{name}`, `#{body}`,
-`#[…]{ref}`), compiled once when the registry is built; a user definition's template
-is written in it, and so are the numbering feature's number templates and within
-templates, the list label templates, the heading title templates, the theorem heading
-templates and the defterm lead-in, each with its own placeholder vocabulary.
+`#{author.0.name}`, `#[f]{a, b}`), conditionals such as `\IfValueTF`, and the loop
+`\Foreach`, compiled once when the registry is built. A user definition's template is
+written in it, and so are the pieces of the metadata, the numbering feature's number
+templates and within templates, the list label templates, the heading title templates, the
+theorem heading templates and the defterm lead-in, each with its own placeholder
+vocabulary.
 
 A placeholder is a reference in a template to an argument, the body, or a name whose
-content an expansion hook computes; at expansion it is replaced by that content's
-nodes and nothing else. Each feature that uses the template language says which
-placeholders its templates may contain.
+value an expansion hook or a feature computes, or to a value below it, through a path
+(`#{author.0.name}`). The value is content, a text, a number, a truth value, a list or a
+map, or it is absent. Where the placeholder is written, it is replaced by the nodes of
+content or by the characters of a text, a number or a truth value; inside a formula, a text
+and a truth value are shown literally, as the argument of `\text` is. A conditional tests the
+value, and a loop reads the items of a list. A *placeholder function* (`#[f]{a, b}`)
+computes one value from others; a feature registers it, for the templates of all features.
+
+Each feature that uses the template language says which placeholders its templates may
+contain, and which of them accept data in the bracket, as `#[bare]{number}` does in the
+title template of a heading.
 
 - [`crate::lang::rewrites::userdefs::template`] — the template language, compiled.
+- [`crate::lang::rewrites::userdefs::values`] — the values of the references, and their
+  shapes.
+- [`crate::lang::rewrites::userdefs::foreach`] — the loop `\Foreach`.
+- [`crate::lang::rewrites::userdefs::function`] — the placeholder functions.
 - [`NumberTemplate`](crate::stdlib::features::numbering::NumberTemplate) and
   [`Within`](crate::stdlib::features::numbering::Within) — the numbering feature's
   number templates and within templates.

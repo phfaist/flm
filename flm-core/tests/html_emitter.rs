@@ -1467,11 +1467,13 @@ fn inline_tree_on_a_named_source(origin: &str) -> Arc<NodeTree<Flm>> {
 /// lowered for this backend, so that its nodes have a position a host can
 /// name.
 fn parsed_on_a_named_source(document: &str, origin: &str) -> Arc<NodeTree<Flm>> {
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::plan::Overrides;
     use flm_core::core::run::RunOptions;
     use flm_core::lang::{FlmOrigin, ParseOptions, parse_fragment};
-    use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+    use flm_core::model::doc::{DocContent, FragmentLayout};
     use flm_core::model::names::BackendName;
+    use flm_core::model::options::OptionValues;
     use flm_core::stdlib::StdlibConfig;
     use flm_core::stdlib::backends::html;
     use flm_core::stdlib::backends::lowering::lowered_table;
@@ -1484,7 +1486,7 @@ fn parsed_on_a_named_source(document: &str, origin: &str) -> Arc<NodeTree<Flm>> 
             .expect("the parse yields a tree");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
     let plan = std_package::plan(&registry, html::WORKFLOW, &Overrides::none());
     let run = pipeline::run(&doc, &plan, &RunOptions::sequential());
     let trees = run

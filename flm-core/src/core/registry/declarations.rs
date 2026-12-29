@@ -28,7 +28,7 @@
 use crate::lang::mint::packages::{feature_stack_order, is_weak};
 use crate::lang::mint::{
     ArgDef, CallableKind, ElementDef, FallbackDef, OverrideDef, ScopedPackageDef, SyntaxDef,
-    TackOnField,
+    KeyValsKey, TackOnField,
 };
 
 /// The element declarations, scoped packages, fallbacks and overrides that
@@ -91,8 +91,11 @@ pub struct Declarations {
 
 /// One argument declaration among a registry's [`Declarations`], with where
 /// it is declared: the element declaration it belongs to, the scoped package
-/// that holds that declaration, and the tack-on field whose own argument list
-/// holds it.
+/// that holds that declaration, the tack-on field whose own argument list
+/// holds it, and the key whose value it declares.
+///
+/// The value of each [key](KeyValsKey) of a key-value argument is declared as
+/// an argument, and is therefore listed as one.
 ///
 /// [`Declarations::arguments`] and [`Declarations::role_uses`] return it.
 #[derive(Debug, Clone, Copy)]
@@ -109,11 +112,27 @@ pub struct ArgumentRef<'a> {
     /// argument), or `None` for an argument of the element declaration
     /// itself.
     pub field: Option<&'a TackOnField>,
+    /// The key whose [value](KeyValsKey::value) the argument declaration is
+    /// (the innermost one, for a value that is itself a key-value argument),
+    /// or `None` for an argument of the element declaration or of a field.
+    pub key: Option<&'a KeyValsKey>,
     /// The argument's position, counting from zero, in the argument list
-    /// that holds it: the element declaration's own, or the field's.
+    /// that holds it: the element declaration's own, or the field's. For the
+    /// value of a key, it is the position of the key-value argument.
     pub index: usize,
-    /// The argument declaration.
+    /// The argument declaration; for the value of a key, the declaration of
+    /// the value.
     pub arg: &'a ArgDef,
+}
+
+impl<'a> ArgumentRef<'a> {
+    /// The name of the argument at the position [`index`](ArgumentRef::index)
+    /// of the list that holds it, or `None` for an argument without one. For
+    /// the value of a key, it is the name of the key-value argument.
+    pub fn argument_name(&self) -> Option<&'a str> {
+        let list = self.field.map_or(self.declaration.syntax.args(), |field| &field.args);
+        list.get(self.index)?.name.as_deref()
+    }
 }
 
 /// One place where an element declaration makes a scoped package available:
@@ -132,7 +151,8 @@ pub enum ScopedPackageUse<'a> {
         /// declaration a feature made directly.
         within: Option<&'a ScopedPackageDef>,
     },
-    /// An argument makes the package available inside it.
+    /// An argument, or the value of a key of a key-value argument, makes the
+    /// package available inside it.
     Argument(ArgumentRef<'a>),
 }
 
@@ -159,7 +179,8 @@ impl<'a> ScopedPackageUse<'a> {
 /// Adds to `out` every argument of the element declaration `def`, held in
 /// the scoped package `within` if any, in the order written: each argument
 /// of the declaration, followed by the arguments of each of its tack-on
-/// fields, and so on for a field's own tack-on arguments.
+/// fields and by the value of each of its keys, and so on for the arguments of
+/// a field and for a value.
 pub(crate) fn arguments_of<'a>(
     def: &'a ElementDef,
     within: Option<&'a ScopedPackageDef>,
@@ -170,7 +191,7 @@ pub(crate) fn arguments_of<'a>(
 
 /// Adds to `out` the arguments `args` of the declaration `def`, held in the
 /// list of the tack-on field `field` (or the declaration's own list), each
-/// followed by the arguments of its tack-on fields.
+/// followed by the arguments and the values it declares ([`declared_by`]).
 fn arguments_in<'a>(
     def: &'a ElementDef,
     within: Option<&'a ScopedPackageDef>,
@@ -179,10 +200,19 @@ fn arguments_in<'a>(
     out: &mut Vec<ArgumentRef<'a>>,
 ) {
     for (index, arg) in args.iter().enumerate() {
-        out.push(ArgumentRef { declaration: def, within, field, index, arg });
-        for inner in arg.kind.tack_on_fields().unwrap_or_default() {
-            arguments_in(def, within, Some(inner), &inner.args, out);
-        }
+        declared_by(ArgumentRef { declaration: def, within, field, key: None, index, arg }, out);
+    }
+}
+
+/// Adds to `out` the argument `argument`, followed by the arguments of its
+/// tack-on fields and by the values of its keys.
+fn declared_by<'a>(argument: ArgumentRef<'a>, out: &mut Vec<ArgumentRef<'a>>) {
+    out.push(argument);
+    for field in argument.arg.kind.tack_on_fields().unwrap_or_default() {
+        arguments_in(argument.declaration, argument.within, Some(field), &field.args, out);
+    }
+    for key in argument.arg.kind.key_vals_keys().unwrap_or_default() {
+        declared_by(ArgumentRef { key: Some(key), arg: &key.value, ..argument }, out);
     }
 }
 
@@ -293,8 +323,9 @@ impl Declarations {
     }
 
     /// Every place where an element declaration makes the scoped package
-    /// called `name` available: each environment body and each argument
-    /// whose declaration lists the package ([`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped),
+    /// called `name` available: each environment body and each argument (the
+    /// value of a key of a key-value argument among them) whose declaration
+    /// lists the package ([`BodyDef::scoped`](crate::lang::mint::BodyDef::scoped),
     /// [`ArgDef::scoped`]). The declarations that features made directly come
     /// first, in the order of [`elements`](Declarations::elements), then
     /// those held by scoped packages, in registration order.
@@ -321,7 +352,8 @@ impl Declarations {
     }
 
     /// Every argument of every element declaration, including the arguments
-    /// of the tack-on fields: the declarations that features made directly
+    /// of the tack-on fields and the values of the keys of key-value
+    /// arguments: the declarations that features made directly
     /// first, in the order of [`elements`](Declarations::elements), then
     /// those held by scoped packages, in registration order; each
     /// declaration's arguments come in the order written.
@@ -378,7 +410,7 @@ mod tests {
         FlmRegistry, RegistryBuildError, UnresolvedPeer,
     };
     use crate::lang::mint::{
-        ArgDef, ArgStdKind, BodyDef, CallableKind, ElementDef, FallbackDef, FallbackKind,
+        ArgDef, ArgStdKind, BodyDef, CallableKind, ElementDef, FallbackDef, FallbackKind, KeyValsKey,
         ScopedPackageDef, Symbol, SyntaxDef, TackOnField,
     };
     use crate::model::element::ElementSpec;
@@ -629,6 +661,75 @@ mod tests {
                 assert_eq!((place.argument.as_deref(), place.index, place.field.as_deref()), (None, 0, None));
             }
             other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_declaration_of_a_key_s_value_is_walked_like_an_argument() {
+        // `\k[a=…,b=[c=…]]\tag[d=…]`: the value of `a`, that of `c` inside the
+        // value of `b`, and that of `d` in the argument of a tack-on field.
+        let list = |keys: Vec<KeyValsKey>| ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false };
+        let value = || ArgDef::new(ArgStdKind::KeyValue).role("t.key").scoped("t.items");
+        let nested = ArgDef::new(list(vec![KeyValsKey::new("c").value(value())]));
+        let options = list(vec![KeyValsKey::new("a").value(value()), KeyValsKey::new("b").value(nested)]);
+        let of_field = list(vec![KeyValsKey::new("d").value(value())]);
+        let field = TackOnField::new("tag", vec![ArgDef::named("more", of_field)]);
+        let args = vec![
+            ArgDef::named("options", options),
+            ArgDef::new(ArgStdKind::TackOn { fields: vec![field] }),
+        ];
+        let registry = built(vec![feature("t", move |b| {
+            b.argument_role("t.key", "A key.")?;
+            b.scoped_package(ScopedPackageDef {
+                owner: "t".into(),
+                name: Name::from("t.items"),
+                elements: Vec::new(),
+                docs: String::new(),
+            })?;
+            b.element(macro_with("t", "k", args.clone()))
+        })]);
+        let expected = [
+            (Some("options"), 0, None, Some("a")),
+            (Some("options"), 0, None, Some("c")),
+            (Some("more"), 0, Some("tag"), Some("d")),
+        ];
+        let place = |use_: &super::ArgumentRef<'_>| {
+            let field = use_.field.map(|field| field.name.clone());
+            let key = use_.key.map(|key| key.name.clone());
+            (use_.argument_name().map(String::from), use_.index, field, key)
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(name, index, field, key)| {
+                (name.map(String::from), *index, field.map(String::from), key.map(String::from))
+            })
+            .collect();
+        let declarations = registry.declarations();
+        let roles: Vec<_> = declarations.role_uses("t.key").iter().map(place).collect();
+        assert_eq!(roles, expected);
+        let packages: Vec<_> = declarations
+            .scoped_package_uses("t.items")
+            .iter()
+            .map(|site| match site {
+                super::ScopedPackageUse::Argument(argument) => place(argument),
+                super::ScopedPackageUse::Body { .. } => panic!("no body names the package"),
+            })
+            .collect();
+        assert_eq!(packages, expected);
+    }
+
+    #[test]
+    fn an_undeclared_role_of_a_key_s_value_is_reported_with_the_key() {
+        let value = ArgDef::new(ArgStdKind::KeyValue).role("t.none");
+        let keys = vec![KeyValsKey::new("a").value(value)];
+        let options = ArgDef::named("options", ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false });
+        let error =
+            refused(vec![feature("t", move |b| b.element(macro_with("t", "k", vec![options.clone()])))]);
+        match &error.errors[..] {
+            [BuildError::UndeclaredArgumentRole { place, .. }] => {
+                assert_eq!((place.argument.as_deref(), place.key.as_deref()), (Some("options"), Some("a")));
+            }
+            other => panic!("unexpected errors: {other:?}"),
         }
     }
 

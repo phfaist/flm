@@ -2160,7 +2160,7 @@ fn item(run: &Run, text: &str) -> flm_core::model::aspects::PointId {
         .expect("the labels were collected");
     *labels
         .by_label
-        .get(&flm_core::model::aspects::Label::new("t", text))
+        .get(&flm_core::model::aspects::Label::new("t", text).into())
         .unwrap_or_else(|| panic!("no item `{text}`"))
 }
 

@@ -60,7 +60,8 @@ use crate::model::element::element_of;
 use crate::model::names::Name;
 use crate::stdlib::backends::latex::construct::{
     self, BEGIN_SLOT, END_SLOT, LatexArgShape, LatexDefinitionKind, LatexDefinitionPayload,
-    LatexEnvironmentPayload, LatexMacroPayload, LatexRawPayload, arg_slots, slot_named,
+    LatexEnvironmentPayload, LatexMacroPayload, LatexRawPayload, arg_slots, optional_needs_braces,
+    slot_named,
 };
 use crate::stdlib::backends::latex::{EscapeConfig, LatexRaw, LatexSink, UnicodeMode, escape_url};
 use crate::stdlib::backends::pres::{

@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use flm_core::core::settings::MARKS_KEYWORD;
+use flm_core::core::settings::{MARKS_KEYWORD, Mark};
 use flm_core::model::options::OptionKey;
 use flm_core::progress::Scope;
 use flm_core::stdlib::backends::html::HtmlAllowedUrlSchemes;
@@ -41,10 +41,11 @@ fn every_key_of_every_feature_stands_in_both_schemas_with_its_description_moment
                     let at = format!("{}.{}", feature.name, key.name);
                     assert!(property["description"].as_str().is_some_and(|text| !text.is_empty()), "{at}");
                     assert_eq!(property["x-flm-bind"], json!(key.bind.label()), "{at}");
-                    let marks: Vec<&str> = decl
-                        .mark_at(&key.name)
-                        .map(|marked| marked.marks.iter().map(|mark| mark.name()).collect())
-                        .unwrap_or_default();
+                    let marks: Vec<&str> = Mark::ALL
+                        .into_iter()
+                        .filter(|mark| decl.has_mark(&key.name, *mark))
+                        .map(Mark::name)
+                        .collect();
                     match marks.is_empty() {
                         true => assert!(property.get(MARKS_KEYWORD).is_none(), "{at}"),
                         false => assert_eq!(property[MARKS_KEYWORD], json!(marks), "{at}"),
@@ -52,12 +53,12 @@ fn every_key_of_every_feature_stands_in_both_schemas_with_its_description_moment
                 }
             }
         }
-        // The seventeen standard features that take settings, the five standard backends,
+        // The eighteen standard features that take settings, the five standard backends,
         // `std`'s `compose` and `write`, `std`'s `graphics-files` under the cargo feature
         // `graphics`, and `std`'s `citations-standard` under the cargo feature `citations`.
         assert_eq!(
             features,
-            24 + usize::from(cfg!(feature = "graphics")) + usize::from(cfg!(feature = "citations"))
+            25 + usize::from(cfg!(feature = "graphics")) + usize::from(cfg!(feature = "citations"))
         );
         assert!(defs["floats"]["properties"]["types"]["default"]["figure"].is_object());
     }
@@ -118,7 +119,6 @@ fn the_schemas_refuse_a_key_no_feature_declares() {
         "workflows:\n  text:\n    settings:\n      text: {enabled: true}\n",
         "workflows:\n  text:\n    colour: red\n",
         "parsing: {comment: false}\n",
-        "features:\n  floats:\n    types:\n      algorithm: {caption_name: Algorithm}\n",
     ] {
         let text = format!("flm:\n{}", block.lines().map(|line| format!("  {line}\n")).collect::<String>());
         assert!(!extension_accepted(&text), "the manifest schema accepts:\n{text}");

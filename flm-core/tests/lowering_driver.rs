@@ -6,7 +6,8 @@
 //! enforced per rule, optional reads, requirements, one synthesized source per
 //! node and rule, the splice of a value through catch-up, determinism, the
 //! selection ladder seen from the driver, a preference overriding a native
-//! claim, the frozen address in a later round, opaque math content with the
+//! claim, the frozen address in a later round, the nodes of a spliced value and
+//! their tables in a later round, opaque math content with the
 //! content that may stand inside it, and the re-entrant lowering methods.
 
 mod common;
@@ -15,12 +16,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::json;
-use techy::core::node::{NodeRef, NodeTree};
+use techy::core::node::{BuildId, NodeRef, NodeTree};
 use techy::error::Severity;
 
 use flm_core::model::addr::{NodeAddr, TreeId};
 use flm_core::model::element::element_of;
-use flm_core::core::lowering::{DefaultMark, Lowering, LoweringRule, NodeRegion};
+use flm_core::core::lowering::{DefaultMark, LowerCx, LowerError, Lowerer, Lowering, LoweringRule, NodeRegion};
 use flm_core::model::names::Name;
 use flm_core::model::options::{Bind, OptionValues};
 use flm_core::core::plan::Overrides;
@@ -30,12 +31,16 @@ use flm_core::dump::diag::expect;
 use flm_core::dump::golden::assert_json_golden;
 use flm_core::lang::mint::{ArgDef, ArgStdKind, BodyDef, ElementDef};
 use flm_core::lang::{Flm, PresPayload};
-use flm_core::stdlib::backends::lowering::{self as lowering, copy_run_verbatim, rank};
+use flm_core::stdlib::backends::latex_recomposed;
+use flm_core::stdlib::backends::lowering::{
+    self as lowering, LoweringInputs, copy_run_verbatim, lower_value, lowered_table, rank,
+};
 use flm_core::stdlib::backends::pres::{
     self, BlockPayload, DecoMarkPayload, DecorationPayload, LinkPayload, ListPayload,
     MathDisplay, MathPassthroughPayload, MathTextPayload, ParPayload, SpanPayload, UnsupportedPayload,
     attached_slots, decoration_at, list_entries, payload_of, plain_text,
 };
+use flm_core::stdlib::features::blocks::Blocks;
 use techy::serialize::SerialValue;
 
 use common::lowering::{
@@ -43,6 +48,7 @@ use common::lowering::{
     render, render_with, rule, text_plan, try_lowered,
 };
 use common::pipeline::{LOG, MARKS, Marks, Note, stage};
+use common::stdlib::run_workflow;
 use common::{env_def, macro_def, macro_with};
 
 // --- the toy language --------------------------------------------------------------------------
@@ -675,28 +681,43 @@ fn a_region_that_does_not_exist_is_reported_at_the_pointing_node() {
     expect(diagnostics(&run), "flm.lowering.region-not-found").at("\\bar ").once();
 }
 
+/// A way to lower a node, or its children, through the lowerer.
+type LowerNode = fn(&mut LowerCx<'_>, &mut dyn Lowerer, &NodeRef<'_, Flm>) -> Result<Vec<BuildId>, LowerError>;
+
 #[test]
-fn nodes_of_a_tree_the_lowering_does_not_hold_are_refused_by_lower_nodes_and_lower_run() {
-    // A tree the rule parsed itself: lowered in place, its nodes would answer
-    // addresses of the tree being lowered.
+fn every_method_that_takes_nodes_refuses_those_of_another_tree() {
+    let methods: [LowerNode; 4] = [
+        |cx, lw, node| lw.lower_nodes(cx, node.children()),
+        |cx, lw, node| lowering::lower_run(cx, lw, &node.children().iter().collect::<Vec<_>>()),
+        |cx, lw, node| lw.lower_children(cx, node),
+        |cx, lw, node| lw.default(cx, node),
+    ];
+    // Lowered in place, the nodes of another tree would answer addresses of
+    // unrelated nodes. In the first round: a tree the rule parsed itself.
     let lang = flm_core::lang::build_language(flm_core::lang::LangInputs::new());
     let elsewhere: Arc<NodeTree<Flm>> = Arc::clone(common::parse(&lang, "x y").tree());
-    for by_run in [false, true] {
+    for method in methods {
         let tree = Arc::clone(&elsewhere);
         let foreign = everywhere("t.bar", produces(&[]), move |_node, cx, lw| {
-            let staged = if by_run {
-                let nodes: Vec<NodeRef<'_, Flm>> = tree.root().children().iter().collect();
-                lowering::lower_run(cx, lw, &nodes)?
-            } else {
-                lw.lower_nodes(cx, tree.root().children())?
-            };
-            Ok(Lowering::Emit(staged))
+            Ok(Lowering::Emit(method(cx, lw, &tree.root())?))
         });
         let run = render(&registry(vec![bar()], vec![foreign]), &["a \\bar c"]);
         expect(diagnostics(&run), "flm.lowering.rule-failed")
             .severity(Severity::Error)
             .at("\\bar ")
             .once();
+    }
+    // In a later round: the node of the document that the address names, where
+    // the round visits the output of the round before it.
+    for method in methods {
+        let frozen = rule("t.span.lower.alt", pres::SPAN, produces(&[]), DefaultMark::Never, move |_, cx, lw| {
+            let addr = lw.addr();
+            let tree = lw.tree(addr.tree).expect("the tree of an address");
+            Ok(Lowering::Emit(method(cx, lw, &tree.get(addr.node).expect("the node of an address"))?))
+        });
+        let registry = registry(vec![foo()], vec![span_rule(), frozen]);
+        let run = render_with(&registry, &["\\foo{b}"], &lowering_overrides("t.span.lower.alt"));
+        expect(diagnostics(&run), "flm.lowering.rule-failed").severity(Severity::Error).once();
     }
 }
 
@@ -862,6 +883,203 @@ fn the_address_in_a_later_round_is_the_frozen_producing_node() {
     // The span was staged at the frozen `\foo` node; in round two its address
     // is that node's.
     assert_eq!(texts(&lowered(&run, first()).tree), ["tree#0/t.foo"]);
+}
+
+#[test]
+fn the_lowerer_answers_the_tree_of_an_address_in_every_round() {
+    // The node of the address of the node being lowered, read in the tree the
+    // lowerer answers for it, in the form `<tree>/<element>`; `-` for the tree
+    // of a value that no lowering brought up to date.
+    fn asked(lw: &dyn Lowerer) -> String {
+        let addr = lw.addr();
+        let tree = lw.tree(addr.tree).expect("the tree of an address");
+        let node = tree.get(addr.node).expect("the node of an address");
+        assert_eq!(lw.addr_of(&node).expect("the node has an address"), addr);
+        let unknown = lw.tree(TreeId::value(1000)).map_or("-", |_| "found");
+        format!("{}/{} {unknown}", addr.tree, element_of(&node).name)
+    }
+    // The first round: the text and the span of a `\foo`, of the document or
+    // of the value that `\bar` splices.
+    let first_round = rule("t.foo.lower.default", "t.foo", produces(&[pres::SPAN]), DefaultMark::Everywhere, |_, cx, lw| {
+        let shown = lw.text(cx, &asked(lw))?;
+        Ok(Lowering::Emit(vec![shown, lw.pres_with(cx, &name(pres::SPAN), SpanPayload::default(), Vec::new())?]))
+    });
+    let splicing = everywhere("t.bar", produces(&[]), |_, cx, lw| {
+        let value = common::pipeline::tree(&cx_registry(), "\\foo{v}");
+        let staged = lw.splice(cx, &value)?;
+        // The splice has ended, and the lowering holds the value.
+        let held = lw.tree(TreeId::value(0)).expect("the tree of a spliced value");
+        assert_eq!(lw.addr_of(&held.root()).expect("the root has an address").tree, TreeId::value(0));
+        Ok(Lowering::Emit(staged))
+    });
+    // The second round: the span.
+    let second_round = rule("t.span.lower.alt", pres::SPAN, produces(&[]), DefaultMark::Never, |_, cx, lw| {
+        let shown = asked(lw);
+        Ok(Lowering::Emit(vec![lw.text(cx, &shown)?]))
+    });
+    let registry = registry(vec![foo(), bar()], vec![first_round, splicing, second_round]);
+    set_registry(&registry);
+    let run = render_with(&registry, &["\\foo{b}", "\\bar"], &lowering_overrides("t.span.lower.alt"));
+    // The node a later round lowers comes from the `\foo` of the document, and
+    // from the `\foo` of the value.
+    assert_eq!(texts(&lowered(&run, first()).tree), ["tree#0/t.foo -", "tree#0/t.foo -"]);
+    assert_eq!(texts(&lowered(&run, TreeId::tree(1)).tree), ["value#0/t.foo -", "value#0/t.foo -"]);
+}
+
+// --- the nodes of a value in a later round ----------------------------------------------------
+
+/// The entry of the marks table at the address of the node being lowered,
+/// empty when the table has none.
+fn mark_at(lw: &dyn Lowerer) -> Result<String, LowerError> {
+    let marks: &Marks = lw.get(MARKS)?.expect("provided");
+    Ok(marks.0.get(&lw.addr()).cloned().unwrap_or_default())
+}
+
+/// The rule of `element` that splices the value written `value`.
+fn splicing_rule(element: &str, value: &'static str) -> LoweringRule {
+    everywhere(element, produces(&[]), move |_, cx, lw| {
+        let value = Arc::clone(common::parse(lw.lang(), value).tree());
+        Ok(Lowering::Emit(lw.splice(cx, &value)?))
+    })
+}
+
+/// The texts of the lowered form of the document `\bar`, whose rule splices the
+/// value written `value`, after two rounds that report nothing.
+///
+/// Two rules look at a `\foo{…}`. Its own rule, which the first round applies,
+/// shows the entry of the marks table at its address, and stages a span. The
+/// rule of the span, which the second round applies, shows the entry at its own
+/// address and then the argument of the node at that address, as a region.
+///
+/// In a value, `\named{…}` shows its argument as a region of the node itself,
+/// and `\begin{env}\end{env}` splices the value `\foo{w}`.
+fn texts_after_two_rounds(value: &'static str) -> Vec<String> {
+    let first_round = everywhere("t.foo", produces(&[pres::SPAN]).reads(MARKS), |_, cx, lw| {
+        let mark = mark_at(lw)?;
+        let shown = lw.text(cx, &mark)?;
+        Ok(Lowering::Emit(vec![shown, lw.pres_with(cx, &name(pres::SPAN), SpanPayload::default(), Vec::new())?]))
+    });
+    let second_round =
+        rule("t.span.lower.alt", pres::SPAN, produces(&[]).reads(MARKS), DefaultMark::Never, |_, cx, lw| {
+            let (mark, at) = (mark_at(lw)?, lw.addr());
+            let mut shown = vec![lw.text(cx, &mark)?];
+            shown.extend(lw.lower_region(cx, at, NodeRegion::Argument(0), &mut lowering::lower_region_content)?);
+            Ok(Lowering::Emit(shown))
+        });
+    let own_region = everywhere("t.named", produces(&[]), |_, cx, lw| {
+        let at = lw.addr();
+        Ok(Lowering::Emit(lw.lower_region(cx, at, NodeRegion::Argument(0), &mut lowering::lower_region_content)?))
+    });
+    let splicing = [splicing_rule("t.bar", value), splicing_rule("t.env", "\\foo{w}")];
+    let rules = splicing.into_iter().chain([own_region, first_round, second_round]).collect();
+    let registry = registry_with(vec![foo(), bar(), named(), env()], rules, marking_feature);
+    let run = render_with(&registry, &["\\bar"], &lowering_overrides("t.span.lower.alt"));
+    assert!(diagnostics(&run).is_empty(), "{:?}", diagnostics(&run));
+    let lowered = lowered(&run, first());
+    assert_eq!(lowered.rounds, 2);
+    texts(&lowered.tree)
+}
+
+#[test]
+fn a_node_of_a_spliced_value_reads_the_values_tables_in_a_later_round() {
+    assert_eq!(texts_after_two_rounds("\\foo{v}"), ["value#0/t.foo", "value#0/t.foo", "v"]);
+}
+
+#[test]
+fn a_node_in_a_region_of_a_spliced_value_reads_the_values_tables_in_a_later_round() {
+    assert_eq!(texts_after_two_rounds("\\named{\\foo{v}}"), ["value#0/t.foo", "value#0/t.foo", "v"]);
+}
+
+#[test]
+fn a_value_spliced_in_a_region_of_another_value_keeps_its_addresses_in_a_later_round() {
+    let texts = texts_after_two_rounds("\\named{\\begin{env}\\end{env}}");
+    assert_eq!(texts, ["value#1/t.foo", "value#1/t.foo", "w"]);
+}
+
+#[test]
+fn a_lowering_reaches_only_the_values_it_holds() {
+    // The values of the stage call that the lowerer answers a tree for.
+    let asking = everywhere("t.foo", produces(&[]), |_, cx, lw| {
+        let reached: Vec<u32> = (0..3).filter(|n| lw.tree(TreeId::value(*n)).is_some()).collect();
+        let shown = lw.text(cx, &format!("{}: {reached:?}", lw.tree_id()))?;
+        Ok(Lowering::Emit(vec![shown]))
+    });
+    // A stage that brings three values up to date in one call, and lowers the
+    // last two, each as a tree of its own.
+    let registry = registry_with(vec![foo()], vec![asking], |b| {
+        b.table(LOG, "the texts of the lowered values")?;
+        let decl = StageDecl::new("t.values", Effect::Compute, Scope::Document).writes(LOG);
+        b.stage(stage(decl, Needs::new(), |cx, out| {
+            let (backend, holes, requires) = (common::lowering::backend(), BTreeSet::new(), BTreeSet::new());
+            let inputs = LoweringInputs {
+                backend: &backend,
+                registry: cx.registry(),
+                selected: cx.plan().selection(&backend).expect("the text backend's rules"),
+                native: &cx.registry().backend(&backend).expect("the text backend").native,
+                holes: &holes,
+                guard: cx.registry().lang().guard(),
+                rank: 1,
+                selection_requires: &requires,
+            };
+            let value = || common::pipeline::tree(cx.registry(), "\\foo{v}");
+            cx.resolve_value(&value()).expect("the value is brought up to date");
+            for _ in 0..2 {
+                let outcome = lower_value(cx, &inputs, &value()).expect("the value is brought up to date");
+                let lowered = outcome.lowered.expect("the value is lowered");
+                out.table(LOG).expect("declared").0.extend(texts(&lowered.tree));
+            }
+        }))
+    });
+    let run = render_with(&registry, &["x"], &Overrides { demands: vec!["t.log".into()], ..Overrides::none() });
+    assert_eq!(run.table(LOG).expect("declared").expect("written").0, ["value#1: [1]", "value#2: [2]"]);
+}
+
+#[test]
+fn one_tree_spliced_twice_gives_two_values_with_addresses_of_their_own() {
+    // `\foo{…}`, which only the value holds, shows the tree being lowered and
+    // the tree of the address of the first value's root.
+    let asking = everywhere("t.foo", produces(&[]), |_, cx, lw| {
+        let first = lw.tree(TreeId::value(0)).expect("the first value");
+        let at = lw.addr_of(&first.root())?;
+        assert_eq!(at.node, first.root().id());
+        let shown = lw.text(cx, &format!("{}: {}", lw.tree_id(), at.tree))?;
+        Ok(Lowering::Emit(vec![shown]))
+    });
+    let splicing = everywhere("t.bar", produces(&[]), |_, cx, lw| {
+        let value = Arc::clone(common::parse(lw.lang(), "\\foo{v}").tree());
+        let mut staged = lw.splice(cx, &value)?;
+        staged.extend(lw.splice(cx, &value)?);
+        let ids = [TreeId::value(0), TreeId::value(1)];
+        let trees = ids.map(|id| lw.tree(id).expect("a spliced value"));
+        assert!(!Arc::ptr_eq(&trees[0], &trees[1]));
+        for (id, tree) in ids.into_iter().zip(&trees) {
+            assert_eq!(lw.addr_of(&tree.root())?, NodeAddr::new(id, tree.root().id()));
+        }
+        Ok(Lowering::Emit(staged))
+    });
+    // The one rewrite of the recomposing backend's plan here returns each tree as
+    // it is: the value catch-up gives a tree of its own to each value.
+    let registry = common::pipeline::registry(vec![
+        Arc::new(Blocks::default()),
+        lowering::feature(),
+        flm_core::stdlib::check_feature(),
+        flm_core::stdlib::backends::pieces::feature(),
+        flm_core::stdlib::backends::latex::feature(),
+        latex_recomposed::feature(),
+        common::pipeline::feature("t", move |b| {
+            for element in [foo(), bar()] {
+                b.element(element)?;
+            }
+            b.lowering_rule(asking.clone())?;
+            b.lowering_rule(splicing.clone())
+        }),
+    ]);
+    let run = run_workflow(&registry, latex_recomposed::WORKFLOW, &["\\bar"], &Overrides::none());
+    assert_eq!(run.plan().rewrite_names(), [flm_core::stdlib::features::blocks::RAW]);
+    assert!(diagnostics(&run).is_empty(), "{:?}", diagnostics(&run));
+    let table = lowered_table(&latex_recomposed::BACKEND.into());
+    let lowered = run.table(table).expect("declared").expect("written").get(first()).expect("lowered");
+    assert_eq!(texts(&lowered.tree), ["value#0: value#0", "value#1: value#0"]);
 }
 
 // --- opaque content ----------------------------------------------------------------------------

@@ -291,7 +291,7 @@ pub trait BlockCutter {
     ///   [`Whitespace`](crate::model::aspects::Whitespace) aspect a
     ///   [`Blank`](CutItem::Blank); anything else an [`Inline`](CutItem::Inline).
     ///
-    /// A run parsed in mathematics mode is an [opaque
+    /// A run that stands in a region of mathematics is an [opaque
     /// region](crate::guide::concepts_overview#opaque-regions): its nodes are
     /// returned as inline and blank items only, never as a marker or a block,
     /// and no aspect is called on them. The run is copied unchanged, except an

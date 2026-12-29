@@ -4,18 +4,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use flm_core::progress::{RowState, Scope};
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::system::from_system;
 use flm_host::files::{DiskFiles, FileError, Files, MemoryFiles};
 use flm_host::output::Naming;
 #[cfg(feature = "graphics")]
 use flm_host::output::OutputFolder;
-use flm_host::packages::ExtensionFolder;
 use flm_host::report::{Record, RecordSeverity};
 use flm_host::session::{Input, Request};
 use flm_core::stdlib::features::compose::region_id;
@@ -341,8 +341,10 @@ fn requests_and_changes_while_a_build_runs_cause_exactly_one_more_build() {
 
 // --- a build made useless is cancelled -------------------------------------------------------
 
-#[test]
-fn a_build_asked_for_while_a_stage_runs_cancels_the_build_under_way_and_builds_again() {
+/// A loop whose first build, and each build of the profile `waiting`, waits in a stage
+/// ([`waiting_package`]): the loop; a message at each start of the stage; the sender that lets
+/// the stage return; and a message at each return, whether its build was cancelled.
+fn with_a_waiting_stage() -> (Running, Receiver<()>, Sender<()>, Receiver<bool>) {
     let (running_send, stage_runs) = channel();
     let (release, released) = channel();
     let (cancelled_send, cancelled) = channel();
@@ -353,6 +355,12 @@ fn a_build_asked_for_while_a_stage_runs_cancels_the_build_under_way_and_builds_a
     request.naming = Naming::File { name: String::from("paper.html") };
     request.profile = Some(String::from("waiting"));
     let running = Running::start(Watch::new(request, Arc::new(files), vec![waiting_package(waiting)]), |_, _| {});
+    (running, stage_runs, release, cancelled)
+}
+
+#[test]
+fn a_build_asked_for_while_a_stage_runs_cancels_the_build_under_way_and_builds_again() {
+    let (running, stage_runs, release, cancelled) = with_a_waiting_stage();
     stage_runs.recv_timeout(BOUND).expect("the first build's stage runs");
     // The handle reaches the sheet of the build under way.
     let progress = running.handle.progress().expect("a build under way");
@@ -377,6 +385,21 @@ fn a_build_asked_for_while_a_stage_runs_cancels_the_build_under_way_and_builds_a
     assert_eq!(built.update.build, 2);
     assert!(built.outcome.is_ok(), "{:?}", built.outcome);
     assert!(content(&built).contains("Hello."));
+    running.stop();
+}
+
+#[test]
+fn two_changes_of_the_request_made_during_one_build_both_apply() {
+    let (running, stage_runs, release, cancelled) = with_a_waiting_stage();
+    stage_runs.recv_timeout(BOUND).expect("the first build's stage runs");
+    running.handle.change_request(|request| request.profile = Some(String::from("html")));
+    running.handle.change_request(|request| request.naming = Naming::File { name: String::from("changed.html") });
+    release.send(()).unwrap();
+    assert!(cancelled.recv_timeout(BOUND).unwrap(), "the first build is cancelled");
+    let built = running.built();
+    assert!(built.outcome.is_ok(), "{:?}", built.outcome);
+    assert_eq!(built.profile.as_deref(), Some("html"));
+    assert_eq!(built.output.as_ref().unwrap().entry().unwrap().path, "changed.html");
     running.stop();
 }
 
@@ -819,6 +842,21 @@ fn a_change_of_profile_prepares_again_and_shows_the_other_output_and_one_that_fa
     let html = running.built();
     assert!(html.outcome.is_ok() && html.preparation.prepared().is_some());
     assert!(entry_type(&html).starts_with("text/html"), "{}", entry_type(&html));
+    running.stop();
+}
+
+#[test]
+fn a_finished_build_carries_its_run_and_a_stopped_one_does_not() {
+    let files = Shared::with(MemoryFiles::new().with("doc/paper.flm", DOC));
+    let running = Running::start(in_memory(&files), |_, _| {});
+    let finished = running.built();
+    let run = finished.run.as_ref().expect("the run");
+    assert!(run.doc().content().trees().next().is_some(), "the trees of the document");
+    // The front matter cannot be read: the build stops before the document is processed.
+    files.write("doc/paper.flm", "---\ntitle: [unclosed\n---\nHello.\n");
+    let stopped = running.asked();
+    assert!(stopped.outcome.is_err());
+    assert!(stopped.run.is_none());
     running.stop();
 }
 

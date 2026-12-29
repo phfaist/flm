@@ -154,9 +154,20 @@ a conditional mean in a number template what they mean in a user definition.
 A `Formats` template is parsed as one text, so markup may surround the
 number as well as precede or follow it: `\textbf{Eq.}~#{arabic}` and
 `\textbf{#{arabic}}` are both number templates. A `#{…}` that refers to anything other
-than one of the eight number formats is refused when the counter style is compiled,
-and so is a bracket key on one of them (`#[Roman]{arabic}`): bracket keys belong to
-within templates only ([Numbering within another
+than one of the eight number formats is refused when the counter style is compiled.
+
+A bracket on a number format names a [placeholder
+function](crate::guide::language_syntax#placeholder-functions), which receives the number
+written in this format. With a function `boxed` that returns the characters it receives
+between `[` and `]`, the number template `#[boxed]{arabic}` writes `[1]`, `[2]`, `[3]`. A
+list label takes a function in the same way: the items of
+`\begin{enumerate}[label={#[boxed]{arabic})}]` are labeled `[1])` and `[2])`, and a
+reference to the first one reads `Item [1])`. The recomposed LaTeX cannot write such a
+label ([lists in the recomposed
+LaTeX](crate::guide::rendering#lists-in-the-recomposed-latex)). A bracket that names no
+function is refused when the counter style is compiled. So is `#[Roman]{arabic}` where no
+function is named `Roman`: the bracket keys, which select another number format, belong to
+within templates and to the title template of a heading ([Numbering within another
 counter](#numbering-within-another-counter)).
 
 **The single-letter form: a number format shown by an example character
@@ -765,8 +776,11 @@ counter style](#replacing-a-declared-counter-style)).
   and its headings never advance it. The text written before a numbered heading's title
   is the kind's heading title template
   ([`HeadingDecl::title_number_format`](crate::stdlib::features::headings::HeadingDecl::title_number_format)),
-  in which `#{number}` is the heading's number: `#{number}. ` by default. The headings
-  feature also contributes the parent set `flm.headings.levels`.
+  in which `#{number}` is the heading's number: `#{number}. ` by default. The lowering
+  rule [`flm.heading.lower.parts`](crate::stdlib::features::headings::PARTS_RULE), which a
+  plan request can prefer, writes the number and the title without this template and with
+  nothing between them. The headings feature also contributes the parent set
+  `flm.headings.levels`.
 - **The mathematics feature** declares the counter `flm.math.equation`, shown in the
   counter style `flm.math.style.equation`, and numbers each line of a numbering
   display-math environment (such as `equation` or `align`, not `equation*`) that
@@ -1233,27 +1247,44 @@ A node of a copy has an address of its own, which the numbering stage never read
 it keeps the span of the node it copies. The counter table holds each point with the
 place where it is written: the span of its node and the point's index among its node's
 points. A lowering rule that shows the number of its own node asks for it in one way,
-through
-[`Counters::own_point`](crate::stdlib::features::numbering::Counters::own_point),
-with the node's point and the node's span: for a node of the document the answer is
-its own point; for a node of a synthesized value, which the table does not hold, it is
-the point of the document written at the same place with the same index
+through [`own_number`](crate::stdlib::features::numbering::own_number), with the node
+and its point: for a node of the document the answer is its own point; for a node of a
+synthesized value, which the table does not hold, it is the point of the document
+written at the same place with the same index
 ([`Counters::point_written_at`](crate::stdlib::features::numbering::Counters::point_written_at)).
 The rule then writes the number of that point as it writes any number. The rules of the
 standard features that show the number of their own node all ask this way: the
 equation lines of a display-math environment (through
 [`line_frames`](crate::stdlib::features::math::frame::line_frames), which every
-processing feature of mathematics calls), headings, floats, theorems and the items of
-lists. The mark of an xnote in a copy finds its xnote by the same span
+processing feature of mathematics calls, and which makes the same decision,
+[`Counters::resolve_own`](crate::stdlib::features::numbering::Counters::resolve_own)),
+headings, floats, theorems and the items of lists. The mark of an xnote in a copy finds its xnote by the same span
 ([`MarkOf`](crate::stdlib::features::xnotes::MarkOf)). A rule that shows the number of
 another node, such as a reference or an entry of the table of contents, asks by that
 node's point alone.
 
 Where two points of the document share a place and an index, the place does not say
 which of them a copy copies, and the table answers no point for it: the copy shows no
-number, since a wrong number is worse than none. The copy writes no anchor either: the
-anchor of a point is where the point is written, and a rule reads it for its own node's
-point, which the anchors table does not hold.
+number, since a wrong number is worse than none, and nothing is reported. The copy
+writes no anchor either: the anchor of a point is where the point is written, and a
+rule reads it for its own node's point, which the anchors table does not hold.
+
+Content of a synthesized value that copies nothing of the document, such as the title
+of the document's metadata, is not counted either: numbers are assigned over the
+document's content only. Where no point of the document is written at the place of a
+numbered node of such content (an `equation`, a `theorem` of a numbered kind, an item
+of an `enumerate` list written in the title), the node is written without a number,
+and [`own_number`](crate::stdlib::features::numbering::own_number) reports the Error
+[`OutsideDocument`](crate::stdlib::features::numbering::OutsideDocument): "Numbered
+‘equation’ may not appear here (numbers may only appear in document text)". A node
+that is not numbered (a heading of a kind that is not numbered, an item of an
+`itemize` list) is written as the same text is in the document, without a report.
+
+The rules that write FLM's numbers report this Error: those of the HTML, plain-text and
+rendered-LaTeX outputs. The recomposed LaTeX writes such a construct as its LaTeX command,
+and LaTeX numbers it where the LaTeX file places the content; later numbers of that
+counter then differ from FLM's, and nothing is reported on that output ([pieces in the
+recomposed LaTeX](crate::guide::rendering#pieces-in-the-recomposed-latex)).
 
 ## Replacing a declared counter style
 

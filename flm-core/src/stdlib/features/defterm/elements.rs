@@ -65,17 +65,18 @@ use std::sync::{Arc, LazyLock};
 
 use techy::core::node::{NodeRef, NodeSlice};
 
+use crate::core::lowering::{LowerError, Lowerer, LoweringDecl};
 use crate::lang::mint::{ArgDef, ArgStdKind, TackOnField, field_name};
 use crate::lang::text::collapse_whitespace;
 use crate::lang::{Flm, FlmCallableType};
 use crate::model::aspects::{
     AcceptedRefTypes, AnchorPolicy, ApartFromText, BlockRole, BlockRoleAspect, ContentRef,
-    FixedBlockRole, Label, RefDisplayOptions, RefPoint, RefSite, Referenceable, Referencing,
+    FixedBlockRole, Label, PointId, RefDisplayOptions, RefPoint, RefSite, Referenceable, Referencing,
 };
 use crate::model::element::{ElementSpec, element_value};
 use crate::model::names::RefKind;
 use crate::stdlib::backends::pres::spelling_identity;
-use crate::stdlib::features::refs;
+use crate::stdlib::features::refs::{self, SiteId, TargetIdentity};
 
 /// The element name of a term definition, `flm.defterm`: the environment
 /// `defterm`. Its single element value carries a [`DeftermElement`]
@@ -208,12 +209,6 @@ fn declared_identity<'t>(nodes: impl IntoIterator<Item = NodeRef<'t, Flm>> + Clo
         .map(|node| node.span_content())
         .collect();
     collapse_whitespace(&written)
-}
-
-/// Whether the term definition `node` defines the term that `target`
-/// identifies, under its term or under one of its aliases.
-fn defines(node: &NodeRef<'_, Flm>, target: &Label) -> bool {
-    computed_labels(node).iter().any(|label| label == target)
 }
 
 /// One reference point per term definition: the term's computed label, each
@@ -350,22 +345,65 @@ pub(super) fn written_term<'t>(node: &NodeRef<'t, Flm>) -> Option<NodeSlice<'t, 
 /// Whether the term link `node`, whose target is `target`, is inside the
 /// definition of that same term: whether a term definition enclosing it
 /// defines the term that `target` identifies, under its term or under an
-/// alias.
+/// alias. `node` is the node that the calling rule lowers with `lw`.
 ///
 /// The answer is read from the structure of the tree: the nodes enclosing
 /// `node` in its own tree. A term link in content copied out of the document
 /// (the term that a reference to the term definition shows) has no enclosing
 /// term definition there. Every rule that writes a term link calls this
 /// function, so that every output agrees on the answer.
-pub fn in_own_definition(node: &NodeRef<'_, Flm>, target: &Label) -> bool {
+///
+/// A term definition defines the term when the identity of the target is that
+/// of one of the labels computed from its term and its aliases
+/// ([`refs::identities`]). In a registry without the references feature, labels
+/// have no identities, and the labels themselves are compared.
+///
+/// The calling rule declares the tables [`refs::TARGET_IDENTITIES`],
+/// [`refs::TARGET_PLACES`] and [`refs::LABEL_IDENTITIES`] as optional reads.
+///
+/// # Errors
+///
+/// Returns [`LowerError`] when the calling rule did not declare these reads.
+pub fn in_own_definition(
+    lw: &dyn Lowerer,
+    node: &NodeRef<'_, Flm>,
+    target: &Label,
+) -> Result<bool, LowerError> {
+    let tables = (
+        lw.get(refs::TARGET_IDENTITIES)?,
+        lw.get(refs::TARGET_PLACES)?,
+        lw.get(refs::LABEL_IDENTITIES)?,
+    );
+    let identified = match tables {
+        (Some(targets), Some(places), Some(labels)) => {
+            // A term link declares one site.
+            let site = SiteId { addr: lw.addr(), index: 0 };
+            Some((refs::target_identity(targets, places, site, node.span()), labels))
+        }
+        _ => None,
+    };
     let mut current = node.parent();
     while let Some(ancestor) = current {
-        if defines(&ancestor, target) {
-            return true;
-        }
         current = ancestor.parent();
+        let computed = computed_labels(&ancestor);
+        if computed.is_empty() {
+            continue;
+        }
+        let defines = match identified {
+            None => computed.contains(target),
+            Some((Some(TargetIdentity::Identity(identity)), labels)) => {
+                // The labels of the definition's one point begin with the
+                // computed ones; a label that the author wrote defines no term.
+                let point = PointId { addr: lw.addr_of(&ancestor)?, index: 0 };
+                labels.point(point).iter().take(computed.len()).any(|label| label == identity)
+            }
+            Some((Some(TargetIdentity::AtUse) | None, _)) => false,
+        };
+        if defines {
+            return Ok(true);
+        }
     }
-    false
+    Ok(false)
 }
 
 /// The target of a term link, and whether the link is inside the definition
@@ -382,11 +420,27 @@ pub(super) struct TermDecision {
 
 /// The decision for the term link `node`: its target and whether it is
 /// inside its own term's definition; `None` where the link has no target
-/// ([`term_target`]).
-pub(super) fn decide_term(node: &NodeRef<'_, Flm>) -> Option<TermDecision> {
-    let target = term_target(node)?;
-    let in_own_definition = in_own_definition(node, &target);
-    Some(TermDecision { target, in_own_definition })
+/// ([`term_target`]). The calling rule declares the reads of
+/// [`in_own_definition`] with [`reads_for_decision`].
+///
+/// # Errors
+///
+/// As [`in_own_definition`].
+pub(super) fn decide_term(
+    lw: &dyn Lowerer,
+    node: &NodeRef<'_, Flm>,
+) -> Result<Option<TermDecision>, LowerError> {
+    let Some(target) = term_target(node) else { return Ok(None) };
+    let in_own_definition = in_own_definition(lw, node, &target)?;
+    Ok(Some(TermDecision { target, in_own_definition }))
+}
+
+/// Adds the reads of [`decide_term`] to the declaration `decl` of a rule that
+/// writes a term link.
+pub(super) fn reads_for_decision(decl: LoweringDecl) -> LoweringDecl {
+    decl.reads_opt(refs::TARGET_IDENTITIES)
+        .reads_opt(refs::TARGET_PLACES)
+        .reads_opt(refs::LABEL_IDENTITIES)
 }
 
 /// One reference site, whose target is [`term_target`], shown without any

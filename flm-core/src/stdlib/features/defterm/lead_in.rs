@@ -9,8 +9,9 @@
 //! A build hook ([`LateInit`]) compiles the template once the language is
 //! built. The registry build fails, with a message that quotes the template,
 //! on a template that does not parse, that uses a placeholder other than
-//! `#{term}`, that writes it with keys in brackets (`#[…]{term}`), that uses
-//! it more than once, or that is blank.
+//! `#{term}`, that writes `#[f]{term}` with a bracket that names no
+//! [placeholder function](crate::lang::rewrites::userdefs::function), that
+//! uses `#{term}` more than once, or that is blank.
 //!
 //! At a term definition, the term definition's rule instantiates the
 //! template. Its `#{term}` is replaced by one node of the element

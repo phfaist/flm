@@ -1,6 +1,6 @@
 //! The natives every binding shares: the requests an extension makes of the
 //! host ([`Native`]), the body of each lending, the envelope a native answers,
-//! the refusal of a native called while no handler runs, and the reading of
+//! the refusal of a native that no running call answers, and the reading of
 //! the JSON a script or a guest passes (its depth bounded).
 //!
 //! | Native | What it does |
@@ -11,9 +11,13 @@
 //! | `lend_expand(element, policy)` | lends an expansion hook of the extension's own ([`lend_expand`], a [`BindingExpand`]) |
 //! | `lend_lower(rule)` | lends a lowering rule's body of the extension's own ([`lend_lower`], a [`BindingLower`]) |
 //! | `lend_rewrite(decl, needs)` | lends a rewrite stage of the extension's own ([`lend_rewrite`], a [`BindingRewrite`]) |
+//! | `lend_assembly(decl)` | lends an assembly stage of the extension's own ([`lend_assembly`], a [`BindingAssembly`]) |
+//! | `lend_piece_node(piece)` | lends the object that builds the node of a piece of the extension's own ([`lend_piece_node`], a [`BindingPieceNode`]) |
+//! | `lend_shows_pieces(command)` | lends the object of a command of the extension's own that places pieces ([`lend_shows_pieces`], a [`BindingShowsPieces`]) |
 //! | `lend_provider(name)` | lends a citation provider of the extension's own ([`lend_provider`], a [`BindingProvider`]) |
 //! | `lend_template(name)` | lends a template module of the extension's own ([`lend_template`], a [`BindingTemplate`]) |
 //! | `lend_aspect(kind, element, methods)` | lends an element's handler aspect of the extension's own ([`lend_referenceable`], a [`BindingReferenceable`]; [`lend_sectioning`], a [`BindingSectioning`]) |
+//! | `lend_placeholder_function(name)` | lends a placeholder function of the extension's own ([`lend_placeholder_function`], a [`BindingPlaceholderFunction`]) |
 //! | `lend_late_init(index)` | lends a late-initialization hook of the extension's own ([`lend_late_init`], a [`BindingLateInit`]) |
 //! | `lend_finalizer(index)` | lends a finalizer of the extension's own ([`lend_finalizer`], a [`BindingFinalizer`]) |
 //! | `console(level, text)` | writes a line to the host's log sink, at the level of the `console` method `level` names, with the extension's stem as its source |
@@ -47,19 +51,28 @@
 //! `module_handle` (`guest::abi::typed`), and writes a line of console
 //! output to the log sink that the engine `native` gave its instance's
 //! state, where a text binding's guest sends `console`. The refusal
-//! [`outside`] names what the extension must do from a handler ([`Act`]), in
-//! one text for both front doors.
+//! [`outside`] names what was refused ([`Act`]) and the moments at which it is
+//! answered, in one text for both front doors.
 //!
-//! What a native needs of the running handler, [`answer`] reads from the
-//! thread's frames ([`frames`]): the frame is looked up before the values are
-//! read, so a native that needs one, called while no handler of its extension
-//! runs, answers the refusal [`outside`] whatever its arguments. The innermost
-//! frame may be another extension's: an instance created on a thread while
-//! that extension's handler call runs there runs its module's top level (or
-//! `define`) inside that call, and natively the objects of an instance the
-//! engine `native` discards there are dropped inside it; a native sent from
-//! either, or natively a request or a lending of the typed route, is refused
-//! likewise. A binding reads its own wire format first
+//! # When a native is answered
+//!
+//! `module_handle` and `console` are always answered. The others need the
+//! extension's running call, which [`answer`] reads from the thread's frames
+//! ([`frames`]):
+//!
+//! - `call` runs on the table of the innermost call of the extension, a
+//!   handler call or the load of an instance alike. What needs an object that
+//!   only a handler receives is out of reach of a load, since nothing lends it
+//!   such an object.
+//! - A lending needs a handler call: the object it builds belongs to that
+//!   call's registration, and a load has none.
+//!
+//! The frame is looked up before the values are read, so a native that finds
+//! none answers the refusal [`outside`] whatever its arguments. The innermost
+//! frame may be another extension's: natively, the objects of an instance the
+//! engine `native` discards inside that extension's call are dropped there, and
+//! a request or a lending of the typed route that such an object sends is
+//! refused likewise. A binding reads its own wire format first
 //! (QuickJS each text with [`parse`]); only a JSON text that does not parse
 //! or nests too deep is refused before the frame lookup.
 //!
@@ -79,7 +92,6 @@
 //! bound when the binding reads it ([`parse_reply`]): a deeper reply fails the
 //! handler, with a message naming the bound.
 
-use std::fmt;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -90,8 +102,8 @@ use super::frames::FrameView;
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
 use super::frames;
 use super::handlers::{
-    BindingExpand, BindingFinalizer, BindingLateInit, BindingLower, BindingProvider, BindingReferenceable, BindingRewrite,
-    BindingSectioning, BindingStage, BindingTemplate,
+    BindingAssembly, BindingExpand, BindingFinalizer, BindingLateInit, BindingLower, BindingPieceNode,
+    BindingPlaceholderFunction, BindingProvider, BindingReferenceable, BindingRewrite, BindingSectioning, BindingShowsPieces, BindingStage, BindingTemplate,
 };
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
 use crate::adapter::dispatch;
@@ -99,6 +111,7 @@ use crate::adapter::dispatch;
 use crate::adapter::handles::{module_handle, CallTable, Entry, Handle};
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
 use crate::adapter::values::{handle_from_value, handle_to_value, is_durable, JsonForm};
+use crate::api::core::assembly::AssemblyDecl;
 use crate::api::core::stage::{Needs, RewriteDecl, StageDecl};
 use crate::api::lang::rewrites::userdefs::ExpandPolicy;
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
@@ -115,7 +128,7 @@ use crate::runtime::ExtError;
 #[cfg_attr(test, derive(PartialEq))]
 #[serde(tag = "native", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Native {
-    /// Calls `method` on the object `handle` stands for in the running handler call,
+    /// Calls `method` on the object `handle` stands for in the running call,
     /// with the list `args`; answers the dispatcher's answer.
     Call {
         /// The handle, or the durable token of a durable object
@@ -157,6 +170,23 @@ pub(crate) enum Native {
         /// The needs, in their JSON shape.
         needs: Value,
     },
+    /// Lends a [`BindingAssembly`] of the running feature; answers its handle.
+    LendAssembly {
+        /// The declaration, in its JSON shape.
+        decl: Value,
+    },
+    /// Lends a [`BindingPieceNode`] of the running feature; answers its
+    /// handle.
+    LendPieceNode {
+        /// The piece's name.
+        piece: String,
+    },
+    /// Lends a [`BindingShowsPieces`] of the running feature; answers its
+    /// handle.
+    LendShowsPieces {
+        /// The command's name, without the backslash.
+        command: String,
+    },
     /// Lends a [`BindingProvider`] of the running feature; answers its handle.
     LendProvider {
         /// The provider's name.
@@ -177,6 +207,12 @@ pub(crate) enum Native {
         /// The names of the methods the extension's object has, a list of texts.
         methods: Value,
     },
+    /// Lends a [`BindingPlaceholderFunction`] of the running feature; answers its
+    /// handle.
+    LendPlaceholderFunction {
+        /// The function's name.
+        name: String,
+    },
     /// Lends a [`BindingLateInit`] of the running feature; answers its handle.
     LendLateInit {
         /// The hook's position among the feature's late-initialization hooks.
@@ -196,9 +232,8 @@ pub(crate) enum Native {
     },
 }
 
-/// What an extension must do from a handler, which the refusal [`outside`]
-/// names: the act of a native that needs the running call, in one text for
-/// both front doors.
+/// What a native that needs a running call does, which the refusal [`outside`]
+/// names, for both front doors.
 #[derive(Clone, Copy)]
 pub(crate) enum Act<'a> {
     /// A call of the method or function of the extension API of this name:
@@ -214,6 +249,14 @@ pub(crate) enum Act<'a> {
     Lower(&'a str),
     /// The lending of a rewrite stage (`lend_rewrite`).
     Rewrite,
+    /// The lending of an assembly stage (`lend_assembly`).
+    Assembly,
+    /// The lending of the object that builds the node of the piece of this
+    /// name (`lend_piece_node`).
+    PieceNode(&'a str),
+    /// The lending of the object of the command of this name that places
+    /// pieces (`lend_shows_pieces`).
+    ShowsPieces(&'a str),
     /// The lending of the citation provider of this name (`lend_provider`).
     Provider(&'a str),
     /// The lending of the template module of this name (`lend_template`).
@@ -225,28 +268,13 @@ pub(crate) enum Act<'a> {
         /// The element.
         element: &'a str,
     },
+    /// The lending of the placeholder function of this name
+    /// (`lend_placeholder_function`).
+    PlaceholderFunction(&'a str),
     /// The lending of a late-initialization hook (`lend_late_init`).
     LateInit,
     /// The lending of a finalizer (`lend_finalizer`).
     Finalizer,
-}
-
-/// "call `chars` of the extension API", "declare a stage", ….
-impl fmt::Display for Act<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Act::Call(method) => write!(f, "call `{method}` of the extension API"),
-            Act::Stage => f.write_str("declare a stage"),
-            Act::Expand(element) => write!(f, "attach the expansion hook of the element `{element}`"),
-            Act::Lower(rule) => write!(f, "build the lowering rule `{rule}`"),
-            Act::Rewrite => f.write_str("declare a rewrite stage"),
-            Act::Provider(name) => write!(f, "contribute the citation provider `{name}`"),
-            Act::Template(name) => write!(f, "contribute the template module `{name}`"),
-            Act::Aspect { kind, element } => write!(f, "attach the aspect `{kind}` of the element `{element}`"),
-            Act::LateInit => f.write_str("register a late-initialization hook"),
-            Act::Finalizer => f.write_str("register a finalizer"),
-        }
-    }
 }
 
 /// The body of `lend_stage`: the stage of the running feature of the
@@ -262,6 +290,12 @@ pub(crate) fn lend_rewrite(view: &FrameView<'_, '_>, decl: RewriteDecl, needs: N
     Arc::new(BindingRewrite { registration: view.registration.clone(), decl, needs })
 }
 
+/// The body of `lend_assembly`: the assembly stage of the running feature of
+/// the declaration `decl`, over the frame's registration.
+pub(crate) fn lend_assembly(view: &FrameView<'_, '_>, decl: AssemblyDecl) -> Arc<BindingAssembly> {
+    Arc::new(BindingAssembly { registration: view.registration.clone(), decl })
+}
+
 /// The body of `lend_expand`: the expansion hook of the running feature for
 /// the element `element`, of the policy `policy`, over the frame's
 /// registration.
@@ -273,6 +307,18 @@ pub(crate) fn lend_expand(view: &FrameView<'_, '_>, element: String, policy: Exp
 /// running feature, over the frame's registration.
 pub(crate) fn lend_lower(view: &FrameView<'_, '_>, rule: String) -> Arc<BindingLower> {
     Arc::new(BindingLower { registration: view.registration.clone(), rule })
+}
+
+/// The body of `lend_piece_node`: the object that builds the node of the
+/// piece `piece` of the running feature, over the frame's registration.
+pub(crate) fn lend_piece_node(view: &FrameView<'_, '_>, piece: String) -> Arc<BindingPieceNode> {
+    Arc::new(BindingPieceNode { registration: view.registration.clone(), piece })
+}
+
+/// The body of `lend_shows_pieces`: the object of the command `command` of
+/// the running feature that places pieces, over the frame's registration.
+pub(crate) fn lend_shows_pieces(view: &FrameView<'_, '_>, command: String) -> Arc<BindingShowsPieces> {
+    Arc::new(BindingShowsPieces { registration: view.registration.clone(), command })
 }
 
 /// The body of `lend_provider`: the citation provider `name` of the running
@@ -301,6 +347,12 @@ pub(crate) fn lend_sectioning(view: &FrameView<'_, '_>, element: String, methods
     Arc::new(BindingSectioning { registration: view.registration.clone(), element, methods })
 }
 
+/// The body of `lend_placeholder_function`: the placeholder function `name` of the
+/// running feature, over the frame's registration.
+pub(crate) fn lend_placeholder_function(view: &FrameView<'_, '_>, name: String) -> Arc<BindingPlaceholderFunction> {
+    Arc::new(BindingPlaceholderFunction { registration: view.registration.clone(), name })
+}
+
 /// The body of `lend_late_init`: the late-initialization hook of the running
 /// feature at the position `index`, over the frame's registration.
 pub(crate) fn lend_late_init(view: &FrameView<'_, '_>, index: usize) -> Arc<BindingLateInit> {
@@ -316,48 +368,62 @@ pub(crate) fn lend_finalizer(view: &FrameView<'_, '_>, index: usize) -> Arc<Bind
 /// Runs `native` for the extension `extension`, the loaded extension of number `load`
 /// ([`Binding::id`](super::Binding::id)), on the running call's frame; answers its
 /// envelope: the front door of the text bindings. The frame is looked up first: a
-/// native that needs one, called while no handler runs or while the innermost frame's
-/// registration is another loaded extension's, answers the `outside` refusal whatever
-/// its arguments, and the frame's table is not borrowed ([`frames::with_current`]).
+/// native that needs one, called while the innermost frame is another loaded
+/// extension's or while there is none, answers the `outside` refusal whatever its
+/// arguments, and the frame's table is not borrowed ([`frames::with_current`]); so does
+/// a lending while the extension loads ([`frames::with_registration`]).
 /// A lending then reads its arguments, calls its body, lends the object into the
 /// call's table and answers its handle.
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
 pub(crate) fn answer(extension: &ExtensionIdentity, load: u64, console: &Console, native: Native) -> Value {
     envelope(match native {
-        Native::Call { handle, method, args } => in_frame(extension, load, Act::Call(&method), |view| {
-            let target = receiver(view.table, &handle).map_err(|error| for_method(&method, error))?;
-            dispatch::call(view.table, target, &method, &args)
-        }),
+        Native::Call { handle, method, args } => frames::with_current(load, |table| {
+            let target = receiver(table, &handle).map_err(|error| for_method(&method, error))?;
+            dispatch::call(table, target, &method, &args)
+        })
+        .unwrap_or_else(|| Err(outside(&extension.stem, Act::Call(&method)))),
         Native::ModuleHandle { path } => module_handle(&path).map(handle_to_value).ok_or_else(|| ExtError::Argument {
             method: "module_handle".to_string(),
             detail: format!("`flm:{path}` must be a module of the extension API that has functions"),
         }),
-        Native::LendStage { decl, needs } => in_frame(extension, load, Act::Stage, |view| {
+        Native::LendStage { decl, needs } => in_registration(extension, load, Act::Stage, |view| {
             let stage = lend_stage(view, StageDecl::from_value(&decl)?, Needs::from_value(&needs)?);
             Ok(lent(view.table, Entry::Stage(stage)))
         }),
-        Native::LendExpand { element, policy } => in_frame(extension, load, Act::Expand(&element), |view| {
+        Native::LendExpand { element, policy } => in_registration(extension, load, Act::Expand(&element), |view| {
             let hook = lend_expand(view, element.clone(), ExpandPolicy::from_value(&Value::String(policy))?);
             Ok(lent(view.table, Entry::Expand(hook)))
         }),
-        Native::LendLower { rule } => in_frame(extension, load, Act::Lower(&rule), |view| {
+        Native::LendLower { rule } => in_registration(extension, load, Act::Lower(&rule), |view| {
             let body = lend_lower(view, rule.clone());
             Ok(lent(view.table, Entry::Lower(body)))
         }),
-        Native::LendRewrite { decl, needs } => in_frame(extension, load, Act::Rewrite, |view| {
+        Native::LendRewrite { decl, needs } => in_registration(extension, load, Act::Rewrite, |view| {
             let stage = lend_rewrite(view, RewriteDecl::from_value(&decl)?, Needs::from_value(&needs)?);
             Ok(lent(view.table, Entry::RewriteStage(stage)))
         }),
-        Native::LendProvider { name } => in_frame(extension, load, Act::Provider(&name), |view| {
+        Native::LendAssembly { decl } => in_registration(extension, load, Act::Assembly, |view| {
+            let stage = lend_assembly(view, AssemblyDecl::from_value(&decl)?);
+            Ok(lent(view.table, Entry::AssemblyStage(stage)))
+        }),
+        Native::LendPieceNode { piece } => in_registration(extension, load, Act::PieceNode(&piece), |view| {
+            let node = lend_piece_node(view, piece.clone());
+            Ok(lent(view.table, Entry::BuildPieceNode(node)))
+        }),
+        Native::LendShowsPieces { command } => in_registration(extension, load, Act::ShowsPieces(&command), |view| {
+            let shows = lend_shows_pieces(view, command.clone());
+            Ok(lent(view.table, Entry::ShowsPieces(shows)))
+        }),
+        Native::LendProvider { name } => in_registration(extension, load, Act::Provider(&name), |view| {
             let provider = lend_provider(view, name.clone());
             Ok(lent(view.table, Entry::CitationProvider(provider)))
         }),
-        Native::LendTemplate { name } => in_frame(extension, load, Act::Template(&name), |view| {
+        Native::LendTemplate { name } => in_registration(extension, load, Act::Template(&name), |view| {
             let template = lend_template(view, name.clone());
             Ok(lent(view.table, Entry::TemplateModule(template)))
         }),
         Native::LendAspect { kind, element, methods } => {
-            in_frame(extension, load, Act::Aspect { kind: &kind, element: &element }, |view| {
+            in_registration(extension, load, Act::Aspect { kind: &kind, element: &element }, |view| {
                 let methods: Vec<String> = serde_json::from_value(methods).map_err(|_| ExtError::Argument {
                     method: "lend_aspect".to_string(),
                     detail: "the aspect's methods must be a list of texts".to_string(),
@@ -377,11 +443,15 @@ pub(crate) fn answer(extension: &ExtensionIdentity, load: u64, console: &Console
                 Ok(lent(view.table, entry))
             })
         }
-        Native::LendLateInit { index } => in_frame(extension, load, Act::LateInit, |view| {
+        Native::LendPlaceholderFunction { name } => in_registration(extension, load, Act::PlaceholderFunction(&name), |view| {
+            let function = lend_placeholder_function(view, name.clone());
+            Ok(lent(view.table, Entry::PlaceholderFunction(function)))
+        }),
+        Native::LendLateInit { index } => in_registration(extension, load, Act::LateInit, |view| {
             let hook = lend_late_init(view, index as usize);
             Ok(lent(view.table, Entry::LateInit(hook)))
         }),
-        Native::LendFinalizer { index } => in_frame(extension, load, Act::Finalizer, |view| {
+        Native::LendFinalizer { index } => in_registration(extension, load, Act::Finalizer, |view| {
             let hook = lend_finalizer(view, index as usize);
             Ok(lent(view.table, Entry::Finalizer(hook)))
         }),
@@ -398,17 +468,18 @@ fn lent<'c>(table: &mut CallTable<'c>, entry: Entry<'c>) -> Value {
     handle_to_value(table.lend(entry))
 }
 
-/// What `body` answers on the frame of the running call of the loaded
-/// extension `load`, or the refusal of `act` by the extension `extension`
-/// when no frame of that loaded extension is the innermost one.
+/// What `body`, the body of a lending, answers on the frame of the running
+/// handler call of the loaded extension `load`, or the refusal of `act` by the
+/// extension `extension` when no handler call of that loaded extension is the
+/// innermost frame.
 #[cfg(any(feature = "quickjs", feature = "wasm"))]
-fn in_frame(
+fn in_registration(
     extension: &ExtensionIdentity,
     load: u64,
     act: Act<'_>,
     body: impl for<'v, 'c> FnOnce(&mut FrameView<'v, 'c>) -> Result<Value, ExtError>,
 ) -> Result<Value, ExtError> {
-    frames::with_current(load, body).unwrap_or_else(|| Err(outside(&extension.stem, act)))
+    frames::with_registration(load, body).unwrap_or_else(|| Err(outside(&extension.stem, act)))
 }
 
 /// The receiver of a `call` written as `value`: a handle, or a durable token,
@@ -452,14 +523,40 @@ pub(crate) fn envelope(result: Result<Value, ExtError>) -> Value {
     }
 }
 
-/// The error of a native called while no handler call of its extension runs on
-/// this thread (at a module's top level, in the default export, in `define`):
-/// the extension of stem `stem` must `act` ("call `chars` of the extension
-/// API") from a handler.
+/// The error of a native that finds no frame it can be answered on, naming the
+/// moments at which its `act` is answered; `stem` is the extension's stem. A
+/// call of the interface is refused when no call of the extension, its load
+/// included, is the innermost one on this thread; a lending is refused also
+/// while the extension loads, since a handler object belongs to a feature's
+/// registration.
 pub(crate) fn outside(stem: &str, act: Act<'_>) -> ExtError {
+    let lending = match act {
+        Act::Call(method) => {
+            return ExtError::Handler {
+                detail: format!(
+                    "Invalid call of ‘{method}’ by the extension ‘{stem}’: the extension interface may only be called \
+                     while the extension loads, in ‘read’ or ‘register’ of a feature, or in a handler declared by ‘register’"
+                ),
+                data: Value::Null,
+            }
+        }
+        Act::Stage => "declare a stage".to_string(),
+        Act::Expand(element) => format!("attach the expansion hook of the element `{element}`"),
+        Act::Lower(rule) => format!("build the lowering rule `{rule}`"),
+        Act::Rewrite => "declare a rewrite stage".to_string(),
+        Act::Assembly => "declare an assembly stage".to_string(),
+        Act::PieceNode(piece) => format!("declare the piece `{piece}`"),
+        Act::ShowsPieces(command) => format!("declare the command `{command}` that places pieces"),
+        Act::Provider(name) => format!("contribute the citation provider `{name}`"),
+        Act::Template(name) => format!("contribute the template module `{name}`"),
+        Act::Aspect { kind, element } => format!("attach the aspect `{kind}` of the element `{element}`"),
+        Act::PlaceholderFunction(name) => format!("register the placeholder function ‘{name}’"),
+        Act::LateInit => "register a late-initialization hook".to_string(),
+        Act::Finalizer => "register a finalizer".to_string(),
+    };
     ExtError::Handler {
         detail: format!(
-            "the extension `{stem}` must {act} from a feature's `register` or from a handler that `register` declared"
+            "the extension `{stem}` must {lending} from a feature's `register` or from a handler that `register` declared"
         ),
         data: Value::Null,
     }
@@ -675,9 +772,9 @@ mod tests {
             feature: "words".to_string(),
             settings: Arc::new(Value::Null),
         };
-        let frame = frames::Frame { call: table.call(), registration, table: &mut table };
+        let frame = frames::Frame::of_handler(registration, &mut table);
         // The innermost frame is a call of the loaded extension `a`: `b`'s
-        // request (an instance of `b` created inside it, say) is refused, and so
+        // request is refused, and so
         // is the request of a second load of `a`'s identity; `a`'s own is
         // answered.
         let (theirs, again, own) = frames::enter(frame, || {

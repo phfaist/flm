@@ -12,8 +12,9 @@
 //! - Duplicate declarations in every namespace: features, presentation
 //!   elements (including a presentation element that reuses the name of an
 //!   element a document can contain), capabilities, tables, collections,
-//!   argument roles, stages, lowering rules, backends, outputs, option types,
-//!   workflows, and the peer declarations of one feature. For a peer declaration, only a repeat with
+//!   argument roles, placeholder functions, stages (assembly stages among
+//!   them), lowering rules, backends, outputs, option types, workflows, and the peer declarations of
+//!   one feature. For a peer declaration, only a repeat with
 //!   another signature is a duplicate; [`merge_repeated_peers`] has already
 //!   merged an identical repeat into the first declaration.
 //! - The namespace that capabilities, tables and collections share.
@@ -49,6 +50,11 @@
 //!   table that does not hold [`DefinitionText`].
 //! - A workflow's render option value whose option type no feature declares,
 //!   or whose option type cannot be set on a render request.
+//! - A placing command ([`crate::lang::placing`]) that no assembly stage
+//!   lists, and one that two assembly stages list
+//!   ([`AssemblyDecl::placing_commands`](crate::core::assembly::AssemblyDecl::placing_commands)).
+//!   An assembly stage that lists a name that is no placing command is not
+//!   reported.
 //!
 //! [`validate`] does not report three kinds of reference as undeclared: a
 //! backend in a rule's default mark, an element in the rule's `produces`, and
@@ -141,14 +147,17 @@ struct CapInfo {
 /// The command that the element declaration `def` defines, as an author
 /// writes it, for a message: `\name` for a macro, `\begin{name}` for an
 /// environment (the first of its names), the trigger of a special character
-/// sequence, and the element's name for a declaration with no syntax.
+/// sequence, and the element's name for a declaration that no document writes
+/// ([`SyntaxDef::Synthesized`], [`SyntaxDef::Unwritten`]).
 fn written_command(def: &ElementDef) -> String {
     let first = def.names.first().map(Name::as_str).unwrap_or_default();
     match &def.syntax {
-        SyntaxDef::Macro { .. } | SyntaxDef::Inclusion { .. } => format!("\\{first}"),
+        SyntaxDef::Macro { .. } | SyntaxDef::Inclusion { .. } | SyntaxDef::Placing { .. } => {
+            format!("\\{first}")
+        }
         SyntaxDef::Environment { .. } => format!("\\begin{{{first}}}"),
         SyntaxDef::Specials { trigger, .. } => trigger.clone(),
-        SyntaxDef::Synthesized => def.element.name.to_string(),
+        SyntaxDef::Synthesized | SyntaxDef::Unwritten { .. } => def.element.name.to_string(),
     }
 }
 
@@ -462,15 +471,7 @@ pub(crate) fn validate(roster: &Roster, structural: &[&str]) -> Vec<BuildError> 
         }
         tables.insert(
             def.name.clone(),
-            (
-                def.owner.clone(),
-                TableRef {
-                    name: def.name.clone(),
-                    type_id: def.ty.type_id(),
-                    type_name: def.ty.type_name(),
-                },
-                record.external,
-            ),
+            (def.owner.clone(), def.table_ref(), record.external),
         );
         caps.insert(
             def.name.clone(),
@@ -730,12 +731,29 @@ pub(crate) fn validate(roster: &Roster, structural: &[&str]) -> Vec<BuildError> 
             place: Box::new(ArgumentPlace {
                 command: written_command(argument.declaration),
                 field: argument.field.map(|field| field.name.clone()),
-                argument: argument.arg.name.clone(),
+                key: argument.key.map(|key| key.name.clone()),
+                argument: argument.argument_name().map(str::to_string),
                 index: argument.index,
             }),
             role: role.clone(),
             roster: role_roster.clone(),
         });
+    }
+
+    // --- placeholder functions ---------------------------------------------------------
+    let mut function_owners: BTreeMap<&Name, &FeatureName> = BTreeMap::new();
+    for function in &roster.placeholder_functions {
+        match function_owners.get(function.name()) {
+            Some(first) => errors.push(BuildError::Duplicate {
+                kind: "placeholder function",
+                name: function.name().clone(),
+                first: (*first).clone(),
+                second: function.owner().clone(),
+            }),
+            None => {
+                function_owners.insert(function.name(), function.owner());
+            }
+        }
     }
 
     // --- collections' members -------------------------------------------------------
@@ -804,6 +822,60 @@ pub(crate) fn validate(roster: &Roster, structural: &[&str]) -> Vec<BuildError> 
         }
     }
     let stage_roster: Vec<Name> = stage_owners.keys().cloned().collect();
+    // The assembly stages share the stages' namespace. They are kept out of
+    // the roster above: an ordering edge or a workflow's preference names a
+    // stage that a plan schedules, which an assembly stage is not.
+    let mut assembly_owners: BTreeMap<&Name, &FeatureName> = BTreeMap::new();
+    let mut assembly_kept = Vec::new();
+    for entry in &roster.assembly_stages {
+        let name = entry.decl.name.name();
+        let first = stage_owners.get(name).or_else(|| assembly_owners.get(name).copied());
+        if let Some(first) = first {
+            errors.push(BuildError::Duplicate {
+                kind: "stage",
+                name: name.clone(),
+                first: first.clone(),
+                second: entry.owner.clone(),
+            });
+            continue;
+        }
+        assembly_owners.insert(name, &entry.owner);
+        assembly_kept.push(entry);
+    }
+    // Each placing command is listed by one assembly stage, and by one only.
+    // A duplicate names the stages in the order of their registration. A
+    // stage lists a command once, however often its declaration names it.
+    let mut listing: BTreeMap<&Name, &StageName> = BTreeMap::new();
+    for entry in &assembly_kept {
+        for command in &entry.decl.placing_commands {
+            if let Some(first) = listing.get(command) {
+                if **first != entry.decl.name {
+                    errors.push(BuildError::PlacingCommandTwoStages {
+                        command: command.clone(),
+                        first: (*first).clone(),
+                        second: entry.decl.name.clone(),
+                    });
+                }
+                continue;
+            }
+            listing.insert(command, &entry.decl.name);
+        }
+    }
+    let placing_defs = roster
+        .elements
+        .iter()
+        .chain(roster.scoped_packages.iter().flat_map(|package| &package.elements))
+        .filter(|def| matches!(def.syntax, SyntaxDef::Placing { .. }));
+    for def in placing_defs {
+        for command in &def.names {
+            if !listing.contains_key(command) {
+                errors.push(BuildError::PlacingCommandWithoutStage {
+                    feature: def.owner.clone(),
+                    command: command.clone(),
+                });
+            }
+        }
+    }
     for (owner, ordering) in &roster.orderings {
         if !stage_owners.contains_key(ordering.stage.name()) {
             errors.push(BuildError::Undeclared {

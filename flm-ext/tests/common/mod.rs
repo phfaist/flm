@@ -7,15 +7,18 @@
 pub mod double;
 pub mod guest;
 pub mod json_double;
+pub mod label_rules;
 pub mod wat;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanWarning};
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuildError, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::{html, latex_recomposed, text};
 use flm_core::stdlib::{self, StdlibConfig};
 
@@ -54,15 +57,55 @@ pub fn registry_with(packages: impl IntoIterator<Item = PackageEntry>) -> Arc<Fl
 
 /// The run of `workflow` over the document `text`.
 pub fn run(registry: &Arc<FlmRegistry>, workflow: &str, text: &str) -> Run {
-    let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
-    let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
-        .expect("the document parses");
+    run_plan(registry, workflow_plan(registry, workflow), text, OptionValues::new())
+}
+
+/// The run of `workflow` over a document of one tree per text of `texts`, in
+/// order.
+pub fn run_trees(registry: &Arc<FlmRegistry>, workflow: &str, texts: &[&str]) -> Run {
+    run_plan_over(registry, workflow_plan(registry, workflow), texts, OptionValues::new())
+}
+
+/// The run of `plan` over the document `text` with the option values `options`.
+fn run_plan(registry: &Arc<FlmRegistry>, plan: Plan, text: &str, options: OptionValues) -> Run {
+    run_plan_over(registry, plan, &[text], options)
+}
+
+/// The run of `plan` over a document of one tree per text of `texts`, with
+/// the option values `options`.
+fn run_plan_over(registry: &Arc<FlmRegistry>, plan: Plan, texts: &[&str], options: OptionValues) -> Run {
     let mut content = DocContent::new();
-    content.place(Arc::new(fragment));
-    let plan = Arc::new(workflow_plan(registry, workflow));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    for text in texts {
+        let source = Arc::new(FlmSource::new(*text).with_origin(FlmOrigin::none()));
+        let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
+            .expect("the document parses");
+        content.place(Arc::new(fragment));
+    }
+    let doc = make_doc(content, options, registry);
+    let mut run = Run::new(Arc::new(doc), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
+}
+
+/// The run of `workflow` under `overrides` over the document `text` whose
+/// metadata is `data`, read against the fields `registry` declares.
+pub fn run_with_metadata(
+    registry: &Arc<FlmRegistry>,
+    workflow: &str,
+    overrides: &Overrides,
+    data: &serde_json::Value,
+    text: &str,
+) -> Run {
+    run_plan_with_metadata(registry, Plan::for_workflow(registry, workflow, overrides).expect("a plan"), data, text)
+}
+
+/// The run of `plan` over the document `text` whose metadata is `data`, read
+/// against the fields `registry` declares.
+pub fn run_plan_with_metadata(registry: &Arc<FlmRegistry>, plan: Plan, data: &serde_json::Value, text: &str) -> Run {
+    use flm_core::stdlib::features::metadata::{DeclaredFields, DocMeta};
+    let fields = DeclaredFields::of(registry).expect("the `metadata` feature is registered");
+    let meta = DocMeta::read(&fields, data.as_object().expect("a map"), |_| None, &AcceptAll).expect("the metadata");
+    run_plan(registry, plan, text, OptionValues::new().with(meta))
 }
 
 /// The diagnostics of a run, rendered, one per line.
@@ -158,6 +201,25 @@ pub fn text_of(registry: &Arc<FlmRegistry>, source: &str) -> (String, Vec<String
     (out, diagnostics(&run))
 }
 
+/// The plain text of `source` with the table of contents placed before the
+/// content, and the diagnostics.
+pub fn text_with_toc(registry: &Arc<FlmRegistry>, source: &str) -> (String, Vec<String>) {
+    let run = run_with_toc(registry, source);
+    let out = run.table(text::TEXT_OUTPUT).expect("declared").map(|o| o.text.clone()).unwrap_or_default();
+    (out, diagnostics(&run))
+}
+
+/// The run of the text workflow over `source`, the table of contents placed
+/// before the content.
+pub fn run_with_toc(registry: &Arc<FlmRegistry>, source: &str) -> Run {
+    use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
+    use flm_core::stdlib::features::toc;
+    let overrides =
+        Overrides { render_options: OptionValues::new().with(PiecesRenderOptions::default().include(toc::PIECE)), ..Overrides::none() };
+    let plan = Plan::for_workflow(registry, text::WORKFLOW, &overrides).expect("a plan");
+    run_plan(registry, plan, source, OptionValues::new())
+}
+
 /// The HTML of `source`, without the page around it.
 pub fn html_of(registry: &Arc<FlmRegistry>, source: &str) -> (String, Vec<String>) {
     let run = run(registry, html::WORKFLOW, source);
@@ -192,7 +254,7 @@ pub fn toc_entries(registry: &Arc<FlmRegistry>, text: &str) -> Vec<(u32, bool)> 
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Plan::build(registry, &PlanRequest::new().demand(toc::ENTRIES.name())).expect("a plan");
-    let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run.table(toc::ENTRIES)
         .expect("declared")
@@ -228,7 +290,7 @@ pub fn compose_registry(package: PackageEntry) -> Result<Arc<FlmRegistry>, Strin
     use flm_core::stdlib::backends::lowering::NAMER_SLOT;
     use flm_core::stdlib::features::compose::ComposeFeature;
     let mut standard = stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new());
-    standard.features.push(Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>);
+    standard.features.push(Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>);
     let mut builder = RegistryBuilder::new();
     builder.use_package(standard);
     builder.use_package(flm_core::math_passthrough::package());
@@ -393,7 +455,7 @@ pub fn run_demanding_under(
     }
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run").with_progress(progress);
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run").with_progress(progress);
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -477,4 +539,26 @@ impl flm_ext::host::HostService for MemoryHostFiles {
             other => Err(error(format!("the service `files` has no method `{other}`"))),
         }
     }
+}
+
+/// A checker of JSON Schemas that accepts every value: the checking itself is tested in
+/// `flm-host`.
+struct AcceptAll;
+
+impl flm_core::core::schema::SchemaChecker for AcceptAll {
+    fn check(
+        &self,
+        _schema: &serde_json::Value,
+        _value: &serde_json::Value,
+    ) -> Result<Vec<flm_core::core::schema::SchemaProblem>, flm_core::core::schema::InvalidSchema> {
+        Ok(Vec::new())
+    }
+}
+
+/// The document's metadata written as `data`, read with the `metadata` feature's own
+/// fields.
+pub fn metadata(data: serde_json::Value) -> flm_core::stdlib::features::metadata::DocMeta {
+    use flm_core::stdlib::features::metadata::{DeclaredFields, DocMeta};
+    let fields = DeclaredFields::defaults();
+    DocMeta::read(&fields, data.as_object().expect("a map"), |_| None, &AcceptAll).expect("the metadata")
 }

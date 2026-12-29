@@ -29,6 +29,7 @@
 "use strict";
 (() => {
   // src/shared/protocol.ts
+  var PREFIX = "/.flm-preview/";
   var EVENTS = "/.flm-preview/events";
   var OPEN = "/.flm-preview/open";
   var SEVERITIES = ["error", "warning", "note"];
@@ -317,6 +318,76 @@
     return null;
   }
 
+  // src/shared/page-links.ts
+  function isPagePlace(value) {
+    if (!isObject(value)) return false;
+    const { id, fraction } = value;
+    return (id === null || typeof id === "string" && id !== "") && typeof fraction === "number" && fraction >= 0 && fraction <= 1;
+  }
+  function readPagePlace(value) {
+    return isPagePlace(value) ? { id: value.id, fraction: value.fraction } : null;
+  }
+  function spanFrom(anchor, anchors, end) {
+    const start2 = anchor?.top ?? 0;
+    let next = Infinity;
+    for (const each of anchors) {
+      if ((anchor === null || each.top > anchor.top) && each.top < next) next = each.top;
+    }
+    return { start: start2, end: Math.max(start2, next === Infinity ? end : next) };
+  }
+  function placeAt2(anchors, line, end) {
+    let anchor = null;
+    for (const each of anchors) {
+      if (each.top <= line && (anchor === null || each.top >= anchor.top)) anchor = each;
+    }
+    const span = spanFrom(anchor, anchors, end);
+    const length = span.end - span.start;
+    const fraction = length > 0 ? Math.min(1, Math.max(0, (line - span.start) / length)) : 0;
+    return { id: anchor?.id ?? null, fraction };
+  }
+  function lineOf(place, anchors, end) {
+    const anchor = place.id === null ? null : anchors.find((each) => each.id === place.id);
+    if (anchor === void 0) return null;
+    const span = spanFrom(anchor, anchors, end);
+    return span.start + place.fraction * (span.end - span.start);
+  }
+  function plainClick(click) {
+    return click.button === 0 && !click.ctrlKey && !click.metaKey && !click.shiftKey && !click.altKey;
+  }
+  function inOwnWindow(link) {
+    return (link.target === "" || link.target === "_self") && !link.download;
+  }
+  function samePage(one, other) {
+    return one.origin === other.origin && one.pathname === other.pathname && one.search === other.search;
+  }
+  function parsed(address) {
+    try {
+      return new URL(address);
+    } catch {
+      return null;
+    }
+  }
+  function followedId(link, page, exists) {
+    const to = parsed(link.href);
+    const here = parsed(page);
+    if (!inOwnWindow(link) || to === null || here === null || !samePage(to, here)) return null;
+    const fragment = to.hash.slice(1);
+    if (fragment === "") return null;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(fragment);
+    } catch {
+      return null;
+    }
+    return exists(decoded) ? decoded : null;
+  }
+  function leavesPage(link, page) {
+    const to = parsed(link.href);
+    const here = parsed(page);
+    if (!inOwnWindow(link) || to === null || here === null) return false;
+    return (to.protocol === "http:" || to.protocol === "https:") && !samePage(to, here);
+  }
+
   // src/shared/messages.ts
   var CHANNEL = "flm-preview";
   function envelope(message) {
@@ -328,6 +399,9 @@
   function isNumber(value) {
     return typeof value === "number" && Number.isFinite(value);
   }
+  function isZoom(value) {
+    return isNumber(value) && value > 0;
+  }
   function readPart(value) {
     if (!isObject(value) || typeof value.file !== "string" || !isNumber(value.start) || !isNumber(value.end)) return null;
     return { file: value.file, start: value.start, end: value.end };
@@ -336,7 +410,9 @@
     if (!isObject(data) || data.channel !== CHANNEL) return null;
     switch (data.type) {
       case "attach":
-        return { type: "attach" };
+        return isZoom(data.zoom) && typeof data.app === "boolean" ? { type: "attach", zoom: data.zoom, app: data.app } : null;
+      case "zoom":
+        return isZoom(data.zoom) ? { type: "zoom", zoom: data.zoom } : null;
       case "show-place": {
         const place = readPart(data.place);
         return place === null ? null : { type: "show-place", place };
@@ -349,6 +425,10 @@
         const place = readPart(data.place);
         return place === null ? null : { type: "inspect-place", place };
       }
+      case "scroll-to": {
+        const place = readPagePlace(data.place);
+        return place === null ? null : { type: "scroll-to", place };
+      }
       default:
         return null;
     }
@@ -356,12 +436,19 @@
 
   // src/page/tools.ts
   var tools = null;
+  var app = false;
   var seen = { x: 0, y: 0 };
   function scrollSeen() {
     seen = { x: window.scrollX, y: window.scrollY };
   }
   function post(message) {
     if (tools !== null) tools.postMessage(envelope(message), window.location.origin);
+  }
+  function attached() {
+    return tools !== null;
+  }
+  function takesKeys() {
+    return attached() && !app;
   }
   function parentWindow() {
     return window.parent !== window ? window.parent : null;
@@ -374,6 +461,8 @@
       if (message === null) return;
       if (message.type === "attach") {
         tools = from;
+        app = message.app;
+        handle(message);
         scrollSeen();
         post({ type: "loaded", waiting });
         return;
@@ -431,6 +520,107 @@
         flash([target]);
       }
     }, true);
+  }
+
+  // src/shared/history.ts
+  function historyKey(event) {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+    switch (event.key) {
+      case "ArrowLeft":
+        return "back";
+      case "ArrowRight":
+        return "forward";
+      default:
+        return null;
+    }
+  }
+  function historyButton(button) {
+    switch (button) {
+      case 3:
+        return "back";
+      case 4:
+        return "forward";
+      default:
+        return null;
+    }
+  }
+  function takesText(target) {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
+    return target instanceof HTMLInputElement && target.selectionStart !== null;
+  }
+
+  // src/page/scrolling.ts
+  function scrollsWithPage(element, known = /* @__PURE__ */ new Map()) {
+    const found = known.get(element);
+    if (found !== void 0) return found;
+    const position = window.getComputedStyle(element).position;
+    const moves = position !== "fixed" && position !== "sticky" && (element.parentElement === null || scrollsWithPage(element.parentElement, known));
+    known.set(element, moves);
+    return moves;
+  }
+
+  // src/page/history.ts
+  function pageAnchors() {
+    const known = /* @__PURE__ */ new Map();
+    const anchors = [];
+    for (const element of Array.from(document.querySelectorAll("[id]"))) {
+      if (element.id === "") continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0 || !scrollsWithPage(element, known)) continue;
+      anchors.push({ id: element.id, top: rect.top + window.scrollY });
+    }
+    return { anchors, end: document.documentElement.getBoundingClientRect().bottom + window.scrollY };
+  }
+  function placeShown() {
+    const { anchors, end } = pageAnchors();
+    return placeAt2(anchors, window.scrollY, end);
+  }
+  function scrollToPlace(place) {
+    const { anchors, end } = pageAnchors();
+    const line = lineOf(place, anchors, end);
+    if (line !== null) window.scrollTo({ top: line, behavior: "instant" });
+  }
+  function linkAround(target) {
+    const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+    const link = element?.closest("a[href]");
+    return link instanceof HTMLAnchorElement ? link : null;
+  }
+  function startLinks() {
+    window.addEventListener("click", (event) => {
+      if (!attached() || event.defaultPrevented || !plainClick(event)) return;
+      const link = linkAround(event.target);
+      if (link === null) return;
+      const fields = { href: link.href, target: link.target, download: link.hasAttribute("download") };
+      if (leavesPage(fields, window.location.href)) {
+        event.preventDefault();
+        window.open(link.href, "_blank", "noopener");
+        return;
+      }
+      const id = followedId(fields, window.location.href, (each) => document.getElementById(each) !== null);
+      const element = id === null ? null : document.getElementById(id);
+      if (element === null) return;
+      event.preventDefault();
+      const from = placeShown();
+      element.scrollIntoView({ block: "start", behavior: "instant" });
+      post({ type: "link-followed", from, to: placeShown() });
+    });
+  }
+  function startHistoryKeys() {
+    window.addEventListener("keydown", (event) => {
+      const step = historyKey(event);
+      if (step === null || !takesKeys() || takesText(event.target)) return;
+      event.preventDefault();
+      post({ type: "history-asked", step });
+    }, true);
+    const pressed = (event) => {
+      const step = historyButton(event.button);
+      if (step === null || !attached()) return;
+      event.preventDefault();
+      if (event.type === "mouseup") post({ type: "history-asked", step });
+    };
+    window.addEventListener("mousedown", pressed, true);
+    window.addEventListener("mouseup", pressed, true);
   }
 
   // src/page/inspect.ts
@@ -529,6 +719,20 @@
   function mark(problems, placed) {
     for (const element of Array.from(document.querySelectorAll(`[${MARK}]`))) element.removeAttribute(MARK);
     for (const [element, severity] of marksOf(problems, placed)) element.setAttribute(MARK, severity);
+  }
+
+  // src/shared/print.ts
+  function printKey(event) {
+    return (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === "p" || event.key === "P");
+  }
+
+  // src/page/print.ts
+  function startPrintKey() {
+    window.addEventListener("keydown", (event) => {
+      if (!printKey(event) || !takesKeys()) return;
+      event.preventDefault();
+      window.print();
+    }, true);
   }
 
   // ../node_modules/morphdom/dist/morphdom-esm.js
@@ -1153,9 +1357,94 @@
     return { kind: "applied", changed: outermost(Array.from(changed).filter((element) => element.isConnected)) };
   }
 
+  // src/shared/zoom.ts
+  function zoomKey(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+    switch (event.key) {
+      case "=":
+      case "+":
+        return "in";
+      case "-":
+      case "_":
+        return "out";
+      case "0":
+        return "reset";
+      default:
+        return null;
+    }
+  }
+  function placeIn(box, scroll, point) {
+    return {
+      x: box.width > 0 ? (scroll.x + point.x - box.left) / box.width : 0,
+      y: box.height > 0 ? (scroll.y + point.y - box.top) / box.height : 0
+    };
+  }
+  function scrollKeeping(box, place, point) {
+    return { x: box.left + place.x * box.width - point.x, y: box.top + place.y * box.height - point.y };
+  }
+
+  // src/page/zoom.ts
+  var STORED = "flm-preview-zoom";
+  function setRoot(zoom2) {
+    const root = document.documentElement;
+    if (zoom2 === 1) root.style.removeProperty("zoom");
+    else root.style.setProperty("zoom", String(zoom2));
+  }
+  function inToolsFrame() {
+    if (window.parent === window) return false;
+    try {
+      return window.parent.location.pathname.startsWith(PREFIX);
+    } catch {
+      return false;
+    }
+  }
+  function restoreZoom() {
+    if (!inToolsFrame()) return;
+    let stored = null;
+    try {
+      stored = window.sessionStorage.getItem(STORED);
+    } catch {
+    }
+    const zoom2 = stored === null ? NaN : Number(stored);
+    if (Number.isFinite(zoom2) && zoom2 > 0) setRoot(zoom2);
+  }
+  function boxOf(element) {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left + window.scrollX, top: rect.top + window.scrollY, width: rect.width, height: rect.height };
+  }
+  function readingPlace() {
+    const point = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const element = document.elementsFromPoint(point.x, point.y).find((each) => scrollsWithPage(each));
+    if (element === void 0) return null;
+    return { element, place: placeIn(boxOf(element), { x: window.scrollX, y: window.scrollY }, point), point };
+  }
+  function setZoom(zoom2, keep) {
+    const held = keep ? readingPlace() : null;
+    const atTop = window.scrollY === 0;
+    setRoot(zoom2);
+    if (held !== null) {
+      const scroll = scrollKeeping(boxOf(held.element), held.place, held.point);
+      window.scrollTo({ left: scroll.x, top: atTop ? 0 : scroll.y, behavior: "instant" });
+    }
+    try {
+      window.sessionStorage.setItem(STORED, String(zoom2));
+    } catch {
+    }
+  }
+  function startZoomKeys() {
+    window.addEventListener("keydown", (event) => {
+      const action = zoomKey(event);
+      if (action === null || !takesKeys()) return;
+      event.preventDefault();
+      post({ type: "zoom-asked", action });
+    }, true);
+  }
+
   // src/shared/viewer.ts
   var THEMES = ["system", "light", "dark"];
   var PANEL_SIDES = ["right", "bottom"];
+  var CONTROLS_SIZES = ["small", "normal", "large"];
+  var ZOOM_PERCENTS = { least: 25, greatest: 500 };
   var DEFAULT_VIEWER = {
     editor: null,
     theme: "system",
@@ -1165,6 +1454,9 @@
     panelSide: "right",
     panelWidth: null,
     panelHeight: null,
+    htmlZoom: 1,
+    pdfZoom: null,
+    controlsSize: "normal",
     unreadable: null
   };
   function flag(value, otherwise) {
@@ -1172,6 +1464,10 @@
   }
   function size(value) {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  }
+  function zoom(value) {
+    if (typeof value !== "number" || !Number.isInteger(value)) return null;
+    return value >= ZOOM_PERCENTS.least && value <= ZOOM_PERCENTS.greatest ? value / 100 : null;
   }
   function readViewer(value) {
     if (!isObject(value)) return null;
@@ -1185,6 +1481,9 @@
       panelSide: PANEL_SIDES.find((side) => side === value.panel_side) ?? defaults.panelSide,
       panelWidth: size(value.panel_width),
       panelHeight: size(value.panel_height),
+      htmlZoom: zoom(value.html_zoom) ?? defaults.htmlZoom,
+      pdfZoom: zoom(value.pdf_zoom),
+      controlsSize: CONTROLS_SIZES.find((size2) => size2 === value.controls_size) ?? defaults.controlsSize,
       unreadable: typeof value.unreadable === "string" ? value.unreadable : null
     };
   }
@@ -1206,8 +1505,18 @@
     endFlashes();
     startGestures();
     startInspect();
+    startZoomKeys();
+    startPrintKey();
+    startLinks();
+    startHistoryKeys();
     listen(waiting, (message) => {
       switch (message.type) {
+        case "attach":
+          setZoom(message.zoom, false);
+          break;
+        case "zoom":
+          setZoom(message.zoom, true);
+          break;
         case "show-place":
           show(elementsOf(message.place, placedElements(document)), true);
           break;
@@ -1221,6 +1530,9 @@
           break;
         case "inspect-place":
           inspectPlace(message.place);
+          break;
+        case "scroll-to":
+          scrollToPlace(message.place);
           break;
       }
     });
@@ -1265,6 +1577,7 @@
   // src/page/index.ts
   var served = window.location.protocol === "http:" || window.location.protocol === "https:";
   if (served) {
+    restoreZoom();
     if (document.body === null) {
       document.addEventListener("DOMContentLoaded", start);
     } else {

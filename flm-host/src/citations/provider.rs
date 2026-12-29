@@ -11,12 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use autocitefetch::csl::cite_id;
-use autocitefetch::source::{ArxivSource, BibliographyFileSource, DoiSource, ManualSource, load_override_dois};
+use autocitefetch::source::{
+    ArxivSource, BibliographyFileSource, DoiSource, GithubSource, HexagonSource, ManualSource, load_override_dois,
+};
 use autocitefetch::{
     CacheStore, CitationManager, Clock, CslValue, Fetcher, Interpreted, RetryPolicy, RetryingFetcher, Source,
     StoragePolicy,
 };
-use autocitefetch_std::{BlockingTimer, SingleFileCacheStore, SystemClock};
+use autocitefetch_std::{SingleFileCacheStore, SystemClock};
 use cachette::{Cost, TtlPolicy, ValueSort};
 use flm_core::lang::{FlmOrigin, FlmSource};
 use flm_core::progress::Scope;
@@ -26,11 +28,12 @@ use flm_core::stdlib::features::citations::{
 };
 use serde::Deserialize;
 
-use super::fetch::{CallFetcher, FetchProgress, block_on, read_file};
+use super::fetch::{CallFetcher, CallTimer, FetchProgress, block_on, read_file};
 use super::format::{CitationStyle, Formatter, Links, UrlLink};
 use super::store::CitationStore;
 use crate::cache::{Instance, ServiceCaches, ValuesDeclaration, ValuesEngine};
-use crate::roots::Roots;
+use crate::download::{NO_NETWORK, OFFLINE};
+use crate::path_reader::QualifiedPathReader;
 
 /// The base name of the cache file, `.flm-citations`. The cache file is
 /// `.flm-citations.jsonl`, in the folder given in [`CitationsHost::cache_folder`]; the
@@ -59,25 +62,63 @@ const MAX_CHAIN_DEPTH: usize = 16;
 /// stands in for a record that cannot be fetched again, however old it is.
 const RECORDS_TTL: TtlPolicy = TtlPolicy { grace: Duration::MAX, ..TtlPolicy::DEFAULT };
 
-/// What the program embedding the host gives the standard provider about the machine: the
-/// network fetcher and the folder of the cache file. No setting of a document can set them.
+/// A GitHub token: the text with which a request to GitHub is made in the name of a GitHub
+/// account. GitHub accepts more requests per hour with a token than without one.
+///
+/// A token is a secret. The [`Debug`](fmt::Debug) form of this type does not contain it, and
+/// the provider writes it nowhere but in the header `authorization` of the requests to
+/// `api.github.com` and `raw.githubusercontent.com`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GithubToken(String);
+
+impl GithubToken {
+    /// Returns the token `text`, or `None` when `text` cannot be a token: it is empty, or it
+    /// holds a character other than the visible ASCII characters (a space or a line ending,
+    /// for instance). Whether GitHub accepts the token is not checked.
+    pub fn new(text: &str) -> Option<GithubToken> {
+        let valid = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
+        valid.then(|| GithubToken(String::from(text)))
+    }
+}
+
+impl fmt::Debug for GithubToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GithubToken(…)")
+    }
+}
+
+/// How the provider's requests to GitHub are made, for the record sources of the kind
+/// `github` ([`SourceSettings::Github`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum GithubAccess {
+    /// Without a token. GitHub's REST API then accepts 60 requests per hour. The default.
+    #[default]
+    Anonymous,
+    /// With this token.
+    Token(GithubToken),
+}
+
+/// What the program embedding the host gives the standard provider about the machine and its
+/// user: the network fetcher, the folder of the cache file and the access to GitHub. No
+/// setting of a document can set them.
 ///
 /// A program gives it in
 /// [`session::Request::citations`](crate::session::Request::citations), or in
 /// [`StdParts::citations`](crate::stdpkg::StdParts::citations) when it builds the package
 /// `std` itself. The `flm` program gives [`network_fetcher`](super::network_fetcher), the
-/// folder of the document (the current folder for a document given as text).
+/// folder of the document (the current folder for a document given as text), and the GitHub
+/// token of the author's settings file.
 ///
-/// The [`Default`] value has no network fetcher and no cache folder: a test,
+/// The [`Default`] value has no network fetcher, no cache folder and no GitHub token: a test,
 /// or a program that fetches nothing, uses it. With it, a citation key whose record must
 /// be fetched over the network has no record, and bibliography files and `manual` citation
 /// keys still have theirs.
 #[derive(Clone, Default)]
 pub struct CitationsHost {
-    /// The fetcher of internet addresses ([`network_fetcher`](super::network_fetcher)
-    /// connects to the internet), or `None` for a program given no network access. With
-    /// `None`, a citation key whose record must be fetched over the network has no record,
-    /// and the library reports an Error at its first citation saying why.
+    /// The fetcher of internet addresses ([`network_fetcher`](super::network_fetcher), under
+    /// the cargo feature `citations-ureq`, connects to the internet), or `None` for a program
+    /// given no network access. With `None`, a citation key whose record must be fetched over
+    /// the network has no record, and the library reports an Error at its first citation saying why.
     ///
     /// The provider runs the fetcher on the thread that calls the provider, with no
     /// asynchronous runtime: it polls the future of each HTTP request again and again, with
@@ -89,11 +130,52 @@ pub struct CitationsHost {
     pub fetcher: Option<Arc<dyn Fetcher + Send + Sync>>,
     /// The folder that holds the cache file `.flm-citations.jsonl` ([`CACHE_BASE`]), written
     /// as the host writes paths ([`crate::files`]) and converted to the system's form when
-    /// the file is opened, or `None` for no cache file: the records fetched from the arXiv
-    /// and doi.org are then kept only in the central cache ([`StandardProvider::CACHE`]),
-    /// when the manager of the request keeps it, and the other records for one call of the
-    /// provider only. The `flm` program gives the folder of the document.
+    /// the file is opened, or `None` for no cache file: the records fetched over the network
+    /// are then kept only in the central cache ([`StandardProvider::CACHE`]), when the
+    /// manager of the request keeps it, and the other records for one call of the provider
+    /// only. The `flm` program gives the folder of the document.
     pub cache_folder: Option<String>,
+    /// Whether the requests to GitHub carry a token.
+    pub github: GithubAccess,
+    /// Whether offline mode is on ([`offline`](Self::offline)).
+    offline: bool,
+}
+
+impl CitationsHost {
+    /// Returns a `CitationsHost` with the given [`fetcher`](Self::fetcher) and
+    /// [`cache_folder`](Self::cache_folder). The requests to GitHub carry no token; set the
+    /// field [`github`](Self::github) to give one. Offline mode is off; call
+    /// [`offline`](Self::offline) to turn it on.
+    pub fn new(fetcher: Option<Arc<dyn Fetcher + Send + Sync>>, cache_folder: Option<String>) -> CitationsHost {
+        CitationsHost { fetcher, cache_folder, github: GithubAccess::Anonymous, offline: false }
+    }
+
+    /// Returns this `CitationsHost` in [offline mode](crate::download#the-offline-mode), in
+    /// which the citation provider sends no HTTP request.
+    ///
+    /// The provider then uses the bibliography files and the records kept in the caches. It
+    /// uses a kept record however old it is, with a warning when the record is past its hard
+    /// expiry. When a record would have to be fetched, the provider returns an error for the
+    /// citation key, with the reason [`OFFLINE`], or [`NO_NETWORK`] when there is no
+    /// [`fetcher`](Self::fetcher).
+    ///
+    /// The host calls this method when the field
+    /// [`Request::offline`](crate::session::Request::offline) is set. You need to call it
+    /// only if your program creates the package `std` itself.
+    pub fn offline(self) -> CitationsHost {
+        CitationsHost { offline: true, ..self }
+    }
+
+    /// Returns the fetcher of internet addresses. When no HTTP request may be sent, returns
+    /// the reason instead: [`NO_NETWORK`] when there is no fetcher, or [`OFFLINE`] in offline
+    /// mode.
+    fn network(&self) -> Result<&(dyn Fetcher + Send + Sync), &'static str> {
+        match &self.fetcher {
+            None => Err(NO_NETWORK),
+            Some(_) if self.offline => Err(OFFLINE),
+            Some(fetcher) => Ok(&**fetcher),
+        }
+    }
 }
 
 impl fmt::Debug for CitationsHost {
@@ -101,6 +183,8 @@ impl fmt::Debug for CitationsHost {
         f.debug_struct("CitationsHost")
             .field("fetcher", &self.fetcher.as_ref().map(|_| "…"))
             .field("cache_folder", &self.cache_folder)
+            .field("github", &self.github)
+            .field("offline", &self.offline)
             .finish()
     }
 }
@@ -110,7 +194,7 @@ impl fmt::Debug for CitationsHost {
 /// links appended to a citation entry.
 ///
 /// They are the settings of the feature `citations-standard`
-/// ([`crate::stdpkg::citations_standard`]): a package file writes them under
+/// ([`crate::citations::citations_standard`]): a package file writes them under
 /// `features: citations-standard:`, a document's front matter under
 /// `flm: features: citations-standard:`, and the settings sources are combined as
 /// [`crate::settings`] describes. They are fixed when the registry is built.
@@ -129,7 +213,7 @@ impl fmt::Debug for CitationsHost {
 /// use flm_host::citations::ProviderConfig;
 ///
 /// let config = ProviderConfig::default();
-/// assert_eq!(config.sources.keys().collect::<Vec<_>>(), ["arxiv", "bib", "doi", "manual"]);
+/// assert_eq!(config.sources.keys().collect::<Vec<_>>(), ["arxiv", "bib", "doi", "github", "hexagon", "manual"]);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -138,11 +222,11 @@ pub struct ProviderConfig {
     /// `PREFIX:REST` is obtained from the record source registered under `PREFIX`, the
     /// citation key's prefix being read trimmed and lowercased. A prefix here must therefore
     /// be non-empty, contain no colon, and be written in lowercase with no surrounding
-    /// spaces; a prefix of another form makes the registry build fail. The default is four
-    /// record sources, `arxiv`, `doi`, `manual` and `bib`, each of the kind of its name. A
-    /// package file or a front matter adds a record source under a new prefix, and removes
-    /// one by setting its prefix to `false`; the other record sources stay. One kind of
-    /// record source may be registered under several prefixes.
+    /// spaces; a prefix of another form makes the registry build fail. The default is six
+    /// record sources, `arxiv`, `doi`, `hexagon`, `github`, `manual` and `bib`, each of the
+    /// kind of its name. A package file or a front matter adds a record source under a new
+    /// prefix, and removes one by setting its prefix to `false`; the other record sources
+    /// stay. One kind of record source may be registered under several prefixes.
     pub sources: BTreeMap<String, SourceSettings>,
     /// The bibliography files that a record source of the kind `bib` reads when its own
     /// `files` is not written: files in CSL-JSON or CSL-YAML, each holding a list of records
@@ -201,8 +285,8 @@ impl Default for ProviderConfig {
 }
 
 /// One record source, as the setting `sources` of [`ProviderConfig`] writes it: its kind,
-/// written in the field `kind` (`arxiv`, `doi`, `manual` or `bib`), and that kind's own
-/// fields.
+/// written in the field `kind` (`arxiv`, `doi`, `hexagon`, `github`, `manual` or `bib`), and
+/// that kind's own fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SourceSettings {
@@ -233,6 +317,24 @@ pub enum SourceSettings {
     /// doi.org: the rest of the citation key is a DOI, `10.1103/PhysRevA.86.052329`, in any
     /// letter case.
     Doi {},
+    /// Hexagon (<https://hexagonmath.org/>): the rest of the citation key is a Hexagon
+    /// identifier, `2612.04971`, or that of one version, `2612.04971v2`. When Hexagon gives
+    /// a DOI for a work cited without a version, the record is the one of that DOI, fetched
+    /// from a record source of the kind `doi` and kept under the Hexagon citation key.
+    Hexagon {
+        /// The prefix of the record source in which the DOI that Hexagon gives is looked up,
+        /// or `null` to keep Hexagon's record. When it is not written: the record source of
+        /// the kind `doi` if there is exactly one, and none if there is none; with several,
+        /// it must be written.
+        #[serde(default, deserialize_with = "written")]
+        chain_dois_to: Option<Option<String>>,
+    },
+    /// GitHub repositories: the rest of the citation key is `OWNER/REPO`, or
+    /// `OWNER/REPO#REF` for a branch, a tag or a commit. The record is made from the
+    /// repository's file `CITATION.cff` (from its `preferred-citation` when it has one); for
+    /// a repository without this file, the record holds the repository's name and its
+    /// address only.
+    Github {},
     /// Citation entries written by hand: the rest of the citation key is the citation entry
     /// itself, in FLM.
     Manual {},
@@ -256,8 +358,8 @@ fn written<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<O
 }
 
 impl SourceSettings {
-    /// Returns the four default record sources, by prefix: `arxiv`, `doi`, `manual` and
-    /// `bib`, each of the kind of its name, with that kind's defaults.
+    /// Returns the six default record sources, by prefix: `arxiv`, `doi`, `hexagon`,
+    /// `github`, `manual` and `bib`, each of the kind of its name, with that kind's defaults.
     pub fn defaults() -> BTreeMap<String, SourceSettings> {
         BTreeMap::from([
             (
@@ -269,19 +371,24 @@ impl SourceSettings {
                 },
             ),
             (String::from("doi"), SourceSettings::Doi {}),
+            (String::from("hexagon"), SourceSettings::Hexagon { chain_dois_to: None }),
+            (String::from("github"), SourceSettings::Github {}),
             (String::from("manual"), SourceSettings::Manual {}),
             (String::from("bib"), SourceSettings::Bib { files: None }),
         ])
     }
 
     /// Returns `key`, the rest of a citation key, in the spelling under which the crate keeps
-    /// its record: this record source's spelling rule (a DOI trimmed and lowercased, an
+    /// its record: this record source's spelling rule (a DOI or a Hexagon identifier trimmed
+    /// and lowercased, a GitHub repository trimmed with its part `OWNER/REPO` lowercased, an
     /// arXiv identifier or a bibliography record's name trimmed, a `manual` citation key as
     /// written), as the crate applies it.
     fn spelling(&self, key: &str) -> String {
         match self {
             SourceSettings::Arxiv { .. } => ArxivSource::new().normalize_key(key),
             SourceSettings::Doi {} => DoiSource::new().normalize_key(key),
+            SourceSettings::Hexagon { .. } => HexagonSource::new().normalize_key(key),
+            SourceSettings::Github {} => GithubSource::new(parse_yaml).normalize_key(key),
             SourceSettings::Manual {} => ManualSource::new(FLM_MARKUP).normalize_key(key),
             SourceSettings::Bib { .. } => BibliographyFileSource::new([]).normalize_key(key),
         }
@@ -294,7 +401,7 @@ impl SourceSettings {
 /// describes its behavior: the record sources, the cache file, the identities, the
 /// citation style and the links.
 ///
-/// The feature `citations-standard` ([`crate::stdpkg::citations_standard`]) builds it with
+/// The feature `citations-standard` ([`crate::citations::citations_standard`]) builds it with
 /// [`StandardProvider::new`] and contributes it to the library's service slot of citation
 /// providers ([`PROVIDERS_SLOT`](flm_core::stdlib::features::citations::PROVIDERS_SLOT)).
 /// The library's retrieve stage
@@ -313,11 +420,13 @@ impl SourceSettings {
 #[derive(Debug, Clone)]
 pub struct StandardProvider {
     config: ProviderConfig,
-    /// For each record source of the kind `arxiv`, by prefix: the prefix of the record
-    /// source in which a preprint's DOI is looked up, or `None` to keep the arXiv's record.
+    /// For each record source of the kind `arxiv` or `hexagon`, by prefix: the prefix of the
+    /// record source in which the DOI that it gives for a work is looked up, or `None` to
+    /// keep its own record.
     chains: BTreeMap<String, Option<String>>,
     style: StyleSource,
-    roots: Roots,
+    /// The host's reader of qualified paths.
+    reader: Arc<dyn QualifiedPathReader>,
     host: CitationsHost,
     caches: ServiceCaches,
 }
@@ -366,17 +475,18 @@ impl StandardProvider {
     /// The central cache of the citation records of all documents,
     /// `flm.citations-standard.autocitefetch.items`: the items that the servers answered,
     /// kept by the engine `Sqlite`, without blobs. Its values are volatile: each item is
-    /// stored with the lifetime that its record source gives (ten days for the arXiv, 360
-    /// days for doi.org), and the declared lifetime is 30 days. Its expiry policy is
+    /// stored with the lifetime that its record source gives (ten days for the arXiv and
+    /// Hexagon, 360 days for doi.org, 30 days for GitHub, or 360 days for a commit given by
+    /// its full identifier), and the declared lifetime is 30 days. Its expiry policy is
     /// cachette's default with a grace period that never ends, so that maintenance removes a
     /// record only to keep the root under its size limit. A value's cost is 1000 ms.
     ///
     /// Its instance key is the object of the two flags `keep_abstract` and `keep_reference`
     /// of the storage policy (see [`ProviderConfig::dropped_fields`]): the documents with
     /// the same flags share one instance. The key of an item is `KIND:KEY`, the kind of its
-    /// record source (`arxiv` or `doi`; the items of no other kind enter the cache) and the
-    /// key in the record source's spelling, whatever prefix a document registers the record
-    /// source under.
+    /// record source (`arxiv`, `doi`, `hexagon` or `github`; the items of no other kind enter
+    /// the cache) and the key in the record source's spelling, whatever prefix a document
+    /// registers the record source under.
     pub const CACHE: ValuesDeclaration = ValuesDeclaration {
         name: Cow::Borrowed("flm.citations-standard.autocitefetch.items"),
         version: 1,
@@ -388,11 +498,11 @@ impl StandardProvider {
 
     /// Creates the provider with the settings `config`, reading its files (bibliography
     /// files, a style file, the file of DOIs of a record source of the kind `arxiv`,
-    /// `override_dois_file`, each by its qualified path) through `roots`, fetching and
-    /// keeping its cache file as `host` gives, and keeping the records of all documents in
-    /// the central cache ([`StandardProvider::CACHE`]), which it opens through `caches`. The
-    /// shipped citation style, or a style chosen by name, is prepared now; a style file is
-    /// read at each call.
+    /// `override_dois_file`, each by its qualified path) through `reader`, the host's reader
+    /// of qualified paths, fetching and keeping its cache file as `host` gives, and keeping
+    /// the records of all documents in the central cache ([`StandardProvider::CACHE`]), which
+    /// it opens through `caches`. The shipped citation style, or a style chosen by name, is
+    /// prepared now; a style file is read at each call.
     ///
     /// Each path of `config` (`bibliography`, `files` and `override_dois_file` of a record
     /// source, the `file` of `style`) is a qualified path `ROOT:PATH`; the settings give it
@@ -410,15 +520,15 @@ impl StandardProvider {
     /// - a prefix of `sources` is empty, contains a colon, or is not written in lowercase
     ///   with no surrounding spaces (a citation key's prefix is read trimmed and
     ///   lowercased, so no citation key could select it);
-    /// - a record source of the kind `arxiv` does not set `chain_dois_to` while several
-    ///   record sources are of the kind `doi`, or sets it to a prefix whose record source is
+    /// - a record source of the kind `arxiv` or `hexagon` does not set `chain_dois_to` while
+    ///   several record sources are of the kind `doi`, or sets it to a prefix whose record source is
     ///   not of the kind `doi`;
     /// - `style` gives the name of a style that the citation formatter does not ship, or the
     ///   shipped style or the named style cannot be used (it takes its rules from a style
     ///   that the citation formatter does not ship, or it has no `<bibliography>` element).
     pub fn new(
         config: ProviderConfig,
-        roots: Roots,
+        reader: Arc<dyn QualifiedPathReader>,
         host: CitationsHost,
         caches: ServiceCaches,
     ) -> Result<StandardProvider, String> {
@@ -435,7 +545,9 @@ impl StandardProvider {
             config.sources.iter().filter(|(_, source)| matches!(source, SourceSettings::Doi {})).map(|(p, _)| p).collect();
         let mut chains = BTreeMap::new();
         for (prefix, source) in &config.sources {
-            let SourceSettings::Arxiv { chain_dois_to, .. } = source else { continue };
+            let (SourceSettings::Arxiv { chain_dois_to, .. } | SourceSettings::Hexagon { chain_dois_to }) = source else {
+                continue;
+            };
             let chain = match chain_dois_to {
                 Some(Some(target)) if !dois.contains(&target) => {
                     return Err(format!(
@@ -451,7 +563,7 @@ impl StandardProvider {
                         let names: Vec<String> = several.iter().map(|name| format!("`{name}`")).collect();
                         return Err(format!(
                             "the setting `sources.{prefix}.chain_dois_to` must give the prefix of the entry of \
-                             `sources` in which the DOI of a preprint's published version is looked up, since \
+                             `sources` in which the DOI given for a preprint is looked up, since \
                              several entries of `sources` have the `kind` `doi`: {}",
                             names.join(", ")
                         ));
@@ -465,7 +577,7 @@ impl StandardProvider {
             Some(CitationStyle::Name(name)) => StyleSource::Ready(Formatter::archived(name)?),
             Some(CitationStyle::File(file)) => StyleSource::File(file.clone()),
         };
-        Ok(StandardProvider { config, chains, style, roots, host, caches })
+        Ok(StandardProvider { config, chains, style, reader, host, caches })
     }
 
     /// Returns the record source that the prefix of the citation key `key` selects, with the
@@ -478,8 +590,8 @@ impl StandardProvider {
     }
 
     /// Returns the crate's implementation of the record source `source`, whose prefix in the
-    /// settings is `prefix` (for a record source of the kind `arxiv`, `prefix` finds, among
-    /// the provider's chains, the record source in which a preprint's DOI is looked up);
+    /// settings is `prefix` (for a record source of the kind `arxiv` or `hexagon`, `prefix`
+    /// finds, among the provider's chains, the record source in which a DOI is looked up);
     /// `file_dois` are the DOIs that its file `override_dois_file` gives, under those given
     /// in the settings. A record source of the kind `bib` gets a lifetime of zero, so that
     /// its records are never written into the cache file and the bibliography files are
@@ -496,12 +608,23 @@ impl StandardProvider {
                 )
             }
             SourceSettings::Doi {} => CrateSource::Doi(DoiSource::new()),
+            SourceSettings::Hexagon { .. } => {
+                let chain = self.chains.get(prefix).cloned().flatten();
+                CrateSource::Hexagon(HexagonSource::new().chain_dois_to(chain.as_deref()))
+            }
+            SourceSettings::Github {} => {
+                let source = GithubSource::new(parse_yaml);
+                CrateSource::Github(match &self.host.github {
+                    GithubAccess::Anonymous => source,
+                    GithubAccess::Token(GithubToken(token)) => source.with_token(token.as_str()),
+                })
+            }
             SourceSettings::Manual {} => CrateSource::Manual(ManualSource::new(FLM_MARKUP)),
             SourceSettings::Bib { files } => {
                 let files = files.clone().unwrap_or_else(|| self.config.bibliography.clone());
                 // The lifetime zero keeps what the files hold out of the cache file: the files
-                // are read at every call, so they are among the files the build read, and a
-                // file changed since the last build changes the entries.
+                // are read at every call, so a file changed since the last build changes the
+                // entries.
                 CrateSource::Bib(BibliographyFileSource::new(files).with_parser(parse_records).with_ttl(Duration::ZERO))
             }
         }
@@ -533,6 +656,8 @@ impl StandardProvider {
             .filter_map(|(prefix, source)| match source {
                 SourceSettings::Arxiv { .. } => Some((prefix.clone(), "arxiv")),
                 SourceSettings::Doi {} => Some((prefix.clone(), "doi")),
+                SourceSettings::Hexagon { .. } => Some((prefix.clone(), "hexagon")),
+                SourceSettings::Github {} => Some((prefix.clone(), "github")),
                 SourceSettings::Manual {} | SourceSettings::Bib { .. } => None,
             })
             .collect();
@@ -557,8 +682,8 @@ impl StandardProvider {
     ///
     /// The fetch reports under `progress`, the scope of the call it is made from: a row
     /// [`FETCH_KIND`](super::FETCH_KIND) for each pass that has citation keys to fetch, and
-    /// an `Info` log line for each HTTP request and each wait. A fetch under way is not
-    /// interrupted when the build is cancelled.
+    /// an `Info` log line for each HTTP request that is sent and each wait. A fetch under way
+    /// is not interrupted when the build is cancelled.
     ///
     /// The provider's [`answer_all`](CitationProvider::answer_all) and the stage
     /// [`RECORDS_STAGE`](super::RECORDS_STAGE) both call it.
@@ -614,16 +739,18 @@ impl StandardProvider {
         mine: &[(&String, &SourceSettings, &str)],
         progress: &Scope,
     ) -> Vec<Fetched> {
-        let network = self.host.fetcher.as_deref();
-        let fetcher = CallFetcher { roots: &self.roots, network, user_agent: &self.config.user_agent };
-        let reporter = Rc::new(FetchProgress::new(progress, cache_file));
+        let network = self.host.network();
+        let requests = network.is_ok();
+        let timer = CallTimer { waits: requests };
+        let fetcher = CallFetcher { reader: &*self.reader, network, user_agent: &self.config.user_agent };
+        let reporter = Rc::new(FetchProgress::new(progress, cache_file, requests));
         // The DOIs of the override files, read as the crate reads a source's requests, and
         // the reason a file cannot be read or used, by prefix.
         let mut file_dois: BTreeMap<&str, Vec<(String, Option<String>)>> = BTreeMap::new();
         let mut unreadable: BTreeMap<&str, String> = BTreeMap::new();
         {
             let retrying =
-                RetryingFetcher::new(&fetcher, &BlockingTimer, RetryPolicy::default()).with_reporter(&*reporter);
+                RetryingFetcher::new(&fetcher, &timer, RetryPolicy::default()).with_reporter(&*reporter);
             for (prefix, source) in &self.config.sources {
                 let SourceSettings::Arxiv { override_dois_file: Some(file), .. } = source else { continue };
                 if !mine.iter().any(|(cited, _, _)| *cited == prefix) {
@@ -640,7 +767,7 @@ impl StandardProvider {
             }
         }
         let dois_of = |prefix: &str| file_dois.get(prefix).map_or(&[][..], Vec::as_slice);
-        let mut manager = CitationManager::new(fetcher, store, SystemClock, BlockingTimer)
+        let mut manager = CitationManager::new(fetcher, store, SystemClock, timer)
             .with_max_chain_depth(MAX_CHAIN_DEPTH)
             .with_dropped_csl_fields(self.config.dropped_fields.iter().cloned())
             .with_reporter(Rc::clone(&reporter) as Rc<dyn autocitefetch::Reporter>);
@@ -722,7 +849,7 @@ impl StandardProvider {
         match &self.style {
             StyleSource::Ready(formatter) => Ok(formatter.clone()),
             StyleSource::File(file) => {
-                let bytes = read_file(&self.roots, file)?;
+                let bytes = read_file(&*self.reader, file)?;
                 let xml = String::from_utf8(bytes)
                     .map_err(|_| format!("Invalid citation style file ‘{file}’: it must be UTF-8 text"))?;
                 Formatter::from_xml(&xml).map_err(|detail| format!("the citation style file `{file}` {detail}"))
@@ -787,6 +914,8 @@ fn chain<S: CacheStore>(
 enum CrateSource {
     Arxiv(ArxivSource),
     Doi(DoiSource),
+    Hexagon(HexagonSource),
+    Github(GithubSource),
     Manual(ManualSource),
     Bib(BibliographyFileSource),
 }
@@ -807,6 +936,8 @@ impl CrateSource {
         match self {
             CrateSource::Arxiv(source) => manager.register(prefix, source),
             CrateSource::Doi(source) => manager.register(prefix, source),
+            CrateSource::Hexagon(source) => manager.register(prefix, source),
+            CrateSource::Github(source) => manager.register(prefix, source),
             CrateSource::Manual(source) => manager.register(prefix, source),
             CrateSource::Bib(source) => manager.register(prefix, source),
         }
@@ -817,6 +948,8 @@ impl CrateSource {
         match self {
             CrateSource::Arxiv(source) => Box::new(source),
             CrateSource::Doi(source) => Box::new(source),
+            CrateSource::Hexagon(source) => Box::new(source),
+            CrateSource::Github(source) => Box::new(source),
             CrateSource::Manual(source) => Box::new(source),
             CrateSource::Bib(source) => Box::new(source),
         }
@@ -930,7 +1063,18 @@ fn parse_records(bytes: &[u8]) -> Result<CslValue, String> {
         return Ok(value);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| String::from("must be CSL-JSON or CSL-YAML, encoded as UTF-8"))?;
-    crate::seed::read_front_matter(text, 1)
+    crate::yaml::read(text, 1)
         .map(|node| node.to_json())
         .map_err(|error| format!("must be CSL-JSON or CSL-YAML: {}", error.detail))
+}
+
+/// Returns the data of a repository's file `CITATION.cff`, its content `bytes` read as YAML.
+///
+/// # Errors
+///
+/// A text that the crate writes after the file's name: the content is not YAML that
+/// [`crate::yaml::read`] accepts, or it is not encoded as UTF-8.
+fn parse_yaml(bytes: &[u8]) -> Result<CslValue, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| String::from("the text must be encoded as UTF-8"))?;
+    crate::yaml::read(text, 1).map(|node| node.to_json()).map_err(|error| error.detail)
 }

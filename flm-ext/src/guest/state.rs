@@ -2,9 +2,9 @@
 //! `define` declared, what each feature's `register` recorded, and the record
 //! of the `register` running now; compiled into a program (the cargo feature
 //! `native`), also the loaded extension the instance belongs to ([`Loaded`]:
-//! its identity, its load's number and where its console output goes),
-//! which the typed route reads to find the frame of the running handler
-//! call and to write a line of `console` output.
+//! its identity, its load's number and where its console output goes), which
+//! the typed route reads to find the frame of the running call and to write a
+//! line of `console` output.
 //!
 //! **One state per extension.** In a WebAssembly module, the instance keeps a
 //! state for each extension defined in it, by the extension's stem
@@ -70,11 +70,11 @@ pub(crate) struct State {
 
 /// The loaded extension a native instance belongs to, as the engine `native`
 /// gives it when it creates the instance: its identity, whose stem the
-/// refusal of a request sent outside its handler calls names; the load's
-/// number, which finds the frame of its running handler call
+/// refusal of a request sent outside its calls names; the load's number,
+/// which finds the frame of its running call
 /// ([`frames::with_current`](crate::binding::frames::with_current)), where
-/// its requests and lendings run (`abi::in_frame`); and where its `console`
-/// output goes.
+/// its requests and lendings run (`abi::typed`, `abi::in_frame`); and where
+/// its `console` output goes.
 #[cfg(feature = "native")]
 pub(crate) struct Loaded {
     /// The extension's identity.

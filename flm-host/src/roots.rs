@@ -7,7 +7,7 @@
 //! - `std`: the program's own files, which the host gives (the files of the package `std`,
 //!   each path beginning with `templates/`).
 //! - `doc`: the document's folder, read through the file reader of the build under way as
-//!   a path written in the document is ([`read_document_file`]).
+//!   a path written in the document is ([`BuildFiles::resolve`]).
 //! - `cwd`: the folder in which the program runs, read the same way.
 //! - `https`: an address on the network, `https:` and the address after it
 //!   (`https://example.org/a.css`), read through the program's download
@@ -15,6 +15,13 @@
 //!   bytes, the media type that the server states and the warning of a kept copy used past
 //!   its hard expiry ([`RootsFile`]). A program given no downloader refuses it
 //!   ([`DownloadErrorKind::NoNetwork`](crate::download::DownloadErrorKind::NoNetwork)).
+//!   In [offline mode](crate::download#the-offline-mode), only a kept copy is read, and the
+//!   read fails when there is none
+//!   ([`DownloadErrorKind::Offline`](crate::download::DownloadErrorKind::Offline)).
+//!
+//! The template engine `minijinja`, the citation provider and the host services `files` and
+//! `download` read through the reader as a [`QualifiedPathReader`], the interface that a
+//! program with a reader of its own implements.
 //!
 //! The root `self` never reaches the reader: the caller gives the path at the place of its
 //! text ([`WrittenPath::at`](flm_ext::paths::WrittenPath::at)), which replaces `self` by the
@@ -33,8 +40,8 @@ use flm_ext::source::{FilesError, FilesErrorKind, SharedFiles};
 
 use crate::cache::ServiceCaches;
 use crate::download::{DownloadError, Downloads};
-use crate::files::{FileError, FileErrorKind, ServiceFiles};
-use crate::host_files::read_document_file;
+use crate::files::{BuildFiles, FileError, FileErrorKind, ServiceFiles};
+use crate::path_reader::{PathReadError, QualifiedPathReader, ReadFile};
 
 /// The reader of qualified paths of one preparation. See the [module documentation](self).
 /// It is made when the preparation starts and shared, as the file reader of the registry's
@@ -77,6 +84,12 @@ impl Roots {
     }
 
     /// Returns the file at `path` ([`RootsFile`]), `None` when nothing is there.
+    ///
+    /// Under the roots `doc` and `cwd`, the path is joined to the document's folder or to the
+    /// current folder as a path written in the document is ([`BuildFiles::resolve`]): it may
+    /// be relative, absolute, `~`, or climb with `..`. The file is read through the file
+    /// reader of the build under way ([`ServiceFiles::reader`]), so that the read is recorded
+    /// among that build's files read.
     ///
     /// # Errors
     ///
@@ -121,6 +134,22 @@ impl Roots {
     }
 }
 
+/// Returns the bytes of the file at `path` of the folder `document`, or `None` when no file
+/// is there, read through `files` as [`Roots::read`] states for the roots `doc` and `cwd`.
+/// `document` is the document's folder for `doc`, and `""`, the current folder, for `cwd`.
+///
+/// # Errors
+///
+/// Returns the reader's [`FileError`] when the file is there and cannot be read.
+fn read_document_file(files: &ServiceFiles, document: &str, path: &str) -> Result<Option<Vec<u8>>, FileError> {
+    let reader: BuildFiles = files.reader();
+    match reader.read_bytes(document, path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind == FileErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// A file that [`Roots::read`] read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootsFile {
@@ -134,6 +163,17 @@ pub struct RootsFile {
     /// `None` otherwise. A caller reports it, or refuses the root `https` before it calls
     /// [`Roots::read`].
     pub warning: Option<String>,
+}
+
+impl QualifiedPathReader for Roots {
+    /// The file that [`Roots::read`] returns.
+    fn read(&self, path: &QualifiedPath) -> Result<Option<ReadFile>, PathReadError> {
+        let RootsFile { bytes, media_type, warning } = match Roots::read(self, path)? {
+            Some(file) => file,
+            None => return Ok(None),
+        };
+        Ok(Some(ReadFile { bytes, media_type, warning }))
+    }
 }
 
 impl fmt::Debug for Roots {
@@ -166,8 +206,8 @@ pub enum RootsErrorKind {
     /// read.
     File(Box<FileError>),
     /// The path is an address on the network that gives no file: the program gave no
-    /// downloader, the address does not begin with `https://`, or the request failed with
-    /// no kept value.
+    /// downloader, the address does not begin with `https://`, or no value is kept and the
+    /// request failed or was not made ([offline mode](crate::download#the-offline-mode)).
     Download(DownloadError),
 }
 
@@ -200,3 +240,10 @@ impl fmt::Display for RootsError {
 }
 
 impl std::error::Error for RootsError {}
+
+impl From<RootsError> for PathReadError {
+    /// The error whose message is the text of `error`.
+    fn from(error: RootsError) -> PathReadError {
+        PathReadError::new(error.to_string())
+    }
+}

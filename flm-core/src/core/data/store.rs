@@ -600,9 +600,11 @@ impl<'a> ComputedView<'a> {
     ///
     /// `Ok(None)` means the table is not present, which happens only for an
     /// optional read that no stage of the plan provides: plan construction
-    /// schedules a writer for every other read, and
+    /// schedules another stage that writes the table for every other read, and
     /// [`Run::new`](crate::core::run::Run::new) requires a value for every
-    /// external table the plan needs.
+    /// external table the plan needs. A stage cannot declare a read of a table
+    /// that it writes itself
+    /// ([`PlanError::ReadsOwnTable`](crate::core::plan::PlanError::ReadsOwnTable)).
     ///
     /// # Errors
     ///

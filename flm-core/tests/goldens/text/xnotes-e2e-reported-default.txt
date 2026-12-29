@@ -9,7 +9,7 @@ A formula holds blocks:
 A note refers nowhere.³
 
 Footnotes
----------
+=========
 
 ¹ The heading’s first paragraph.
 

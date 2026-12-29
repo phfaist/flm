@@ -27,12 +27,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use flm_core::core::registry::PackageFactory;
+use flm_core::core::settings::cascade::EntryOrigins;
 use flm_core::model::doc::FragmentLayout;
 use flm_core::progress::Scope;
+use flm_core::stdlib::features::metadata::DeclaredFields;
 use flm_core::stdlib::features::math::CONTENT;
 use flm_ext::Manifest;
 use flm_host::files::Files;
-use flm_host::seed::{MathChoice, Place, front_matter_schema};
+use flm_host::place::Place;
+use flm_host::seed::{MathChoice, front_matter_schema};
 use flm_host::session::{Input, PrepareError, Prepared, Request, prepare};
 use flm_host::settings::{FeatureInEffect, KeyInEffect, Origin, Source};
 use serde::Serialize;
@@ -92,7 +95,7 @@ impl Environment {
     pub fn front_matter(&self) -> FrontMatterView {
         let factories: Vec<&PackageFactory> = self.factories().iter().collect();
         let suggestions = self.host.as_ref().map(|host| host.suggestions.as_slice()).unwrap_or_default();
-        let schema = front_matter_schema(&factories, suggestions);
+        let schema = front_matter_schema(&DeclaredFields::defaults(), &factories, suggestions);
         let keys = schema
             .pointer("/properties/flm/properties")
             .and_then(Value::as_object)
@@ -394,6 +397,13 @@ pub struct InEffectView {
     /// by the entry's name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub entry_origins: BTreeMap<String, OriginView>,
+    /// For each entry whose value is itself merged key by key (an entry of a collection of
+    /// records, whose fields the sources combine one at a time), where each of its keys
+    /// was written, at every depth, by the entry's name; an entry with no key that a
+    /// source wrote is absent
+    /// ([`KeyInEffect::below`](flm_core::core::settings::cascade::KeyInEffect::below)).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub below: BTreeMap<String, EntryOriginsView>,
 }
 
 impl InEffectView {
@@ -401,9 +411,43 @@ impl InEffectView {
         InEffectView {
             value: in_effect.value.clone(),
             origin: OriginView::of(&in_effect.origin),
-            entry_origins: in_effect.entry_origins.iter().map(|(entry, origin)| (entry.clone(), OriginView::of(origin))).collect(),
+            entry_origins: origin_views(&in_effect.entry_origins),
+            below: below_views(&in_effect.below),
         }
     }
+}
+
+/// Where each key of a value merged key by key was written, one level below a key of a
+/// feature ([`InEffectView::below`]).
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct EntryOriginsView {
+    /// Where each key of the value that a source wrote was written, by the key's name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub entry_origins: BTreeMap<String, OriginView>,
+    /// For each key whose value is itself merged key by key, where each of its keys was
+    /// written, in the same form.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub below: BTreeMap<String, EntryOriginsView>,
+}
+
+/// The views of `origins`, by the same names.
+fn origin_views(origins: &BTreeMap<String, Origin>) -> BTreeMap<String, OriginView> {
+    origins.iter().map(|(name, origin)| (name.clone(), OriginView::of(origin))).collect()
+}
+
+/// The views of `below`, the origins below the keys of a value merged key by key, at every
+/// depth.
+fn below_views(below: &BTreeMap<String, EntryOrigins<Origin>>) -> BTreeMap<String, EntryOriginsView> {
+    below
+        .iter()
+        .map(|(name, level)| {
+            let view = EntryOriginsView {
+                entry_origins: origin_views(&level.entry_origins),
+                below: below_views(&level.below),
+            };
+            (name.clone(), view)
+        })
+        .collect()
 }
 
 /// Where a setting was written.

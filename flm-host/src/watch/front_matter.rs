@@ -16,7 +16,8 @@
 use serde_json::{Map, Value};
 use yaml_edit::{AsYaml, Mapping, ScalarValue, Sequence, YamlFile, YamlNode};
 
-use crate::seed::{Node, RESERVED_KEY, SeedError, read_front_matter, split};
+use crate::seed::{RESERVED_KEY, split};
+use crate::yaml::{self, Node, YamlError};
 
 /// A path in a front matter: the keys from its root, at least one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,14 +88,14 @@ pub struct Edit {
 /// its own: where the edited text lacks one (for example because the removal of its last
 /// line also removed that line's end), a line feed is added. The whole new file is read
 /// back before it is returned, as the program reads a file ([`split`], then
-/// [`read_front_matter`]): its front matter's data must equal the data after the edits,
+/// [`yaml::read`]): its front matter's data must equal the data after the edits,
 /// and its content must equal the old content. When the YAML editor cannot write the edits
 /// exactly, they are refused.
 ///
 /// # Errors
 ///
-/// Returns a [`SeedError`] when the front matter cannot be read ([`split`]'s and
-/// [`read_front_matter`]'s errors), when its root is not a map, when a key of an edit's path
+/// Returns a [`YamlError`] when the front matter cannot be read ([`split`]'s and
+/// [`yaml::read`]'s errors), when its root is not a map, when a key of an edit's path
 /// but the last holds a value that is not a map, when a value set holds one of the two kinds
 /// of value above, and when the edits are refused. The first edit whose path is refused ends
 /// the call. The error's place is the one of the front matter's root, or of the value that is
@@ -116,14 +117,14 @@ pub struct Edit {
 /// let numbered = Edit { path: path(&["flm", "features", "theorems", "numbered"]), change: Change::Remove };
 /// assert_eq!(edit_front_matter(text, &[numbered]).unwrap(), "---\ntitle: Notes  # for now\n---\nHello.\n");
 /// ```
-pub fn edit_front_matter(text: &str, edits: &[Edit]) -> Result<String, SeedError> {
+pub fn edit_front_matter(text: &str, edits: &[Edit]) -> Result<String, YamlError> {
     let parts = split(text)?;
     let yaml = parts.front_matter.unwrap_or("");
-    let root = read_front_matter(yaml, parts.front_matter_line)?;
+    let root = yaml::read(yaml, parts.front_matter_line)?;
     let before = match root.to_json() {
         Value::Null => Map::new(),
         Value::Object(before) => before,
-        _ => return Err(SeedError::at(root.place, "The front matter must be a map from keys to values")),
+        _ => return Err(YamlError::at(root.place, "The front matter must be a map from keys to values")),
     };
     let mut intended = before.clone();
     for Edit { path, change } in edits {
@@ -165,7 +166,7 @@ pub fn edit_front_matter(text: &str, edits: &[Edit]) -> Result<String, SeedError
     // line. An empty front matter reads as `null`, the empty map.
     let reads_as_intended = split(&written).is_ok_and(|new| {
         new.content == parts.content
-            && read_front_matter(new.front_matter.unwrap_or(""), new.front_matter_line).is_ok_and(|read_back| {
+            && yaml::read(new.front_matter.unwrap_or(""), new.front_matter_line).is_ok_and(|read_back| {
                 match read_back.to_json() {
                     Value::Null => intended.is_empty(),
                     Value::Object(read_back) => read_back == intended,
@@ -221,17 +222,17 @@ fn remove_at(map: &mut Map<String, Value>, path: &[String]) -> Result<bool, usiz
 /// The refusal of a change at `path` whose key at the index `depth` holds a value that is
 /// not a map in `data`, the front matter's data as the edits before it left it. Its place is
 /// the one of that value in `root`, the front matter as read, when `root` holds it there.
-fn not_a_map(root: &Node, data: &Map<String, Value>, path: &[String], depth: usize) -> SeedError {
+fn not_a_map(root: &Node, data: &Map<String, Value>, path: &[String], depth: usize) -> YamlError {
     let keys: Vec<&str> = path[..=depth].iter().map(String::as_str).collect();
     let held = keys[1..].iter().fold(data.get(keys[0]), |value, key| value.and_then(|value| value.get(*key)));
     let place = root.at(&keys).filter(|node| held == Some(&node.to_json())).map(|node| node.place);
     let detail = format!("Invalid path ‘{}’: ‘{}’ must be a map", dotted(path), keys.join("."));
-    SeedError { place, detail }
+    YamlError { place, detail }
 }
 
 /// The refusal of the edits `edits` that the YAML editor cannot write exactly.
-fn refused(edits: &[Edit]) -> SeedError {
-    SeedError {
+fn refused(edits: &[Edit]) -> YamlError {
+    YamlError {
         place: None,
         detail: format!("Unable to write {} exactly as the front matter is laid out; change it in the file itself", named(edits)),
     }
@@ -264,7 +265,7 @@ enum Limit {
 
 impl Limit {
     /// The refusal of the edits `edits`, one of whose values holds this kind of value.
-    fn refusal(self, edits: &[Edit]) -> SeedError {
+    fn refusal(self, edits: &[Edit]) -> YamlError {
         let paths = named(edits);
         let detail = match self {
             Limit::SeveralLines => {
@@ -274,7 +275,7 @@ impl Limit {
                 "A map may not be written from the page as an entry of a list of ‘- …’ lines (in {paths}); write it in the file itself"
             ),
         };
-        SeedError { place: None, detail }
+        YamlError { place: None, detail }
     }
 }
 
@@ -493,7 +494,7 @@ mod tests {
         let written = edit_front_matter(text, &one(at, change.clone())).unwrap();
         let read = |text: &str| {
             let parts = split(text).unwrap();
-            read_front_matter(parts.front_matter.unwrap_or(""), 1).unwrap().to_json()
+            yaml::read(parts.front_matter.unwrap_or(""), 1).unwrap().to_json()
         };
         let mut intended = match read(text) {
             Value::Object(map) => map,
@@ -645,13 +646,13 @@ mod tests {
     fn a_front_matter_that_cannot_be_read_or_a_path_through_a_value_that_is_not_a_map_is_refused() {
         let set = Change::Set(json!(1));
         let error = edit_front_matter("---\ntitle: [unclosed\n---\nHello.\n", &one("title", set.clone())).unwrap_err();
-        assert_eq!(error.place, Some(crate::seed::Place { line: 3, column: 1 }));
+        assert_eq!(error.place, Some(crate::place::Place { line: 3, column: 1 }));
         assert!(edit_front_matter("---\n- a\n---\n", &one("title", set.clone())).is_err());
         assert!(edit_front_matter("---\ntitle: x\n", &one("title", set.clone())).is_err());
         let text = "---\nflm:\n  features:\n    theorems: false\n---\n";
         for change in [set, Change::Remove] {
             let error = edit_front_matter(text, &one("flm.features.theorems.enabled", change)).unwrap_err();
-            assert_eq!(error.place, Some(crate::seed::Place { line: 4, column: 15 }), "{error}");
+            assert_eq!(error.place, Some(crate::place::Place { line: 4, column: 15 }), "{error}");
         }
     }
 

@@ -28,21 +28,22 @@ use std::sync::Arc;
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use flm_core::model::doc::FragmentLayout;
-use flm_core::progress::LogSink;
+use flm_core::progress::{LogLevel, LogRecord, LogSink};
 use flm_host::bundled::Bundled;
 use flm_host::cache::CacheHost;
-use flm_host::citations::{CitationsHost, network_fetcher};
+use flm_host::citations::{CitationsHost, GithubAccess, network_fetcher};
 use flm_host::download::{Downloads, network_downloader};
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::BuildFiles;
 use flm_host::files::system::{from_system, home_folder};
-use flm_host::packages::ExtensionFolder;
-use flm_host::seed::{MathChoice, read_front_matter, read_initial_use, read_math};
+use flm_host::seed::{MathChoice, read_initial_use, read_math};
 use flm_host::session::{GivenList, GivenMath, Input, Request};
 use flm_host::settings::CommandLineSetting;
+use flm_host::yaml;
 
-/// The command line of the `flm` program, parsed with `clap`: one of the commands `watch`,
-/// `render`, `check`, `app`, `schema`, `info` and `cache` with its arguments, and the
-/// option `--json-messages`, which every command accepts. A command line whose first
+/// The command line of the `flm` program, parsed with `clap`: one of the commands of
+/// [`Command`] with its arguments, and the option `--json-messages`, which every command
+/// accepts. A command line whose first
 /// argument is not a command name is the short form `flm INPUT`, which [`run`](crate::run)
 /// parses apart (see [Commands](crate#commands)); the help of this type states its rules.
 /// The command `flm dump` is not
@@ -124,16 +125,26 @@ const SHORT_FORM_HELP: &str = "Short form: flm [--json-messages] INPUT [-p PROFI
 /// Returns the text that lists the compose templates of the package `std` in the long help of
 /// the option `-t`.
 ///
-/// The templates are grouped by output, in the order of
-/// [`std_templates`](flm_host::stdpkg::compose_standard::templates::std_templates). The
-/// default template is marked with `(default)`.
+/// These are the program's own compose templates
+/// ([`std_templates`](flm_host::compose_minijinja::templates::std_templates)) and
+/// those of the library's feature `compose`
+/// ([`none_templates`](flm_core::stdlib::features::compose::none_templates)). They are
+/// grouped by output, and the outputs and the names of each output are in name order. The
+/// compose template that the program's defaults give an output
+/// ([`default_templates`](flm_host::stdpkg::default_templates)) is marked with `(default)`.
 pub(crate) fn template_help() -> String {
-    use flm_core::stdlib::features::compose::DEFAULT_TEMPLATE;
-    use flm_host::stdpkg::compose_standard::templates::std_templates;
+    use flm_core::stdlib::features::compose::none_templates;
+    use flm_host::compose_minijinja::templates::std_templates;
+    use flm_host::stdpkg::{PACKAGE, default_templates};
+    let mut templates = std_templates(PACKAGE).unwrap_or_default();
+    templates.extend(none_templates(PACKAGE));
+    templates.sort_by(|a, b| (&a.output, &a.name).cmp(&(&b.output, &b.name)));
+    let defaults = default_templates();
     // Each output with the names of its compose templates, in the order of their first one.
     let mut outputs: Vec<(String, Vec<String>)> = Vec::new();
-    for template in std_templates().unwrap_or_default() {
-        let name = if template.name == DEFAULT_TEMPLATE { format!("{} (default)", template.name) } else { template.name };
+    for template in templates {
+        let default = template.name == defaults.for_output(&template.output);
+        let name = if default { format!("{} (default)", template.name) } else { template.name };
         match outputs.iter_mut().find(|(output, _)| *output == template.output) {
             Some((_, names)) => names.push(name),
             None => outputs.push((template.output, vec![name])),
@@ -182,6 +193,14 @@ pub enum Command {
                             FLM_APP: the program of the desktop app, in place of the app \
                             installed on this system")]
     App(AppArgs),
+    /// Run a language server, which provides a text editor or an AI agent with the problems,
+    /// the documentation and the completions of the FLM documents that are open; the editor
+    /// starts this command, and communicates with it over standard input and output with the
+    /// Language Server Protocol.
+    #[cfg(feature = "lsp")]
+    #[command(after_help = "Environment variables:\n  \
+                            FLMPATH, MAGICK, FLM_CACHE_DIR, XDG_CACHE_HOME: as for `flm render`")]
+    Lsp(crate::lsp::LspArgs),
     /// Print the JSON Schema of a settings file, with which a text editor can check the file.
     Schema(crate::schema::SchemaArgs),
     /// Print pages that describe the environment in which a document is processed: the
@@ -198,8 +217,8 @@ pub enum Command {
                             NO_COLOR: when set to a non-empty value, the pages are formatted \
                             for a terminal without colors")]
     Info(InfoArgs),
-    /// List or remove the data in the cache, in which `flm render`, `flm check` and `flm
-    /// watch` store the results of expensive work from one run to the next.
+    /// List or remove the data in the cache, in which `flm render`, `flm check`, `flm
+    /// watch` and `flm lsp` store the results of expensive work from one run to the next.
     #[command(after_help = "Environment variables:\n  \
                             FLM_CACHE_DIR, XDG_CACHE_HOME: as for `flm render`")]
     Cache(crate::cache_command::CacheArgs),
@@ -219,8 +238,10 @@ pub enum Layout {
 }
 
 /// The arguments that the commands `flm watch`, `flm render` and `flm check` accept: the
-/// document, and the options that control how it is built. [`BuildArgs::request`] converts
-/// these arguments into a request to the host library.
+/// document, and the options that control how it is built. `flm lsp` accepts those that describe
+/// the machine, and builds each document with them
+/// ([`LspArgs::build_args`](crate::LspArgs::build_args)). [`BuildArgs::request`] converts these
+/// arguments into a request to the host library.
 ///
 /// A program of your own makes a value without the command-line parser from the default
 /// value, which has no document and no option: for instance, `BuildArgs { input:
@@ -287,7 +308,8 @@ pub struct BuildArgs {
     /// The compose template, which assembles the main file of the output: a template of the
     /// package `std`, or a template provided by an extension that the document uses. `-t
     /// TEMPLATE` is the same as `-O compose.template=TEMPLATE` given before every other
-    /// `-O`. Default: the setting `compose.template` of the document, else `simple`.
+    /// `-O`. Default: the setting `compose.template` of the document, else the
+    /// template that `flm render --help` marks with `(default)` for the output.
     #[arg(short = 't', long = "template", value_name = "TEMPLATE")]
     pub template: Option<String>,
     /// Set the setting KEY of the feature FEATURE to VALUE, written in YAML's one-line form.
@@ -791,6 +813,28 @@ impl InfoArgs {
             cache_max_size: None,
         }
     }
+
+    /// Returns the command-line words of the `flm info` command that shows a page of the
+    /// environment described by these arguments, with the word `PATH` in place of the page's
+    /// path. The text output of `flm info` ends with this command ([`crate::info`]).
+    ///
+    /// The words come in this order: `flm`, `info`, `-d` and the document as typed, `-p` and
+    /// the profile, the other options that shape the environment
+    /// ([`BuildArgs::build_options`]), and `PATH`. An option that is not given is left out.
+    /// The options that select the pages or their format (the paths, `-r`, `--json`,
+    /// `--write-flm`) are left out as well.
+    pub(crate) fn page_command(&self) -> Vec<String> {
+        let mut words = vec![String::from("flm"), String::from("info")];
+        if let Some(document) = &self.document {
+            words.extend([String::from("-d"), document.display().to_string()]);
+        }
+        if let Some(profile) = &self.profile {
+            words.extend([String::from("-p"), profile.clone()]);
+        }
+        words.extend(self.build_args().build_options());
+        words.push(String::from("PATH"));
+        words
+    }
 }
 
 impl BuildArgs {
@@ -799,9 +843,10 @@ impl BuildArgs {
     ///
     /// The options come in this order: each `--use`, `--initial-use`, `--math`, `-t`, each
     /// `-O`, `-B` or `--layout`, and each `--extensions-dir`. The preview of `flm watch`
-    /// uses these words to compose the `flm render` command line that exports the document.
-    /// The document, `-c`, `-p`, `-f` and `-v` are left out: an export selects its own
-    /// profile and writes every output of it.
+    /// uses these words to compose the `flm render` command line that exports the document,
+    /// and `flm info` to compose the command that shows a page. The document, `-c`, `-p`,
+    /// `-f` and `-v` are left out: an export selects its own profile and writes every output
+    /// of it, and `flm info` writes its document and its profile itself.
     pub fn build_options(&self) -> Vec<String> {
         let mut words: Vec<String> = Vec::new();
         for package in &self.uses {
@@ -862,6 +907,11 @@ impl BuildArgs {
     ///   for downloading files from `https` addresses ([`network_downloader`]);
     /// - the folder of the cache file of cited works: the folder of the document, or the
     ///   current folder for a document given as text;
+    /// - the GitHub token with which the details of cited repositories are fetched, when the
+    ///   author's settings file, `.flm/settings.json` in the user's home folder, holds one
+    ///   under the key `citations_github_token`. When the file cannot be read, or the key
+    ///   holds a value that is neither a token nor `null`, the log sink of the request
+    ///   receives one warning and there is no token;
     /// - the program's cache ([`Request::cache`]), in the folder given by `--cache-dir`,
     ///   `FLM_CACHE_DIR` or `XDG_CACHE_HOME`, or in the cache folder of the system, with the
     ///   size limit of `--cache-max-size`. With `--no-cache`, or when no cache folder is
@@ -907,10 +957,16 @@ impl BuildArgs {
         request.extension_folders = folders;
         // The program offers the extensions the host service `programs`, always.
         request.offer_programs = true;
-        request.citations = CitationsHost {
-            fetcher: Some(network_fetcher()),
-            cache_folder: Some(cache_folder),
-        };
+        // What the extensions write on their console goes through the reporter, as text or
+        // as `log` records, the lines at the level `Info` under `-v` only; so do the
+        // reports of the cache, and the reason why the author's settings give no GitHub token.
+        let log: Arc<dyn LogSink> = Arc::new(crate::ProgramLog { verbose: self.verbose });
+        let github = crate::settings::github().unwrap_or_else(|reason| {
+            log.log(&LogRecord::new(LogLevel::Warn, crate::settings::SOURCE, &reason));
+            GithubAccess::Anonymous
+        });
+        request.citations = CitationsHost::new(Some(network_fetcher()), Some(cache_folder));
+        request.citations.github = github;
         request.downloads = Downloads::new(network_downloader());
         if let Some(program) = std::env::var_os(MAGICK_VARIABLE) {
             request.magick_program = flm_path(Path::new(&program))?;
@@ -941,10 +997,6 @@ impl BuildArgs {
             (false, Some(Layout::Auto)) => Some(FragmentLayout::InlineOrBlocks),
             (false, None) => None,
         };
-        // What the extensions write on their console goes through the reporter, as text or
-        // as `log` records, the lines at the level `Info` under `-v` only; so do the
-        // reports of the cache.
-        let log: Arc<dyn LogSink> = Arc::new(crate::ProgramLog { verbose: self.verbose });
         let root = if self.no_cache { None } else { crate::cache::environment_root(self.cache_dir.as_deref()) };
         request.cache = CacheHost {
             manager: crate::cache::manager(root.as_deref(), self.cache_max_size, Arc::clone(&log)),
@@ -952,6 +1004,24 @@ impl BuildArgs {
         };
         request.log_sink = Some(log);
         Ok(request)
+    }
+}
+
+/// Returns the command line made of `words`, each written as a POSIX shell reads it back
+/// ([`shell_word`]), joined by one space.
+pub(crate) fn shell_line(words: &[String]) -> String {
+    words.iter().map(|word| shell_word(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// Returns `word` as a POSIX shell reads it back: as it is when it holds only letters,
+/// digits and `_ - . / , : = + @ %`, else between single quotation marks, each one inside
+/// written `'\''`.
+fn shell_word(word: &str) -> String {
+    let plain = |character: char| character.is_ascii_alphanumeric() || "_-./,:=+@%".contains(character);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }
 
@@ -1009,7 +1079,7 @@ pub fn default_math(bundled: &Bundled) -> MathChoice {
 /// a list of package names. In the second case, the message contains one part for each
 /// error, separated by semicolons.
 fn initial_use(text: &str) -> Result<Vec<String>, String> {
-    let node = read_front_matter(text, 1)
+    let node = yaml::read(text, 1)
         .map_err(|error| format!("Invalid value of ‘--initial-use’: {}", error.detail))?;
     let names = read_initial_use(&node, "--initial-use").map_err(|errors| {
         errors.iter().map(|error| error.detail.as_str()).collect::<Vec<_>>().join("; ")
@@ -1025,7 +1095,7 @@ fn initial_use(text: &str) -> Result<Vec<String>, String> {
 /// Returns an error message when `text` is not valid YAML, or is neither a processor name
 /// nor `false`.
 fn math_processor(text: &str) -> Result<MathChoice, String> {
-    let node = read_front_matter(text, 1)
+    let node = yaml::read(text, 1)
         .map_err(|error| format!("Invalid value of ‘--math’: {}", error.detail))?;
     read_math(&node, "--math")
         .map_err(|errors| errors.iter().map(|error| error.detail.as_str()).collect::<Vec<_>>().join("; "))
@@ -1254,6 +1324,23 @@ mod tests {
     }
 
     #[test]
+    fn the_command_that_shows_a_page_keeps_the_options_of_the_environment() {
+        let command = |line: &[&str]| match Cli::parse_line(line).unwrap().command {
+            Command::Info(info) => shell_line(&info.page_command()),
+            _ => panic!("info"),
+        };
+        assert_eq!(command(&["flm", "info", "-r", "settings/text"]), "flm info PATH");
+        assert_eq!(
+            command(&["flm", "info", "-O", "text.width=60", "--use", "one", "-p", "text", "-d", "doc/paper.flm", "/"]),
+            "flm info -d doc/paper.flm -p text --use one -O text.width=60 PATH"
+        );
+        assert_eq!(
+            command(&["flm", "info", "-d", "my paper.flm", "-O", "a.b={c: 'd'}"]),
+            r"flm info -d 'my paper.flm' -O 'a.b={c: '\''d'\''}' PATH"
+        );
+    }
+
+    #[test]
     fn the_search_path_lists_the_named_folders_then_flmpath_then_the_user_s() {
         let input = Input::File(String::from("doc/paper.flm"));
         let paths = |folders: Result<Vec<ExtensionFolder>, String>| -> Vec<(String, bool)> {
@@ -1288,11 +1375,12 @@ mod tests {
 #[cfg(test)]
 mod template_help_tests {
     use super::*;
-    use flm_core::stdlib::features::compose::DEFAULT_TEMPLATE;
+    use flm_core::stdlib::features::compose::none_templates;
 
     #[test]
     fn the_long_help_of_t_lists_every_compose_template_of_std_by_output() {
-        let templates = flm_host::stdpkg::compose_standard::templates::std_templates().unwrap();
+        let mut templates = flm_host::compose_minijinja::templates::std_templates(flm_host::stdpkg::PACKAGE).unwrap();
+        templates.extend(none_templates(flm_host::stdpkg::PACKAGE));
         let mut command = Cli::command();
         for name in ["watch", "render", "check"] {
             let subcommand = command.find_subcommand_mut(name).unwrap();
@@ -1303,8 +1391,9 @@ mod template_help_tests {
                 let start = help.find(&format!("\n  {}: ", template.output)).unwrap() + 1;
                 let line = help[start..].lines().next().unwrap();
                 let names: Vec<&str> = line.split_once(": ").unwrap().1.split(", ").collect();
-                let listed = if template.name == DEFAULT_TEMPLATE {
-                    format!("{} (default)", template.name)
+                // `simple` is the default of each of the four outputs.
+                let listed = if template.name == "simple" {
+                    String::from("simple (default)")
                 } else {
                     template.name.clone()
                 };

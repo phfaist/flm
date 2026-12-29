@@ -1,0 +1,92 @@
+# A document for LuaLaTeX for a technical record or a report. The title block at the top
+# holds, on lines of their own: the collection and the record's identifier, the title, the
+# authors with their affiliations, a table of labeled values of the metadata, and the
+# abstract. The content follows it, the numbers of the headings hanging in the left margin.
+# The fonts are those of the packages roboto and stix2-otf of TeX Live.
+name: technical-record
+output: latex-rendered
+engine: minijinja
+main: technical-record.tex
+accepts: all
+# The root heading level, from which the looks of the headings are counted: the setting
+# `root_heading_level` of the feature `html` serves both outputs.
+reads: [flm.html.effective-settings]
+# The number and the title of a heading with nothing between them: `body.tex` sets the
+# distance. The table of contents without its title: the template writes a label of its own.
+lowering: [flm.heading.lower.parts, flm.toc.lower.untitled]
+
+delimiters:
+  block: ["<<*", "*>>"]
+  variable: ["<<<", ">>>"]
+  comment: ["<<!--", "-->>"]
+
+# Override with, for example:
+# -O 'compose.template_config={latex-rendered: {technical-record: {collection: Lab notes, font_size: 10pt}}}'
+settings:
+  type: object
+  properties:
+    ink:
+      type: string
+      pattern: '^[0-9A-Fa-f]{6}$'
+      default: "161D29"
+      description: "The color of the text and of the headings: six hexadecimal digits of an HTML color, without '#'."
+    accent:
+      type: string
+      pattern: '^[0-9A-Fa-f]{6}$'
+      default: "244DB2"
+      description: "The color of the collection, the numbers of the headings, the names of the theorems, the web addresses and the citations: six hexadecimal digits of an HTML color, without '#'."
+    muted:
+      type: string
+      pattern: '^[0-9A-Fa-f]{6}$'
+      default: "657184"
+      description: "The color of the labels, the page headers and the footers: six hexadecimal digits of an HTML color, without '#'."
+    font_size:
+      type: string
+      enum: [10pt, 11pt, 12pt]
+      default: 11pt
+      description: "The font size of the body: ‘10pt’, ‘11pt’ or ‘12pt’, an option of LaTeX's class article; the other sizes follow it."
+    line_spacing:
+      type: number
+      exclusiveMinimum: 0
+      default: 1.24
+      description: "The factor by which the distance of the baselines that the class article sets is multiplied."
+    margin_numbers:
+      type: boolean
+      default: true
+      description: "Whether the numbers of the headings stand in the left margin rather than at the start of the line."
+    titleblock_toc:
+      type: boolean
+      default: false
+      description: "Whether the table of contents, where the render places it, stands at the end of the title block rather than after it."
+    collection:
+      type: string
+      default: ""
+      description: "The name of the collection that the record belongs to, written above the title and in the footers; empty for none."
+    series:
+      type: string
+      default: ""
+      description: "The name of the series that the record belongs to, written in the footers; empty for none."
+    record_id_field:
+      type: string
+      default: ""
+      description: "The key of the metadata whose value is the record's identifier, written on the right above the title and in the page headers; empty for none."
+    short_title:
+      type: string
+      default: ""
+      description: "The title written in the page headers and in the properties of the PDF, as plain text; empty for the document's title."
+    metadata_fields:
+      type: array
+      default: [date]
+      description: "The rows of the table of labeled values in the title block, in order: each the key of a value of the metadata, or a map with the key (field) and the label written before the value (label); without a label, the key gives it (human_review: Human review). A key KEY shows the piece flm.metadata.KEY where the output has it, and otherwise the value as plain text, a list joined with commas; a key with neither is left out."
+      items:
+        oneOf:
+          - type: string
+          - type: object
+            required: [field]
+            properties:
+              field: {type: string}
+              label: {type: string}
+    preamble:
+      type: string
+      default: ""
+      description: "LaTeX code applied as a template and written at the end of the preamble, after the template's own fonts and definitions, so that it may change any of them; empty for none."

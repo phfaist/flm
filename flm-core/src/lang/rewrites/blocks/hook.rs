@@ -248,10 +248,12 @@ pub trait BlockStructurer {
     /// end paragraphs and are removed, comments are kept, block decorators are
     /// placed by their [`Placement`](crate::model::aspects::Placement), and the
     /// text is resolved with the whitespace at the edges of each paragraph
-    /// removed. A run whose nodes were parsed in math mode, and a run that
-    /// stands in a verbatim group or an opaque wrapper or begins with one, is
-    /// an [opaque region](crate::guide::concepts_overview#opaque-regions) and
-    /// is copied unchanged instead.
+    /// removed. A run that stands in a region of mathematics, such as a body
+    /// read in math mode, and a run that stands in a verbatim group or an
+    /// opaque wrapper or begins with one, is an [opaque
+    /// region](crate::guide::concepts_overview#opaque-regions) and is copied
+    /// unchanged instead. The region is that of the first node of the run that
+    /// has a parent, so a created node before it does not count.
     ///
     /// The staged nodes are paragraphs, block-level nodes and comments. A
     /// container the hook builds to hold them must therefore be a node of an
@@ -271,8 +273,8 @@ pub trait BlockStructurer {
     /// ([`BlockInInline`](super::error::BlockInInline)); a paragraph break is
     /// read as one space and reported
     /// ([`ParbreakInInline`](super::error::ParbreakInInline), with the context
-    /// `run`). A run parsed in math mode, and a run that stands in a verbatim
-    /// group or an opaque wrapper or begins with one, is copied unchanged
+    /// `run`). A run that is an opaque region, as for
+    /// [`build_blocks`](BlockStructurer::build_blocks), is copied unchanged
     /// instead.
     fn build_inline(
         &mut self,

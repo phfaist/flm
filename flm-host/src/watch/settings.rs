@@ -72,9 +72,11 @@ use serde_json::{Map, Value, json};
 use super::front_matter::{Change, Edit, KeyPath, edit_front_matter};
 use crate::files::Files;
 use crate::output::OutputError;
-use crate::seed::{MathChoice, RESERVED_KEY, SeedError, read_front_matter, split};
-use crate::session::{DocumentPackages, KeyOrigin, PrepareError, Prepared, Problem};
+use crate::seed::{MathChoice, RESERVED_KEY, split};
+use crate::place::Problem;
+use crate::session::{DocumentPackages, KeyOrigin, PrepareError, Prepared};
 use crate::settings::{Origin, Rank, Settings, Source};
+use crate::yaml::{self, YamlError};
 
 /// The function that writes a file's bytes: [`crate::output::write_file`] for the disk.
 type Writer = Box<dyn Fn(&str, &[u8]) -> Result<(), OutputError> + Send + Sync>;
@@ -275,19 +277,19 @@ impl DocumentSettings {
     }
 
     /// Replaces what the settings state takes from a preparation with what `prepared` gives:
-    /// the schema of a front matter for its packages ([`Prepared::factories`]), suggesting
-    /// the packages and extensions listed on the document's search path
-    /// ([`Prepared::suggestions`]), as [`crate::seed::front_matter_schema`] makes it; the
+    /// the schema of its front matter ([`Prepared::front_matter_schema`]), covering the
+    /// metadata fields that its registry declares and the settings of its packages, and
+    /// suggesting the packages and extensions listed on the document's search path; the
     /// values in effect, with their origins ([`Prepared::settings_in_effect`] for the
     /// features' keys, [`Prepared::flm_in_effect`] and [`Prepared::parsing_in_effect`] for
     /// the keys of `flm` itself); and the choices that depend on the environment (the
-    /// compose templates of the slot `flm.compose.templates` by output, the outputs of the
-    /// build type with those they are made from, the packages found, the math processors,
-    /// and the build types, [`Prepared::profiles`]). The requests that follow answer it, as
-    /// that of a preparation that succeeded, with a schema that is current.
+    /// compose templates of the slot `flm.compose.templates` by output, the compose template
+    /// of an output to which no source gives one ([`compose::DEFAULT_TEMPLATE`]), the outputs
+    /// of the build type with those they are made from, the packages found, the math
+    /// processors, and the build types, [`Prepared::profiles`]). The requests that follow
+    /// answer it, as that of a preparation that succeeded, with a schema that is current.
     pub fn set_prepared(&self, prepared: &Prepared) {
-        let factories: Vec<_> = prepared.factories().iter().collect();
-        let schema = crate::seed::front_matter_schema(&factories, prepared.suggestions());
+        let schema = prepared.front_matter_schema();
         let in_effect = prepared.settings_in_effect();
         let cascaded = Cascaded::of(prepared);
         let state = Arc::new(FromPreparation {
@@ -306,7 +308,8 @@ impl DocumentSettings {
     /// document's packages as [`crate::session::document_packages`] finds them, or `None`
     /// when they cannot be found either. The requests that follow answer the last
     /// preparation that succeeded, except that, with `packages`, the schema of a front
-    /// matter is that of these packages ([`crate::seed::front_matter_schema`]), and so are
+    /// matter is that of these packages, with the `metadata` feature's default fields
+    /// ([`DocumentPackages::front_matter_schema`]), and so are
     /// the packages found, the packages in use and the math processors among the choices
     /// (the only choices, before the first preparation that succeeded); the settings state
     /// gives the reason, the text of each problem of `error` on one line, and whether its
@@ -317,13 +320,12 @@ impl DocumentSettings {
         let failed = Value::String(reason_of(error));
         let shown = match packages {
             Some(packages) => {
-                let factories: Vec<_> = packages.factories.iter().collect();
                 let mut choices = succeeded.choices.as_object().cloned().unwrap_or_default();
                 choices.insert(String::from("packages"), packages_record(&packages.suggestions, &packages.descriptions));
                 choices.insert(String::from("packages_in_use"), json!(packages.names_in_use));
                 choices.insert(String::from("math_processors"), json!(crate::seed::math_processors(&packages.suggestions)));
                 FromPreparation {
-                    schema: crate::seed::front_matter_schema(&factories, &packages.suggestions),
+                    schema: packages.front_matter_schema(),
                     in_effect: succeeded.in_effect.clone(),
                     choices: Value::Object(choices),
                     failed,
@@ -408,20 +410,21 @@ impl DocumentSettings {
 
     /// Reads the file now and returns what the settings give at `path` (the keys from the
     /// root of the front matter), a JSON object: `sources`, every value that a settings
-    /// source writes at the path, lowest rank first, each `{"value", "origin", "in_effect"}`
-    /// (whether it gives the value in effect there, as
-    /// [`Cascade::writes_at`](flm_core::core::settings::cascade::Cascade::writes_at) decides
-    /// it), `null` for a path that does not lie under a feature's key and before the first
-    /// preparation; `value` and `origin`, the value in effect at the path and its origin, both
-    /// left out when there is none, the origin alone for a value of the feature's own default
-    /// and for a value that several keys make (`use`, `parsing`, a feature's entry);
-    /// `default`, when there is no value in effect, the default that applies there (a compose
-    /// template's, as the choices give it, else the schema's), left out when there is none or
-    /// when the value in effect is left out of the settings (a `false` that removes a key, a
-    /// key that a declaration lacks); and `write_copies`, the values that a write of a value
-    /// at the path copies into the front matter, each `{"path", "value"}`
-    /// ([`DocumentSettings::write`]; below `compose.template`, a single name gives the name of
-    /// each other output that has a compose template), which the write refuses to copy
+    /// source writes at the path, lowest rank first, each `{"value", "origin",
+    /// "in_effect"}` (whether it gives the value in effect there, as
+    /// [`Cascade::writes_at`](flm_core::core::settings::cascade::Cascade::writes_at)
+    /// decides it), `null` for a path that does not lie under a feature's key and before
+    /// the first preparation; `value` and `origin`, the value in effect at the path and its
+    /// origin, both left out when there is none, the origin alone for a value of the
+    /// feature's own default and for a value that several keys make (`use`, `parsing`, a
+    /// feature's entry); `default`, when there is no value in effect, the default that
+    /// applies there (at an output's name below `compose.template` and at a setting of a
+    /// compose template, as the choices give it, else the schema's), left out when there is
+    /// none or when the value in effect is left out of the settings (a `false` that removes
+    /// a key, a key that a declaration lacks); and `write_copies`, the values that a write
+    /// of a value at the path copies into the front matter, each `{"path", "value"}`
+    /// ([`DocumentSettings::write`]; below `compose.template`, a single name gives the name
+    /// of each other output that has a compose template), which the write refuses to copy
     /// unless the last preparation succeeded. `PROTOCOL.md` gives every field.
     ///
     /// # Errors
@@ -475,28 +478,39 @@ impl DocumentSettings {
     /// text as it is write nothing.
     ///
     /// **A write keeps every other value.** A value set at a path inside a value that the
-    /// settings decide whole (a key that is not combined key by key, an entry of a value
-    /// combined key by key, or a value below one) makes the front matter write that value,
-    /// which replaces the whole value that a lower source (the feature's own default, the
-    /// program's defaults, a package) gives, when the front matter writes nothing there. The
-    /// write then copies into the front matter, in the same edit, every other value of the
-    /// value in effect along the path, from the values in effect of the last preparation, when
-    /// it succeeded (a path to a file with its root), each beside the value set in the order
+    /// settings decide whole (a key that is not combined key by key; a value that is not
+    /// combined key by key but lies in one that is, such as an entry of a collection whose
+    /// entries are replaced whole, a field of an entry of a collection of records, or a
+    /// setting of a compose template; the single name of `compose.template`, below; or a
+    /// value below one of these) makes the front matter write that value, which replaces
+    /// the whole value that a lower source (the feature's own default, the program's
+    /// defaults, a package) gives, when the front matter writes nothing there. The write
+    /// then copies into the front matter, in the same edit, every other value of the value
+    /// in effect along the path, from the values in effect of the last preparation, when it
+    /// succeeded (a path to a file with its root), each beside the value set in the order
     /// of its keys. A copy is left to an edit of `edits` when the copy's path is the path
     /// that the edit sets or removes, lies inside that path, or holds it. A copied value is
     /// the front matter's from then on.
     ///
-    /// **A single name of `compose.template`** counts as the map of each output that has a
-    /// compose template (the outputs of the choice `templates`) to that name, so that a value
-    /// set at one output's name copies the name for each other output. When the front matter
-    /// itself writes the single name, an edit below `compose.template` (a value set or a
-    /// removal) is made whatever source is in effect: the same edit first replaces the single
-    /// name with that map, the outputs that `edits` change as they change them (no name left
-    /// removes the key), once per call; a call whose `edits` change `compose.template` itself,
-    /// or a key that holds it, writes no such map. The names written are the front matter's
-    /// from then on; an output that gains a compose template later takes the default
-    /// template. Returns the values copied, the names written out included, in the order
-    /// written.
+    /// **`compose.template`** holds a map of a name per output or a single name for every
+    /// output, and its sources are combined by the rule of [`Mark::MergeObjectKeyValues`].
+    /// Over maps of lower sources, a value set at one output's name copies nothing: an output
+    /// that the front matter's map lacks keeps the name of a lower map. The front matter's map
+    /// replaces a single name of a lower source whole, and an output that it lacks then has
+    /// the default compose template ([`compose::DEFAULT_TEMPLATE`]).
+    ///
+    /// **A single name of `compose.template`** therefore counts as the map of each output
+    /// that has a compose template (the outputs of the choice `templates`) to that name, so
+    /// that a value set at one output's name copies the name for each other output. When
+    /// the front matter itself writes the single name, an edit below `compose.template` (a
+    /// value set or a removal) is made whatever source is in effect: the same edit first
+    /// replaces the single name with that map, the outputs that `edits` change as they
+    /// change them (no name left removes the key), once per call; a call whose `edits`
+    /// change `compose.template` itself, or a key that holds it, writes no such map. The
+    /// names written are the front matter's from then on; an output that has no entry in
+    /// the map (its name removed, or a compose template registered for it later) takes the
+    /// name of a lower map, and the default compose template where there is none. Returns
+    /// the values copied, the names written out included, in the order written.
     ///
     /// **Only after a preparation that succeeded.** The write adds such an edit (a value
     /// copied, the names written out) only when the last preparation succeeded: after one
@@ -571,7 +585,7 @@ impl DocumentSettings {
     }
 
     /// The error `error` of the file's front matter, prefixed with the file and the place.
-    fn front_matter_error(&self, error: &SeedError) -> SettingsError {
+    fn front_matter_error(&self, error: &YamlError) -> SettingsError {
         let file = &self.path;
         SettingsError::FrontMatter(match error.place {
             Some(place) => format!("{file}:{place}: {error}"),
@@ -584,11 +598,11 @@ impl DocumentSettings {
 /// (`null` for a file without a front matter). The revision is a digest of the front
 /// matter's text, written as 16 hexadecimal digits; a file without a front matter has one
 /// too.
-fn front_matter_of(text: &str) -> Result<(String, Value), SeedError> {
+fn front_matter_of(text: &str) -> Result<(String, Value), YamlError> {
     let split = split(text)?;
     let revision = format!("{:016x}", digest_of(&split.front_matter));
     let data = match split.front_matter {
-        Some(front_matter) => read_front_matter(front_matter, split.front_matter_line)?.to_json(),
+        Some(front_matter) => yaml::read(front_matter, split.front_matter_line)?.to_json(),
         None => Value::Null,
     };
     Ok((revision, data))
@@ -648,7 +662,8 @@ fn record(source: &str, text: String) -> Map<String, Value> {
 /// `in_effect` of the settings state gives them: `features`, by feature, `switched_off` (the
 /// origin of the switch, or `null`) and `keys`, by key, `value` and `origin`, and for a key
 /// combined key by key `entries`, the origins below it ([`entries_record`]); and `flm`, the
-/// keys of `flm` itself.
+/// keys of `flm` itself. A place that admits a value of another type beside a map is
+/// combined key by key when its value is a map, and decided whole otherwise.
 fn in_effect_record(
     prepared: &Prepared,
     cascaded: &Cascaded,
@@ -663,8 +678,11 @@ fn in_effect_record(
                 .map(|(key, key_in_effect)| {
                     let mut record = json!({ "value": key_in_effect.value, "origin": origin_record(&key_in_effect.origin) });
                     let mut place = vec![key.clone()];
-                    if !key_in_effect.entry_origins.is_empty() || cascaded.combined_key_by_key(&feature, &place) {
-                        let merged = |place: &[String]| cascaded.combined_key_by_key(&feature, place);
+                    let merged = |place: &[String]| {
+                        let value = value_at(&key_in_effect.value, &place[1..]);
+                        value.is_some_and(Value::is_object) && cascaded.combined_key_by_key(&feature, place)
+                    };
+                    if !key_in_effect.entry_origins.is_empty() || merged(&place) {
                         record["entries"] =
                             entries_record(&key_in_effect.entry_origins, &key_in_effect.below, &merged, &mut place);
                     }
@@ -731,8 +749,9 @@ fn entries_record(
 
 /// The choices of `prepared` that depend on the environment, as the field `choices` of the
 /// settings state gives them: `templates`, by output, the compose templates registered for
-/// it; `outputs`, the outputs of the build type, then those they are made from; `packages`,
-/// the packages found; `packages_in_use`, the packages in use ([`Prepared::names_in_use`]);
+/// it; `default_template`, the compose template of an output to which no source gives one;
+/// `outputs`, the outputs of the build type, then those they are made from; `packages`, the
+/// packages found; `packages_in_use`, the packages in use ([`Prepared::names_in_use`]);
 /// `math_processors`; and `profiles`, the build types.
 fn choices_record(prepared: &Prepared) -> Value {
     let registry = prepared.registry();
@@ -756,6 +775,7 @@ fn choices_record(prepared: &Prepared) -> Value {
         .collect();
     json!({
         "templates": templates,
+        "default_template": compose::DEFAULT_TEMPLATE,
         "outputs": outputs,
         "packages": packages_record(prepared.suggestions(), prepared.extension_descriptions()),
         "packages_in_use": prepared.names_in_use(),
@@ -847,11 +867,17 @@ fn switched_off(in_effect: &Value, path: &[String]) -> bool {
     feature_key(path).is_some_and(|(feature, _, _)| !in_effect["features"][feature]["switched_off"].is_null())
 }
 
-/// The default that applies at `path` of a front matter: under the settings of a compose
-/// template (`flm.features.compose.template_config.OUTPUT.NAME…`), the compose template's
-/// default as the choices give it (the defaults that a template module computes included);
-/// else the default of the schema ([`default_at`]).
+/// The default that applies at `path` of a front matter: at an output's name below
+/// `compose.template`, the default compose template as the choices give it, unless a single
+/// name is in effect for every output; under the settings of a compose template
+/// (`flm.features.compose.template_config.OUTPUT.NAME…`), the compose template's default as
+/// the choices give it (the defaults that a template module computes included); else the
+/// default of the schema ([`default_at`]).
 fn default_in_effect(prepared: &FromPreparation, path: &[String]) -> Option<Value> {
+    if let Some((compose::FEATURE, "template", [_])) = feature_key(path) {
+        let names = &prepared.in_effect["features"][compose::FEATURE]["keys"]["template"]["value"];
+        return prepared.choices.get("default_template").filter(|_| !names.is_string()).cloned();
+    }
     let setting = feature_key(path).filter(|(_, _, below)| below.len() > 2);
     if let Some((compose::FEATURE, "template_config", [output, name, setting @ ..])) = setting {
         let templates = prepared.choices["templates"].get(output.as_str())?.as_array()?;
@@ -1084,7 +1110,10 @@ fn default_below(root: &Value, node: &Value, path: &[String], depth: usize) -> O
         return None;
     }
     let node = match node.get("$ref").and_then(Value::as_str) {
-        Some(reference) => root.pointer(reference.strip_prefix('#')?)?,
+        Some(reference) => {
+            let pointer = percent_encoding::percent_decode_str(reference.strip_prefix('#')?).decode_utf8().ok()?;
+            root.pointer(&pointer)?
+        }
         None => node,
     };
     let deeper = path.split_first().and_then(|(segment, rest)| {
@@ -1168,7 +1197,7 @@ mod tests {
         ];
         for value in values {
             let text = yaml_text(&value);
-            let read = read_front_matter(&text, 1).unwrap().to_json();
+            let read = yaml::read(&text, 1).unwrap().to_json();
             assert_eq!(read, value, "{text:?}");
         }
     }

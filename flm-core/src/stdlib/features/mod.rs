@@ -70,10 +70,10 @@
 //! - [`userdefs`]: the macros, environments and special character sequences an author
 //!   or a program defines by substitution (user definitions), and the stages that
 //!   expand them.
-//! - [`metadata`]: the document's metadata (title, authors and date), which a program
+//! - [`metadata`]: the document's metadata (title, authors, date and abstract), which a program
 //!   sets on the document and the feature shows before the content.
 //! - [`toc`]: the table of contents, the table of the listed headings and the piece
-//!   that shows them as nested lists before the content.
+//!   that shows them as nested lists under a title, before the content.
 //!
 //! # The features other features build on
 //!
@@ -99,7 +99,8 @@
 //! that wants it registers it in a package of its own:
 //!
 //! - [`compose`]: the service slots of the template engines and of the compose templates,
-//!   the template engine `content-only`, and one stage per output made of output regions,
+//!   the template engine `content-only`, a compose template `none` for each of the four
+//!   outputs of the standard backends, and one stage per output made of output regions,
 //!   which assembles the output's entry artifact through the chosen compose template. It
 //!   provides the same capability as each backend's final stage, so a registry holding it
 //!   needs a plan request that prefers one of the two.

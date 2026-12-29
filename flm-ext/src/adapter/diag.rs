@@ -47,9 +47,9 @@ impl ExtCondition {
     }
 
     /// The condition [`HANDLER_FAILED`] reporting `error` from the handler
-    /// `handler`, named in words ("the stage `wc.count`", "the expansion hook
-    /// of `wc.macro.shout`", "the registration of the feature `wc`"): its
-    /// message is `<handler> failed: <the error's text>`, its data is
+    /// `handler`, named in words, a capital letter first ("Stage ‘wc.count’",
+    /// "Expansion hook of ‘wc.macro.shout’", "Assembly stage ‘placer.assemble’"):
+    /// its message is `<handler> failed: <the error's text>`, its data is
     /// [`ExtError::data`].
     pub fn handler_failed(error: &ExtError, handler: &str) -> ExtCondition {
         // `ExtError::data` holds what the error was given; a handler's own
@@ -157,10 +157,10 @@ mod tests {
     #[test]
     fn a_handler_failure_carries_the_error_s_data() {
         let error = ExtError::Handler { detail: "TypeError: x".to_string(), data: json!({ "line": 3 }) };
-        let condition = ExtCondition::handler_failed(&error, "the stage `wc.count`");
+        let condition = ExtCondition::handler_failed(&error, "Stage ‘wc.count’");
         assert_eq!(condition.identifier(), HANDLER_FAILED);
         let with_float = ExtError::Handler { detail: "x".to_string(), data: json!({ "t": 1.5 }) };
-        let data = ExtCondition::handler_failed(&with_float, "the stage `wc.count`").serializable_data();
+        let data = ExtCondition::handler_failed(&with_float, "Stage ‘wc.count’").serializable_data();
         assert_eq!(
             data,
             DiagnosticValue::Map(vec![

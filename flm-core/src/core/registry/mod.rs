@@ -35,10 +35,20 @@
 //! processing do not read roles ([`ArgumentRoleDef`],
 //! [`FlmRegistry::argument_roles`]).
 //!
+//! The registry holds **placeholder functions**. A placeholder function is a
+//! named function that a placeholder `#[f]{a, b}` of a template applies to the
+//! values of its references `a` and `b`. A feature registers it
+//! ([`FeatureBuilder::placeholder_function`]), and every template of the
+//! registry can use it; the language of the registry holds the functions
+//! ([`BuiltLang::placeholder_functions`](crate::lang::BuiltLang::placeholder_functions)).
+//!
 //! The registry holds the units of work that process a document. A **stage**
 //! is one unit of work of the pipeline: it declares the capabilities it
 //! provides and requires and the tables it reads and writes
-//! ([`Stage`](crate::core::stage::Stage)). A **table** is typed data that one
+//! ([`Stage`](crate::core::stage::Stage)). An **assembly stage** adds trees
+//! to a document when the document is made, before any run, and no plan
+//! schedules it ([`AssemblyStage`](crate::core::assembly::AssemblyStage),
+//! [`FlmRegistry::assembly_stages`]). A **table** is typed data that one
 //! stage writes beside the document's [frozen
 //! trees](crate::guide::concepts_overview#frozen-trees-and-computed-data) (the
 //! document trees after the rewrite stages, never changed again) and other
@@ -139,8 +149,9 @@
 //! - **A name is unique in its namespace.** Capabilities, tables and
 //!   collections share one namespace: a table's name is also a capability's
 //!   name, and no capability or collection may be declared under it. Features,
-//!   stages, lowering rules, backends, outputs, workflows and argument roles
-//!   each have a namespace of their own.
+//!   stages, lowering rules, backends, outputs, workflows, argument roles and
+//!   placeholder functions each have a namespace of their own; the stages of every kind, assembly
+//!   stages included, share one.
 //! - **The registration order is the final order of the features.** The
 //!   features register in the order they were added to the builder, changed
 //!   by the chains of the feature order that the packages and the embedding
@@ -226,6 +237,7 @@
 //! [`PeerName`], [`CapId`] and [`StageIdx`];
 //! [`StageDecl`](crate::core::stage::StageDecl),
 //! [`RewriteDecl`](crate::core::stage::RewriteDecl),
+//! [`AssemblyDecl`](crate::core::assembly::AssemblyDecl),
 //! [`Manifest`](crate::core::stage::Manifest) and
 //! [`Needs`](crate::core::stage::Needs); the table types
 //! [`TableDef`](crate::core::data::table::TableDef),
@@ -312,7 +324,7 @@ pub use feature::{
 };
 pub use order::{ChainError, FeatureChain};
 pub use frozen::{
-    ArgumentRoleEntry, BackendEntry, CapId, CapabilityEntry, CollectionEntry, ElemBitset, ElementEntry, ElementKind, ElementTypeText,
+    ArgumentRoleEntry, AssemblyStageEntry, BackendEntry, CapId, CapabilityEntry, CollectionEntry, ElemBitset, ElementEntry, ElementKind, ElementTypeText,
     FlmRegistry, OutputEntry as RegisteredOutput, PeerArgumentRoleEntry, PeerBackendEntry, PeerElementEntry,
     PeerElementValueEntry, PeerScopedPackageEntry, PeerTableEntry, PresentationEntry, RuleEntry, RuleIdx, StageEntry, StageIdx, TableEntry,
     WorkflowEntry,

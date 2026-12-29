@@ -571,7 +571,7 @@ fn a_discarded_template_lowering_leaves_no_diagnostic_behind() {
     let linked = Definition::macro_("linked", vec![ArgDef::mandatory("address")])
         .text("\\section[bogus=1]{T}\\url{#1}");
     let run = expanded_as_always(&[linked], "\\linked{https://a.org}\n\n\\linked{https://b.org}");
-    let unknown = identifiers(&run).iter().filter(|id| *id == "flm.heading.unknown-key").count();
+    let unknown = identifiers(&run).iter().filter(|id| *id == "flm.key-vals.unknown-key").count();
     assert_eq!(unknown, 2, "{}", run.diagnostics().render_all());
 }
 

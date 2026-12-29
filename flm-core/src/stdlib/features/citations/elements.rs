@@ -15,10 +15,10 @@
 use std::sync::{Arc, LazyLock};
 
 use techy::core::node::NodeRef;
-use techy::extract::split_at_chars_drop_annotations;
+use techy::extract::KeyValsArgument;
 
 use crate::core::lowering::{spelling_at_lowering, LowerError};
-use crate::lang::mint::{is_field_named, ArgDef, ArgStdKind, TackOnField};
+use crate::lang::mint::{is_field_named, key_vals_argument, ArgDef, ArgStdKind, TackOnField};
 use crate::lang::{Flm, FlmSpan};
 use crate::model::aspects::{
     ApartFromText, BlockRole, BlockRoleAspect, ContentRef, FixedBlockRole, InlineSpacing,
@@ -106,7 +106,7 @@ fn call_args() -> Vec<ArgDef> {
     vec![
         ArgDef::named(NOTE_ARG, ArgStdKind::Optional)
             .docs("A note shown after the numbers, `[1; Thm 4]`; it belongs to every citation key of the call."),
-        ArgDef::named(KEYS_ARG, ArgStdKind::Mandatory)
+        ArgDef::named(KEYS_ARG, ArgStdKind::CommaList { optional: false, chars: false })
             .docs(
                 "The citation keys of the cited works, separated by commas; a citation key is FLM code, kept as typed, and a comma inside braces belongs to it.",
             )
@@ -275,7 +275,7 @@ pub struct Chunk<'t> {
 pub enum Reading {
     /// In a lowering rule: the citation keys are checked with
     /// [`spelling_at_lowering`], and a placeholder among them makes
-    /// [`read_chunk`] return [`LowerError::PlaceholderCharacters`]. The rule
+    /// [`read_chunk`] return [`LowerError::NeedsUseSite`]. The rule
     /// returns that error unchanged, and the user definition's use sites are
     /// then expanded rather than written as a definition.
     AtLowering,
@@ -289,20 +289,22 @@ pub enum Reading {
 /// citation key and its call's note, in the order written. It serves both
 /// elements, in a lowering rule and in a stage (`reading`).
 ///
-/// Each call's citation keys are its keys argument, FLM content, split at the
-/// commas that are outside every group, command argument and formula
-/// (`\cite{a,{b,c},d}` gives `a`, `{b,c}`, `d`). Each part is recomposed to
+/// Each call's citation keys are the items of its keys argument, a
+/// comma-separated list ([`ArgStdKind::CommaList`]) of FLM content: a comma
+/// inside a group, a command argument or a formula belongs to its item
+/// (`\cite{a,{b,c},d}` gives `a`, `{b,c}`, `d`), and so does one that a user
+/// definition passes on through a placeholder. Each item is recomposed to
 /// the FLM code it was written as, with every run of whitespace made one space
 /// and the ends trimmed ([`spelling_identity`]), so a citation key holding
-/// braces or a command keeps them. An empty part is skipped (`\cite{a,,b}`
-/// gives `a`, `b`). The reader reads no meaning into a citation key: the
-/// citation providers decide what it refers to. A call with no citation key
-/// gives no item and a [`ChunkMistake`]. An `\R` with no `\cite` directly
-/// after it gives an empty citation chunk.
+/// braces or a command keeps them. An item with nothing in it is no citation
+/// key (`\cite{a,,b}` gives `a`, `b`). The reader reads no meaning into a
+/// citation key: the citation providers decide what it refers to. A call with
+/// no citation key gives no item and a [`ChunkMistake`]. An `\R` with no
+/// `\cite` directly after it gives an empty citation chunk.
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] under [`Reading::AtLowering`], for
+/// [`LowerError::NeedsUseSite`] under [`Reading::AtLowering`], for
 /// citation keys that hold a placeholder of a user definition's template that
 /// is being lowered without expansion.
 pub fn read_chunk<'t>(node: &NodeRef<'t, Flm>, reading: Reading) -> Result<Chunk<'t>, LowerError> {
@@ -323,11 +325,7 @@ pub fn read_chunk<'t>(node: &NodeRef<'t, Flm>, reading: Reading) -> Result<Chunk
 ///
 /// As [`read_chunk`].
 pub(super) fn read_call<'t>(call: &NodeRef<'t, Flm>, reading: Reading, chunk: &mut Chunk<'t>) -> Result<(), LowerError> {
-    let keys = match call.argument_content_nodes_named(KEYS_ARG) {
-        Ok(Some(content)) => Some(content),
-        _ => None,
-    };
-    if let Some(keys) = keys {
+    if let Ok(Some(keys)) = call.argument_content_nodes_named(KEYS_ARG) {
         // The source recomposer re-emits nothing for a placeholder, so keys
         // holding one are not known until the template is expanded.
         let known = spelling_at_lowering(keys.iter());
@@ -345,11 +343,9 @@ pub(super) fn read_call<'t>(call: &NodeRef<'t, Flm>, reading: Reading, chunk: &m
         _ => None,
     };
     let before = chunk.items.len();
-    // Splitting fails only on a broken tree (techy cannot build the
-    // segments' tree); such keys give no item.
-    if let Some(Ok(segments)) = keys.map(|keys| split_at_chars_drop_annotations(keys, ",")) {
-        for segment in segments.segments() {
-            let key = spelling_identity(segment.iter());
+    if let Ok(Some(KeyValsArgument::List(list))) = key_vals_argument(call, KEYS_ARG) {
+        for item in list.iter() {
+            let key = spelling_identity(item.key_nodes().iter());
             if !key.is_empty() {
                 chunk.items.push(CitationItem { key, note: note.clone() });
             }

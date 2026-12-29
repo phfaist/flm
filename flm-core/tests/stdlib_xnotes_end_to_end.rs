@@ -159,7 +159,7 @@ fn in_place() -> XnotesConfig {
         .commands(["sidenote"])
         .label_type("sn")
         .placement(XnotePlacement::InPlace);
-    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace), sidenote] }
+    XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace), sidenote], ..XnotesConfig::empty() }
 }
 
 /// The three configurations over [`DOCUMENT`], then the default and the

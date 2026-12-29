@@ -47,7 +47,9 @@
 //!   the parsing state of the node
 //!   ([`ElementMismatch`](ContractViolationKind::ElementMismatch)).
 //! - **Specifications.** The specification of each callable node is of one of
-//!   FLM's specification types, which contain the element of the node
+//!   FLM's specification types, which contain the element of the node, or one
+//!   of techy's that the language accepts: that of a paragraph-break marker,
+//!   and that of the value of a key of a key-value argument
 //!   ([`SpecNotMinted`](ContractViolationKind::SpecNotMinted)).
 //! - **Undefined commands.** A macro without a declaration is parsed with a
 //!   *fallback specification*: a fallback declared in a feature for the
@@ -105,17 +107,17 @@
 //!   ([`LeadsNotFirst`](ContractViolationKind::LeadsNotFirst)). A decorator of
 //!   placement [`Trails`](Placement::Trails) is followed in its paragraph only
 //!   by comments ([`TrailsNotLast`](ContractViolationKind::TrailsNotLast)).
-//! - **Text.** Text outside opaque regions contains no tab, carriage return,
-//!   line feed or two consecutive spaces
-//!   ([`WhitespaceNotCollapsed`](ContractViolationKind::WhitespaceNotCollapsed)),
-//!   and no two text nodes are adjacent siblings
-//!   ([`AdjacentText`](ContractViolationKind::AdjacentText)). A paragraph does
-//!   not begin or end with whitespace
+//! - **Text.** [Resolved text](self#resolved-text) contains no tab, carriage
+//!   return, line feed or two consecutive spaces
+//!   ([`WhitespaceNotCollapsed`](ContractViolationKind::WhitespaceNotCollapsed)).
+//!   A paragraph does not begin or end with whitespace
 //!   ([`ParagraphEdgeNotTrimmed`](ContractViolationKind::ParagraphEdgeNotTrimmed)),
-//!   and no whitespace is placed directly before or after a displayed item
+//!   and no whitespace is placed directly before or after a displayed item in a
+//!   content region that the block-structure pass lays out
 //!   ([`WhitespaceBesideDisplayed`](ContractViolationKind::WhitespaceBesideDisplayed)).
-//!   In these two rules, whitespace includes the nodes of elements that have
-//!   the [`Whitespace`](crate::model::aspects::Whitespace) aspect, such as `~`.
+//!   In these two rules, whitespace is the whitespace of resolved text and the
+//!   nodes of elements that have the
+//!   [`Whitespace`](crate::model::aspects::Whitespace) aspect, such as `~`.
 //! - **Source maps.** A source map
 //!   ([`TextSourceMap`](crate::lang::TextSourceMap)) is attached only to a text
 //!   node ([`SourceMapOnNonText`](ContractViolationKind::SourceMapOnNonText)),
@@ -154,23 +156,48 @@
 //!
 //! # Opaque regions
 //!
-//! The rules on paragraph-break markers, on content regions and on text do not
-//! apply inside an [opaque
+//! The rules on paragraph-break markers and on content regions do not apply
+//! inside an [opaque
 //! region](crate::guide::concepts_overview#opaque-regions): the content of a
-//! verbatim group or of an opaque wrapper, and every node parsed in math mode.
+//! verbatim group or of an opaque wrapper, every node parsed in math mode, and
+//! the entries of a key-value argument or of a comma-separated argument.
 //! The block-structure pass copies these regions unchanged.
 //!
 //! Inside mathematics, an argument or a body that is parsed in text mode, such
 //! as the argument of `\text{…}`, is not opaque, and all rules apply inside it.
+//! Among the entries of a list, the content of the value of each key is not
+//! opaque: it is laid out as the key declares, and is checked as the content of
+//! an argument.
 //! The content of a verbatim group or of an opaque wrapper is opaque in every
 //! parsing mode.
 //!
-//! # Source text around arguments
+//! # Resolved text
 //!
-//! The text rules do not apply to the source text that belongs to the syntax
-//! of a command, such as the whitespace before an argument or between two
-//! arguments. The block-structure pass copies this text unchanged, and backends
-//! do not write it.
+//! The rules on the characters of a text node apply to the text that the
+//! block-structure pass resolves, and to no other text. The pass resolves the
+//! text of the content regions that it lays out, and the checker finds these
+//! regions with the functions that the pass uses. The place where a text node
+//! stands decides, not only the mode in which the text was read:
+//!
+//! - The pass copies a formula unchanged, including the text that a template
+//!   places directly in it. For instance, with a macro `\pair` defined for
+//!   running text by the template `\(#1#2\)`, the two arguments of
+//!   `\pair{x}{y}` are read in text mode. They stand in the formula as two
+//!   neighboring text nodes, with the characters that the author wrote.
+//! - The argument of a text command in a formula, such as `\text{…}`, is a
+//!   content region that the pass lays out, so its text is resolved.
+//! - The pass copies the entries of a key-value argument or of a comma-separated
+//!   argument unchanged, except the content of the value of each key, which it
+//!   lays out.
+//! - Text read in math mode is copied unchanged wherever it stands.
+//! - The source text that belongs to the syntax of a command, such as the
+//!   whitespace before an argument or between two arguments, is not content. The
+//!   pass copies it unchanged, and backends do not write it.
+//!
+//! The rule on the whitespace beside a displayed item applies in the same
+//! content regions, to text and to whitespace nodes such as `~` alike. When a
+//! template places a displayed item directly in a formula, the pass copies the
+//! whitespace beside the item with the formula, and the checker accepts it.
 
 use std::any::Any;
 use std::fmt;
@@ -187,12 +214,15 @@ use crate::model::names::ElementName;
 use crate::lang::ext::RestrictedInterior;
 use crate::lang::flm::{Flm, FlmCallableType, FlmGroupType};
 use crate::lang::mint::specs::element_of_spec;
-use crate::lang::mint::{FALLBACK_PACKAGE_NAME, body_def_of, resolve_element};
+use crate::lang::mint::{FALLBACK_PACKAGE_NAME, body_def_of, is_key_vals_value, resolve_element};
 use crate::lang::origin::FlmDiagnostic;
 use crate::lang::rewrites::userdefs::Expand;
 use crate::lang::text::is_space_byte;
 
-use super::predicates::{Region, argument_holds_blocks, is_content, is_opaque_group, slot_layout};
+use super::predicates::{
+    Opacity, Region, argument_holds_blocks, content_regions, is_content, is_opaque_group,
+    is_paragraph, is_raw_chars, slot_layout, top_level_opacity,
+};
 
 /// A `ContractViolationKind` identifies the rule of the [tree contract](self)
 /// that a [`ContractViolation`] breaks, and contains the values that describe
@@ -223,8 +253,9 @@ pub enum ContractViolationKind {
     },
     /// The specification of a callable node is not of one of FLM's
     /// specification types, which contain the element of the node
-    /// ([`element_of_spec`]). The specifications of template placeholders and
-    /// of paragraph-break markers are accepted as well.
+    /// ([`element_of_spec`]). The specifications of template placeholders, of
+    /// paragraph-break markers and of the values of the keys of a key-value
+    /// argument are accepted as well.
     ///
     /// The specifications that the parser resolves are always of these types.
     /// This violation is caused by a program that builds a node with a
@@ -364,38 +395,35 @@ pub enum ContractViolationKind {
         /// The name of the element of the decorator.
         element: ElementName,
     },
-    /// Text outside opaque regions contains a tab, a carriage return, a line
-    /// feed, or two consecutive spaces. During text resolution, each run of
+    /// [Resolved text](self#resolved-text) contains a tab, a carriage return, a
+    /// line feed, or two consecutive spaces. During text resolution, each run of
     /// whitespace is replaced with one space.
     WhitespaceNotCollapsed,
     /// A paragraph begins or ends with whitespace.
     ///
     /// The first child of the paragraph that is neither a comment nor a
-    /// [`Leads`](Placement::Leads) decorator must not be text that begins with
-    /// whitespace. The last child that is neither a comment nor a
-    /// [`Trails`](Placement::Trails) decorator must not be text that ends with
-    /// whitespace. Neither of these two children may be a node of an element
-    /// that has the [`Whitespace`](crate::model::aspects::Whitespace) aspect,
-    /// such as `~`.
+    /// [`Leads`](Placement::Leads) decorator must not be [resolved
+    /// text](self#resolved-text) that begins with whitespace. The last child
+    /// that is neither a comment nor a [`Trails`](Placement::Trails) decorator
+    /// must not be resolved text that ends with whitespace. Neither of these two
+    /// children may be a node of an element that has the
+    /// [`Whitespace`](crate::model::aspects::Whitespace) aspect, such as `~`.
     ParagraphEdgeNotTrimmed,
     /// Whitespace is placed directly before or after a displayed item, a node
-    /// of block role [`Displayed`](BlockRole::Displayed).
+    /// of block role [`Displayed`](BlockRole::Displayed), in a content region
+    /// that the block-structure pass [lays out](self#resolved-text).
     ///
     /// On each side of the displayed item, the nearest node that is not a
-    /// comment is checked. The node before the item must not be text that ends
-    /// with whitespace, and the node after the item must not be text that
-    /// begins with whitespace. Neither node may be a node of an element that
-    /// has the [`Whitespace`](crate::model::aspects::Whitespace) aspect. The
-    /// violation concerns the node that breaks this rule, not the displayed
-    /// item.
+    /// comment is checked. The node before the item must not be [resolved
+    /// text](self#resolved-text) that ends with whitespace, and the node after
+    /// the item must not be resolved text that begins with whitespace. Neither
+    /// node may be a node of an element that has the
+    /// [`Whitespace`](crate::model::aspects::Whitespace) aspect. The violation
+    /// concerns the node that breaks this rule, not the displayed item.
     WhitespaceBesideDisplayed {
         /// The name of the element of the displayed item.
         element: ElementName,
     },
-    /// Two text nodes outside opaque regions are adjacent siblings. During text
-    /// resolution, adjacent text nodes are merged into one. The violation
-    /// concerns the first of the two text nodes.
-    AdjacentText,
     /// The source map of a text node does not cover the text of the node
     /// exactly: the total length of its pieces differs from the length of the
     /// text. A source map ([`TextSourceMap`](crate::lang::TextSourceMap))
@@ -438,7 +466,6 @@ impl ContractViolationKind {
             ContractViolationKind::WhitespaceNotCollapsed => "WhitespaceNotCollapsed",
             ContractViolationKind::ParagraphEdgeNotTrimmed => "ParagraphEdgeNotTrimmed",
             ContractViolationKind::WhitespaceBesideDisplayed { .. } => "WhitespaceBesideDisplayed",
-            ContractViolationKind::AdjacentText => "AdjacentText",
             ContractViolationKind::SourceMapDoesNotTile { .. } => "SourceMapDoesNotTile",
             ContractViolationKind::SourceMapOnNonText => "SourceMapOnNonText",
         }
@@ -579,9 +606,6 @@ impl fmt::Display for ContractViolationKind {
                     "The displayed item ‘{element}’ must have no whitespace beside it"
                 )
             }
-            ContractViolationKind::AdjacentText => {
-                write!(f, "Adjacent text nodes must be merged into one text node")
-            }
             ContractViolationKind::SourceMapDoesNotTile { mapped, text_len } => {
                 write!(
                     f,
@@ -674,17 +698,34 @@ pub struct ContractViolated {
 
 // --- per-node facts ---------------------------------------------------------------------
 
+/// Where a node stands with respect to the content regions of its tree, that is,
+/// what the block-structure pass does with the content that holds the node
+/// ([`regions_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeRegion {
+    /// The node stands in content that the pass lays out.
+    LaidOut,
+    /// The node stands in an opaque region of this kind, which the pass copies.
+    Opaque(Opacity),
+    /// The node stands in the source text around an argument or a body, such as
+    /// the whitespace between two arguments, which is in no content region.
+    AroundArgument,
+}
+
 /// Facts about each node of a tree, which are used by the checks of the
 /// block-structure part. Each vector is indexed by the storage index of the
 /// node.
 ///
-/// [`Facts::of`] computes the facts in one walk in storage order. The facts of
-/// a node are derived from the facts of its parent. In a techy tree, each node
-/// is stored after its parent, so the facts of the parent are known when the
-/// walk reaches the node.
+/// [`regions_of`] computes `region` in a walk through the content regions.
+/// [`Facts::of`] computes the other facts in one walk in storage order. These
+/// facts of a node are derived from its content region and from the facts of its
+/// parent. In a techy tree, each node is stored after its parent, so the facts of
+/// the parent are known when the walk reaches the node.
 struct Facts {
     /// Whether the node is inside an opaque region: under a verbatim group or
-    /// an opaque wrapper, or parsed in math mode.
+    /// an opaque wrapper, parsed in math mode, or among the entries of a
+    /// key-value or comma-separated argument and outside the content of every
+    /// value of that list.
     opaque: Vec<bool>,
     /// Whether the node is the content parent of an argument or a node slot of
     /// a callable, that is, the node whose children are the content of the
@@ -693,6 +734,9 @@ struct Facts {
     /// the slot ([`check_callable_regions`]), not as the children of a group or
     /// of a container.
     content_parent: Vec<bool>,
+    /// Where the node stands with respect to the content regions
+    /// ([`regions_of`]).
+    region: Vec<NodeRegion>,
 }
 
 impl Facts {
@@ -701,16 +745,26 @@ impl Facts {
         let mut facts = Facts {
             opaque: vec![false; count],
             content_parent: vec![false; count],
+            region: regions_of(tree),
         };
         // Some ancestor is a group opaque in any mode (a verbatim group, an
         // opaque wrapper), per node: what `opaque` is derived from.
         let mut under_opaque_group = vec![false; count];
+        // The node is among the entries of a list and outside the content of
+        // every value of that list.
+        let mut in_list = vec![false; count];
         for node in tree.iter_storage_order() {
             let i = node.id().index();
             let math_mode = node.parsing_state().mode() == Mode::Math;
             if let Some(parent) = node.parent() {
                 let p = parent.id().index();
                 under_opaque_group[i] = under_opaque_group[p] || is_opaque_group(&parent);
+                in_list[i] = match facts.region[i] {
+                    NodeRegion::LaidOut => false,
+                    NodeRegion::Opaque(opacity) => opacity == Opacity::KeyVals,
+                    // Source text around an argument is where its parent is.
+                    NodeRegion::AroundArgument => in_list[p],
+                };
             }
             // The content of a verbatim group or of an opaque wrapper is
             // opaque whatever its parsing mode: a verbatim region changes no
@@ -719,7 +773,7 @@ impl Facts {
             // else the node's own mode decides: math mode is opaque, and text
             // mode is content — which is what a text command's argument inside
             // mathematics is.
-            facts.opaque[i] = under_opaque_group[i] || math_mode;
+            facts.opaque[i] = under_opaque_group[i] || math_mode || in_list[i];
             if let Some(callable) = node.callable() {
                 for region in regions(callable) {
                     let parent = region.content_parent().index();
@@ -743,6 +797,44 @@ impl Facts {
     fn is_content_parent(&self, node: &NodeRef<'_, Flm>) -> bool {
         self.content_parent[Facts::index(node)]
     }
+
+    /// Returns whether `node` stands in a content region that the
+    /// block-structure pass lays out.
+    fn is_laid_out(&self, node: &NodeRef<'_, Flm>) -> bool {
+        self.region[Facts::index(node)] == NodeRegion::LaidOut
+    }
+
+    /// Returns whether `node` is a text node that the block-structure pass
+    /// resolves (see [the module documentation](self#resolved-text)): text of a
+    /// content region that the pass lays out, other than [raw
+    /// text](is_raw_chars).
+    fn is_resolved(&self, node: &NodeRef<'_, Flm>) -> bool {
+        node.is_chars() && self.is_laid_out(node) && !is_raw_chars(node)
+    }
+}
+
+/// Returns, for each node of `tree`, by its storage index, where it stands with
+/// respect to the content regions of the tree (see [the module
+/// documentation](self#resolved-text)).
+///
+/// The walk goes from the root through the content regions of each node, as the
+/// pass does, and with the same function ([`content_regions`]). It does not
+/// reach the source text around an argument or a body: the answer for these
+/// nodes is [`NodeRegion::AroundArgument`].
+fn regions_of(tree: &NodeTree<Flm>) -> Vec<NodeRegion> {
+    let mut regions = vec![NodeRegion::AroundArgument; tree.node_count()];
+    // The pass lays out the children of a root that is a container, and any
+    // other root as a run of one node.
+    let root = tree.root();
+    let opacity = if root.is_list() { None } else { top_level_opacity(&[root]) };
+    let mut reached = vec![(root, opacity)];
+    while let Some((node, opacity)) = reached.pop() {
+        regions[Facts::index(&node)] = opacity.map_or(NodeRegion::LaidOut, NodeRegion::Opaque);
+        for (run, opacity) in content_regions(&node, opacity) {
+            reached.extend(run.into_iter().map(|node| (node, opacity)));
+        }
+    }
+    regions
 }
 
 // --- the parse-level part ---------------------------------------------------------------
@@ -807,7 +899,8 @@ pub fn check_parse_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
                 || element_of_spec(&**spec).is_some()
                 || (&**spec as &dyn Any)
                     .downcast_ref::<ParagraphBreakSpec>()
-                    .is_some();
+                    .is_some()
+                || is_key_vals_value(&node);
             if !minted {
                 let name = node.name().unwrap_or_default().to_string();
                 out.push(ContractViolation::at(
@@ -921,39 +1014,6 @@ fn regions(callable: &CallableData<Flm>) -> impl Iterator<Item = &ChildRegion> {
         .chain(callable.slots.iter().map(|slot| &slot.region))
 }
 
-/// Returns whether `node` is source text around an argument or a body, such as
-/// the whitespace between two arguments, and not content (see [the module
-/// documentation](self#source-text-around-arguments)).
-///
-/// The *content parent* of an argument or a node slot is the node whose
-/// children are its content (techy's `ChildRegion::content_parent`). `node` is
-/// source text around an argument or a body in two cases:
-///
-/// - `node` is a child of a callable node, and is in no content range whose
-///   content parent is this callable node;
-/// - `node` is a child of the content parent of an argument or a node slot of
-///   a callable node, and is outside the content range of this argument or
-///   slot.
-fn is_region_noise(node: &NodeRef<'_, Flm>) -> bool {
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    let Ok(index) = u32::try_from(node.id().index()) else {
-        return false;
-    };
-    if let Some(callable) = parent.callable() {
-        return !regions(callable).any(|region| {
-            region.content_parent() == parent.id() && region.content_range().contains(&index)
-        });
-    }
-    let Some(callable) = parent.parent().and_then(|grand| grand.callable()) else {
-        return false;
-    };
-    regions(callable)
-        .find(|region| region.content_parent() == parent.id())
-        .is_some_and(|region| !region.content_range().contains(&index))
-}
-
 // --- the block-structure part -----------------------------------------------------------
 
 /// Checks `tree` against the block-structure part of the [tree
@@ -1046,7 +1106,7 @@ pub fn check_block_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
             check_list(&node, &facts, &mut out);
         }
         // Text is final.
-        if is_resolved_text(&node, &facts) {
+        if facts.is_resolved(&node) {
             let text = node.chars().unwrap_or("");
             let raw = text
                 .bytes()
@@ -1056,16 +1116,6 @@ pub fn check_block_contract(tree: &NodeTree<Flm>) -> Vec<ContractViolation> {
                 out.push(ContractViolation::at(
                     &node,
                     ContractViolationKind::WhitespaceNotCollapsed,
-                ));
-            }
-            let next = node
-                .parent()
-                .zip(node.index_in_parent())
-                .and_then(|(parent, index)| parent.child(index + 1));
-            if next.is_some_and(|next| is_resolved_text(&next, &facts)) {
-                out.push(ContractViolation::at(
-                    &node,
-                    ContractViolationKind::AdjacentText,
                 ));
             }
         }
@@ -1162,7 +1212,7 @@ fn check_paragraph(
     // A whitespace node at an edge is edge whitespace too: the pass removes it
     // with the whitespace-only text there.
     if let Some(head) = children.iter().find(|child| !leads(child)) {
-        if whitespace_at(head, Edge::Start) {
+        if whitespace_at(head, Edge::Start, facts) {
             out.push(ContractViolation::at(
                 head,
                 ContractViolationKind::ParagraphEdgeNotTrimmed,
@@ -1170,7 +1220,7 @@ fn check_paragraph(
         }
     }
     if let Some(tail) = children.iter().rev().find(|child| !trails(child)) {
-        if whitespace_at(tail, Edge::End) {
+        if whitespace_at(tail, Edge::End, facts) {
             out.push(ContractViolation::at(
                 tail,
                 ContractViolationKind::ParagraphEdgeNotTrimmed,
@@ -1187,7 +1237,8 @@ fn check_paragraph(
 /// [`argument_holds_blocks`] returns `true`, and as laid out inline otherwise.
 /// The content of a node slot is checked with the layout that [`slot_layout`]
 /// returns; the content of an opaque slot, such as a verbatim body, is not
-/// checked. [`check_region`] skips the nodes inside an opaque region.
+/// checked. In [`check_region`], the rules on paragraphs and blocks skip the
+/// nodes inside an opaque region.
 fn check_callable_regions(
     node: &NodeRef<'_, Flm>,
     facts: &Facts,
@@ -1221,7 +1272,8 @@ fn check_callable_regions(
 ///   of `node`.
 /// - [`Region::Raw`]: the content is opaque, and nothing is checked.
 ///
-/// The nodes inside an opaque region are skipped in every layout.
+/// The rules on paragraphs and blocks skip the nodes inside an opaque region.
+/// [`check_beside_displayed`] decides where the rule on whitespace applies.
 fn check_region<'t>(
     node: &NodeRef<'t, Flm>,
     content: impl Iterator<Item = NodeRef<'t, Flm>>,
@@ -1231,10 +1283,11 @@ fn check_region<'t>(
 ) {
     let content: Vec<NodeRef<'t, Flm>> = content.collect();
     for (index, child) in content.iter().enumerate() {
-        if facts.opaque(child) {
-            continue;
-        }
         match layout {
+            Region::Inline if is_displayed(child) => {
+                check_beside_displayed(&content, index, facts, out);
+            }
+            _ if facts.opaque(child) => {}
             Region::Blocks if !is_block_child(child) => {
                 let kind = ContractViolationKind::InlineInBlocksRegion {
                     element: element_of(child).name.clone(),
@@ -1246,9 +1299,6 @@ fn check_region<'t>(
                     element: element_of(node).name.clone(),
                 };
                 out.push(ContractViolation::at(child, kind));
-            }
-            Region::Inline if is_displayed(child) => {
-                check_beside_displayed(&content, index, facts, out);
             }
             Region::Blocks | Region::Inline | Region::Raw(_) => {}
         }
@@ -1314,11 +1364,12 @@ fn check_list(list: &NodeRef<'_, Flm>, facts: &Facts, out: &mut Vec<ContractViol
 /// `run`, and adds each violation to `out`.
 ///
 /// On each side of the item, the nearest node that is not a comment is
-/// checked. This neighbor must not be text with whitespace on the side of the
-/// item, and must not be a node of an element that has the
+/// checked. This neighbor must not be resolved text with whitespace on the side
+/// of the item, and must not be a node of an element that has the
 /// [`Whitespace`](crate::model::aspects::Whitespace) aspect. A violation is
-/// reported at the neighbor. A neighbor inside an opaque region is not
-/// checked.
+/// reported at the neighbor. A neighbor in a content region that the
+/// block-structure pass does not lay out is not checked: the pass removes no
+/// whitespace there.
 fn check_beside_displayed(
     run: &[NodeRef<'_, Flm>],
     index: usize,
@@ -1329,13 +1380,13 @@ fn check_beside_displayed(
         .iter()
         .rev()
         .find(|node| !node.is_comment())
-        .filter(|node| whitespace_at(node, Edge::End));
+        .filter(|node| whitespace_at(node, Edge::End, facts));
     let after = run[index + 1..]
         .iter()
         .find(|node| !node.is_comment())
-        .filter(|node| whitespace_at(node, Edge::Start));
+        .filter(|node| whitespace_at(node, Edge::Start, facts));
     for neighbor in before.into_iter().chain(after) {
-        if !facts.opaque(neighbor) {
+        if facts.is_laid_out(neighbor) {
             let kind = ContractViolationKind::WhitespaceBesideDisplayed {
                 element: element_of(&run[index]).name.clone(),
             };
@@ -1352,21 +1403,18 @@ enum Edge {
 }
 
 /// Returns whether `node` has whitespace at its edge `edge`: whether it is
-/// text whose first or last character is whitespace, or a node of an element
-/// that has the [`Whitespace`](crate::model::aspects::Whitespace) aspect.
-fn whitespace_at(node: &NodeRef<'_, Flm>, edge: Edge) -> bool {
+/// resolved text whose first or last character is whitespace, or a node of an
+/// element that has the [`Whitespace`](crate::model::aspects::Whitespace)
+/// aspect.
+fn whitespace_at(node: &NodeRef<'_, Flm>, edge: Edge, facts: &Facts) -> bool {
     is_whitespace_of(node)
-        || node.chars().is_some_and(|text| {
+        || node.chars().filter(|_| facts.is_resolved(node)).is_some_and(|text| {
             let byte = match edge {
                 Edge::Start => text.bytes().next(),
                 Edge::End => text.bytes().next_back(),
             };
             byte.is_some_and(is_space_byte)
         })
-}
-
-fn is_paragraph(node: &NodeRef<'_, Flm>) -> bool {
-    node.group_type() == Some(FlmGroupType::Paragraph)
 }
 
 /// Whether a node is a displayed item: a node of block role
@@ -1379,11 +1427,4 @@ fn is_displayed(node: &NodeRef<'_, Flm>) -> bool {
 /// blocks: a paragraph, a node of block role `Block`, or a comment.
 fn is_block_child(node: &NodeRef<'_, Flm>) -> bool {
     is_paragraph(node) || node.is_comment() || matches!(block_role_of(node), BlockRole::Block)
-}
-
-/// Returns whether `node` is a text node that the block-structure pass
-/// resolves: a text node outside every opaque region that is not source text
-/// around an argument or a body ([`is_region_noise`]).
-fn is_resolved_text(node: &NodeRef<'_, Flm>, facts: &Facts) -> bool {
-    node.is_chars() && !facts.opaque(node) && !is_region_noise(node)
 }

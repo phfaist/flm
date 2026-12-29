@@ -1,5 +1,5 @@
 \documentclass{article}
-\usepackage{index-flmx.9c65877f}
+\usepackage{index-flmx.50cf3727}
 
 % Sizes. The body is set at the font size font_size, its baselines
 % line_spacing times the font size apart; \simpleLine, that distance, is the
@@ -174,9 +174,11 @@
     \leftskip=2em\relax}
   {\par}
 
-% The look of each heading level, the titles of the lists of notes and of
-% the bibliography included. FLM attaches the heading's anchor, PDF
-% bookmark and running head to #1, the title.
+% The look of each heading level. The titles of the lists of notes, of the
+% bibliography and of the table of contents are headings of the kind
+% backmatter, at level 1 by default, and take the look of their level. FLM
+% attaches the heading's anchor, PDF bookmark and running head to #1, the
+% title.
 \flmxDefineHeading{0}{\flmxTypesetHeading[above=1.4\simpleLine plus .6\simpleLine minus .12\simpleLine,
   below=.55\simpleLine plus .06\simpleLine, font=\bfseries\headingsfontfamily\huge\color{simpleHeading}]{#1}}
 \flmxDefineHeading{1}{\flmxTypesetHeading[above=1.05\simpleLine plus .6\simpleLine minus .12\simpleLine,
@@ -253,13 +255,13 @@ A \flmxSpan[style=emph]{fine} paper on \(x^2\)
 {\color{simpleTitleblockRule}\hrule height 0.8pt\relax}\par
 \end{minipage}\par}
 \vspace{.25\simpleLine}
-\flmxHeading[kind=section, level=1, toc=true, anchor=sec--Introduction, plain={Introduction}, alternate={Introduction}]{Introduction}
+\flmxHeading[kind=section, level=1, toc=true, anchor=sec--Introduction, plain={Introduction}, alternate={\flmxSpan[role=flm.heading.title]{Introduction}}]{\flmxSpan[role=flm.heading.title]{Introduction}}
 
 Hello world\flmxSpan[style=superscript, role=flm.xnotes.xnote.mark, anchor=fnref--1yuhk]{\flmxLink[kind=xnote, href={\#fn-1}, target=fn-1, doc-role=noteref, label={Footnote a}]{a}},
 with \(a+b\).
 
 \begin{flmxBlock}[role=flm.xnotes.footnote.list, kinds={xnotes footnote}, doc-role=endnotes]
-\flmxHeading[kind=xnotes, level=1, toc=false, plain={Footnotes}, alternate={Footnotes}]{Footnotes}
+\flmxHeading[kind=backmatter, level=1, toc=false, plain={Footnotes}, alternate={\flmxSpan[role=flm.heading.title]{Footnotes}}]{\flmxSpan[role=flm.heading.title]{Footnotes}}
 \begin{flmxList}[kinds={numbered xnotes footnote labeled}, depth=1]
 \flmxItem[label={\flmxSpan[style=superscript, role=flm.xnotes.entry.mark]{a}}, anchor=fn-1]
 A note.

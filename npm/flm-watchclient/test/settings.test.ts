@@ -10,7 +10,7 @@ import { bodyOf, changed, controlOf, metadataControl, reverted, savedYaml, sourc
 
 const root = {
   $defs: {
-    'a/b~c.Mark': { oneOf: [{ type: 'string', const: 'bracketed' }, { type: 'string', const: 'superscript' }] },
+    'a b/c~d.Mark': { oneOf: [{ type: 'string', const: 'bracketed' }, { type: 'string', const: 'superscript' }] },
     'x.Depth': { type: 'integer', minimum: 0, default: 3 },
     'x.Map': { type: 'object', additionalProperties: { type: 'string' } },
   },
@@ -26,8 +26,8 @@ test('the control of a key follows from the shape of its schema, and any other s
   assert.deepEqual(controlOf(root, { enum: ['a', 'b'] }), {
     kind: 'choice', options: [{ label: 'a', value: 'a' }, { label: 'b', value: 'b' }],
   });
-  // An enumeration of alternatives, reached through a reference whose name holds `/` and `~`.
-  assert.deepEqual(controlOf(root, { $ref: '#/$defs/a~1b~0c.Mark', description: 'How a mark looks' }), {
+  // An enumeration of alternatives, reached through a reference whose name holds a space, `/` and `~`.
+  assert.deepEqual(controlOf(root, { $ref: '#/$defs/a%20b~1c~0d.Mark', description: 'How a mark looks' }), {
     kind: 'choice', options: [{ label: 'bracketed', value: 'bracketed' }, { label: 'superscript', value: 'superscript' }],
   });
   // One alternative beside `null` is that alternative.

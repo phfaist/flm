@@ -19,13 +19,13 @@ use flm_core::lang::mint::ArgDef;
 use flm_core::lang::rewrites::userdefs::{
     BadDefinition, Definition, DefinitionBindings, DefinitionProblem, Expand, ExpandCx,
     ExpandError, ExpandPolicy, Expander, Expansion, PlaceholderBindings, PlaceholderTarget,
-    PlaceholderValue, TemplateLanguage, UserDefinition,
+    PlaceholderValue, TemplateLanguage, TemplateValue, UserDefinition,
 };
 use flm_core::lang::{BuiltLang, Flm, FlmDiagnostics};
 use flm_core::model::element::element_value;
-use flm_core::stdlib::backends::text;
+use flm_core::stdlib::backends::{latex_recomposed, text};
 use flm_core::stdlib::features::userdefs::{
-    element_name_under, expand_in_tree_rule, expand_in_tree_rule_for,
+    element_name_under, expand_in_tree_rule, expand_in_tree_rule_for, UserdefsConfig,
 };
 use flm_core::stdlib::StdlibConfig;
 use techy::core::node::{NodeRef, NodeSlice};
@@ -33,12 +33,15 @@ use techy::error::Diagnostic;
 use techy::latexlike::Mode;
 
 use common::parse;
-use common::stdlib::{identifiers, package_features_but, run_workflow};
+use common::stdlib::{
+    assert_only_unchecked_output, identifiers, package_features_but, registry_with, run_workflow,
+};
 
-/// The bindings of the feature's hook: `#{mark}` stands for nothing, and every
+/// The bindings of the feature's hook: `#{mark}` stands for the value `mark`, and every
 /// other reference means what it means for a user definition.
 struct MarkBindings<'t> {
     base: DefinitionBindings<'t>,
+    mark: TemplateValue,
 }
 
 impl PlaceholderBindings for MarkBindings<'_> {
@@ -48,13 +51,14 @@ impl PlaceholderBindings for MarkBindings<'_> {
         substitution: Option<NodeSlice<'_, Flm>>,
     ) -> PlaceholderValue<'a> {
         match target {
-            PlaceholderTarget::Extra(name) if name == "mark" => PlaceholderValue::NoValue,
+            PlaceholderTarget::Extra(name) if name == "mark" => PlaceholderValue::Data(&self.mark),
             _ => self.base.value(target, substitution),
         }
     }
 }
 
-/// The feature's own expansion hook.
+/// The feature's own expansion hook. It computes `#{mark}` from the first argument: `?` when
+/// the argument holds a node that is not characters, and no value otherwise.
 struct Marked {
     definition: Arc<UserDefinition>,
 }
@@ -77,7 +81,9 @@ impl Expand for Marked {
                 return Ok(Expansion::Emit(xp.recover(cx, node, diagnostic)?));
             }
         };
-        let bindings = MarkBindings { base: DefinitionBindings::new(node, &variant) };
+        let characters = node.argument_content_nodes(0).is_some_and(|nodes| nodes.iter().all(|node| node.chars().is_some()));
+        let mark = if characters { TemplateValue::Absent } else { TemplateValue::Text(String::from("?")) };
+        let bindings = MarkBindings { base: DefinitionBindings::new(node, &variant), mark };
         Ok(Expansion::Emit(xp.instantiate(cx, node, variant.template(), &bindings)?))
     }
 }
@@ -169,6 +175,23 @@ fn the_features_own_hook_expands_every_use_before_lowering() {
     assert_eq!(identifiers(&run), Vec::<String>::new());
     let out = common::lowering::text(&run);
     assert!(out.contains("say <A>"), "{out}");
+}
+
+/// A hook must receive the arguments of each use, so a `per-plan` definition that passes its
+/// argument to a definition that a hook computes is written expanded.
+#[test]
+fn a_definition_that_passes_its_argument_to_a_computed_definition_is_written_expanded() {
+    let wrap = Definition::macro_("wrap", vec![ArgDef::mandatory("a")]).content(r"\tw{#1}");
+    let config = StdlibConfig::new().userdefs(UserdefsConfig::new().definitions(vec![wrap]));
+    let registry = registry_with(config, vec![Arc::new(Ext { definitions: vec![tw()] })]);
+    let run = run_workflow(
+        &registry,
+        latex_recomposed::WORKFLOW,
+        &[r"\tw{A} \wrap{A} \wrap{\emph{B}}"],
+        &Overrides::none(),
+    );
+    assert_only_unchecked_output(&run);
+    assert_eq!(common::latex::output(&run), "<A> <A> <\\emph{B}?>%%\n");
 }
 
 #[test]

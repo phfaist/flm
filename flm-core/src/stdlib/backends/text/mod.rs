@@ -54,9 +54,10 @@
 //!    this backend, which writes the lowered trees into `flm.lowered.text`;
 //! 2. the pieces stage `flm.text.pieces`: the shared
 //!    [`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage) for this
-//!    backend, which lowers the [pieces](crate::core::piece) the render places
-//!    (document-level values such as a list of notes) into
-//!    `flm.lowered.text.pieces`;
+//!    backend, which writes the [pieces](crate::core::piece) the render places,
+//!    lowered, into `flm.lowered.text.pieces`: it lowers a piece that is a
+//!    value, such as the title, and takes a piece that is a tree of the
+//!    document, such as a list of notes, from the lowered trees;
 //! 3. the emit stage `flm.text.emit` ([`TextEmitStage`]), which prints the
 //!    pieces placed before the content, the lowered trees in document order
 //!    and the pieces placed after the content into one [`TextOutput`];

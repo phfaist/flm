@@ -11,14 +11,17 @@
 //!    placed at that point) and the identifiers of the style and script
 //!    definitions the tree requires. Trees are emitted independently, possibly
 //!    at the same time on different threads; the table holds them by tree, so
-//!    the result does not depend on how the run was executed.
-//! 2. The **pieces stages** handle the [pieces](crate::core::piece::Piece) the
-//!    render places: document-level synthesized values such as the title or a list of
-//!    notes. The shared pieces stage
-//!    ([`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage), named
-//!    `flm.html.pieces` here) lowers them into `flm.lowered.html.pieces`; the
-//!    stage `flm.html.emit-pieces` ([`HtmlEmitPiecesStage`], once per
-//!    document) writes each lowered piece's HTML, with the same emitter, into
+//!    the result does not depend on how the run was executed. The own tree of
+//!    a piece ([`own_trees`]) is not emitted here: it is written as its piece,
+//!    or nowhere.
+//! 2. The **pieces stages** handle the [pieces](crate::core::piece) the
+//!    render places, such as the title or a list of notes. The shared pieces
+//!    stage ([`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage),
+//!    named `flm.html.pieces` here) lowers the pieces that are values, and
+//!    takes the lowered own trees of the pieces that are trees of the
+//!    document, into `flm.lowered.html.pieces`; the stage
+//!    `flm.html.emit-pieces` ([`HtmlEmitPiecesStage`], once per document)
+//!    writes each lowered piece's HTML, with the same emitter, into
 //!    `flm.output.html.pieces` ([`HtmlPieces`]), with the definitions it
 //!    requires.
 //! 3. The stage `flm.html.resolve-definitions`
@@ -27,13 +30,15 @@
 //!    writes the definitions table `flm.html.definitions`.
 //! 4. The **regions stage** `flm.html.regions` ([`HtmlRegionsStage`], once per
 //!    document) makes the page's [output regions](crate::core::region::Regions)
-//!    ([`page::regions`]): the content, with each placed
-//!    tree written where it was placed, each piece, the stylesheets, the
-//!    scripts, the words of the page's title and its language. It writes them
-//!    into `flm.output.html.regions` ([`REGIONS`]). It reads the per-tree
-//!    table, the pieces table, the definitions table and the render options;
-//!    because it reads the definitions table, the plan schedules the resolve
-//!    stage.
+//!    ([`page::regions`]): the content, the trees of
+//!    [`content_trees_outside_pieces`] with each placed tree written where it
+//!    was placed, each piece, with the trees that its own tree places written
+//!    inside it, the stylesheets, the scripts, the words of the page's title
+//!    and its language. It writes them into `flm.output.html.regions`
+//!    ([`REGIONS`]). It reads the per-tree table, the pieces table, the
+//!    definitions table, the table of the trees of the pieces, the lowered
+//!    trees and the render options; because it reads the definitions table,
+//!    the plan schedules the resolve stage.
 //! 5. The **final stage** `flm.html.final.singlefile` ([`HtmlFinalStage`], once
 //!    per document) is the backend's final stage: it assembles the page from
 //!    the regions ([`page::assemble`]) and writes it as
@@ -87,6 +92,13 @@
 //! sees every tree, writes the placed tree's own segments at that point, and
 //! reports [`MissingSubtree`] or [`SubtreeCycle`] where it cannot, as the text
 //! backend does.
+//!
+//! The own tree of a piece places a tree as any tree does: the pieces' emit
+//! stage keeps the segment of the placed tree in the piece's HTML, and the
+//! regions stage writes the placed tree there, in the piece's region, and not
+//! in the content ([`content_trees_outside_pieces`]). A piece that the render leaves
+//! out writes the trees that it places nowhere. A piece that is a value places
+//! no tree ([`PiecePlacement`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -105,8 +117,10 @@ use crate::lang::{FlmOrigin, nowhere};
 use crate::core::piece::PiecePlace;
 use crate::model::addr::TreeId;
 use crate::model::names::{BackendName, Name};
-use crate::stdlib::backends::lowering::{LoweringStage, lowered_table};
-use crate::stdlib::backends::pieces::lowered_pieces_table;
+use crate::stdlib::backends::lowering::{LoweredTrees, LoweringStage, lowered_table};
+use crate::stdlib::backends::pieces::{
+    PieceTrees, TREES, content_trees_outside_pieces, lowered_pieces_table, own_trees,
+};
 
 use super::defs::{DEFINITIONS_TABLE, ResolvedDefinitions};
 use super::emit::{NOWHERE_LABEL, emit_tree};
@@ -296,8 +310,10 @@ impl SingletonTable for HtmlFragments {
 /// One piece's HTML: the piece's name, where the page places it, its HTML with
 /// the definitions it requires, and its words.
 ///
-/// A piece places no document tree, so its HTML holds [`HtmlSegment::Html`]
-/// segments only.
+/// The HTML of a piece that is a value holds [`HtmlSegment::Html`] segments
+/// only, since a value places no document tree. The HTML of the own tree of a
+/// piece also holds a [`HtmlSegment::Tree`] segment where the own tree places
+/// a tree, which the regions stage writes there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlPiece {
     /// The piece's name.
@@ -407,6 +423,12 @@ impl SingletonTable for HtmlPieces {
 ///   empty.
 /// - If the regions stage [`HtmlRegionsStage`] or the final stage
 ///   [`HtmlFinalStage`] fails, no page is produced.
+/// - If the stage
+///   [`EFFECTIVE_SETTINGS_STAGE`](super::effective_settings::EFFECTIVE_SETTINGS_STAGE)
+///   fails, the table
+///   [`EFFECTIVE_SETTINGS`](super::effective_settings::EFFECTIVE_SETTINGS)
+///   contains the default root heading level,
+///   [`DEFAULT_ROOT_HEADING_LEVEL`](crate::stdlib::backends::pres::DEFAULT_ROOT_HEADING_LEVEL).
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.html.stage-failed",
@@ -414,10 +436,10 @@ impl SingletonTable for HtmlPieces {
 )]
 pub struct StageFailed {
     /// The name of the stage: `flm.html.emit`, `flm.html.emit-pieces`,
-    /// `flm.html.resolve-definitions`, `flm.html.regions` or
-    /// `flm.html.final.singlefile`. For an element that the emitter cannot
-    /// write, the name is `flm.html.emit`, also when the emitter writes a
-    /// piece.
+    /// `flm.html.resolve-definitions`, `flm.html.regions`,
+    /// `flm.html.final.singlefile` or `flm.html.write-effective-settings`. For
+    /// an element that the emitter cannot write, the name is `flm.html.emit`,
+    /// also when the emitter writes a piece.
     pub stage: String,
     /// The description of the failure.
     pub detail: String,
@@ -468,13 +490,15 @@ pub struct SubtreeCycle {
     pub tree: String,
 }
 
-/// The error that is reported when a piece places a document tree (id
-/// `flm.html.piece-placement`).
+/// The error that is reported when a piece that is a value places a document
+/// tree (id `flm.html.piece-placement`).
 ///
-/// A [piece](crate::core::piece::Piece) is a document-level value placed
-/// beside the content of the document, such as the title or a list of notes.
-/// A piece may not contain a `flm.pres.subtree` node, which places a document
-/// tree (see [`MissingSubtree`]).
+/// A [piece](crate::core::piece) is a part of the output placed beside the
+/// content of the document, such as the title or a list of notes. A piece
+/// that is a value, such as the title, may not contain a `flm.pres.subtree`
+/// node, which places a document tree (see [`MissingSubtree`]). The own tree
+/// of a piece that is a tree of the document places a tree as any tree does,
+/// in the piece's region.
 ///
 /// Reported by the stage [`HtmlEmitPiecesStage`] at the position of the node.
 /// Nothing is written at the position of the node, and the rest of the piece
@@ -485,7 +509,7 @@ pub struct SubtreeCycle {
     message = "Document tree ‘{tree}’ may not be placed inside piece ‘{piece}’"
 )]
 pub struct PiecePlacement {
-    /// The name of the piece, e.g. `flm.toc`.
+    /// The name of the piece, e.g. `flm.metadata.title`.
     pub piece: String,
     /// The identifier of the tree that the node places.
     pub tree: String,
@@ -505,12 +529,15 @@ pub(super) fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToS
 /// tree's HTML into [`HtmlFragments`], once per tree (see the [module
 /// documentation](self)).
 ///
-/// It reads the lowered-trees table `flm.lowered.html` and the render options
-/// ([`HtmlRenderOptions`], [`HtmlAllowedUrlSchemes`]), and writes `flm.output.html`. It calls
+/// It reads the lowered-trees table `flm.lowered.html`, the table of the trees
+/// of the pieces ([`TREES`]) and the render options ([`HtmlRenderOptions`],
+/// [`HtmlAllowedUrlSchemes`]), and writes `flm.output.html`. It calls
 /// [`emit_tree`] and adds the tree's lowering requirements to what the
-/// emitter required. When a table or the options cannot be read or written, it
-/// reports [`StageFailed`] and writes nothing for the tree; the emitter's own
-/// conditions are reported as they come.
+/// emitter required; it writes nothing for the own tree of a piece
+/// ([`own_trees`]), which the pieces stages write. When a table or the
+/// options cannot be read or written, it reports [`StageFailed`] and writes
+/// nothing for the tree; the emitter's own conditions are reported as they
+/// come.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlEmitStage;
 
@@ -527,12 +554,18 @@ impl Stage for HtmlEmitStage {
     fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
         Needs::new()
             .reads(lowered_table(&BackendName::from(BACKEND)))
+            .reads(TREES)
             .option::<HtmlRenderOptions>()
             .option::<HtmlAllowedUrlSchemes>()
     }
 
     fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
         let Some(id) = cx.tree_id() else { return };
+        match cx.get(TREES) {
+            Ok(Some(pieces)) if own_trees(cx, pieces).contains(&id) => return,
+            Ok(_) => {}
+            Err(error) => return stage_failed(out, EMIT_STAGE, error),
+        }
         let trees = match cx.get(lowered_table(&BackendName::from(BACKEND))) {
             Ok(Some(trees)) => trees,
             Ok(None) => return,
@@ -574,8 +607,10 @@ impl Stage for HtmlEmitStage {
 /// It reads the lowered-pieces table `flm.lowered.html.pieces` and the render
 /// options ([`HtmlRenderOptions`], [`HtmlAllowedUrlSchemes`]), and writes
 /// `flm.output.html.pieces`. Each piece is written by the
-/// emitter that writes a tree ([`emit_tree`]); a `flm.pres.subtree` node inside
-/// a piece writes nothing and is reported as [`PiecePlacement`].
+/// emitter that writes a tree ([`emit_tree`]). A `flm.pres.subtree` node inside
+/// the own tree of a piece is kept as the segment of the tree it places, which
+/// the regions stage writes there; inside a piece that is a value, it writes
+/// nothing and is reported as [`PiecePlacement`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlEmitPiecesStage;
 
@@ -621,14 +656,20 @@ impl Stage for HtmlEmitPiecesStage {
             for segment in emitted.segments {
                 match segment {
                     HtmlSegment::Html(html) => segments.push(HtmlSegment::Html(html)),
-                    // A value is never placed and never places: the node
-                    // writes nothing.
-                    HtmlSegment::Tree(tree) => out.diags.push(Diagnostic::error(
-                        PiecePlacement { piece: piece.name.to_string(), tree: tree.to_string() },
-                        placed_at
-                            .next()
-                            .unwrap_or_else(|| nowhere(FlmOrigin::synthetic(NOWHERE_LABEL))),
-                    )),
+                    HtmlSegment::Tree(tree) => {
+                        let at = placed_at.next();
+                        if piece.own_tree.is_some() {
+                            // The own tree of a piece places a tree as any
+                            // tree does: the regions stage writes it here.
+                            segments.push(HtmlSegment::Tree(tree));
+                        } else {
+                            // A value places no tree: the node writes nothing.
+                            out.diags.push(Diagnostic::error(
+                                PiecePlacement { piece: piece.name.to_string(), tree: tree.to_string() },
+                                at.unwrap_or_else(|| nowhere(FlmOrigin::synthetic(NOWHERE_LABEL))),
+                            ));
+                        }
+                    }
                 }
             }
             let mut requires = emitted.requires;
@@ -656,7 +697,14 @@ impl Stage for HtmlEmitPiecesStage {
 /// them into [`REGIONS`], once per document (see the [module
 /// documentation](self)).
 ///
-/// When the pieces table or the definitions table is absent, it makes the
+/// It also reads the table of the trees of the pieces
+/// ([`TREES`]) and the lowered trees of the backend (`flm.lowered.html`), from
+/// which it tells the trees that the own tree of a piece places: it writes
+/// such a tree inside the region of that piece, and the other trees of the
+/// content ([`content_trees_outside_pieces`]) in the region `content`.
+///
+/// When the pieces table, the definitions table, the table of the trees of
+/// the pieces or the lowered trees are absent, it makes the
 /// regions as if the table were empty. It reports [`MissingSubtree`],
 /// [`SubtreeCycle`] and
 /// [`DefinitionNotInlinable`](super::defs::DefinitionNotInlinable) for what the
@@ -678,6 +726,8 @@ impl Stage for HtmlRegionsStage {
             .reads(OUTPUT_TABLE)
             .reads(PIECES_TABLE)
             .reads(DEFINITIONS_TABLE)
+            .reads(TREES)
+            .reads(lowered_table(&BackendName::from(BACKEND)))
             .option::<HtmlRenderOptions>()
     }
 
@@ -709,7 +759,21 @@ impl Stage for HtmlRegionsStage {
             Ok(options) => options,
             Err(error) => return stage_failed(out, REGIONS_STAGE, error),
         };
-        let order: Vec<TreeId> = cx.trees().map(|(id, _)| id).collect();
+        let no_trees = PieceTrees::default();
+        let piece_trees = match cx.get(TREES) {
+            Ok(Some(trees)) => trees,
+            Ok(None) => &no_trees,
+            Err(error) => return stage_failed(out, REGIONS_STAGE, error),
+        };
+        let no_lowered = LoweredTrees::default();
+        let lowered = match cx.get(lowered_table(&BackendName::from(BACKEND))) {
+            Ok(Some(lowered)) => lowered,
+            Ok(None) => &no_lowered,
+            Err(error) => return stage_failed(out, REGIONS_STAGE, error),
+        };
+        // A tree that a piece's own tree places is written inside that
+        // piece's region, or nowhere when the render leaves the piece out.
+        let order = content_trees_outside_pieces(cx, piece_trees, lowered);
         let made = page::regions(fragments, pieces, definitions, &order, options);
         for refused in made.not_inlinable {
             out.diags.push(Diagnostic::error(

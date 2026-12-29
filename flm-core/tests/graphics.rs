@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::lowering::{DefaultMark, LowerError, Lowering};
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::{
@@ -23,7 +24,7 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::mint::{ArgDef, BodyDef};
 use flm_core::lang::rewrites::userdefs::Definition;
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::addr::TreeId;
 use flm_core::model::names::ElementName;
 use flm_core::stdlib::backends::lowering::lower_run;
@@ -196,12 +197,13 @@ fn the_three_options_fill_the_payload_each_dimension_with_a_warning() {
 fn a_refused_option_is_an_error_and_the_image_is_still_shown() {
     let error = |condition: &str| report(condition, Severity::Error);
     for (options, expected, alt, width) in [
-        ("foo=1", vec![error("unknown-key")], None, None),
-        ("alt=a, alt=b", vec![error("repeated-key")], Some("a"), None),
-        ("width=1cm, width=2cm", vec![resized(), error("repeated-key")], None, Some("1cm")),
+        ("foo=1", vec![(String::from("flm.key-vals.unknown-key"), Severity::Error)], None, None),
+        // The last entry of a repeated key counts.
+        ("alt=a, alt=b", vec![], Some("b"), None),
+        ("width=1cm, width=2cm", vec![resized()], None, Some("2cm")),
         ("width", vec![error("missing-value")], None, None),
-        ("=5cm", vec![error("missing-key")], None, None),
-        ("alt=a, =, width=1cm", vec![error("missing-key"), resized()], Some("a"), Some("1cm")),
+        ("=5cm", vec![(String::from("flm.key-vals.unknown-key"), Severity::Error)], None, None),
+        ("alt=a, =, width=1cm", vec![(String::from("flm.key-vals.unknown-key"), Severity::Error), resized()], Some("a"), Some("1cm")),
         // An empty entry says nothing.
         (",alt=a,,", vec![], Some("a"), None),
         ("alt=see \\(x\\)", vec![error("alt-not-text")], None, None),
@@ -226,7 +228,7 @@ fn a_refused_option_is_an_error_and_the_image_is_still_shown() {
         ("height=-1in", vec![error("not-positive")], None, None),
         ("width=1.5em", vec![error("relative-unit")], None, None),
         ("height=2tab", vec![error("relative-unit")], None, None),
-        ("\\emph{x}=1", vec![error("unreadable-options")], None, None),
+        ("\\emph{x}=1", vec![(String::from("flm.key-vals.unknown-key"), Severity::Error)], None, None),
     ] {
         let document = format!("\\includegraphics[{options}]{{plot.png}}");
         let (image, reports) = one_image(&std_global(), &document);
@@ -261,6 +263,11 @@ fn a_dimension_in_em_or_tab_is_refused_whatever_the_inspector_reports() {
 
 #[test]
 fn each_report_carries_the_facts_of_its_condition() {
+    let unknown = |key: &str| {
+        let declared = ["alt", "width", "height"];
+        let data = serde_json::json!({"key": key, "command": "\\includegraphics", "within": null, "declared": declared});
+        format!("flm.key-vals.unknown-key {data}")
+    };
     let run = render(
         &std_global(),
         text::WORKFLOW,
@@ -270,12 +277,10 @@ fn each_report_carries_the_facts_of_its_condition() {
     assert_eq!(
         found,
         [
-            "flm.graphics.unknown-key {\"key\":\"foo\"}",
+            &unknown("foo"),
             "flm.graphics.relative-unit {\"key\":\"width\",\"unit\":\"em\"}",
             "flm.graphics.not-a-length {\"key\":\"height\",\"value\":\"300px\"}",
-            "flm.graphics.repeated-key {\"key\":\"alt\"}",
-            "flm.graphics.repeated-key {\"key\":\"width\"}",
-            "flm.graphics.unknown-size {\"path\":\"p.png\"}",
+            "flm.graphics.resized {\"key\":\"width\"}",
         ]
     );
     let run = render(&std_global(), text::WORKFLOW, "\\includegraphics[alt, =1cm]{p.png}");
@@ -283,8 +288,8 @@ fn each_report_carries_the_facts_of_its_condition() {
     assert_eq!(
         found,
         [
+            &unknown(""),
             "flm.graphics.missing-value {\"key\":\"alt\"}",
-            "flm.graphics.missing-key {}",
             "flm.graphics.unknown-size {\"path\":\"p.png\"}",
         ]
     );
@@ -381,7 +386,7 @@ fn without_an_inspector_a_record_holds_the_path_the_origin_and_no_answer() {
         .expect("the parse yields a tree");
     let mut content = DocContent::new();
     content.place(Arc::new(parsed));
-    let doc = Arc::new(Doc::new(content));
+    let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
     let plan = common::stdlib::plan(&registry, text::WORKFLOW, &Overrides::none());
     let run = common::pipeline::run_with(&doc, &plan, Externals::none(), &RunOptions::sequential());
     assert_eq!(identifiers(&run), ["flm.graphics.unknown-size"]);
@@ -498,10 +503,11 @@ impl GraphicsInspector for Counting {
 
 #[test]
 fn an_image_shown_again_by_a_reference_reports_at_each_showing() {
-    // A reference to an unnumbered heading shows its title again, and so
-    // does the heading's alternate title; the image the title holds reports
-    // where it is written and again at each reference, and the inspector is
-    // asked once per tree holding it.
+    // A reference to an unnumbered heading shows its title again, and so do
+    // the heading's alternate title and its entry in the table of contents,
+    // which is built also where it is not placed; the image the title holds
+    // reports where it is written and again at each reference, and the
+    // inspector is asked once per tree holding it.
     let document = "\\section*{Plot \\includegraphics[width=5cm]{bare.png}}\\label{sec:c}\n\n\
                     See \\ref{sec:c} and \\ref{sec:c}.";
     for workflow in [text::WORKFLOW, html::WORKFLOW] {
@@ -527,7 +533,7 @@ fn an_image_shown_again_by_a_reference_reports_at_each_showing() {
             "{workflow}: {}",
             run.diagnostics().render_all()
         );
-        assert_eq!(asked.load(Ordering::SeqCst), 4, "{workflow}");
+        assert_eq!(asked.load(Ordering::SeqCst), 5, "{workflow}");
         // The report where the image is written has no frame; one of each is
         // raised inside the copy each `\ref{sec:c}` shows, and names it.
         let first = document.find("\\ref{sec:c}").expect("a first reference");
@@ -755,7 +761,7 @@ fn under_global_an_image_is_inline_content_wherever_text_stands() {
     assert_eq!(
         printed(&run),
         "Before.\n\n[image: a.png]\n\nText [image: b.png] inside.\n\n• [image: c.png]\n\nA¹.\n\n\
-         [image: e.png]\n\n[image: f.png]\n\nB².\n\nFootnotes\n---------\n\n¹ First.\n\n  \
+         [image: e.png]\n\n[image: f.png]\n\nB².\n\nFootnotes\n=========\n\n¹ First.\n\n  \
          [image: d.png]\n\n² See [image: g.png] here.\n"
     );
     let found: Vec<(String, ImageDisplay)> =

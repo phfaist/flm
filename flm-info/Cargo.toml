@@ -41,8 +41,8 @@ flm-host = ["dep:flm-host", "dep:flm-ext"]
 # texts that the views show.
 flm-core = { workspace = true, default-features = false }
 # The host library (cargo feature `flm-host`), without its default features: the layer
-# reads a prepared document and touches no file of its own.
-flm-host = { workspace = true, default-features = false, optional = true }
+# reads a prepared document (its feature `session`) and touches no file of its own.
+flm-host = { workspace = true, default-features = false, features = ["session"], optional = true }
 # The extension layer (cargo feature `flm-host`), for the type of an extension's manifest
 # that the host keeps; without its default features, as the host library chooses its
 # engines.

@@ -189,7 +189,9 @@ fn pdfbookmark_is_still_reserved_and_alt_is_not() {
         [(String::from("flm.heading.key-not-implemented {\"key\":\"pdfbookmark\"}"), Severity::Warning)]
     );
     let (reported, _) = run_text("\\section[color=red]{A title}\n");
-    assert_eq!(reported, [(String::from("flm.heading.unknown-key {\"key\":\"color\"}"), Severity::Error)]);
+    let unknown = "flm.key-vals.unknown-key {\"key\":\"color\",\"command\":\"\\\\section\",\"within\":null,\
+                   \"declared\":[\"numbered\",\"toc\",\"alt\",\"pdfbookmark\"]}";
+    assert_eq!(reported, [(String::from(unknown), Severity::Error)]);
     // `reports` is the shape the other heading tests compare.
     let run = run_workflow(&std(), text::WORKFLOW, &["\\section[alt={}]{A title}\n"], &Overrides::none());
     assert!(reports(&run).is_empty(), "{}", run.diagnostics().render_all());

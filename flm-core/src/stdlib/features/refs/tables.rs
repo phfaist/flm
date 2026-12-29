@@ -2,32 +2,37 @@
 //! stage writes beside the frozen trees and other stages read
 //! ([`Table`]); each of these is identified by its dotted name:
 //!
-//! - [`LABELS`] (`flm.labels`, a [`Labels`]): for every label, the reference
-//!   point that keeps it; the labels written more than once; and the labels
-//!   refused because their point does not accept their type. The label scan
-//!   writes it, from the reference points that the
-//!   [`refpoints`](crate::stdlib::features::refpoints) feature recorded.
+//! - [`LABELS`] (`flm.labels`, a [`Labels`]): for the identity of every label
+//!   ([`LabelIdentity`]), the reference point that keeps it; the labels
+//!   written more than once; and the labels refused because their point does
+//!   not accept their type. The label scan writes it, from the reference
+//!   points that the [`refpoints`](crate::stdlib::features::refpoints) feature
+//!   recorded and the identities of their labels.
 //! - [`ANCHORS`] (`flm.anchors`, an [`Anchors`]): the anchor of every
 //!   reference point, or none. The anchors stage writes it.
-//! - [`REF_TARGETS`] (`flm.refs.targets`, a [`RefTargets`]): for every label
-//!   whose point received an anchor, the point that keeps it, its link target
-//!   and what a reference to it
-//!   shows. The anchors stage writes it, and the resolve stage reads it.
+//! - [`REF_TARGETS`] (`flm.refs.targets`, a [`RefTargets`]): for the identity
+//!   of every label whose point received an anchor, the point that keeps it,
+//!   its link target and what a reference to it shows. The anchors stage
+//!   writes it, and the resolve stage reads it.
 //! - [`REF_RESOLUTIONS`] (`flm.refs.resolutions`, a [`RefResolutions`]): the
 //!   [`Resolution`] of every reference site. The resolve stage writes it, and
 //!   the lowering rules of `\ref` and `\hyperref` read it.
 //! - [`EXTERNAL_INDEX`] (`flm.refs.external-index`, an [`ExternalIndex`]):
-//!   labels of *other* documents. It is an external table, a table that no
-//!   stage of the run writes: the caller installs its value when the run is
-//!   constructed ([`Externals`](crate::core::run::Externals)), and the resolve
-//!   stage reads it when the caller has installed it.
+//!   labels of *other* documents, by their identities. It is an external
+//!   table, a table that no stage of the run writes: the caller installs its
+//!   value when the run is constructed
+//!   ([`Externals`](crate::core::run::Externals)), and the resolve stage reads
+//!   it when the caller has installed it.
+//!
+//! The three tables of the identities themselves are defined in
+//! [`identities`](super::identities).
 //!
 //! Every table iterates in an order fixed by its content (a map in key
 //! order, a list in document order), so no hash-map order can reach a
 //! projection, a diagnostic or a golden file. In a projection, a node address
-//! is written by the projection context (`elem@line:col`), a point or a site
-//! as `<node>#<index>`, and content held as a synthesized value as its plain
-//! text, which keeps a projection readable.
+//! is written by the projection context ([`ProjectCx::node_ref`]), a point or a
+//! site as `<node>#<index>`, and content held as a synthesized value as its
+//! plain text, which keeps a projection readable.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -38,9 +43,13 @@ use techy::serialize::SerialValue;
 use crate::model::addr::{NodeAddr, TreeId};
 use crate::model::aspects::{Label, NumberSource, PointId};
 use crate::model::names::RefKind;
+use crate::core::data::store::AccessError;
 use crate::core::data::table::{PieceClass, ProjectCx, SingletonTable, Table, TableName};
+use crate::core::lowering::Lowerer;
 use crate::lang::{Flm, FlmSpan};
 use crate::stdlib::features::refpoints::{RefPointRecord, node_key, point_key, project_number};
+
+use super::identities::LabelIdentity;
 
 use crate::lang::text::plain_text;
 
@@ -52,29 +61,26 @@ pub const LABELS: TableName<Labels> = TableName::new("flm.labels");
 /// the anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) writes.
 ///
 /// An anchor is the identifier a link points at for a reference point:
-/// `<type>-<label>` from the first label the point keeps (for a point whose
-/// element asks for its label, or a labeled point whose element asks for its
-/// position), `<prefix>--<title>` for an unlabeled heading,
-/// `<prefix>-<numbers>` for a point identified by its number, labeled or not,
-/// an
-/// identifier derived from the position otherwise
-/// (`<prefix>--<position><four letters>`), or an identifier its element gives
-/// itself. The anchors stage of the `refs` feature computes it once for every
+/// `<type>-<label>` from the first label the point keeps,
+/// `<prefix>--<title>` for an unlabeled heading, `<prefix>-<numbers>` for an
+/// unlabeled point whose element asks for its number,
+/// `<prefix>--<position><four letters>` for an unlabeled point whose element
+/// asks for its position, or an identifier its element gives itself. The
+/// anchors stage of the `refs` feature computes it once for every
 /// point, and the backends write it as the link target (on HTML, the `id` of
 /// the element and the `href` of a link after a `#`). See the [module
 /// documentation of the feature](super#anchors) for the rules and
 /// [`encode_anchor`](super::encode_anchor) for the encoding.
 pub const ANCHORS: TableName<Anchors> = TableName::new("flm.anchors");
 
-/// The typed name of the targets table, `flm.refs.targets`, a
-/// [`RefTargets`], which the anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) writes and the
-/// resolve stage ([`RESOLVE`](super::RESOLVE)) reads.
+/// The typed name of the targets table, `flm.refs.targets`, a [`RefTargets`],
+/// which the anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) writes
+/// and the resolve stage ([`RESOLVE`](super::RESOLVE)) reads.
 pub const REF_TARGETS: TableName<RefTargets> = TableName::new("flm.refs.targets");
 
 /// The typed name of the resolutions table, `flm.refs.resolutions`, a
-/// [`RefResolutions`], which the resolve stage ([`RESOLVE`](super::RESOLVE)) writes and the
-/// lowering rules
-/// of references read.
+/// [`RefResolutions`], which the resolve stage ([`RESOLVE`](super::RESOLVE))
+/// writes and the lowering rules of references read.
 pub const REF_RESOLUTIONS: TableName<RefResolutions> = TableName::new("flm.refs.resolutions");
 
 /// The typed name of the external index, `flm.refs.external-index`, an
@@ -97,9 +103,8 @@ pub struct SiteId {
 
 /// The two things a reference to a point may show, as the anchors stage
 /// ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) records them: the number source
-/// and the content that the
-/// [`RefPoint`](crate::model::aspects::RefPoint) states, with the content
-/// copied out of the document.
+/// and the content that the [`RefPoint`](crate::model::aspects::RefPoint)
+/// states, with the content copied out of the document.
 ///
 /// A reference shows the first of them that exists: the point's number,
 /// formatted where the reference is written, where the numbering feature
@@ -147,25 +152,26 @@ impl PointDisplay {
     }
 }
 
-/// A label written for two reference points, as [`Labels`] records it. The
-/// label scan ([`SCAN`](super::SCAN)) records the fact; the label check
+/// A label of a reference point whose identity an earlier reference point
+/// already keeps, as [`Labels`] records it. The label scan
+/// ([`SCAN`](super::SCAN)) records the fact; the label check
 /// ([`CHECK_LABELS`](super::CHECK_LABELS)) reports it as
 /// `flm.refs.duplicate-label`.
 #[derive(Debug, Clone)]
 pub struct DuplicateLabel {
-    /// The label.
+    /// The label as written for the later point.
     pub label: Label,
     /// The point that keeps the label (the first in document order).
     pub first: PointId,
-    /// The later point that also wrote it.
+    /// The later point, which has a label of the same identity.
     pub second: PointId,
     /// The span of the later point's node.
     pub span: FlmSpan,
 }
 
 /// A label whose type the point it was written for does not accept, as
-/// [`Labels`] records it. The label scan ([`SCAN`](super::SCAN)) records the fact;
-/// the label check ([`CHECK_LABELS`](super::CHECK_LABELS)) reports it as
+/// [`Labels`] records it. The label scan ([`SCAN`](super::SCAN)) records the
+/// fact; the label check ([`CHECK_LABELS`](super::CHECK_LABELS)) reports it as
 /// `flm.refs.label-type-not-accepted`.
 ///
 /// A refused label defines nothing: no reference resolves to the point through
@@ -188,20 +194,21 @@ pub struct RefusedLabel {
     pub construct: Option<String>,
 }
 
-/// The label table, `flm.labels` ([`LABELS`]): for every label, the first
-/// point that wrote it; the labels written more than once; and the labels
-/// refused because the point they were written for does not accept their
-/// type.
+/// The label table, `flm.labels` ([`LABELS`]): for the identity of every label
+/// ([`LabelIdentity`]), the first point that has it; the labels written more
+/// than once; and the labels refused because the point they were written for
+/// does not accept their type.
 ///
 /// The points themselves (their kinds, their labels as written, their anchor
 /// policies) are held in the table of the
 /// [`refpoints`](crate::stdlib::features::refpoints) feature,
 /// [`REFPOINTS`](crate::stdlib::features::refpoints::REFPOINTS), which the
-/// label scan ([`SCAN`](super::SCAN)) reads; this table holds what the labels make of them.
+/// label scan ([`SCAN`](super::SCAN)) reads; this table holds what the labels
+/// make of them.
 #[derive(Debug, Clone, Default)]
 pub struct Labels {
-    /// From a label to the point that keeps it.
-    pub by_label: BTreeMap<Label, PointId>,
+    /// From the identity of a label to the point that keeps it.
+    pub by_label: BTreeMap<LabelIdentity, PointId>,
     /// The labels written more than once, in document order of the later
     /// point.
     pub duplicates: Vec<DuplicateLabel>,
@@ -211,16 +218,21 @@ pub struct Labels {
 }
 
 impl Labels {
-    /// Records the labels of a point: each label joins the index unless it is
-    /// a written label whose type the point does not accept (a refusal is
-    /// then recorded; the point's
+    /// Records the labels of a point. `identities` holds the identities of
+    /// the labels, in the order of the labels
+    /// ([`LabelIdentities::point`](super::LabelIdentities::point)).
+    ///
+    /// The identity of each label joins the index unless the label is a
+    /// written label whose type the point does not accept (a refusal is then
+    /// recorded; the point's
     /// [computed](crate::model::aspects::RefPoint::computed) labels are not
-    /// checked) or an earlier point already keeps it (a duplicate is then
-    /// recorded). The label scan records the points in document order, so
-    /// that the first point to write a label keeps it.
-    pub fn insert(&mut self, record: &RefPointRecord) {
+    /// checked) or an earlier point already keeps the identity (a duplicate is
+    /// then recorded). A label for which `identities` holds nothing is
+    /// skipped. The label scan records the points in document order, so that
+    /// the first point that has an identity keeps it.
+    pub fn insert(&mut self, record: &RefPointRecord, identities: &[LabelIdentity]) {
         let point = &record.point;
-        for (at, label) in point.labels.iter().enumerate() {
+        for (at, (label, identity)) in point.labels.iter().zip(identities).enumerate() {
             if at >= point.computed && !point.accepts.accepts(&label.ref_type) {
                 self.refused.push(RefusedLabel {
                     label: label.clone(),
@@ -232,7 +244,7 @@ impl Labels {
                 });
                 continue;
             }
-            match self.by_label.get(label) {
+            match self.by_label.get(identity) {
                 Some(first) if *first == record.id => {}
                 Some(first) => self.duplicates.push(DuplicateLabel {
                     label: label.clone(),
@@ -241,7 +253,7 @@ impl Labels {
                     span: record.span.clone(),
                 }),
                 None => {
-                    self.by_label.insert(label.clone(), record.id);
+                    self.by_label.insert(identity.clone(), record.id);
                 }
             }
         }
@@ -253,20 +265,21 @@ impl Table for Labels {
     /// a table piece absorbed after another keeps the labels of the earlier
     /// one, as a later point would.
     fn absorb(&mut self, piece: Labels) {
-        for (label, point) in piece.by_label {
-            self.by_label.entry(label).or_insert(point);
+        for (identity, point) in piece.by_label {
+            self.by_label.entry(identity).or_insert(point);
         }
         self.duplicates.extend(piece.duplicates);
         self.refused.extend(piece.refused);
     }
 
-    /// Projects the table as `{labels: {<label>: <point>}, duplicates: […],
-    /// refused: […]}`.
+    /// Projects the table as `{labels: {<identity>: <point>}, duplicates: […],
+    /// refused: […]}`, with each identity in its [text
+    /// form](LabelIdentity#the-text-form).
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         let labels = self
             .by_label
             .iter()
-            .map(|(label, id)| (label.to_string(), SerialValue::Str(point_key(cx, *id))))
+            .map(|(identity, id)| (identity.to_string(), SerialValue::Str(point_key(cx, *id))))
             .collect();
         let duplicates = self
             .duplicates
@@ -320,17 +333,25 @@ impl SingletonTable for Labels {
 }
 
 /// The anchors table, `flm.anchors` ([`ANCHORS`]): every reference point of
-/// the document with the anchor the anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE))
-/// computed for it, or no
-/// anchor when the point has nothing to form one from (no label it keeps,
-/// under a policy that needs one) or when an earlier point already holds the
-/// same one.
+/// the document with the anchor the anchors stage
+/// ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) computed for it, or no anchor
+/// when the point has nothing to form one from (no label it keeps, under a
+/// policy that needs one) or when an earlier point already holds the same one.
 ///
 /// A point that the table does not hold at all is a point the stage never
-/// saw, which is a different case: a consumer that finds one is reading data
-/// that was never computed for the content it is looking at, and reports it
-/// as such rather than treating the point as one without an anchor.
-/// [`Anchors::lookup`] tells the two cases apart.
+/// saw. The stage gives an anchor to the points of the document's trees only:
+/// a point inside a
+/// [synthesized value](crate::guide::concepts_overview#synthesized-values)
+/// (a value states no label, and no table of contents lists it) has no
+/// anchor, and its absence is not reported. The read of a node's own point
+/// is therefore [`Anchors::id`], which answers none, with no report, both for
+/// such a point and for a point that received no anchor. A lowering rule
+/// makes that read with [`own_anchor`]; a function given the table as a
+/// value, because a stage and a rule call it alike, calls [`Anchors::id`]
+/// itself, as [`line_frames`](crate::stdlib::features::math::frame::line_frames)
+/// of the `math` feature does for the lines of a display-math environment.
+/// [`Anchors::lookup`] tells the two cases apart, for a consumer that asks
+/// about the point of another node (an entry of a table of contents).
 #[derive(Debug, Clone, Default)]
 pub struct Anchors {
     /// From a point to its anchor; `None` for a point that received none.
@@ -339,8 +360,10 @@ pub struct Anchors {
 
 impl Anchors {
     /// The anchor of a point: `None` both for a point the stage never saw and
-    /// for one that received no anchor. A consumer that must tell the two
-    /// apart calls [`Anchors::lookup`].
+    /// for one that received no anchor. This is the read of a node's own
+    /// point: a lowering rule makes it through [`own_anchor`], and a function
+    /// given the table as a value calls `id` directly. A consumer that must
+    /// tell the two cases apart calls [`Anchors::lookup`].
     pub fn id(&self, point: PointId) -> Option<&str> {
         self.ids.get(&point).and_then(|id| id.as_deref())
     }
@@ -354,11 +377,38 @@ impl Anchors {
     }
 }
 
+/// The anchor of `point`, a reference point of the node a lowering rule is
+/// lowering, for the rule to write as the node's link target: the anchor the
+/// anchors stage ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)) gave the point, or
+/// `None` where the point received none, where the anchors table does not
+/// hold the point (a point inside a
+/// [synthesized value](crate::guide::concepts_overview#synthesized-values)),
+/// and where no stage of the plan computes the table (a registry without
+/// this feature). Nothing is reported in any of these cases.
+///
+/// It is [`Anchors::id`] on the table that the rule's lowerer answers for
+/// [`ANCHORS`]: the two are one read.
+///
+/// The rule declares [`ANCHORS`] as an optional read
+/// ([`LoweringDecl::reads_opt`](crate::core::lowering::LoweringDecl::reads_opt)).
+///
+/// # Errors
+///
+/// [`AccessError`] when the rule did not declare its read of [`ANCHORS`].
+pub fn own_anchor(lw: &dyn Lowerer, point: PointId) -> Result<Option<String>, AccessError> {
+    Ok(lw.get(ANCHORS)?.and_then(|anchors| anchors.id(point)).map(String::from))
+}
+
 impl Table for Anchors {
     fn absorb(&mut self, piece: Anchors) {
         self.ids.extend(piece.ids);
     }
 
+    /// Serializes the table as a map with one entry for each reference point.
+    /// The key of an entry is `<node>#<index>`, as in the serialized table of
+    /// reference points, such as `flm.heading@7:1 tree#0/5#0`. The value is the
+    /// anchor of the reference point, such as `sec-intro`, or `null` if the
+    /// reference point has no anchor.
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::Map(
             self.ids
@@ -396,30 +446,30 @@ pub struct RefTarget {
     pub display: PointDisplay,
 }
 
-/// The targets table, `flm.refs.targets` ([`REF_TARGETS`]): from a label to
-/// what it resolves to inside the document. It combines the label table and
-/// the anchors, and the anchors stage
+/// The targets table, `flm.refs.targets` ([`REF_TARGETS`]): from the identity
+/// of a label ([`LabelIdentity`]) to what it resolves to inside the document.
+/// It combines the label table and the anchors, and the anchors stage
 /// ([`ANCHORS_STAGE`](super::ANCHORS_STAGE)), which runs once for the
 /// document, writes it. A label whose point received no anchor (a point that
 /// lost an anchor collision, or that has nothing to form an anchor from) has
 /// no entry, so a reference to it resolves to nothing in the document.
 ///
 /// The combination is a table of its own so that the resolve stage
-/// ([`RESOLVE`](super::RESOLVE)) can read
-/// it over a synthesized value. The resolve stage runs once per tree, so
-/// [value catch-up](crate::guide::concepts_overview#value-catch-up) runs it
-/// again over a synthesized value, and the per-tree tables it then reads are
-/// those of that value. The table of reference points, `flm.refpoints`, is
-/// one of them: inside a synthesized value it holds the value's own points,
-/// usually none. This table is written by a stage that runs once for the
-/// document, which value catch-up never runs again, so the resolve stage
-/// reads the document's targets even over a synthesized value. Any other
-/// table that holds facts about the whole document and that a per-tree stage
-/// must read over a synthesized value needs the same arrangement.
+/// ([`RESOLVE`](super::RESOLVE)) can read it over a synthesized value. The
+/// resolve stage runs once per tree, so [value
+/// catch-up](crate::guide::concepts_overview#value-catch-up) runs it again
+/// over a synthesized value, and the per-tree tables it then reads are those
+/// of that value. The table of reference points, `flm.refpoints`, is one of
+/// them: inside a synthesized value it holds the value's own points, usually
+/// none. This table is written by a stage that runs once for the document,
+/// which value catch-up never runs again, so the resolve stage reads the
+/// document's targets even over a synthesized value. Any other table that
+/// holds facts about the whole document and that a per-tree stage must read
+/// over a synthesized value needs the same arrangement.
 #[derive(Debug, Clone, Default)]
 pub struct RefTargets {
-    /// From a label to its target.
-    pub by_label: BTreeMap<Label, RefTarget>,
+    /// From the identity of a label to its target.
+    pub by_label: BTreeMap<LabelIdentity, RefTarget>,
 }
 
 impl Table for RefTargets {
@@ -427,13 +477,25 @@ impl Table for RefTargets {
         self.by_label.extend(piece.by_label);
     }
 
+    /// Serializes the table as a map from the [text
+    /// form](LabelIdentity#the-text-form) of each identity, such as
+    /// `sec:intro`, to a map with the following entries:
+    ///
+    /// - `point`: the reference point that keeps the identity, as `<node>#<index>`.
+    /// - `href`: the link target, such as `#sec-intro`.
+    /// - `display`: a map with the entries `number` and `content`, each present
+    ///   only if the reference point has it. `number` is the number source, with
+    ///   the entries `counter`, `style` and `advance`, and with `instances` and
+    ///   `number_format` where the number source has them. `content` is the plain
+    ///   text of the content that a reference displays when the reference point
+    ///   has no number.
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::Map(
             self.by_label
                 .iter()
-                .map(|(label, target)| {
+                .map(|(identity, target)| {
                     (
-                        label.to_string(),
+                        identity.to_string(),
                         SerialValue::Map(vec![
                             ("point".to_string(), SerialValue::Str(point_key(cx, target.point))),
                             ("href".to_string(), SerialValue::Str(target.href.clone())),
@@ -472,17 +534,19 @@ pub enum Resolution {
         display: PointDisplay,
     },
     /// No point of the document and no target of the external index carries
-    /// the label; the resolve stage ([`RESOLVE`](super::RESOLVE)) reported
-    /// `flm.refs.unresolved`.
+    /// the identity of the target; the resolve stage
+    /// ([`RESOLVE`](super::RESOLVE)) reported `flm.refs.unresolved`.
     Unresolved {
-        /// The label the site points at.
+        /// The label the site points at, as written.
         target: Label,
     },
 }
 
 /// The resolutions table, `flm.refs.resolutions` ([`REF_RESOLUTIONS`]): how
 /// every reference site resolved, for every node whose element carries the
-/// [`Referencing`](crate::model::aspects::Referencing) aspect.
+/// [`Referencing`](crate::model::aspects::Referencing) aspect. A site whose
+/// target has the answer [`TargetIdentity::AtUse`](super::TargetIdentity::AtUse)
+/// has no entry.
 #[derive(Debug, Clone, Default)]
 pub struct RefResolutions {
     /// From a site to its resolution.
@@ -502,6 +566,16 @@ impl Table for RefResolutions {
         self.sites.extend(piece.sites);
     }
 
+    /// Serializes the table as a map with one entry for each reference site. The
+    /// key of an entry is `<node>#<index>`, where `<index>` is the index of the
+    /// site among the sites of the node. The value is a map with one entry:
+    ///
+    /// - `resolved`, for a site whose target was found: a map with the entries
+    ///   `point`, `href` and `display`, as in the serialized table of targets
+    ///   ([`RefTargets`]). `point` is the text `external` for a target of the
+    ///   external index.
+    /// - `unresolved`, for a site whose target was not found: the label of the
+    ///   target.
     fn project(&self, cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::Map(
             self.sites
@@ -560,14 +634,15 @@ pub struct ExternalTarget {
 }
 
 /// The external index, `flm.refs.external-index` ([`EXTERNAL_INDEX`]): from
-/// a label of another document to its target.
+/// the identity of a label of another document ([`LabelIdentity`]) to its
+/// target.
 ///
 /// An embedding program that processes several documents installs it when it
 /// constructs a run ([`Externals`](crate::core::run::Externals)); no stage
-/// writes it. The resolve stage ([`RESOLVE`](super::RESOLVE)) reads it when the caller
-/// has installed it and looks a
-/// label up there only when no point of the document carries it; a run
-/// without it has no external labels.
+/// writes it. The resolve stage ([`RESOLVE`](super::RESOLVE)) reads it when
+/// the caller has installed it and looks the identity of a target up there
+/// only when no point of the document carries it; a run without it has no
+/// external labels.
 ///
 /// To install one, build it with [`ExternalIndex::new`] and
 /// [`with`](ExternalIndex::with), one [`ExternalTarget`] per label, and pass
@@ -576,8 +651,8 @@ pub struct ExternalTarget {
 /// when the run is constructed.
 #[derive(Debug, Clone, Default)]
 pub struct ExternalIndex {
-    /// From a label to its target.
-    pub targets: BTreeMap<Label, ExternalTarget>,
+    /// From the identity of a label to its target.
+    pub targets: BTreeMap<LabelIdentity, ExternalTarget>,
 }
 
 impl ExternalIndex {
@@ -586,10 +661,15 @@ impl ExternalIndex {
         ExternalIndex::default()
     }
 
-    /// Builder: adds a target, replacing any target already held for that
-    /// label.
-    pub fn with(mut self, label: Label, target: ExternalTarget) -> ExternalIndex {
-        self.targets.insert(label, target);
+    /// Builder: adds a target, replacing any target already held for the same
+    /// identity. `identity` is the identity of the label, or a [`Label`],
+    /// which stands for its identity without a scope.
+    pub fn with(
+        mut self,
+        identity: impl Into<LabelIdentity>,
+        target: ExternalTarget,
+    ) -> ExternalIndex {
+        self.targets.insert(identity.into(), target);
         self
     }
 }
@@ -599,13 +679,17 @@ impl Table for ExternalIndex {
         self.targets.extend(piece.targets);
     }
 
+    /// Serializes the table as a map from the [text
+    /// form](LabelIdentity#the-text-form) of each identity to a map with the
+    /// entries `href` (the link target) and `display` (the plain text of the
+    /// content that a reference shows).
     fn project(&self, _cx: &dyn ProjectCx) -> SerialValue {
         SerialValue::Map(
             self.targets
                 .iter()
-                .map(|(label, target)| {
+                .map(|(identity, target)| {
                     (
-                        label.to_string(),
+                        identity.to_string(),
                         SerialValue::Map(vec![
                             ("href".to_string(), SerialValue::Str(target.href.clone())),
                             ("display".to_string(), SerialValue::Str(plain_text(&target.display))),
@@ -670,15 +754,22 @@ mod tests {
         }
     }
 
+    /// The labels of `record` under the standard rule, recorded in `labels`.
+    fn insert(labels: &mut Labels, record: &RefPointRecord) {
+        let identities: Vec<LabelIdentity> =
+            record.point.labels.iter().cloned().map(LabelIdentity::from).collect();
+        labels.insert(record, &identities);
+    }
+
     #[test]
     fn a_repeated_label_is_recorded_as_a_duplicate_keeping_the_first_point() {
         let root = root_id();
         let (first, second) = (record(root, 1, &["sec:a"]), record(root, 2, &["sec:a", "sec:b"]));
         let mut labels = Labels::default();
-        labels.insert(&first);
-        labels.insert(&second);
-        assert_eq!(labels.by_label[&Label::new("sec", "a")], first.id);
-        assert_eq!(labels.by_label[&Label::new("sec", "b")], second.id);
+        insert(&mut labels, &first);
+        insert(&mut labels, &second);
+        assert_eq!(labels.by_label[&Label::new("sec", "a").into()], first.id);
+        assert_eq!(labels.by_label[&Label::new("sec", "b").into()], second.id);
         assert_eq!(labels.duplicates.len(), 1);
         assert_eq!(labels.duplicates[0].second, second.id);
     }
@@ -688,10 +779,10 @@ mod tests {
         let root = root_id();
         assert_eq!(Labels::default().piece_class(), PieceClass::Empty);
         let mut unlabeled = Labels::default();
-        unlabeled.insert(&record(root, 1, &[]));
+        insert(&mut unlabeled, &record(root, 1, &[]));
         assert_eq!(unlabeled.piece_class(), PieceClass::Empty);
         let mut labeled = Labels::default();
-        labeled.insert(&record(root, 1, &["sec:a"]));
+        insert(&mut labeled, &record(root, 1, &["sec:a"]));
         assert_eq!(labeled.piece_class(), PieceClass::DocumentFact);
     }
 

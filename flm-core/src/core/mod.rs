@@ -13,15 +13,20 @@
 //! asks for, [`OutputDef`](registry::OutputDef)). The [registry] records and
 //! checks those declarations once; a [plan](plan::Plan) chooses the stages
 //! that satisfy what a caller asks for; a [run](run::Run) executes one plan
-//! over one document. Every item a feature author implements or declares in
-//! that process is defined in a submodule of this module.
+//! over one document, which [`make_doc`](assembly::make_doc) made from its
+//! trees and those that the features' assembly stages add. Every item a
+//! feature author implements or declares in that process is defined in a
+//! submodule of this module.
 //!
 //! The submodules:
 //!
-//! - [`stage`] — the two kinds of stage ([`Stage`](stage::Stage) and
-//!   [`RewriteStage`](stage::RewriteStage)) and the values that describe a
-//!   stage: its declaration, its needs for one plan, and the plan's record
-//!   joining both.
+//! - [`assembly`] — making a document ([`make_doc`](assembly::make_doc)), and
+//!   the assembly stages ([`AssemblyStage`](assembly::AssemblyStage)) that add
+//!   trees to a document when it is made.
+//! - [`stage`] — the two kinds of stage that a plan schedules
+//!   ([`Stage`](stage::Stage) and [`RewriteStage`](stage::RewriteStage)) and
+//!   the values that describe a stage: its declaration, its needs for one
+//!   plan, and the plan's record joining both.
 //! - [`data`] — tables: their identity, and the store that holds the tables of
 //!   one run.
 //! - [`services`] — service slots and the values features contribute to them.
@@ -30,9 +35,10 @@
 //!   through.
 //! - [`artifact`] — artifacts (one file's worth of output held as a value),
 //!   the artifact set of one output, and the naming service a host supplies.
-//! - [`piece`] — pieces: the declaration of a document-level value that a
-//!   backend places before or after the document's content, and the table type
-//!   that holds its content.
+//! - [`piece`] — pieces: the declaration of a part of the output that a
+//!   backend places before or after the document's content, whose content is
+//!   a value or a tree of the document, and the table type that holds the
+//!   content of a piece that is a value.
 //! - [`region`] — output regions: the named parts an output's entry artifact
 //!   is made of, which the backend's [final
 //!   stage](crate::guide::concepts_overview#output-regions-and-the-final-stage)
@@ -41,6 +47,8 @@
 //!   build, and the frozen registry.
 //! - [`settings`] — settings written as data: a feature's declaration of its
 //!   settings, and how they are read into the feature's Rust types.
+//! - [`schema`] — the interface of a checker of JSON Schemas, which checks a
+//!   value written as data against its schema.
 //! - [`plan`] — plan requests, the choice of stages and lowering rules, and the
 //!   checks of a plan.
 //! - [`run`] — runs, the runner, the contexts a stage reads through, [value
@@ -64,6 +72,7 @@
 //! types of [`crate::lang`], and no other submodule of `core`.
 
 pub mod artifact;
+pub mod assembly;
 pub mod data;
 pub mod lowering;
 pub mod piece;
@@ -71,6 +80,7 @@ pub mod plan;
 pub mod region;
 pub mod registry;
 pub mod run;
+pub mod schema;
 pub mod services;
 pub mod settings;
 pub mod stage;

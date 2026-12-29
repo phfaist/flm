@@ -1,7 +1,9 @@
 //! The open documents of the app: one entry per document, found by the canonical path of its
 //! file, with the window that shows the document's tools page, the preview of `flm`
 //! ([`Preview`]) whose watch loop runs on a thread of its own, and the windows of the help
-//! browser opened from the document's window.
+//! browser opened from the document's window. The window loads the tools page with the
+//! marker [`APP_MARKER`] in its address, so that the commands and their keys are the menu's
+//! ([`mod@crate::menu`]).
 //!
 //! Every way a document comes in (the command line, a second start of the app, the system's
 //! request, File > Open…, File > Open Recent, File > New) goes through [`Documents::open`],
@@ -29,13 +31,12 @@ use flm_host::watch::server::{Opener, Opening, Port};
 use flm_host::watch::Handle;
 use flm_host::watch::viewer::SharedViewer;
 use tauri::webview::PageLoadEvent;
-use tauri::window::Color;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::chooser::DialogChooser;
 use crate::navigation::{Origin, guarded};
 use crate::recent::recent;
-use crate::reveal::{Ground, shown_at};
+use crate::reveal::{TOOLS_PAGE, shown_at};
 use crate::{welcome, window_size};
 use crate::{report, report_and_close, warn, window_title};
 
@@ -44,9 +45,11 @@ use crate::{report, report_and_close, warn, window_title};
 #[cfg(target_os = "macos")]
 const DOCUMENTS_TABBING: &str = "io.github.phfaist.flm.documents";
 
-/// The color of the background of the tools page in the theme of the system, the values of
-/// `--page` in `tools.css` (a test compares them).
-const GROUND: Ground = Ground { light: Color(0xff, 0xff, 0xff, 0xff), dark: Color(0x15, 0x18, 0x1b, 0xff) };
+/// The query of the address of a document's tools page and of the Preferences page: the
+/// marker that the page is shown in a window of the app, whose menu carries the page's
+/// commands and their keys, and which has a Preferences window (`PROTOCOL.md` of the watch
+/// client, "In the window of a program").
+pub const APP_MARKER: &str = "app";
 
 /// The open documents, and what their previews share. The app keeps one value, in Tauri's
 /// state.
@@ -207,7 +210,7 @@ impl Documents {
                 let builder = guarded(builder, app, origin.clone(), label.clone());
                 // The window shows as soon as the page arrives: the end of its load may wait
                 // for the document in its frame, and for what that document loads.
-                let made = shown_at(builder, PageLoadEvent::Started, GROUND, welcome::close).build();
+                let made = shown_at(builder, PageLoadEvent::Started, TOOLS_PAGE, welcome::close).build();
                 match made {
                     Ok(window) => {
                         // The preview started again with other options while the window
@@ -228,9 +231,9 @@ impl Documents {
     }
 
     /// Starts the preview of `document`, built with `options`, whose window has the label
-    /// `label`, on a thread of its own; returns the address of its tools page and the
-    /// running preview. An editor started from the preview that ends with failure is
-    /// reported in a message dialog.
+    /// `label`, on a thread of its own; returns the address of its tools page, with the
+    /// marker [`APP_MARKER`] as its query, and the running preview. An editor started from
+    /// the preview that ends with failure is reported in a message dialog.
     ///
     /// # Errors
     ///
@@ -252,11 +255,18 @@ impl Documents {
             preview.maintain_cache();
         }
         let tools = preview.tools_url();
-        let url = tools.parse::<Url>().map_err(|error| format!("Invalid address ‘{tools}’ of the preview: {error}"))?;
+        let mut url = tools.parse::<Url>().map_err(|error| format!("Invalid address ‘{tools}’ of the preview: {error}"))?;
+        url.set_query(Some(APP_MARKER));
         let handle = preview.handle();
         let opener = preview.opener();
         let thread = spawn_preview(app, preview, document, label.to_owned());
         Ok((url, Running { handle, opener, thread }))
+    }
+
+    /// The viewer settings of the process, which each preview and the Preferences window
+    /// share.
+    pub fn viewer(&self) -> &SharedViewer {
+        &self.viewer
     }
 
     /// Asks the preview of the document of the window `label`, the document's window or a
@@ -280,6 +290,19 @@ impl Documents {
         };
         entry.helps.push(help);
         true
+    }
+
+    /// Whether the window `label` is the window of an open document, which shows the
+    /// document's tools page.
+    pub fn is_document_window(&self, label: &str) -> bool {
+        self.lock().iter().any(|entry| entry.label == label)
+    }
+
+    /// The label of the window of the document of the window `label`: of the document's
+    /// window itself, or of the one from which the help browser's window `label` was opened;
+    /// `None` for any other window.
+    pub fn document_window(&self, label: &str) -> Option<String> {
+        self.lock().iter().find(|entry| entry.has_window(label)).map(|entry| entry.label.clone())
     }
 
     /// Whether an open document lists the window of the help browser `help`.
@@ -437,13 +460,6 @@ mod tests {
     /// The folder of the test documents of `flm`.
     fn documents_folder() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../flm/tests/documents")
-    }
-
-    #[test]
-    fn a_window_has_the_colors_of_the_tools_page_s_background() {
-        let values = include_str!("../../npm/flm-watchclient/src/tools/tools.css").lines().find_map(|line| line.trim().strip_prefix("--page: "));
-        let [light, dark] = [GROUND.light, GROUND.dark].map(|Color(red, green, blue, _)| format!("#{red:02x}{green:02x}{blue:02x}"));
-        assert_eq!(values, Some(format!("light-dark({light}, {dark});").as_str()));
     }
 
     #[test]

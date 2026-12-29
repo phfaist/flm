@@ -1,10 +1,28 @@
 //! The app's menu: *File*, *Edit*, *View*, *Window*, and on macOS the application menu,
-//! elsewhere *Help*. An
-//! item that needs a document (*Open in Editor*, *Build Again*) acts on the window that has
-//! the focus, a document's window or a help browser's, and does nothing from the welcome
-//! window; the other items of *View* act on any window that has the focus.
+//! elsewhere *Help*. An item that needs a document (*Open in Editor*, *Print…*, *Build
+//! Again*, *Back*, *Forward*) acts on the window that has the focus, a document's window or
+//! a help browser's, and does nothing from the other windows; the other items of *View* act
+//! on any window that has the focus.
 //! *Window* exists on macOS and Windows; it is left out on Linux and the BSDs, where GTK
 //! gives a window menu none of the system's items.
+//!
+//! *View > Zoom In*, *Zoom Out* and *Actual Size* (Cmd/Ctrl with `=`, `-` and `0`) zoom the
+//! output of a document's window, and leave its controls at their size: the item sends its
+//! command to the window's tools page ([`PageCommand`]), which runs it as its own keys do in
+//! `flm watch`'s preview, on the HTML page, the text or the PDF's pages shown. In any other
+//! window (a help browser's, the welcome window, the updates window, the Preferences window),
+//! they zoom the whole page of the window ([`Zooms`]).
+//!
+//! *View > Back* and *Forward* (Cmd/Ctrl with `[` and `]`) step, in a document's window, the
+//! history of the places that the links of the output shown left, in an HTML page as in a
+//! PDF's pages ([`PageCommand::Back`]), as the keys and the mouse's buttons of the history do
+//! in `flm watch`'s preview; in a help browser's window, the history of the help pages shown,
+//! as the help browser's own *Back* and *Forward* do.
+//!
+//! *File > Print…* (Cmd/Ctrl+P) prints nothing: it shows a message that suggests exporting
+//! the document to HTML or PDF and printing the export in another application, with the
+//! buttons *Export…*, which brings the document's window to the front and opens its *Export*
+//! tab ([`PageCommand::ShowExport`]), and *Cancel*.
 //!
 //! The last item of *File* ends the app, on Windows, Linux and the BSDs: *Exit* on Windows
 //! and *Quit* (Ctrl+Q) elsewhere, as each system names it ([`quit_item`]). On these systems
@@ -32,6 +50,11 @@
 //! *Third-Party Licenses*, the next item, opens the page of the licenses in the system's
 //! browser. Only an app whose bundle contains that page has the item ([`licenses_page`]): the
 //! app that Cargo alone builds does not.
+//!
+//! The Preferences window, which shows the viewer settings ([`mod@crate::preferences`]),
+//! opens at *Settings…* (Cmd+,) of the application menu on macOS, after *Check for Updates…*
+//! and *Third-Party Licenses*, and at *File > Preferences…* (Ctrl+,) on Windows and Linux,
+//! before *Close Window*; the item acts from any window, and from none on macOS.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,13 +63,14 @@ use std::sync::{Mutex, PoisonError};
 use flm::DocumentOptions;
 use tauri::menu::{AboutMetadata, ContextMenu, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, PhysicalPosition, Url, WebviewWindow, Wry};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-use crate::documents::documents;
+use crate::documents::{bring_to_front, documents};
 use crate::navigation::open_in_browser;
 use crate::open_chosen_document;
 use crate::recent::{recent, shown};
 use crate::starter::{Starter, new_document, starters};
-use crate::{updates, welcome};
+use crate::{preferences, updates, welcome};
 
 /// The identifiers of the app's own items and submenus.
 const FILE: &str = "file";
@@ -57,8 +81,10 @@ const CLEAR_RECENT: &str = "clear-recent";
 const NO_RECENT: &str = "no-recent";
 const SHOW_WELCOME: &str = "show-welcome";
 const CHECK_FOR_UPDATES: &str = "check-for-updates";
+const PREFERENCES: &str = "preferences";
 const THIRD_PARTY_LICENSES: &str = "third-party-licenses";
 const OPEN_IN_EDITOR: &str = "open-in-editor";
+const PRINT: &str = "print";
 const CLOSE_WINDOW: &str = "close-window";
 const QUIT: &str = "quit";
 const RELOAD: &str = "reload";
@@ -66,6 +92,8 @@ const BUILD_AGAIN: &str = "build-again";
 const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ACTUAL_SIZE: &str = "actual-size";
+const BACK: &str = "back";
+const FORWARD: &str = "forward";
 
 /// The beginning of the identifier of a document of *Open Recent*, which the path of the
 /// document's file follows.
@@ -77,8 +105,22 @@ const RECENT_DOCUMENT: &str = "recent:";
 const LICENSES_FOLDER: &str = "licenses";
 const LICENSES_PAGE: &str = "THIRD-PARTY-LICENSES.html";
 
-/// The zoom factors that Zoom In and Zoom Out go through, as browsers have them.
+/// The zoom factors that Zoom In and Zoom Out go through in a window other than a document's,
+/// as browsers have them.
 const ZOOMS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+/// The message of *File > Print…*.
+const PRINT_MESSAGE: &str = "To print this document, export it to HTML or PDF and print using your preferred application.";
+
+/// The label of the button of [`PRINT_MESSAGE`] that opens the *Export* tab.
+const PRINT_EXPORT: &str = "Export…";
+
+/// The label of the button of [`PRINT_MESSAGE`] that changes nothing.
+const PRINT_CANCEL: &str = "Cancel";
+
+/// The name of the DOM event by which the app sends a command to a document's tools page
+/// (`PROTOCOL.md` of the watch client, "In the window of a program").
+const COMMAND_EVENT: &str = "flm-preview-command";
 
 /// Returns the app's menu.
 ///
@@ -87,6 +129,7 @@ const ZOOMS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 
 /// The error of Tauri when an item cannot be made.
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str, shortcut: &str| MenuItem::with_id(app, id, text, true, Some(shortcut));
+    let preferences = item(PREFERENCES, &format!("{}…", preferences::NAME), "CmdOrCtrl+,")?;
     let file = Submenu::with_id_and_items(
         app,
         FILE,
@@ -100,6 +143,12 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, SHOW_WELCOME, "Show Welcome Window", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &item(OPEN_IN_EDITOR, "Open in Editor", "CmdOrCtrl+E")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item(PRINT, "Print…", "CmdOrCtrl+P")?,
+            &PredefinedMenuItem::separator(app)?,
+            #[cfg(not(target_os = "macos"))]
+            &preferences,
+            #[cfg(not(target_os = "macos"))]
             &PredefinedMenuItem::separator(app)?,
             &item(CLOSE_WINDOW, "Close Window", "CmdOrCtrl+W")?,
             #[cfg(not(target_os = "macos"))]
@@ -133,6 +182,9 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(ZOOM_IN, "Zoom In", "CmdOrCtrl+=")?,
             &item(ZOOM_OUT, "Zoom Out", "CmdOrCtrl+-")?,
             &item(ACTUAL_SIZE, "Actual Size", "CmdOrCtrl+0")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item(BACK, "Back", "CmdOrCtrl+[")?,
+            &item(FORWARD, "Forward", "CmdOrCtrl+]")?,
         ],
     )?;
     let menu = Menu::with_items(app, &[&file, &edit, &view])?;
@@ -150,6 +202,8 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &name,
         true,
         &[
+            &PredefinedMenuItem::separator(app)?,
+            &preferences,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -320,6 +374,7 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         CLEAR_RECENT => return recent(app).clear(app),
         SHOW_WELCOME => return welcome::show(app),
         CHECK_FOR_UPDATES => return updates::check_now(app),
+        PREFERENCES => return preferences::show(app),
         // As at the end of the app's last window on Windows and Linux: the previews stop
         // with the app ([`RunEvent::Exit`](tauri::RunEvent::Exit) in `main`).
         QUIT => return app.exit(0),
@@ -342,6 +397,9 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let Some(window) = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false)) else {
         return;
     };
+    let shows_document = || documents(app).is_document_window(window.label());
+    // A document's window, or a help browser's window opened from one.
+    let belongs_to_document = || documents(app).document_window(window.label()).is_some();
     match id {
         CLOSE_WINDOW => {
             let _ = window.close();
@@ -350,12 +408,87 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             let _ = window.reload();
         }
         OPEN_IN_EDITOR => documents(app).open_in_editor(app, window.label()),
+        PRINT => print(app, &window),
         BUILD_AGAIN => documents(app).build_again(window.label()),
+        ZOOM_IN if shows_document() => PageCommand::ZoomIn.send(&window),
+        ZOOM_OUT if shows_document() => PageCommand::ZoomOut.send(&window),
+        ACTUAL_SIZE if shows_document() => PageCommand::ResetZoom.send(&window),
         ZOOM_IN => zooms(app).step(&window, 1),
         ZOOM_OUT => zooms(app).step(&window, -1),
         ACTUAL_SIZE => zooms(app).set(&window, 1.0),
+        BACK if belongs_to_document() => PageCommand::Back.send(&window),
+        FORWARD if belongs_to_document() => PageCommand::Forward.send(&window),
         _ => {}
     }
+}
+
+/// A command of the menu that a document's tools page carries out, as its own key or button
+/// of the same command does in `flm watch`'s preview; the help browser carries out
+/// [`Back`](PageCommand::Back) and [`Forward`](PageCommand::Forward) on its own history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageCommand {
+    /// One step in, on the level of the zoom of the output shown.
+    ZoomIn,
+    /// One step out, on the same level.
+    ZoomOut,
+    /// The same level back to its default.
+    ResetZoom,
+    /// Back, in the history of the places that the links of the output shown left: an HTML
+    /// page's links within the page, or a PDF's links.
+    Back,
+    /// Forward, in the same history.
+    Forward,
+    /// Open the *Export* tab, with the focus in it.
+    ShowExport,
+}
+
+impl PageCommand {
+    /// The name of the command, the detail of the event that sends it.
+    fn detail(self) -> &'static str {
+        match self {
+            PageCommand::ZoomIn => "zoom-in",
+            PageCommand::ZoomOut => "zoom-out",
+            PageCommand::ResetZoom => "zoom-reset",
+            PageCommand::Back => "back",
+            PageCommand::Forward => "forward",
+            PageCommand::ShowExport => "show-export",
+        }
+    }
+
+    /// The script that sends the command to the tools page in which it runs: it dispatches the
+    /// event [`COMMAND_EVENT`] on the page's window, with the command's name as its detail.
+    fn script(self) -> String {
+        format!("window.dispatchEvent(new CustomEvent('{COMMAND_EVENT}', {{ detail: '{}' }}));", self.detail())
+    }
+
+    /// Sends the command to the page that `window`, a document's window or a help browser's,
+    /// shows. A page that is not loaded, or does not listen for the event, does nothing.
+    fn send(self, window: &WebviewWindow) {
+        let _ = window.eval(self.script());
+    }
+}
+
+/// Carries out *File > Print…* from `window`. For a document's window, or a help browser's
+/// opened from it, shows the message [`PRINT_MESSAGE`] attached to `window`, with the buttons
+/// [`PRINT_EXPORT`], which brings the document's window to the front and opens its *Export*
+/// tab, and [`PRINT_CANCEL`], which changes nothing. Does nothing from any other window.
+fn print(app: &AppHandle, window: &WebviewWindow) {
+    let Some(document) = documents(app).document_window(window.label()) else {
+        return;
+    };
+    let buttons = MessageDialogButtons::OkCancelCustom(PRINT_EXPORT.to_owned(), PRINT_CANCEL.to_owned());
+    app.dialog().message(PRINT_MESSAGE).title("FLM").buttons(buttons).parent(window).show({
+        let app = app.clone();
+        move |export| {
+            if !export {
+                return;
+            }
+            if let Some(window) = app.get_webview_window(&document) {
+                bring_to_front(&window);
+                PageCommand::ShowExport.send(&window);
+            }
+        }
+    });
 }
 
 /// The zoom factor of each window whose page is zoomed, which Tauri does not give. The app
@@ -398,7 +531,7 @@ pub fn zooms(app: &AppHandle) -> tauri::State<'_, Zooms> {
 
 #[cfg(test)]
 mod tests {
-    use super::LICENSES_FOLDER;
+    use super::{COMMAND_EVENT, LICENSES_FOLDER, PageCommand};
 
     /// The `bundle` section of `tauri.conf.json`.
     fn bundle() -> serde_json::Value {
@@ -426,5 +559,20 @@ mod tests {
     fn the_bundle_puts_the_license_files_where_the_menu_looks_for_them() {
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.licenses.conf.json")).unwrap();
         assert_eq!(config["bundle"]["resources"]["target/licenses/"], format!("{LICENSES_FOLDER}/"));
+    }
+
+    #[test]
+    fn the_tools_page_handles_the_event_and_the_commands_that_the_menu_sends() {
+        let source = include_str!("../../npm/flm-watchclient/src/tools/state/host.ts");
+        let event = source.lines().find_map(|line| line.trim().strip_prefix("export const COMMAND_EVENT = '")?.strip_suffix("';"));
+        assert_eq!(event, Some(COMMAND_EVENT));
+        let handled: Vec<&str> = source.lines().filter_map(|line| line.trim().strip_prefix("case '")?.strip_suffix("':")).collect();
+        let commands = [PageCommand::ZoomIn, PageCommand::ZoomOut, PageCommand::ResetZoom, PageCommand::Back, PageCommand::Forward, PageCommand::ShowExport];
+        for command in commands {
+            assert!(handled.contains(&command.detail()), "{command:?}");
+            let script = command.script();
+            assert!(script.contains(&format!("new CustomEvent('{COMMAND_EVENT}', ")), "{script}");
+            assert!(script.contains(&format!("detail: '{}' ", command.detail())), "{script}");
+        }
     }
 }

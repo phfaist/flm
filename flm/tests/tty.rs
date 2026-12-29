@@ -12,14 +12,14 @@
 //! (the settings of the workflow `tty`) with each control character written as U+FFFD, at
 //! the default width and at `-O text.width=40`, and under each value of `tty.colors`. The
 //! default output colors the heading lines and the table's frame, and paints the bold cell
-//! bold; `-O tty.colors=none` writes no color; `-O tty.colors=rich` gives the bytes of
-//! `standard`, since no style has a color given by its values; `-O text.table_frame=none`
-//! gives the plain table; a value of `tty.colors` that is none of the three is an error,
-//! and the document is still painted, without colors. The link's address is in its
-//! hyperlink sequence only, and `-O text.link_addresses=true` also prints it after the
-//! link's content. Every line closes what it opens; `-o out/` writes `out/index.ansi`; and
-//! a document that switches the feature `text` off cannot use the workflow `tty`, which
-//! extends the workflow `text`.
+//! bold; `-O tty.colors=none` writes no color; `-O tty.colors=standard` gives the bytes of
+//! `rich`, the default, since no style has a color given by its values; `-O
+//! text.table_frame=none` gives the plain table; a value of `tty.colors` that is none of
+//! the three is an error, and the document is still painted, without colors. The link's
+//! address is in its hyperlink sequence only, and `-O text.link_addresses=true` also prints
+//! it after the link's content. Every line closes what it opens; `-o out/` writes
+//! `out/index.ansi`; and a document that switches the feature `text` off cannot use the
+//! workflow `tty`, which extends the workflow `text`.
 //!
 //! The images, from the picture `tests/documents/figures/disk.png` (48 by 32 pixels at 96
 //! dots per inch): shown as a block in a figure, it prints its label and a grid of
@@ -32,13 +32,14 @@
 //! converter `resvg`), is drawn at its stated size. No test runs ImageMagick: `MAGICK` names
 //! a program that does not exist.
 //!
-//! The drawing's colors: by default the drawing is colored with standard colors, under
-//! `tty.colors=rich` with colors given by their values, and not at all under `none`, the
-//! characters being the same; two pictures on one page (`figures/disk.png` and the plain
-//! pale yellow `figures/pale.png`) are each colored from their own content; with its escape
-//! sequences removed, the output is the output `text` under the settings of the workflow
-//! `tty` and the strategy `content`, with the drawing's rows added under the label; and a
-//! verbatim block an author wrote is never colored, even when it holds a drawing's glyphs.
+//! The drawing's colors: by default, and under `tty.colors=rich`, the drawing is colored
+//! with colors given by their values, under `tty.colors=standard` with standard colors,
+//! and not at all under `none`, the characters being the same; two pictures on one page
+//! (`figures/disk.png` and the plain pale yellow `figures/pale.png`) are each colored from
+//! their own content; with its escape sequences removed, the output is the output `text`
+//! under the settings of the workflow `tty` and the strategy `content`, with the drawing's
+//! rows added under the label; and a verbatim block an author wrote is never colored, even
+//! when it holds a drawing's glyphs.
 //!
 //! One test is gated: with `FLM_TESTS_WASM_GUEST=1` (and the target `wasm32-unknown-unknown`
 //! installed), the script `extensions/rust/build-wasm.sh` builds the extension's WebAssembly
@@ -339,12 +340,12 @@ fn a_link_s_address_is_in_its_hyperlink_sequence_only() {
 }
 
 /// Under `tty.colors=none`, no sequence sets a color, and every attribute and hyperlink
-/// stays; under `rich`, the bytes are those of `standard`.
+/// stays; under `rich` and under `standard`, the bytes are those of the default output.
 #[test]
 fn colors_none_writes_no_color_and_rich_gives_the_bytes_of_standard() {
     let dir = folder("colors-none", PAPER);
-    let standard = rendered(&dir, &["-p", "tty", "-o", "-"]);
-    assert_eq!(rendered(&dir, &["-p", "tty", "-O", "tty.colors=standard", "-o", "-"]), standard);
+    let standard = rendered(&dir, &["-p", "tty", "-O", "tty.colors=standard", "-o", "-"]);
+    assert_eq!(rendered(&dir, &["-p", "tty", "-o", "-"]), standard);
     assert_eq!(rendered(&dir, &["-p", "tty", "-O", "tty.colors=rich", "-o", "-"]), standard);
     let plain = rendered(&dir, &["-p", "tty", "-O", "tty.colors=none", "-o", "-"]);
     let parameters = sgr_parameters(&plain);
@@ -567,15 +568,17 @@ fn sets_a_standard_color(parameters: &str) -> bool {
     parameters.split(';').any(|p| p.parse::<u16>().is_ok_and(|p| matches!(p, 30..=37 | 40..=47 | 90..=97 | 100..=107)))
 }
 
-/// The drawing is colored by default, with standard colors; with colors given by their
-/// values under `rich`; and not at all under `none`. The characters are the same in the
-/// three, the label line carries no sequence, and every line closes what it opens.
+/// The drawing is colored by default, with colors given by their values, as under `rich`;
+/// with standard colors under `standard`; and not at all under `none`. The characters are
+/// the same in the three, the label line carries no sequence, and every line closes what it
+/// opens.
 #[test]
-fn the_drawing_is_colored_by_default_with_values_under_rich_and_not_under_none() {
+fn the_drawing_has_rich_colors_by_default_standard_ones_under_standard_and_none_under_none() {
     let dir = image_folder("image-colors", &figure("figures/disk.png", ""));
     let label = "[image: figures/disk.png]";
-    let standard = rendered(&dir, &["-p", "tty", "-o", "-"]);
-    let rich = rendered(&dir, &["-p", "tty", "-O", "tty.colors=rich", "-o", "-"]);
+    let rich = rendered(&dir, &["-p", "tty", "-o", "-"]);
+    assert_eq!(rendered(&dir, &["-p", "tty", "-O", "tty.colors=rich", "-o", "-"]), rich);
+    let standard = rendered(&dir, &["-p", "tty", "-O", "tty.colors=standard", "-o", "-"]);
     let none = rendered(&dir, &["-p", "tty", "-O", "tty.colors=none", "-o", "-"]);
     assert_eq!(shown(&standard), shown(&none));
     assert_eq!(shown(&rich), shown(&none));

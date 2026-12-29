@@ -290,11 +290,11 @@ impl FloatContentHandler for AnyContent {
 /// them.
 ///
 /// The feature creates one value when it registers and shares it among its
-/// lowering rules (the general rule and the rules of the `html` and
-/// `latex-recomposed` backends). The feature's build hook (a
-/// [`Finalizer`]) fills it once, when the registry is built, from every
-/// contribution to the service slot [`CONTENT_SLOT`]. A value created with
-/// [`Default`] and never filled holds no handler.
+/// lowering rules (the general rule and the rule of the `latex-recomposed`
+/// backend). The feature's build hook (a [`Finalizer`]) fills it once, when
+/// the registry is built, from every contribution to the service slot
+/// [`CONTENT_SLOT`]. A value created with [`Default`] and never filled holds no
+/// handler.
 #[derive(Default)]
 pub struct Handlers {
     by_name: OnceLock<BTreeMap<String, Arc<dyn FloatContentHandler>>>,

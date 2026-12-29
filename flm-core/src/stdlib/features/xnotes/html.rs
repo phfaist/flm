@@ -39,9 +39,11 @@
 //! <p class="flm-pres-par">The claim holds in every case.<sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript"><a class="flm-pres-link" href="#fn-1" role="doc-noteref" aria-label="Footnote 1" data-flm-kind="xnote">1</a></sup> The next sentence goes on.</p>
 //! ```
 //!
-//! The list of the xnote kind is placed after the document's content: a block
-//! of the document role `doc-endnotes` holding the title as a heading and a
-//! labeled list whose entries carry the xnotes' anchors. The last paragraph of
+//! The list of the xnote kind is placed after the document's content, or
+//! where `\printxnotes` shows it ([`PRINT_COMMAND`](super::PRINT_COMMAND)): a
+//! block of the document role `doc-endnotes`, which the rule of the kind's list
+//! marker writes ([`marker_rule_name`](super::marker_rule_name)), holding the heading of
+//! the list and a labeled list whose entries carry the xnotes' anchors. The last paragraph of
 //! each entry ends with a link back to the mark, of the role `doc-backlink`,
 //! whose text is the kind's [`backlink`](super::XnoteKind::backlink) (`↩`) and
 //! whose accessible name is `Back to ` followed by the xnote's name as a
@@ -49,7 +51,7 @@
 //!
 //! ```html
 //! <div class="flm-pres-block flm-xnotes-footnote-list" role="doc-endnotes" data-flm-kind="xnotes footnote">
-//!   <h2 class="flm-pres-block--heading" data-flm-heading="xnotes" data-flm-level="2" data-flm-toc="false">Footnotes</h2>
+//!   <h1 class="flm-pres-block--heading" data-flm-heading="backmatter" data-flm-level="1" data-flm-toc="false"><span class="flm-pres-span flm-heading-title">Footnotes</span></h1>
 //!   <ol class="flm-pres-list" data-flm-kind="numbered xnotes footnote labeled">
 //!     <li id="fn-1"><span class="flm-pres-list-label"><sup class="flm-pres-span flm-xnotes-entry-mark" data-flm-style="superscript">1</sup></span>
 //!       <p class="flm-pres-par">Except the empty one, which we exclude by convention. <a class="flm-pres-link" href="#fnref--1yuhk" role="doc-backlink" aria-label="Back to Footnote 1" data-flm-kind="xnote-back">↩</a></p>
@@ -58,19 +60,24 @@
 //! </div>
 //! ```
 //!
-//! The heading is written with the tag of its level, or with the tag to which
-//! the render option
+//! The heading is the title of the list, named after its heading kind
+//! ([`heading_kind`](super::XnoteKind::heading_kind), `backmatter` by
+//! default), or, for a kind whose
+//! [`document_heading`](super::XnoteKind::document_heading) is on, a heading
+//! of the document, written as any heading of its kind is. It is written with
+//! the tag of its level, or with the tag to which the render option
 //! [`heading_tags`](crate::stdlib::backends::html::HtmlRenderOptions::heading_tags)
-//! maps the heading name `xnotes` ([`TITLE_HEADING`](super::TITLE_HEADING)).
+//! maps the name of its heading kind.
 //! Where the plan computes no anchors (in a registry without the references
 //! feature), the mark has no link and the entry no link back.
 //!
 //! An xnote of a kind shown **in place** is one span where its content is
 //! inline, carrying the xnote's anchor, its kind tokens and the document role
-//! `doc-footnote`, with the mark inside it and no link:
+//! `doc-footnote`, with the mark, which holds no link, and the content inside
+//! it, each in a span of its own:
 //!
 //! ```html
-//! …every case. <span class="flm-pres-span flm-xnotes-xnote-inplace" id="fn-1" role="doc-footnote" data-flm-kind="xnotes footnote"><sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript">1</sup>Except the empty one, which we exclude by convention.</span> The next…
+//! …every case. <span class="flm-pres-span flm-xnotes-xnote-inplace" id="fn-1" role="doc-footnote" data-flm-kind="xnotes footnote"><sup class="flm-pres-span flm-xnotes-xnote-mark" id="fnref--1yuhk" data-flm-style="superscript">1</sup><span class="flm-pres-span flm-xnotes-xnote-content">Except the empty one, which we exclude by convention.</span></span> The next…
 //! ```
 //!
 //! Where its content holds paragraphs, it is a block, as a list is: the

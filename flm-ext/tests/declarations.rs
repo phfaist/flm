@@ -8,11 +8,13 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry, PackageEntry, PeerName, UnresolvedPeer};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::{html, latex_recomposed, pres};
 use flm_core::stdlib::features::math;
 use flm_ext::adapter::table::ExtTable;
@@ -107,7 +109,7 @@ fn run_demanding(registry: &Arc<FlmRegistry>, demand: &str, text: &str) -> Run {
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::build(registry, &PlanRequest::new().demand(demand)).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -448,7 +450,7 @@ fn a_definition_reads_back_with_its_codes_modes_scoped_packages_and_extra_placeh
         }],
         "content": "#{stamp} #{formula}", "modes": "text", "defaults": {}, "argument_number_offset": 0,
         "block_role": { "inline": { "absorb_before": false, "absorb_after": false } }, "expand": "per-plan",
-        "overrides": false, "docs": "", "extra_placeholders": [{ "name": "stamp", "substitution": false }],
+        "overrides": false, "docs": "", "extra_placeholders": [{ "name": "stamp", "substitution": false, "shape": { "list": "scalar" } }],
     });
     let definition = definition_from_value(&data).expect("a definition");
     let formula = &definition.args[1];
@@ -504,7 +506,7 @@ fn the_dispatcher_reads_a_definition_and_writes_it_back_with_its_codes() {
             "code": "{", "name": "formula", "layout": "inline", "opaque_wrapper": false, "movable": false, "docs": "",
             "mode": "math", "scoped": [], "events": [], "role": null,
         }],
-        "content": "#{stamp} #1", "extra_placeholders": [{ "name": "stamp", "substitution": true }],
+        "content": "#{stamp} #1", "extra_placeholders": [{ "name": "stamp", "substitution": true, "shape": "content" }],
     });
     let ud = dispatch::call(&mut table, handle_from_value(&userdefs).expect("a handle"), "UserDefinition::new", &json!([data]))
         .expect("a user definition");

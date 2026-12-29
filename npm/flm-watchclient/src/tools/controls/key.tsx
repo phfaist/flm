@@ -1,7 +1,8 @@
 // The row of one key of the front matter. Its control is the one a description gives, or
 // else the one that follows from the shape of the key's schema (`state/settings.ts`,
 // `controlOf`): a switch, a choice, a number field, a text field, the chips of a list of
-// texts, or *Edit as YAML* with the YAML editor under the row. A choice can end with
+// texts, or *Edit as YAML* with the YAML editor under the row; a description can also give
+// a switch for one entry of a list of names (`member`). A choice can end with
 // "Custom…", which opens the YAML editor of a path. A key whose schema admits `null` has a
 // checkbox before its control: unchecked, the key is given no value (`null`). The row shows
 // the value that the front matter writes, else the value in effect, else the default of the
@@ -16,7 +17,7 @@ import type { SettingsState } from '../../shared/settings';
 import { write } from '../front-matter';
 import type { Control, Edit, Path, Source } from '../state/settings';
 import { changed, isWritten, oneLine, preview, reverted, savedYaml, sameValue, textsOf } from '../state/settings';
-import { givenEdit, keyControl, marksAt, nullableAt, outdatedAt, shownValue, sourceAt, valueAt, writtenAt } from '../state/settings-panel';
+import { givenEdit, keyControl, marksAt, memberEdit, memberOn, nullableAt, outdatedAt, shownValue, sourceAt, valueAt, writtenAt } from '../state/settings-panel';
 import { Choice, NumberField, Switch, TextField } from './fields';
 import type { Labels } from './row';
 import { Label, Row, SourceIcon, UnknownMark, useSaved } from './row';
@@ -58,8 +59,8 @@ export function KeyRow({ label, path, state, control: given, fallback, custom, a
   let source: Source = pathSource;
   if (otherWritten) source = pathSource.kind === 'decided' ? { ...pathSource, written: true } : { kind: 'written' };
   // After a preparation that failed, a value that the front matter does not write is that of
-  // the last successful build: the chips, which write the list they show, are disabled, and
-  // the YAML editor starts empty.
+  // the last successful build: the chips and the switch of one entry of a list, which write
+  // the list they show, are disabled, and the YAML editor starts empty.
   const outdated = source.kind === 'outdated';
   const shown = shownValue(state, path, nullable);
   const value = shown === undefined ? fallback : shown;
@@ -80,6 +81,16 @@ export function KeyRow({ label, path, state, control: given, fallback, custom, a
   switch (control.kind) {
     case 'switch':
       field = <Switch checked={value === true} name={name} disabled={locked} onChange={(checked) => void send(changed(path, checked))} />;
+      break;
+    case 'member':
+      field = (
+        <Switch
+          checked={memberOn(state, path, control.entry)}
+          name={name}
+          disabled={locked || outdated}
+          onChange={(on) => void send(memberEdit(state, path, control.entry, on))}
+        />
+      );
       break;
     case 'choice': {
       const customShown = custom !== undefined
@@ -144,7 +155,7 @@ export function KeyRow({ label, path, state, control: given, fallback, custom, a
       control={box ? <>{box}{field}</> : field}
       after={after}
       saved={saved}
-      switchFirst={control.kind === 'switch'}
+      switchFirst={control.kind === 'switch' || control.kind === 'member'}
       named={!nullable && control.kind !== 'texts' && control.kind !== 'yaml'}
       disabled={disabled}
       outdated={outdated}

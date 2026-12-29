@@ -1102,6 +1102,7 @@ pub mod pipeline {
 
     use flm_core::model::addr::{NodeAddr, TreeId};
     use flm_core::model::doc::{Doc, DocContent};
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::lowering::{
         DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule,
     };
@@ -1584,7 +1585,7 @@ pub mod pipeline {
         for text in texts {
             content.place(Arc::new(super::parse(registry.lang(), text)));
         }
-        Arc::new(Doc::with_options(content, options))
+        Arc::new(make_doc(content, options, registry))
     }
 
     /// The plan demanding `demands`; a plan error is a test failure.
@@ -1690,6 +1691,8 @@ pub mod wiring {
     use flm_core::model::addr::TreeId;
     use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
     use flm_core::model::element::element_of;
+    use flm_core::model::options::OptionValues;
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::registry::{FlmFeature, FlmRegistry, RegistryBuilder, RegistryInputs};
     use flm_core::core::run::{Run, RunOptions};
     use flm_core::lang::rewrites::userdefs::Definition;
@@ -1743,7 +1746,7 @@ pub mod wiring {
             .unwrap_or_else(|error| panic!("the parse of {text:?} yielded no tree: {error}"));
             content.place(Arc::new(fragment));
         }
-        Arc::new(Doc::new(content))
+        Arc::new(make_doc(content, OptionValues::new(), registry))
     }
 
     /// Runs the plan demanding `demands` over a one-tree document of `text`
@@ -2533,8 +2536,9 @@ pub mod stdlib {
     }
 
     /// The features that refused the failed registry build `error`, one per
-    /// error a feature returned ([`BuildError::Feature`], or
-    /// [`BuildError::LateInit`] from its late-initialization hook), in the
+    /// error a feature returned ([`BuildError::Feature`],
+    /// [`BuildError::Refused`], or [`BuildError::LateInit`] from its
+    /// late-initialization hook), in the
     /// order found: what a test asserts of a configuration a feature refuses,
     /// the error's text being free wording.
     pub fn refusing_features(error: &RegistryBuildError) -> Vec<String> {
@@ -2542,7 +2546,9 @@ pub mod stdlib {
             .errors
             .iter()
             .filter_map(|error| match error {
-                BuildError::Feature { feature, .. } | BuildError::LateInit { feature, .. } => {
+                BuildError::Feature { feature, .. }
+                | BuildError::Refused { feature, .. }
+                | BuildError::LateInit { feature, .. } => {
                     Some(feature.to_string())
                 }
                 _ => None,
@@ -2572,12 +2578,31 @@ pub mod stdlib {
         pipeline::registry(features)
     }
 
+    /// `xnotes` with no heading above the list of any kind: the configuration
+    /// of the xnotes in a registry without the `headings` feature.
+    pub fn without_headings(
+        mut xnotes: flm_core::stdlib::features::xnotes::XnotesConfig,
+    ) -> flm_core::stdlib::features::xnotes::XnotesConfig {
+        for kind in &mut xnotes.kinds {
+            kind.heading_title = None;
+        }
+        xnotes
+    }
+
     /// The registry a host builds: the standard features under `config`
     /// through `RegistryBuilder::use_package`, default inputs.
     pub fn registry(config: StdlibConfig) -> Arc<FlmRegistry> {
+        registry_with(config, Vec::new())
+    }
+
+    /// The registry of [`registry`] with the features `others` too.
+    pub fn registry_with(config: StdlibConfig, others: Vec<Arc<dyn FlmFeature>>) -> Arc<FlmRegistry> {
         let mut builder = RegistryBuilder::new();
         builder.use_package(add_features(PackageEntry::new("std"), config));
         builder.use_package(flm_core::math_passthrough::package());
+        for feature in others {
+            builder.feature(feature);
+        }
         builder.build(&RegistryInputs::new()).unwrap_or_else(|error| {
             panic!("the registry build failed in phase {}:\n{}", error.phase, error.render())
         })
@@ -3387,7 +3412,7 @@ pub mod html {
 /// table (of type `Piece`), a document-scope builder stage writing it, and the
 /// piece's declaration, contributed to the slot `flm.pieces` as a peer. What a
 /// builder writes is fixed per piece: a value parsed from a given source, a
-/// copy of the first document tree's content, or nothing at all.
+/// copy of the content of the author's first tree, or nothing at all.
 ///
 /// The feature also declares `\tpplace`, whose rule stages a
 /// `flm.pres.subtree` node placing the document's first tree — what a piece
@@ -3396,6 +3421,7 @@ pub mod pieces {
     use std::sync::Arc;
 
     use flm_core::core::data::store::StageOut;
+    use flm_core::core::data::table::TableHandle;
     use flm_core::core::lowering::{DefaultMark, Lowering};
     use flm_core::core::piece::{Piece, PieceDecl, PiecePlace};
     use flm_core::core::plan::PlanCx;
@@ -3424,7 +3450,7 @@ pub mod pieces {
     pub enum Content {
         /// A value parsed from this source.
         Source(&'static str),
-        /// A copy of the first document tree's content.
+        /// A copy of the content of the author's first tree.
         CopyOfFirstTree,
         /// `Piece { content: None }`.
         Nothing,
@@ -3467,6 +3493,11 @@ pub mod pieces {
             PieceDecl::new(self.name(), self.place, "a test piece").default_on(self.default_on)
         }
 
+        /// The piece's table.
+        pub fn table(&self) -> TableHandle<Piece> {
+            TableHandle::new(self.name())
+        }
+
         /// The builder stage's name.
         pub fn builder(&self) -> String {
             format!("{OWNER}.build-{}", self.suffix)
@@ -3482,7 +3513,7 @@ pub mod pieces {
     impl Stage for Builder {
         fn decl(&self) -> StageDecl {
             StageDecl::new(self.piece.builder(), Effect::Compute, Scope::Document)
-                .writes(self.piece.decl().table)
+                .writes(self.piece.table())
                 .docs("builds a test piece")
         }
 
@@ -3505,7 +3536,8 @@ pub mod pieces {
                     Some(Arc::clone(fragment.tree()))
                 }
                 Content::CopyOfFirstTree => {
-                    let (_, tree) = cx.trees().next().expect("the document has a tree");
+                    let (_, tree) =
+                        cx.trees().find(|(id, _)| *id == TreeId::tree(0)).expect("the author's first tree");
                     let root = tree.root();
                     let run: Vec<_> = root.children().iter().collect();
                     Some(
@@ -3514,7 +3546,7 @@ pub mod pieces {
                     )
                 }
             };
-            let handle = self.piece.decl().table;
+            let handle = self.piece.table();
             *out.table(&handle).expect("the builder writes its declared table") =
                 Piece { content };
         }
@@ -3555,8 +3587,14 @@ pub mod pieces {
 
     /// The standard features plus the test feature offering `pieces`.
     pub fn registry(pieces: Vec<TestPiece>) -> Arc<FlmRegistry> {
+        registry_under(StdlibConfig::new(), pieces)
+    }
+
+    /// The standard features under `config` plus the test feature offering
+    /// `pieces`.
+    pub fn registry_under(config: StdlibConfig, pieces: Vec<TestPiece>) -> Arc<FlmRegistry> {
         let mut builder = RegistryBuilder::new();
-        builder.use_package(add_features(PackageEntry::new("std"), StdlibConfig::new()));
+        builder.use_package(add_features(PackageEntry::new("std"), config));
         builder.use_package(flm_core::math_passthrough::package());
         builder.feature(Arc::new(TestFeature { pieces }));
         builder.build(&RegistryInputs::new()).unwrap_or_else(|error| {
@@ -3600,6 +3638,7 @@ pub mod xnotes {
         InlineSpacing, RefPoint, Referenceable,
     };
     use flm_core::model::element::ElementSpec;
+    use flm_core::model::aspects::PointId;
     use flm_core::model::names::Name;
     use flm_core::stdlib::backends::latex::construct::{MACRO, RAW};
     use flm_core::stdlib::backends::latex_recomposed::{self, LatexRecomposedRenderOptions};
@@ -3624,7 +3663,7 @@ pub mod xnotes {
     pub fn kind() -> XnoteKind {
         XnoteKind::numbered("addendum", PrefixWords::new("Add.~", "Adds.~"))
             .label_type("add")
-            .title("Addenda")
+            .heading_title("Addenda")
     }
 
     /// The value of `\taddendum{text}`: an xnote of the contributed kind whose
@@ -3818,7 +3857,9 @@ pub mod xnotes {
         ) -> Result<Lowering, LowerError> {
             let mut staged = Vec::new();
             for nth in 0..TWO_NOTES_ARGS.len() {
-                staged.extend(xnotes::stage_latex(cx, lw, &node, &self.0, nth, &[])?);
+                // Each xnote has two points, its own and its mark's.
+                let point = PointId { addr: lw.addr(), index: 2 * nth as u32 };
+                staged.extend(xnotes::stage_latex(cx, lw, &node, &self.0, nth, point, &[])?);
             }
             Ok(Lowering::Emit(staged))
         }
@@ -4176,5 +4217,298 @@ pub mod latex_rendered {
         golden.push("tests/goldens/latex-rendered");
         golden.push(name);
         assert_text_golden(golden, &text);
+    }
+}
+// end latex_rendered
+
+// ============================================================================
+// metadata: the document's metadata read from data, for the tests that set
+// it on a document. The checking itself is tested in `flm-host`.
+// ============================================================================
+
+pub mod metadata {
+    use flm_core::core::schema::{InvalidSchema, SchemaChecker, SchemaProblem};
+    use flm_core::stdlib::features::metadata::{DeclaredFields, DocMeta, MetaPath, MetaPlace};
+    use serde_json::Value;
+
+    /// A checker that accepts every value.
+    pub struct AcceptAll;
+
+    impl SchemaChecker for AcceptAll {
+        fn check(&self, _schema: &Value, _value: &Value) -> Result<Vec<SchemaProblem>, InvalidSchema> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// The metadata written as `data`, read with the `metadata` feature's default
+    /// fields, each value with the place `place_of` gives it.
+    pub fn read_at(data: Value, place_of: impl Fn(&MetaPath) -> Option<MetaPlace>) -> DocMeta {
+        let fields = DeclaredFields::defaults();
+        DocMeta::read(&fields, data.as_object().expect("a map"), place_of, &AcceptAll).expect("the metadata")
+    }
+
+    /// The metadata written as `data`, read with the `metadata` feature's default
+    /// fields, with no place.
+    pub fn read(data: Value) -> DocMeta {
+        read_at(data, |_| None)
+    }
+}
+// end metadata
+
+// ============================================================================
+// label_rules: rules for the identities of labels, each a feature with a pair
+// of stages that a plan request prefers over the standard ones, and documents
+// of several named sources.
+// ============================================================================
+
+pub mod label_rules {
+    use std::sync::Arc;
+
+    use flm_core::core::assembly::make_doc;
+    use flm_core::core::data::store::StageOut;
+    use flm_core::core::plan::{Overrides, PlanCx};
+    use flm_core::core::registry::{
+        BuildError, FeatureBuilder, FeatureInfo, FlmFeature, FlmRegistry, PackageEntry, RegistryBuilder,
+        RegistryInputs,
+    };
+    use flm_core::core::run::StageCx;
+    use flm_core::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
+    use flm_core::lang::{
+        Flm, FlmCallableType, FlmOrigin, FlmSource, FlmSpan, ParseOptions, parse_fragment, written_origin,
+    };
+    use flm_core::model::addr::TreeId;
+    use flm_core::model::aspects::{Label, Referencing};
+    use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+    use flm_core::model::options::OptionValues;
+    use flm_core::stdlib::features::index::ELEMENT_INDEX;
+    use flm_core::stdlib::features::refpoints::REFPOINTS;
+    use flm_core::stdlib::features::refs::{
+        LABEL_IDENTITIES, LABELS, LabelIdentity, SiteId, TARGET_IDENTITIES, TargetIdentity,
+    };
+    use flm_core::stdlib::{StdlibConfig, add_features};
+    use flm_core::techy::core::node::NodeRef;
+
+    /// The label types that the rule [`BySource`] makes local to a source.
+    const LOCAL_TYPES: [&str; 3] = ["eq", "sec", "item"];
+
+    const LABELS_BY_SOURCE: &str = "test.by-source.identify-labels";
+    const TARGETS_BY_SOURCE: &str = "test.by-source.identify-targets";
+
+    /// The rule by source: a label of one of the [`LOCAL_TYPES`] is local to
+    /// the source in which it is written.
+    pub struct BySource;
+
+    impl FlmFeature for BySource {
+        fn info(&self) -> FeatureInfo {
+            FeatureInfo::new("by-source", "Labels by source")
+        }
+
+        fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+            b.stage(Arc::new(LabelsBySource))?;
+            b.stage(Arc::new(TargetsBySource))?;
+            Ok(())
+        }
+    }
+
+    /// The plan request that prefers the two stages of [`BySource`].
+    pub fn by_source() -> Overrides {
+        Overrides {
+            prefer: vec![LABELS_BY_SOURCE.into(), TARGETS_BY_SOURCE.into()],
+            ..Overrides::none()
+        }
+    }
+
+    /// The identity of `label` written at `span`: its scope is the canonical
+    /// path of the source in which it is written, for a local type.
+    fn identity(label: &Label, span: &FlmSpan) -> LabelIdentity {
+        match written_origin(span).canonical_path() {
+            Some(path) if LOCAL_TYPES.contains(&label.ref_type.as_str()) => {
+                LabelIdentity::scoped(path, label.clone())
+            }
+            _ => LabelIdentity::from(label.clone()),
+        }
+    }
+
+    struct LabelsBySource;
+
+    impl Stage for LabelsBySource {
+        fn decl(&self) -> StageDecl {
+            StageDecl::new(LABELS_BY_SOURCE, Effect::Compute, Scope::PerTree).writes(LABEL_IDENTITIES)
+        }
+
+        fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
+            Needs::new().reads(REFPOINTS)
+        }
+
+        fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
+            let points = cx.get(REFPOINTS).expect("declared").expect("written");
+            let tree = cx.tree_id().expect("per tree");
+            let table = out.table(LABEL_IDENTITIES).expect("declared");
+            for record in points.of_tree(tree).filter(|record| !record.point.labels.is_empty()) {
+                let labels = record.point.labels.iter();
+                table.by_point.insert(record.id, labels.map(|label| identity(label, &record.span)).collect());
+            }
+        }
+    }
+
+    struct TargetsBySource;
+
+    impl Stage for TargetsBySource {
+        fn decl(&self) -> StageDecl {
+            StageDecl::new(TARGETS_BY_SOURCE, Effect::Compute, Scope::PerTree).writes(TARGET_IDENTITIES)
+        }
+
+        fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
+            Needs::new().reads(ELEMENT_INDEX)
+        }
+
+        fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
+            let (id, tree) = (cx.tree_id().expect("per tree"), cx.my_tree().expect("per tree"));
+            let index = cx.get(ELEMENT_INDEX).expect("declared").expect("written");
+            let table = out.table(TARGET_IDENTITIES).expect("declared");
+            for (addr, node, referencing) in index.nodes_with::<dyn Referencing>(cx.registry(), id, &tree) {
+                for (index, site) in referencing.sites(&node).iter().enumerate() {
+                    let at_use = written_origin(node.span()).is_definition()
+                        && LOCAL_TYPES.contains(&site.target.ref_type.as_str());
+                    let target = if at_use {
+                        TargetIdentity::AtUse
+                    } else {
+                        TargetIdentity::Identity(identity(&site.target, node.span()))
+                    };
+                    table.sites.insert(SiteId { addr, index: index as u32 }, target);
+                }
+            }
+        }
+    }
+
+    /// The label type that the rule [`ByEnvironment`] makes local to an
+    /// environment, and the name of that environment.
+    const LOCAL_TYPE: &str = "eq";
+    const ENVIRONMENT: &str = "remark";
+
+    const LABELS_BY_ENVIRONMENT: &str = "test.by-environment.identify-labels";
+    const TARGETS_BY_ENVIRONMENT: &str = "test.by-environment.identify-targets";
+
+    /// The rule by enclosing environment: a label of the type [`LOCAL_TYPE`]
+    /// is local to the nearest enclosing [`ENVIRONMENT`]. A reference to such a
+    /// label means the label of the nearest enclosing environment that holds
+    /// it, or else the one outside every such environment.
+    pub struct ByEnvironment;
+
+    impl FlmFeature for ByEnvironment {
+        fn info(&self) -> FeatureInfo {
+            FeatureInfo::new("by-environment", "Labels by enclosing environment")
+        }
+
+        fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+            b.stage(Arc::new(LabelsByEnvironment))?;
+            b.stage(Arc::new(TargetsByEnvironment))?;
+            Ok(())
+        }
+    }
+
+    /// The plan request that prefers the two stages of [`ByEnvironment`].
+    pub fn by_environment() -> Overrides {
+        Overrides {
+            prefer: vec![LABELS_BY_ENVIRONMENT.into(), TARGETS_BY_ENVIRONMENT.into()],
+            ..Overrides::none()
+        }
+    }
+
+    /// The identities that `label` can have at `node` of the tree `tree`: one
+    /// for each enclosing environment, the nearest first, its scope being the
+    /// place of the environment; then the one without a scope.
+    fn candidates(label: &Label, tree: TreeId, node: &NodeRef<'_, Flm>) -> Vec<LabelIdentity> {
+        let mut candidates = Vec::new();
+        let mut current = node.parent().filter(|_| label.ref_type == LOCAL_TYPE);
+        while let Some(ancestor) = current {
+            if ancestor.callable_type() == Some(FlmCallableType::Environment)
+                && ancestor.name() == Some(ENVIRONMENT)
+            {
+                let scope = format!("{}-{}", tree.index(), ancestor.span().start());
+                candidates.push(LabelIdentity::scoped(scope, label.clone()));
+            }
+            current = ancestor.parent();
+        }
+        candidates.push(LabelIdentity::from(label.clone()));
+        candidates
+    }
+
+    struct LabelsByEnvironment;
+
+    impl Stage for LabelsByEnvironment {
+        fn decl(&self) -> StageDecl {
+            StageDecl::new(LABELS_BY_ENVIRONMENT, Effect::Compute, Scope::PerTree).writes(LABEL_IDENTITIES)
+        }
+
+        fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
+            Needs::new().reads(REFPOINTS)
+        }
+
+        fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
+            let points = cx.get(REFPOINTS).expect("declared").expect("written");
+            let (id, tree) = (cx.tree_id().expect("per tree"), cx.my_tree().expect("per tree"));
+            let table = out.table(LABEL_IDENTITIES).expect("declared");
+            for record in points.of_tree(id).filter(|record| !record.point.labels.is_empty()) {
+                let node = tree.get(record.id.addr.node).expect("a node of the tree");
+                let nearest = |label| candidates(label, id, &node).swap_remove(0);
+                table.by_point.insert(record.id, record.point.labels.iter().map(nearest).collect());
+            }
+        }
+    }
+
+    struct TargetsByEnvironment;
+
+    impl Stage for TargetsByEnvironment {
+        fn decl(&self) -> StageDecl {
+            StageDecl::new(TARGETS_BY_ENVIRONMENT, Effect::Compute, Scope::PerTree)
+                .writes(TARGET_IDENTITIES)
+        }
+
+        fn needs(&self, _cx: &PlanCx<'_>) -> Needs {
+            Needs::new().reads(ELEMENT_INDEX).reads(LABELS)
+        }
+
+        fn run(&self, cx: &StageCx<'_>, out: &mut StageOut<'_>) {
+            let (id, tree) = (cx.tree_id().expect("per tree"), cx.my_tree().expect("per tree"));
+            let index = cx.get(ELEMENT_INDEX).expect("declared").expect("written");
+            let labels = cx.get(LABELS).expect("declared").expect("written");
+            let table = out.table(TARGET_IDENTITIES).expect("declared");
+            for (addr, node, referencing) in index.nodes_with::<dyn Referencing>(cx.registry(), id, &tree) {
+                for (index, site) in referencing.sites(&node).iter().enumerate() {
+                    let found = candidates(&site.target, id, &node)
+                        .into_iter()
+                        .find(|identity| labels.by_label.contains_key(identity));
+                    let identity = found.unwrap_or_else(|| site.target.clone().into());
+                    let site = SiteId { addr, index: index as u32 };
+                    table.sites.insert(site, TargetIdentity::Identity(identity));
+                }
+            }
+        }
+    }
+
+    /// The registry of the standard features under `config` and of `rule`.
+    pub fn registry(config: StdlibConfig, rule: Arc<dyn FlmFeature>) -> Arc<FlmRegistry> {
+        let mut builder = RegistryBuilder::new();
+        builder.use_package(add_features(PackageEntry::new("std"), config));
+        builder.use_package(flm_core::math_passthrough::package());
+        builder.feature(rule);
+        builder
+            .build(&RegistryInputs::new())
+            .unwrap_or_else(|error| panic!("the registry build failed:\n{}", error.render()))
+    }
+
+    /// A document of one tree per source, in order, each source given by its
+    /// canonical path and its text.
+    pub fn doc(registry: &FlmRegistry, sources: &[(&str, &str)]) -> Arc<Doc> {
+        let mut content = DocContent::new();
+        for (path, text) in sources {
+            let source = Arc::new(FlmSource::new(*text).with_origin(FlmOrigin::new(*path)));
+            let options = ParseOptions::default();
+            let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &options)
+                .unwrap_or_else(|error| panic!("the parse of `{path}` yielded no tree: {error}"));
+            content.place(Arc::new(fragment));
+        }
+        Arc::new(make_doc(content, OptionValues::new(), registry))
     }
 }

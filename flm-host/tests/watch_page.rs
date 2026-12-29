@@ -37,7 +37,7 @@ use flm_core::stdlib::backends::html::mathjax_script;
 use flm_host::files::{FileError, Files, MemoryFiles};
 use flm_host::output::Naming;
 use flm_host::session::{Input, Request};
-use flm_host::stdpkg::preview::{SCRIPT_TEXT, STYLE_TEXT};
+use flm_host::preview::{SCRIPT_TEXT, STYLE_TEXT};
 use flm_host::watch::editor::Editors;
 use flm_host::watch::server::{Opening, Port, Server};
 use flm_host::watch::settings::DocumentSettings;
@@ -90,7 +90,11 @@ impl Files for Shared {
 fn front_matter_schema() -> Value {
     let std = flm_host::stdpkg::factory(flm_host::stdpkg::StdParts::new(Arc::new(Naming::Folder))).unwrap();
     let math_passthrough = flm_core::math_passthrough::factory().unwrap();
-    flm_host::seed::front_matter_schema(&[&std, &math_passthrough], &[])
+    flm_host::seed::front_matter_schema(
+        &flm_core::stdlib::features::metadata::DeclaredFields::defaults(),
+        &[&std, &math_passthrough],
+        &[],
+    )
 }
 
 /// The loop and the server, the loop on a thread of its own handing each event to the
@@ -1211,7 +1215,7 @@ fn the_messages_with_the_tools_page_are_accepted_from_its_window_alone() {
     assert_eq!(stage.opened(1), json!({ "file": "doc/paper.flm", "start": 10 }));
     page.wait(&format!("{frame}.logged.length === 1"));
     assert_eq!(page.eval(&format!("{frame}.logged")), json!(["No editor found"]));
-    page.eval("window.toPage({ type: 'attach' })");
+    page.eval("window.toPage({ type: 'attach', zoom: 1, app: false })");
     page.wait("window.received.length > 0");
     assert_eq!(page.eval("window.received"), json!([{ "channel": "flm-preview", "type": "loaded", "waiting": false }]));
     // A scroll, and a refused opening.
@@ -1244,7 +1248,7 @@ fn the_messages_with_the_tools_page_are_accepted_from_its_window_alone() {
     // reported, with its rectangle and its label, and the document sees no click. (The
     // answer to `attach` tells that the messages before it were applied.)
     let applied = |page: &mut Page| {
-        page.eval("window.received = []; window.toPage({ type: 'attach' })");
+        page.eval("window.received = []; window.toPage({ type: 'attach', zoom: 1, app: false })");
         page.wait("window.received.some(m => m.type === 'loaded')");
         page.eval("window.received = []");
     };
@@ -1307,7 +1311,7 @@ fn math_mathjax_page(name: &str, text: &str) -> String {
     let mut request = Request::new(Input::File(flm(&path)));
     request.format = Some(String::from("html"));
     let extensions = flm(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../extensions/js")));
-    request.extension_folders = vec![flm_host::packages::ExtensionFolder { path: extensions, required: true }];
+    request.extension_folders = vec![flm_host::extensions::ExtensionFolder { path: extensions, required: true }];
     let sink = Arc::new(MemorySink::new());
     request.sink = Some(Arc::clone(&sink) as Arc<dyn Sink>);
     let prepared = flm_host::session::prepare(request, Arc::new(flm_host::files::DiskFiles), &[], &Scope::none())

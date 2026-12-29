@@ -29,9 +29,9 @@
 //! | `native` | extensions written in Rust and compiled into the program (module `native`) | `native` |
 //!
 //! An extension of the engine `js`, `wasm` or `native` contains features. In
-//! these features, elements, tables, stages, rewrite stages, lowering rules,
-//! presentation elements, backends, outputs and settings are declared through
-//! the same feature builder as in a feature written in Rust.
+//! these features, elements, tables, stages, rewrite stages, assembly stages,
+//! lowering rules, presentation elements, backends, outputs and settings are
+//! declared through the same feature builder as in a feature written in Rust.
 //!
 //! # Loading extensions
 //!

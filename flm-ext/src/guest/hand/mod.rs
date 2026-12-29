@@ -1,7 +1,7 @@
 //! The guest client's hand-written items, one file per module of the
 //! extension API that needs any (`core_registry.rs` holds those of
 //! `flm:core/registry`), the twin of the prelude's fragments: the guest's
-//! own types, and the ten handler traits.
+//! own types, and the handler traits.
 //!
 //! A type is the guest's own when its crossing form can hold a handle or a
 //! handler object, or when the guest cannot build it back as the api's type
@@ -42,8 +42,10 @@ use serde_json::{Map, Value};
 use crate::adapter::values::JsonForm;
 use crate::runtime::ExtError;
 
+pub mod core_assembly;
 pub mod core_data_table;
 pub mod core_lowering;
+pub mod core_piece;
 pub mod core_registry;
 pub mod core_run;
 pub mod core_stage;
@@ -55,11 +57,16 @@ pub mod lang_movable;
 pub mod lang_rewrites_userdefs;
 pub mod model_aspects;
 pub mod model_element;
+pub mod stdlib_backends_pieces;
 pub mod stdlib_features_citations;
 pub mod stdlib_features_compose;
 pub mod stdlib_features_math;
 pub mod stdlib_features_numbering;
+pub mod stdlib_features_refpoints;
+pub mod stdlib_features_refs;
+pub mod stdlib_placing;
 pub mod techy_error;
+pub mod techy_extract;
 pub mod techy_node;
 pub mod techy_transform;
 #[cfg(all(test, feature = "native"))]

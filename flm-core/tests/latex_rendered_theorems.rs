@@ -89,7 +89,7 @@ fn the_shipped_kinds_are_written_by_class_and_the_style_file_holds_the_piece() {
     let written = document(&run);
     assert!(
         written.contains(
-            "\\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=theorem-1]"
+            "\\begin{flmxBlock}[role=flm.theorems.theorem, kinds={theoremlike theorem}, anchor=thm-a]"
         ),
         "{written}"
     );

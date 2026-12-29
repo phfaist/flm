@@ -289,6 +289,33 @@ pub struct FieldNotRead {
     pub field: String,
 }
 
+/// The error that is reported when the value of a key of a key-value
+/// argument reaches the lowering (`flm.lowering.key-value-not-read`).
+///
+/// A key-value argument, such as the `[alt={A plot}, width=3cm]` of
+/// `\includegraphics`, is data that its command reads: the feature that
+/// defines the command reads the entries
+/// ([`key_vals_argument`](crate::lang::mint::key_vals_argument)) and lowers
+/// the content of the values that it shows. The node of a value, which holds
+/// the `=` and the value, is not content. A value node that reaches the
+/// lowering has therefore not been read as an entry of its list.
+///
+/// This happens when a lowering rule lowers a key-value argument as a whole.
+///
+/// Reported by [`KeyValueRule`](super::KeyValueRule), the lowering rule of
+/// these nodes on every backend, at the value. The value expands to nothing.
+#[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
+#[diagnostic(
+    id = "flm.lowering.key-value-not-read",
+    message = "Unread value of key ‘{key}’ left in the content (backend ‘{backend}’)"
+)]
+pub struct KeyValueNotRead {
+    /// The name of the backend.
+    pub backend: String,
+    /// The key of the value, as written.
+    pub key: String,
+}
+
 /// The error that is reported when the content of a verbatim region is not
 /// plain characters (`flm.verbatim.content-not-characters`).
 ///

@@ -148,7 +148,8 @@ impl FloatNumbering {
 #[schemars(transform = float_type_schema)]
 pub struct FloatType {
     /// The type's name: the environment's name, the reference kind of the
-    /// float's reference point, the prefix of its anchor (`figure-1`) and one
+    /// float's reference point, the prefix of the anchor of a numbered float
+    /// without a label (`figure-1`) and one
     /// of the kind tokens of the lowered float. ASCII letters only. In
     /// settings, the name is the entry's key, not a field.
     #[schemars(skip)]

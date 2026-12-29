@@ -1,13 +1,14 @@
 //! Writes the tables of the files compiled into the crate.
 //!
-//! **The compose templates.** The table of the files of the compose templates of the
-//! package `std`, `$OUT_DIR/std_templates.rs`: every file under `src/stdpkg/compose_standard/templates/`,
+//! **The compose templates** (cargo feature `compose-minijinja-templates`). The table of the
+//! files of the built-in compose templates of the module `compose_minijinja`,
+//! `$OUT_DIR/std_templates.rs`: every file under `src/compose_minijinja/templates/`,
 //! recursively, in path order, except entries whose name begins with `.`, each by its path
 //! `templates/` followed by its path relative to that folder, with `/` between the names
-//! (`templates/html/none.yaml`). Each file's bytes are included with `include_bytes!` by
-//! absolute path. The walk of the folder is the one of the build script of the crate
-//! `flm-extensions` (`extensions/build.rs`): a build script shares no code without a crate
-//! of its own.
+//! (`templates/html/simple/simple.html`). Each file's bytes are included with
+//! `include_bytes!` by absolute path. The walk of the folder is the one of the build script
+//! of the crate `flm-extensions` (`extensions/build.rs`): a build script shares no code
+//! without a crate of its own.
 //!
 //! **The tools page of the live preview** (cargo feature `watch`). The table of the files
 //! of the preview's tools page, `$OUT_DIR/watch_tools.rs`: every file under
@@ -21,22 +22,24 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The folder of the compose templates of `std`, relative to the crate's folder.
-const TEMPLATES: &str = "src/stdpkg/compose_standard/templates";
+/// The folder of the built-in compose templates, relative to the crate's folder.
+const TEMPLATES: &str = "src/compose_minijinja/templates";
 
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"));
-    templates(&root);
+    if cfg!(feature = "compose-minijinja-templates") {
+        templates(&root);
+    }
     #[cfg(feature = "watch")]
     watch_tools(&root);
 }
 
-/// Writes the table of the files of the compose templates of `std`.
+/// Writes the table of the files of the built-in compose templates.
 fn templates(root: &Path) {
     println!("cargo:rerun-if-changed={TEMPLATES}");
     let mut files = Vec::new();
     collect(&root.join(TEMPLATES), "templates", &mut files);
-    let mut table = String::from("/// Every file of the compose templates of `std`, by its path, in path order.\n");
+    let mut table = String::from("/// Every file of the built-in compose templates, by its path, in path order.\n");
     table.push_str("static FILES: &[(&str, &[u8])] = &[\n");
     for (relative, path) in &files {
         let absolute = path.to_str().expect("the path of a template's file is UTF-8");
@@ -44,7 +47,7 @@ fn templates(root: &Path) {
     }
     table.push_str("];\n");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR")).join("std_templates.rs");
-    fs::write(&out, table).expect("the table of the compose templates of std is written");
+    fs::write(&out, table).expect("the table of the built-in compose templates is written");
 }
 
 /// The folder of the files of the preview's tools page, relative to the crate's folder.

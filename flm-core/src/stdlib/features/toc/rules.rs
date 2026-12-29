@@ -1,5 +1,6 @@
-//! The synthesized elements of the table of contents and their general
-//! lowering rules, the default on every backend.
+//! The synthesized elements of the content of the table of contents and their
+//! lowering rules: the general rule of each element, the default on every
+//! backend, and a second rule of the root, without the title.
 //!
 //! The three elements are [`PIECE`] (the root), [`LIST`] and [`ENTRY`]. They
 //! are synthesized: no document can write them, and the stage
@@ -9,19 +10,21 @@
 //! entry's sub-list; the entry's rule writes that paragraph as its content
 //! alone. The rules stage:
 //!
-//! - the root ([`RootRule`]): a `flm.pres.block` of role `flm.toc`, kind
-//!   token `toc` and document role [`DocRole::Toc`], holding its list;
+//! - the root ([`RootRule`]): the title of the table of contents, a
+//!   `flm.pres.block-heading`, then its list; or its list alone
+//!   ([`UntitledRule`]). The block around them is the one of the marker's rule
+//!   ([`MARKER_RULE`](super::MARKER_RULE));
 //! - a list ([`ListRule`]): an unlabeled `flm.pres.list` of kind tokens
 //!   `unnumbered` and `toc`, each entry with an empty label;
 //! - an entry ([`EntryRule`]): the number in a span of role
 //!   [`NUMBER_ROLE`] and a space, where the heading has a number; the
-//!   title; both inside one link to the heading's anchor where it has one;
-//!   then the sub-list, where there is one.
+//!   title in a span of role [`TITLE_ROLE`]; both inside one link to the
+//!   heading's anchor where it has one; then the sub-list, where there is one.
 //!
-//! The rules read the counters and anchors tables where they are computed,
-//! and are registered with peer declarations of those tables and of the
-//! presentation elements they produce, so that the feature builds in a
-//! registry without the `numbering` or `refs` features.
+//! The rule of an entry reads the counters and anchors tables where they are
+//! computed. The rules are registered with peer declarations of those tables
+//! and of the presentation elements they produce, so that the feature builds
+//! in a registry without the `numbering` or `refs` features.
 
 use std::sync::Arc;
 
@@ -38,14 +41,16 @@ use crate::lang::Flm;
 use crate::model::aspects::{BlockRole, BlockRoleAspect, FixedBlockRole};
 use crate::model::element::ElementSpec;
 use crate::model::names::{CapName, ElementName, Name};
+use crate::stdlib::backends::lowering::part_span;
 use crate::stdlib::backends::pres::{
-    self, BlockPayload, DocRole, LinkPayload, ListPayload, SpanPayload, ITEM_SLOT, LABEL_SLOT,
+    self, BlockPayload, HeadingPayload, LinkPayload, ListPayload, SpanPayload, ITEM_SLOT, LABEL_SLOT,
     LIST_UNNUMBERED,
 };
+use crate::stdlib::features::headings::ListHeading;
 use crate::stdlib::features::numbering::{Counters, FormatOptions, COUNTERS};
 use crate::stdlib::features::refs::{Anchors, ANCHORS};
 
-use super::{TocEntryPayload, ENTRY, KIND_TOC, LIST, NUMBER_ROLE, PIECE, STYLE};
+use super::{TocEntryPayload, ENTRY, KIND_TOC, LIST, NUMBER_ROLE, PIECE, STYLE, TITLE_ROLE, UNTITLED_RULE};
 
 /// The link kind of an entry's link, `toc`.
 pub const LINK_KIND: &str = "toc";
@@ -57,19 +62,31 @@ pub fn rule_name(element: &str) -> String {
 }
 
 /// The general lowering rule of the root of the table of contents, the
-/// element [`PIECE`], `flm.toc.lower.default`. It stages
+/// element [`PIECE`], `flm.toc.lower.default`. It stages, inside the block of
+/// the marker's rule ([`MARKER_RULE`](super::MARKER_RULE)),
 ///
 /// ```text
-/// flm.pres.block { role: flm.toc, kinds: [toc], doc_role: Toc }
-///   └ the root's children, lowered: its list
+/// flm.pres.block-heading { name: <heading kind>, level: <its level>, in_toc: false }
+/// the root's children, lowered: its list
 /// ```
+///
+/// The heading is the title of the table of contents ([`ListHeading`]): it is
+/// staged where the configuration gives a title
+/// ([`heading_title`](super::TocConfig::heading_title)), named after its
+/// [`heading_kind`](super::TocConfig::heading_kind), at the level of that
+/// heading kind, with no number and no anchor. The rule stages the list alone
+/// where the configuration sets no title, and where the heading is a heading of
+/// the document ([`document_heading`](super::TocConfig::document_heading)),
+/// which the marker holds.
 ///
 /// It requires the feature's style identifier [`STYLE`] (`flm.toc.style`),
 /// which each backend resolves as it resolves requirements: the stylesheet on
 /// the `html` backend, the definition pieces delivering it on the
 /// `latex-rendered` backend, nothing on the `text` backend.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RootRule;
+#[derive(Debug)]
+pub struct RootRule {
+    heading: Arc<ListHeading>,
+}
 
 impl Lower for RootRule {
     fn lower(
@@ -79,14 +96,30 @@ impl Lower for RootRule {
         lw: &mut dyn Lowerer,
     ) -> Result<Lowering, LowerError> {
         lw.require(&Name::from(STYLE));
-        let content = lw.lower_children(cx, &node)?;
-        let block = BlockPayload {
-            role: Some(Name::from(PIECE)),
-            kinds: vec![Name::from(KIND_TOC)],
-            anchor: None,
-            doc_role: Some(DocRole::Toc),
-        };
-        Ok(Lowering::Emit(vec![lw.pres_with(cx, &ElementName::from(pres::BLOCK), block, content)?]))
+        let mut content = Vec::with_capacity(2);
+        content.extend(self.heading.stage_title(cx, lw)?);
+        content.extend(lw.lower_children(cx, &node)?);
+        Ok(Lowering::Emit(content))
+    }
+}
+
+/// The lowering rule of the root of the table of contents, the element
+/// [`PIECE`], without the title: `flm.toc.lower.untitled` ([`UNTITLED_RULE`]),
+/// used only where a plan request prefers it by name. It requires the style
+/// identifier [`STYLE`] as [`RootRule`] does, and stages the root's children
+/// alone, lowered: its list.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UntitledRule;
+
+impl Lower for UntitledRule {
+    fn lower(
+        &self,
+        node: NodeRef<'_, Flm>,
+        cx: &mut LowerCx<'_>,
+        lw: &mut dyn Lowerer,
+    ) -> Result<Lowering, LowerError> {
+        lw.require(&Name::from(STYLE));
+        Ok(Lowering::Emit(lw.lower_children(cx, &node)?))
     }
 }
 
@@ -158,7 +191,7 @@ fn each_child<'t>(node: &NodeRef<'t, Flm>) -> Result<Vec<techy::core::node::Node
 /// flm.pres.link { href: "#<anchor>", kind: toc, shows_target: true }
 ///   ├ flm.pres.span { role: flm.toc.entry.number }  the number
 ///   ├ " "
-///   └ the title
+///   └ flm.pres.span { role: flm.toc.entry.title }  the title
 /// the sub-list, lowered, where the entry holds one
 /// ```
 ///
@@ -169,7 +202,8 @@ fn each_child<'t>(node: &NodeRef<'t, Flm>) -> Result<Vec<techy::core::node::Node
 ///   holds no number for the point (an unnumbered heading, or no `numbering`
 ///   feature), there is no number span and no space.
 /// - The **title** is the entry's content other than its sub-list, each
-///   paragraph the block-structure pass made written as its content alone.
+///   paragraph the block-structure pass made written as its content alone. An
+///   empty title has no span.
 /// - The **link** stands around the number and the title where the anchors
 ///   table gives the point an anchor; otherwise they stand bare. The link has
 ///   no document role and no accessible name, and says that its content is
@@ -210,17 +244,19 @@ impl Lower for EntryRule {
             shown.push(lw.text(cx, " ")?);
         }
         let paragraph = Arc::clone(&lw.lang().structural().paragraph);
+        let mut title = Vec::new();
         let mut lists = Vec::new();
         for (one, child) in each_child(&node)?.into_iter().zip(node.children().iter()) {
             let name = &child.ext().element.name;
             if name.as_str() == LIST {
                 lists.push(one);
             } else if *name == paragraph.name {
-                shown.extend(lw.lower_children(cx, &child)?);
+                title.extend(lw.lower_children(cx, &child)?);
             } else {
-                shown.extend(lw.lower_nodes(cx, one)?);
+                title.extend(lw.lower_nodes(cx, one)?);
             }
         }
+        shown.extend(part_span(cx, lw, TITLE_ROLE, title)?);
         let mut staged = match anchor {
             Some(anchor) => {
                 let link = LinkPayload {
@@ -279,14 +315,13 @@ fn anchor(
     }
 }
 
-/// What the rules of the three elements read and produce: the counters and
+/// What the rules of a list and of an entry read and produce: the counters and
 /// anchors tables, both optionally, and the presentation elements they
 /// stage.
-pub(super) fn decl() -> LoweringDecl {
+fn decl() -> LoweringDecl {
     LoweringDecl::new()
         .reads_opt(COUNTERS)
         .reads_opt(ANCHORS)
-        .produces(pres::BLOCK)
         .produces(pres::LIST)
         .produces(pres::SPAN)
         .produces(pres::LINK)
@@ -302,15 +337,18 @@ fn declare_peers(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
     b.peer_table::<Counters>(COUNTERS.name(), "the numbering feature's counter table: each entry's number")?;
     b.peer_table::<Anchors>(ANCHORS.name(), "the references feature's anchors table: each entry's link target")?;
     b.peer_element::<BlockPayload>(pres::BLOCK, "the table of contents")?;
+    b.peer_element::<HeadingPayload>(pres::BLOCK_HEADING, "the title of the table of contents")?;
     b.peer_element::<ListPayload>(pres::LIST, "a list of entries of the table of contents")?;
-    b.peer_element::<SpanPayload>(pres::SPAN, "the number of an entry of the table of contents")?;
+    b.peer_element::<SpanPayload>(pres::SPAN, "the number or the title of an entry of the table of contents")?;
     b.peer_element::<LinkPayload>(pres::LINK, "the link from an entry of the table of contents to its heading")?;
     b.peer_element::<pres::ParPayload>(pres::PAR, "a paragraph inside an entry's title")
 }
 
 /// Declares, for the feature `b` registers, the three synthesized elements,
-/// their general lowering rules, and the peer declarations the rules need.
-pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+/// their general lowering rules, the rule of the root without the title, and
+/// the peer declarations the rules need. The general rule of the root writes
+/// the title of `heading`.
+pub(super) fn declare(b: &mut FeatureBuilder<'_>, heading: &Arc<ListHeading>) -> Result<(), BuildError> {
     let owner = b.feature().clone();
     let elements = [
         (
@@ -345,13 +383,24 @@ pub(super) fn declare(b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
         )?;
     }
     declare_peers(b)?;
-    let rules: [(&str, Arc<dyn Lower>, &str); 3] = [
-        (
+    b.lowering_rule(
+        LoweringRule::new(
+            rule_name(PIECE),
             PIECE,
-            Arc::new(RootRule),
-            "the table of contents lowers to a `flm.pres.block` of role `flm.toc` and document role \
-             `toc`, holding its list",
-        ),
+            LoweringDecl::new().produces(pres::BLOCK_HEADING).produces(pres::SPAN),
+            Arc::new(RootRule { heading: Arc::clone(heading) }),
+            DefaultMark::Everywhere,
+        )
+        .docs("the table of contents lowers to its title as a `flm.pres.block-heading`, then its list"),
+    )?;
+    b.lowering_rule(
+        LoweringRule::new(UNTITLED_RULE, PIECE, LoweringDecl::new(), Arc::new(UntitledRule), DefaultMark::Never)
+            .docs(
+                "the table of contents lowers as with the rule `flm.toc.lower.default`, without the title: \
+                 to its list alone",
+            ),
+    )?;
+    let rules: [(&str, Arc<dyn Lower>, &str); 2] = [
         (
             LIST,
             Arc::new(ListRule),

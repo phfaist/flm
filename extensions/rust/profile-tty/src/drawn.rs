@@ -174,17 +174,17 @@ mod tests {
     fn the_position_marks_are_read_with_their_ranges_and_addresses() {
         let projection = serde_json::json!({
             "marks": [
-                { "addr": "tree#0/3", "bytes": [2, 8] },
-                { "addr": "tree#0/4", "bytes": [9, 10] },
+                { "addr": "lowered:tree#0/3", "bytes": [2, 8] },
+                { "addr": "lowered:tree#0/4", "bytes": [9, 10] },
             ],
         });
-        assert_eq!(position_marks(&projection), Some(vec![(2..8, "tree#0/3"), (9..10, "tree#0/4")]));
+        assert_eq!(position_marks(&projection), Some(vec![(2..8, "lowered:tree#0/3"), (9..10, "lowered:tree#0/4")]));
     }
 
     #[test]
     fn a_projection_with_a_mark_of_another_shape_gives_none() {
         for marks in [
-            serde_json::json!([{ "addr": "tree#0/4", "bytes": [2] }]),
+            serde_json::json!([{ "addr": "lowered:tree#0/4", "bytes": [2] }]),
             serde_json::json!([{ "bytes": [0, 1] }]),
             serde_json::json!("marks"),
         ] {

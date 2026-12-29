@@ -48,8 +48,12 @@ fn a_document_s_diagnostics_are_given_before_its_view() {
 fn the_failures_carry_their_statuses() {
     let error = run(&Request::new(Subject::Table(String::from("no.such.table"))), "Hello.").expect_err("an unknown table");
     assert_eq!(error.status, 1);
+    assert!(error.message.contains("no.such.table") && error.message.contains("flm.labels"), "{}", error.message);
     let error = run(&Request::new(Subject::Tree(At::Lowered(String::from("nope")))), "Hello.").expect_err("an unknown backend");
     assert_eq!(error.status, 1);
+    let error = run(&Request::new(Subject::Output(String::from("nope"))), "Hello.").expect_err("an unknown output");
+    assert_eq!(error.status, 1);
+    assert!(error.message.contains("nope") && error.message.contains("html"), "{}", error.message);
     let mut unknown = Request::new(Subject::Tree(At::Frozen));
     unknown.workflow = String::from("no-such-workflow");
     let error = run(&unknown, "Hello.").expect_err("an unknown workflow");

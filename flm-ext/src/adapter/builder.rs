@@ -24,13 +24,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use flm_core::core::artifact::ArtifactSet;
+use flm_core::core::piece::Piece;
 use flm_core::core::data::table::TableType;
 use flm_core::core::region::Regions;
 use flm_core::stdlib::backends::lowering::LoweredTrees;
 use flm_core::stdlib::backends::pieces::stage::LoweredPieces;
 use flm_core::core::registry::{
     BackendDef as CoreBackendDef, BuildError, CapabilityDef, DefinitionText, FeatureBuilder as CoreFeatureBuilder,
-    Finalizer, LateInit as CoreLateInit, LateInitError,
+    Finalizer, FlmRegistry as CoreFlmRegistry, LateInit as CoreLateInit, LateInitError,
 };
 use flm_core::core::stage::Stage as CoreStage;
 use flm_core::lang::mint::ScopedPackageDef as CoreScopedPackageDef;
@@ -38,7 +39,7 @@ use flm_core::lang::{BuiltLang as CoreBuiltLang, FlmDiagnostics as CoreFlmDiagno
 use flm_core::lang::rewrites::userdefs::Expand as CoreExpand;
 use flm_core::model::aspects::{BlockRoleAspect, Referenceable as CoreReferenceable, Sectioning as CoreSectioning};
 use flm_core::model::options::TypeKey;
-use flm_core::lang::rewrites::userdefs::UserDefinition as CoreUserDefinition;
+use flm_core::lang::rewrites::userdefs::{TemplateValue as CoreTemplateValue, UserDefinition as CoreUserDefinition};
 
 use crate::adapter::aspects::{ExtReferenceable, ExtSectioning};
 use crate::engine::ModuleReport;
@@ -52,13 +53,19 @@ use crate::adapter::stage::{ExtStage, WriteType};
 use crate::adapter::table::ExtTable;
 use crate::adapter::values::{diagnostic_to_core, element_def_to_core, element_name_of, fallback_def_to_core};
 use crate::api::core::registry::{
-    BackendDef, BackendStage, CallableKind, Contributed, FeatureBuilder, Finalizer as ExtFinalizerHook,
+    BackendDef, BackendStage, CallableKind, Contributed, FeatureBuilder, Finalizer as ExtFinalizerHook, FlmRegistry,
     LateInit as ExtLateInitHook, OutputDef, ScriptDef, StandardTable, StyleDef,
 };
 use crate::api::core::services::Arity;
 use crate::api::core::stage::{Needs, RewriteStage, Stage, StageDecl};
 use crate::adapter::rewrite::ExtRewriteStage;
+use crate::adapter::assembly::{declare_placing_command, ExtAssemblyStage};
+use crate::api::core::assembly::AssemblyStage;
+use crate::adapter::pieces::declare_piece_command;
+use crate::api::stdlib::backends::pieces::PieceCommand;
+use crate::api::stdlib::placing::PlacingCommand;
 use crate::api::lang::mint::{ElementDef, ElementDefForm, FallbackDef, ScopedPackageDef};
+use crate::api::lang::rewrites::userdefs::{first_content, PlaceholderFunction, TemplateValue};
 use crate::api::lang::{BuiltLang, FlmDiagnostics};
 use crate::api::model::element::Aspect;
 use crate::api::techy::error::Diagnostic;
@@ -66,7 +73,7 @@ use crate::adapter::lower::RuleFinalizer;
 use crate::api::core::lowering::{LoweringRule, RuleForm};
 use crate::runtime::ExtError;
 use crate::adapter::durable::DurableTable;
-use crate::sealed::{BuiltLangCore, DurableOwner, Sealed, Token};
+use crate::sealed::{BuiltLangCore, DurableOwner, FeatureBuilderCore, FlmRegistryCore, Sealed, Token};
 
 /// The façade a `register` handler declares through: the `flm-core` builder
 /// of the feature being registered, the extension's stem and the package's
@@ -144,7 +151,7 @@ impl<'a, 'b> BuilderFacade<'a, 'b> {
 }
 
 /// A build error of the `flm-core` builder, as the handler sees it.
-fn core_error(error: BuildError) -> ExtError {
+pub(crate) fn core_error(error: BuildError) -> ExtError {
     ExtError::Core { kind: "build".to_string(), detail: error.to_string(), data: serde_json::Value::Null }
 }
 
@@ -153,6 +160,16 @@ impl Sealed for BuilderFacade<'_, '_> {}
 impl DurableOwner for BuilderFacade<'_, '_> {
     fn durable_table(&self, _: Token) -> Arc<DurableTable> {
         Arc::clone(&self.owner.durable)
+    }
+}
+
+impl FeatureBuilderCore for BuilderFacade<'_, '_> {
+    fn declare_placing_command(&mut self, _: Token, command: PlacingCommand) -> Result<(), ExtError> {
+        declare_placing_command(self.b, self.owner, command)
+    }
+
+    fn declare_piece_command(&mut self, _: Token, command: PieceCommand) -> Result<(), ExtError> {
+        declare_piece_command(self.b, self.owner, command)
     }
 }
 
@@ -208,6 +225,7 @@ impl FeatureBuilder for BuilderFacade<'_, '_> {
             StandardTable::LoweredPieces => b.table_named::<LoweredPieces>(name, docs).map(|_| ()),
             StandardTable::Regions => b.table_named::<Regions>(name, docs).map(|_| ()),
             StandardTable::ArtifactSet => b.table_named::<ArtifactSet>(name, docs).map(|_| ()),
+            StandardTable::Piece => b.table_named::<Piece>(name, docs).map(|_| ()),
         };
         declared.map_err(core_error)
     }
@@ -264,6 +282,15 @@ impl FeatureBuilder for BuilderFacade<'_, '_> {
         self.owner.check("table", &decl.publishes)?;
         let core = ExtRewriteStage::new(stage, decl, needs);
         self.b.rewrite_stage(Arc::new(core)).map_err(core_error)
+    }
+
+    /// The name rule on the stage's name; the declaration is read once, here,
+    /// and the stage is registered in the first round: it writes no table.
+    fn assembly_stage(&mut self, stage: Arc<dyn AssemblyStage>) -> Result<(), ExtError> {
+        let decl = stage.decl();
+        self.owner.check("stage", &decl.name)?;
+        let core = ExtAssemblyStage::new(stage, decl, Arc::clone(&self.owner.durable));
+        self.b.assembly_stage(Arc::new(core)).map_err(core_error)
     }
 
     /// The name rule on the backend's name ([`Owner::check_backend`]) and on
@@ -422,6 +449,16 @@ impl FeatureBuilder for BuilderFacade<'_, '_> {
         self.b.scoped_package(core).map_err(core_error)
     }
 
+    fn placeholder_function(&mut self, name: &str, docs: &str, function: Arc<dyn PlaceholderFunction>) -> Result<(), ExtError> {
+        let call = move |received: &[CoreTemplateValue]| -> Result<CoreTemplateValue, String> {
+            let values: Vec<TemplateValue<'_>> = received.iter().map(TemplateValue::from_core).collect();
+            // The place of content without a node in the answer.
+            let anchor = first_content(received).map(|tree| tree.root());
+            function.call(&values).and_then(|answer| answer.into_core(anchor)).map_err(|error| error.to_string())
+        };
+        self.b.placeholder_function(name, docs, call).map_err(core_error)
+    }
+
     fn late_init(&mut self, hook: Arc<dyn ExtLateInitHook>) -> Result<(), ExtError> {
         self.b.late_init(Arc::new(ExtLateInit { hook, owner: self.owner.clone() })).map_err(core_error)
     }
@@ -526,6 +563,34 @@ impl BuiltLangCore for BuiltLangFacade<'_> {
 
 impl BuiltLang for BuiltLangFacade<'_> {}
 
+/// The extension API's [`FlmRegistry`] over `flm-core`'s, answered by the
+/// `registry()` of a stage's or an assembly stage's context, with the durable
+/// table of the running handler's feature.
+pub(crate) struct RegistryFacade<'a> {
+    pub(crate) registry: &'a CoreFlmRegistry,
+    pub(crate) durable: Arc<DurableTable>,
+}
+
+impl Sealed for RegistryFacade<'_> {}
+
+impl DurableOwner for RegistryFacade<'_> {
+    fn durable_table(&self, _: Token) -> Arc<DurableTable> {
+        Arc::clone(&self.durable)
+    }
+}
+
+impl FlmRegistryCore for RegistryFacade<'_> {
+    fn core_registry(&self, _: Token) -> &CoreFlmRegistry {
+        self.registry
+    }
+}
+
+impl FlmRegistry for RegistryFacade<'_> {
+    fn lang(&self) -> Box<dyn BuiltLang + '_> {
+        Box::new(BuiltLangFacade { lang: self.registry.lang(), durable: Arc::clone(&self.durable) })
+    }
+}
+
 /// The extension API's [`FlmDiagnostics`] over the build's diagnostics, lent
 /// to a late-initialization hook: a diagnostic that names no node is placed
 /// nowhere ([`nowhere`]).
@@ -567,7 +632,7 @@ impl PendingStage {
         // `flm.math.content`), and the registry's validation refuses one that
         // no feature declares.
         for table in &decl.writes {
-            owner.check("table", table)?;
+            owner.check_written_table(table)?;
         }
         Ok(PendingStage { stage, decl, needs, owner: owner.clone(), services: Arc::clone(services) })
     }
@@ -583,9 +648,9 @@ impl PendingStage {
                 let ty = declared.map_or("?", |ty| ty.short_name());
                 let Owner { stem, package, .. } = &self.owner;
                 let detail = format!(
-                    "the stage `{stage}` of the package `{package}` of the extension `{stem}` writes the table \
-                     `{table}`, which holds values of the type `{ty}`; a stage of an extension writes a table of its \
-                     own, a table of a definition's text or a table of an artifact set",
+                    "Misconfigured stage ‘{stage}’ (package ‘{package}’, extension ‘{stem}’): invalid table \
+                     ‘{table}’ of type ‘{ty}’; a stage of an extension may write only a table of its own, a table of \
+                     a definition's text, a table of an artifact set, the table of a piece or a table of label identities",
                     stage = self.decl.name,
                 );
                 return Err(BuildError::Feature { feature: b.feature().clone(), detail });
@@ -606,8 +671,10 @@ impl PendingStage {
 /// The finalizer that registers an extension's stage with `flm-core`, in the
 /// build's second round: every feature has then declared its tables, so each
 /// table the stage writes is written with the type its declaration gives (an
-/// extension's own, the text of a definition's part ([`DefinitionText`]), or
-/// the files of an output ([`ArtifactSet`])) whatever the order of the
+/// extension's own, the text of a definition's part ([`DefinitionText`]), the
+/// files of an output ([`ArtifactSet`]), the content of a piece ([`Piece`]), or
+/// the identities of labels ([`WriteType::LabelIdentities`],
+/// [`WriteType::TargetIdentities`])) whatever the order of the
 /// table's declaration and the stage's in `register`, as for a lowering
 /// rule's reads. The declaration and the needs were read in the first round.
 struct StageFinalizer {

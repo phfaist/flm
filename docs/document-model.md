@@ -234,8 +234,8 @@ Two facts about that ordering are easy to get wrong:
 A fragment is one piece of source as the parser delivered it (its tree, its source,
 its parse diagnostics); a tree is one placement of a fragment's node tree in a
 document, numbered by the document's arena; a document is its content (the tree
-arena, the traversal list and the resolution map) and the option values bound on it,
-and nothing else.
+arena, the traversal list and the resolution map), the option values bound on it and
+the diagnostics of its assembly, and nothing else.
 
 A [`Fragment`](crate::model::doc::Fragment) also records how the content at its top
 level is laid out ([`FragmentLayout`](crate::model::doc::FragmentLayout): as blocks, as
@@ -246,7 +246,9 @@ source comments included, so a tool can recover the author's own text from it.
 
 A [`Doc`](crate::model::doc::Doc) is its content
 ([`DocContent`](crate::model::doc::DocContent)) together with the option values bound
-when it was assembled. The content has exactly three parts:
+on it and the diagnostics of its assembly. A program makes one with
+[`make_doc`](crate::core::assembly::make_doc) (see [making a
+document](#making-a-document)). The content has exactly three parts:
 
 - the **tree arena** — every placement of a fragment, numbered with a `TreeId` in the
   order it was added;
@@ -262,10 +264,11 @@ it adds a placement of a fragment to the arena, and lists that tree for traversa
 [`DocContent::add_tree`](crate::model::doc::DocContent::add_tree) adds a tree without
 listing it, for a tree the walk should reach through a node that places it instead; a
 tree that is neither listed nor placed by a node belongs to the document but is never
-walked. No element of the standard features places a tree through the resolution map
-directly; a program embedding the library uses it to assemble a document from several
-fragments, and an `\input` of a file that opens with a heading uses it (see
-[documents of several files](#documents-of-several-files)).
+walked. A program embedding the library uses the resolution map to build a document
+from several fragments. The library uses it for the tree of an `\input` of a file that
+opens with a heading (see [documents of several files](#documents-of-several-files)),
+and for a tree that a feature places at a use of one of its commands (see [making a
+document](#making-a-document)).
 
 A document has no structure of its own beyond those three parts: no front matter, no
 chapters, no named parts. The structure of a document comes from the headings in its
@@ -292,7 +295,7 @@ the same code.
 ```rust
 use std::sync::Arc;
 
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::lang::{
     FlmOrigin, FlmSource, LangInputs, ParseOptions, build_language, parse_fragment,
 };
@@ -318,8 +321,7 @@ assert_ne!(first, second);
 // The walk is document order; here it is the traversal list.
 assert_eq!(content.walk_trees().collect::<Vec<_>>(), [first, second, third]);
 
-let doc = Doc::new(content);
-assert_eq!(doc.content().len(), 3);
+assert_eq!(content.len(), 3);
 ```
 
 ### Documents of several files
@@ -365,25 +367,126 @@ definition's template does not use the argument or body that holds the command, 
 placed tree is removed with it, like any other text of that argument: the run's trees
 are the trees its walk reaches, and nothing of the file is written or reported.
 
+### Making a document
+
+A program makes a [`Doc`](crate::model::doc::Doc) with
+[`make_doc`](crate::core::assembly::make_doc)`(content, options, registry)`. Its three
+arguments are the content that holds the author's trees (built by
+[`assemble`](crate::model::assemble::assemble) or tree by tree), the option values set
+on the document, and the registry from which the plans that run the document are built.
+`make_doc` is the only way to make a `Doc`. It runs the *assembly stages* of the
+registry, so every document holds the trees that the features of its registry add to
+it.
+
+An **assembly stage** ([`AssemblyStage`](crate::core::assembly::AssemblyStage)) is a
+stage that a feature registers
+([`FeatureBuilder::assembly_stage`](crate::core::registry::FeatureBuilder::assembly_stage))
+and that adds trees to a document when the document is made, before any run. No plan
+schedules it, and it does not run over a [synthesized value](#synthesized-values). An
+assembly stage reads the registry and the uses of the placing commands that its
+declaration lists (below). It reads no tree of the document, no option value and no
+table. It returns each tree that it adds as a finished
+[`Fragment`](crate::model::doc::Fragment), with one of three positions:
+
+- before the author's trees
+  ([`Position::Before`](crate::core::assembly::Position::Before));
+- after the author's trees
+  ([`Position::After`](crate::core::assembly::Position::After));
+- at one use of a placing command
+  ([`AssemblyOut::place`](crate::core::assembly::AssemblyOut::place)).
+
+`make_doc` runs the assembly stages in the order in which the registry keeps them: the
+order of their features, and the stages of one feature in the order in which the
+feature registers them
+([`FlmRegistry::assembly_stages`](crate::core::registry::FlmRegistry::assembly_stages)).
+The walk visits the trees added before the author's trees, in the order of their
+stages, then the author's trees, then the trees added after them, in the order of their
+stages. A tree that an assembly stage adds is a tree of the document in every respect:
+the rewrite stages run over it, its nodes are reference points, and its headings are
+numbered in the order of the walk and listed in the table of contents. An added tree
+takes an identifier after the author's trees, whatever its position, so the author's
+trees keep the identifiers that the content gave them. The first tree of the walk is
+therefore not always a tree of the author: with the standard features, it is the tree of
+the table of contents.
+
+A **placing command** is a command whose node places a tree of the document, as the
+node of the `\input` command of a heading input does ([`crate::lang::placing`]). A
+feature declares one with [`crate::stdlib::placing`], from the command's arguments and
+a function that reads, from the arguments of a use, what the assembly stage needs. A
+**site** ([`Site`](crate::core::assembly::Site)) is one use of a placing command in one
+of the author's trees. The parser gives the node of every use the mark of a placing
+node ([`is_placing`](crate::lang::placing::is_placing)). `make_doc` collects the sites
+in the order in which the walk of the author's trees, as parsed, reaches them, and
+gives each assembly stage the sites of the placing commands that its declaration lists
+([`AssemblyDecl::placing_command`](crate::core::assembly::AssemblyDecl::placing_command)).
+Exactly one assembly stage of a registry lists each placing command: the build of the
+registry fails for a placing command that no stage lists
+([`BuildError::PlacingCommandWithoutStage`](crate::core::registry::BuildError::PlacingCommandWithoutStage))
+and for one that two stages list
+([`BuildError::PlacingCommandTwoStages`](crate::core::registry::BuildError::PlacingCommandTwoStages)).
+
+An assembly stage places at most one tree at a site. The node of a placing command is a
+block, and every output writes the placed tree there (`flm.pres.subtree`), as it does
+for a heading input. At a site where the stage places no tree, the command writes
+nothing; when this is a fault, the stage reports an error at the command
+([`AssemblyOut::error_at`](crate::core::assembly::AssemblyOut::error_at)). A placing
+command follows the rules of the `\input` command of a heading input:
+
+- It is refused in a user definition
+  ([`PlacingInDefinition`](crate::lang::placing::PlacingInDefinition)): the template of
+  a definition is copied at each use, and a tree is placed once.
+- A copy of its node that an expansion makes places nothing, and the run reports the
+  copy (`flm.run.placed-twice`).
+- When a rewrite removes the node of a site, the tree placed there is removed with it.
+
+A use of a placing command outside the author's trees is not a site, and places
+nothing. It is reported as an error
+([`PlacingOutsideDocument`](crate::lang::placing::PlacingOutsideDocument)): a use in a
+tree that an assembly stage adds, and a use in a synthesized value, such as a text of
+the document's metadata that `\metadata` shows.
+
+The document keeps the diagnostics of its assembly
+([`Doc::assembly_diags`](crate::model::doc::Doc::assembly_diags)): those that the
+assembly stages report, and those that `make_doc` reports about them, such as a second
+tree for one site ([`TwoTreesAtSite`](crate::core::assembly::TwoTreesAtSite)). Every run
+of the document reports them after the diagnostics of the parse
+([`Run::diagnostics`](crate::core::run::Run::diagnostics)), and its error gate counts
+them.
+
 ### The document's metadata
 
-A document's **metadata** — its title, its authors, its date, and any other key its
-author writes there — is not part of its trees: it is one of the option values bound
-on the document, [`DocMeta`](crate::stdlib::features::metadata::DocMeta), which the
-standard feature `metadata` declares. The title, the date and each author's name,
-affiliations and notes are FLM text, parsed as inline content when the document is
-processed, each as a source of its own named after the file it was written in, so that
-a problem in it is reported at its place there; an author's email address is a plain
-text. The title, the authors and the date each become a
+A document's **metadata** — its title, its authors, its date, its abstract, and any other
+key its author writes there — is not part of its trees: it is one of the option values bound on the
+document, [`DocMeta`](crate::stdlib::features::metadata::DocMeta), which the standard
+feature `metadata` declares. It holds the metadata as data: each key with its value as
+written. A key may be declared as a *field*, with the JSON Schema of its value
+([`fields`](crate::stdlib::features::metadata::fields)), and the value of a field is
+checked against its schema when the metadata is read. A text at a node of a field's schema
+marked `markup` is FLM text: the title, the date, the abstract and each author's name,
+affiliations and notes, and the texts so marked in the other fields. The stage
+`flm.metadata.parse` parses each such text when the document is processed, as inline
+content or as blocks, as its field states, each as a source of its own named after the
+file it was written in, so that a problem in it is reported at its place there. It writes
+the parsed trees to the table `flm.metadata.parsed`
+([`ParsedMetadata`](crate::stdlib::features::metadata::ParsedMetadata)), from the path of
+each text to its tree; these trees are not trees of the document. An author's email
+address is a plain text. The title, the authors, the date and the abstract each become a
 [piece](crate::core::piece::Piece), a document-level synthesized value that a backend
-places before the content: `flm.metadata.title`, `flm.metadata.author` and
-`flm.metadata.date`. The authors piece holds one node per author, and an author's node
-holds its name, each affiliation, its email address and each note, each a node of its
-own; each affiliation's node carries the affiliation's number among the document's
-distinct affiliations. A document with no metadata places none of the pieces. The
-library keeps every other key of the metadata and of an author as data and does not
-show it. See [the document's metadata](crate::guide::embedding#the-documents-metadata)
-for setting it.
+places before the content: `flm.metadata.title`, `flm.metadata.author`,
+`flm.metadata.date` and `flm.metadata.abstract`. The authors piece holds one node per
+author, and an author's node holds its name, each affiliation, its email address and each
+note, each a node of its own; each affiliation's node carries the affiliation's number
+among the document's distinct affiliations. A document with no metadata places none of the
+pieces. The library keeps every other key of the metadata and of an author as data. These
+four fields and pieces are default entries of the feature's settings, which can change or
+remove them and declare others
+([`template_pieces`](crate::stdlib::features::metadata::template_pieces)). A value of the
+metadata is shown only through such a piece, through a piece that another feature builds,
+and through the command `\metadata{path}`
+([`show`](crate::stdlib::features::metadata::show)). The rule of that command shows the
+value as a synthesized value (see [Synthesized values](#synthesized-values) below), copied
+from the parsed tree, so the text shown is never content of the document. See [the
+document's metadata](crate::guide::embedding#the-documents-metadata) for setting it.
 
 ## Sources and spans
 
@@ -518,9 +621,10 @@ Because the store belongs to the run and not to the document, one document may b
 through several plans — checked, then rendered to two formats — without anything about
 the document depending on which plan is running.
 
-A table is serialized as plain data for inspection through
-[`Table::project`](crate::core::data::table::Table::project); the `flm dump` command
-and the tests read that serialized form. Addresses inside a table
+A table is serialized as plain data through
+[`Table::project`](crate::core::data::table::Table::project); the `flm dump` command,
+the tests, the stages of extensions and the compose templates that list the table in
+their description read that serialized form. Addresses inside a table
 are written through the helpers of [`crate::dump::project`] rather than by hand, so
 that every serialized table uses the same notation.
 
@@ -571,8 +675,11 @@ Two rules follow, and both are requirements on code that stores computed data:
   ([`PieceClass::DocumentFact`](crate::core::data::table::PieceClass)) is refused when
   it comes from a synthesized value, with
   [`StoreError::DocumentFactInValue`](crate::core::data::store::StoreError::DocumentFactInValue).
-- **A table serialized for inspection writes a stored synthesized value out in full,
-  never as its identifier**, since that identifier would mean nothing to a reader.
+- **A table serialized as plain data writes a stored synthesized value itself, never its
+  identifier**, since that identifier would mean nothing to a reader. The table writes
+  the value through [`ProjectCx::tree`](crate::core::data::table::ProjectCx::tree). The
+  `flm dump` command and the tests then read the value in full, and a stage of an
+  extension or a compose template reads its plain text.
 
 A synthesized value has not been through any of the work the document's own trees went
 through, so a consumer that renders one must first bring it up to date. That work is
@@ -583,20 +690,22 @@ describes it.
 
 ## The whole model, end to end
 
-The example below parses a source into a fragment, places the fragment in a document,
-runs a plan over the document, and reads one computed table and the rendered output
-back:
+The example below parses a source into a fragment, makes a document of the fragment
+([`make_doc`](crate::core::assembly::make_doc)), runs a plan over the document, and
+reads one computed table and the rendered output back:
 
 ```rust
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::model::addr::TreeId;
 use flm_core::model::aspects::Label;
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text::TEXT_DOCUMENT;
 use flm_core::stdlib::features::refs::LABELS;
 use flm_core::stdlib::{self, StdlibConfig};
@@ -619,7 +728,7 @@ let fragment = parse_fragment(
 
 let mut content = DocContent::new();
 let tree = content.place(Arc::new(fragment));
-let doc = Arc::new(Doc::new(content));
+let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 assert_eq!(tree, TreeId::tree(0));
 
 let plan = Arc::new(Plan::for_workflow(&registry, "text", &Overrides::none())?);
@@ -633,7 +742,7 @@ assert!(run.frozen_tree(tree).is_some());
 let labels = run.table(LABELS)?.expect("the workflow scans labels");
 let point = labels
     .by_label
-    .get(&Label::parse("sec:intro").expect("a well-formed label"))
+    .get(&Label::parse("sec:intro").expect("a well-formed label").into())
     .expect("the heading carries it");
 assert_eq!(point.addr.tree, tree);
 

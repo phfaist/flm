@@ -36,6 +36,7 @@ mod rows;
 use std::sync::Arc;
 
 use flm_core::core::artifact::ArtifactSet;
+use flm_core::core::assembly::make_doc;
 use flm_core::core::data::table::TableHandle;
 use flm_core::core::plan::{workflow_request, Overrides, Plan, PlanRequest};
 use flm_core::core::registry::{FlmRegistry, PackageEntry, PackageFactory};
@@ -43,7 +44,7 @@ use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::aspects::{Referenceable, Sectioning};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::{html, text};
 use flm_core::stdlib::features::compose::{stage_name, ComposeOptions, TemplateChoice};
@@ -82,7 +83,7 @@ fn run(registry: &Arc<FlmRegistry>, request: &PlanRequest, source: &str) -> Run 
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Arc::new(Plan::build(registry, request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }
@@ -113,6 +114,17 @@ fn rows_3_9_and_10_a_rule_s_body_points_and_sectioning() {
     assert_eq!(toc_entries(&registry, "\\rowsbox{Intro} text \\rowsbox{More}"), [(2, true), (2, true)]);
     // The aspect `attach` added: level 3, the trait's default title (none).
     assert_eq!(toc_entries(&registry, "\\rowspart{Intro}"), [(3, false)]);
+}
+
+/// A rule of a Rust extension reads the declared key of its key-value argument,
+/// whose value is nodes of the document, which the standard rules lower.
+#[test]
+fn a_rule_lowers_the_value_of_a_key_of_its_key_value_argument() {
+    let registry = registry("keyvals");
+    assert!(build_diagnostics(&registry).is_empty(), "{:?}", build_diagnostics(&registry));
+    let (text, diagnostics) = text_of(&registry, "\\begin{enumerate}\\item\\label{item:a} \\rowsplot[draft, alt={Rise, then \\ref{item:a}}]\\end{enumerate}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(text.contains("Rise, then Item\u{a0}1"), "{text}");
 }
 
 #[test]
@@ -264,4 +276,17 @@ fn a_value_contributed_first_to_a_slot_is_read_back_by_a_stage() {
     let ran = run(&registry, &PlanRequest::new().demand(rows::READ), "One tree.");
     assert!(common::diagnostics(&ran).is_empty(), "{:?}", common::diagnostics(&ran));
     assert_eq!(ext_items(&ran, rows::READ), [json!({ "values": [{ "k": [1, 2] }] })]);
+}
+
+#[test]
+fn a_stage_in_rust_reads_a_resolution_and_a_record_through_the_typed_interface() {
+    let registry = registry("tables");
+    let source = "\\section{One}\\label{sec:one}\n\nSee \\ref{sec:one}, \\ref{sec:none} and \\ref{item:a}.\n\n\\begin{enumerate}\\item\\label{item:a} x\\end{enumerate}";
+    let ran = run(&registry, &PlanRequest::new().demand(rows::ASKED), source);
+    assert_eq!(common::identifiers(&ran), ["flm.refs.unresolved"], "{:?}", common::diagnostics(&ran));
+    let asked = ext_items(&ran, rows::ASKED);
+    let heading = json!({ "href": "#sec-one", "content": "One", "number": null, "record": ["\\section", ["sec:one"], null] });
+    assert_eq!(asked[..2], [heading, json!({ "unresolved": "none" })]);
+    assert_eq!((&asked[2]["href"], &asked[2]["number"][1]), (&json!("#item-a"), &json!(1)), "{asked:?}");
+    assert_eq!((&asked[2]["record"][1], &asked[2]["record"][2]), (&json!(["item:a"]), &asked[2]["number"][0]), "{asked:?}");
 }

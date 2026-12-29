@@ -22,7 +22,8 @@
 //! - an element declaration ([`ElementDef`]): an element together with the
 //!   syntax it is written in (macro, environment or special character sequence),
 //!   its arguments, its body, and the parsing modes it is available in (text
-//!   mode unless it lists its modes, [`ElementDef::modes`]);
+//!   mode unless it lists its modes, [`ElementDef::modes`]), or an element that
+//!   no document writes ([`SyntaxDef::Synthesized`], [`SyntaxDef::Unwritten`]);
 //! - a fallback ([`FallbackDef`]): what a macro or an environment that no
 //!   declaration defines means, in the parsing modes the fallback lists;
 //! - a scoped package ([`ScopedPackageDef`]): a set of element declarations
@@ -43,8 +44,8 @@
 //! mode, the scoped packages and the state events ([`ArgDef::events`],
 //! [`BodyDef::events`]) become the parsing state the parser reads under, the
 //! specification carries, for the [block-structure
-//! pass](crate::lang::rewrites::blocks), each argument's layout and whether its
-//! content must be [movable](ArgDef::movable()) ([`ArgRecord`]), and an
+//! pass](crate::lang::rewrites::blocks), each argument's layout, its mode and whether
+//! its content must be [movable](ArgDef::movable()) ([`ArgRecord`]), and an
 //! argument or a body declared
 //! with an opaque wrapper ([`ArgDef::opaque_wrapper`],
 //! [`BodyDef::opaque_wrapper`]) has what the parser read placed under a group
@@ -90,6 +91,13 @@
 //! - [`field`] — reading a field node by its name, and the element of a field
 //!   that a scoped package declares; a field is a macro that a construct
 //!   absorbs as data, such as the `\label` written after a heading.
+//! - [`keyvals`] — reading a key-value argument or a comma-separated argument
+//!   of a node, given by its name, as the list that the parser recorded
+//!   ([`key_vals_argument`]), and the check of the keys of a key-value argument
+//!   ([`UnknownKey`]).
+//! - [`value_reader`] — the values that the arguments of a use give to the template
+//!   of a user definition, for the kinds of arguments whose value is not content
+//!   ([`ArgumentValueReader`]).
 //! - [`specs`] — the FLM specification types, the language's own specifications
 //!   for unknown macros and environments, and [`resolve_element`].
 //! - [`packages`] — [`mint_packages`] and its result [`MintedProviders`]: the
@@ -106,10 +114,12 @@
 pub mod codes;
 pub mod decl;
 pub mod field;
+pub mod keyvals;
 pub(crate) mod opaque;
 pub mod packages;
 pub mod parsers;
 pub mod specs;
+pub mod value_reader;
 
 pub use codes::{
     arg_def_from_code, deserialize_arg_list, ArgCode, ArgCodeError, ArgCodeProblem, ArgData,
@@ -118,20 +128,26 @@ pub use codes::{
 pub use decl::{
     ArgDef, ArgLayout, BodyDef,
     BodyLayout, CallableKind, ElementDef, FallbackDef, FallbackKind, OverrideDef,
-    ScopedPackageDef, SyntaxDef, TackOnField,
+    KeyValsKey, ScopedPackageDef, SyntaxDef, TackOnField,
 };
 pub use parsers::{
     ArgStdKind, DefinitionShape, FlmArgumentParser, FlmBodyParser, IntoFlmArgumentParser,
     IntoFlmBodyParser,
 };
 pub use field::{field_element, field_name, is_field_named};
+pub use keyvals::{key_vals_argument, KeyValsError, UnknownKey};
+pub(crate) use keyvals::{has_key_known_at_use, unknown_keys};
 pub use packages::{
-    mint_packages, ClashKind, FlmFallbackProvider, MintError, MintedProviders, Symbol,
+    mint_packages, ClashKind, FlmFallbackProvider, MintError, MintedProviders, Symbol, TemplateTextCommand,
     FALLBACK_PACKAGE_NAME, FALLBACK_PROVIDER_NAME, FIELDS_PACKAGE_NAME, LANGUAGE_OWNER,
+    UNWRITTEN_PACKAGE_NAME,
 };
+pub(crate) use packages::mint_unwritten;
 pub use specs::{
-    arg_is_movable, arg_layout_of, body_def_of, is_math_text_command, reads_text_in_math,
-    resolve_element, ArgRecord, FlmCallable, FlmEnvironment,
+    arg_is_key_vals, arg_is_movable, arg_layout_of, body_def_of, is_key_vals_value,
+    is_math_text_command, reads_text_in_math, resolve_element, ArgRecord, FlmCallable,
+    FlmEnvironment,
     FlmPresentationSpec,
     FlmSynthesizedSpec, FlmUnknownEnvironmentBehavior, FlmUnknownMacroSpec, UnmintedSpec,
 };
+pub use value_reader::{ArgumentValueError, ArgumentValueReader};

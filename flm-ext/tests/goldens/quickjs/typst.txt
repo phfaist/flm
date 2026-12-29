@@ -26,6 +26,6 @@ defined: A term and its definition.
 A footnote¹ and a term defined.
 
 Footnotes
----------
+=========
 
 ¹ the note

@@ -167,7 +167,9 @@ pub trait Node<'t>: NodeCore<'t> {
     /// the payload of a presentation node, as its projection in JSON form
     /// (the shapes the [presentation elements' module](crate::api::stdlib::backends::pres)
     /// lists, or the value a rule staged for an element declared with a data
-    /// payload). `None` for a node without a payload. What differs: data, not
+    /// payload), or the data of a node of a value that a synthesized piece of
+    /// [`copy_pieces_into_value`](crate::api::lang::copy::copy_pieces_into_value)
+    /// carried. `None` for a node without a payload. What differs: data, not
     /// the payload's type.
     ///
     /// # Errors

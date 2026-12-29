@@ -214,15 +214,21 @@
 //! the failure's kind and data, its text followed by theirs); only after an
 //! exceeded limit, which discards the instance, do they not run.
 //!
-//! A call of the extension API is answered only from a feature's `register`
-//! or from a handler that `register` declared, while that call is the
-//! innermost handler call of the extension running on the thread. Made
-//! elsewhere (at a module's top level, in the default export, or while an
-//! instance is created inside a handler call of another extension, whose
-//! frame is then the innermost one), it throws "the extension `S` must ACT
-//! from a feature's `register` or from a handler that `register` declared",
-//! ACT naming the call ("call `chars` of the extension API"). Importing a
-//! module of `flm:` and writing to `console` are not such calls.
+//! A script may call the extension API wherever its code runs: in a handler,
+//! and while the extension loads, at a module's top level and in the default
+//! export, in the loading instance and in every other. The load of an instance
+//! is one call, from the evaluation of the first module to the last queued
+//! promise job, with an object table of its own: an object that the API answers
+//! during the load is valid until the load returns, and a handler that uses it
+//! gets the error of any object kept beyond its call (rule 4). The data that the
+//! API answers may be kept: a text, a list, an `ArgDef`, a `Definition`. The
+//! load receives no object, so what needs one that only a handler receives (a
+//! node, a registry, a builder) is reached in a handler alone. An object that
+//! FLM calls later belongs to the registration of a feature, and so does the
+//! constructor that takes one: `new LoweringRule`, `new PieceDecl`,
+//! `new PieceCommand`, `ElementSpec.with` with a handler aspect, and
+//! `element_def_with` are called while the feature's `register` runs, or a
+//! finalizer that it registered.
 //!
 //! An instance is kept on its thread for as long as its extension is held:
 //! by the registry, the factories and the handlers of the load that made it.
@@ -243,8 +249,9 @@
 //!    listed below ([The API modules](#the-api-modules)).
 //! 2. **A struct or enum of plain data** (`StageDecl`, `Needs`, `ArgDef`,
 //!    `BodyDef`, `ElementSpec`, `ElementDef`, `FallbackDef`, `Definition`,
-//!    `RewriteDecl`, `BackendDef`, `OutputDef`, `ArtifactId`, `Artifact`) is
-//!    a class whose `toJSON()` answers the value's JSON shape. `X::new(a, b)`
+//!    `RewriteDecl`, `AssemblyDecl`, `PlacingCommand`, `BackendDef`,
+//!    `OutputDef`, `ArtifactId`, `Artifact`) is a class whose `toJSON()`
+//!    answers the value's JSON shape. `X::new(a, b)`
 //!    is `new X(a, b)`; a builder method keeps its name and answers the same
 //!    instance:
 //!    `new StageDecl("wc.count", Effect.Compute, Scope.PerTree).writes("wc.words")`.
@@ -279,12 +286,14 @@
 //!    and nothing else; every method of the Rust trait is a method of the
 //!    class, with the same name and arguments:
 //!    `node.argument_content_nodes_named("text")`. An instance is valid for
-//!    the handler call that received it, while that call is the innermost one
-//!    running; kept and used later (or by a nested hook), every method throws
+//!    the call that received it (a handler call, or the load), while that call is
+//!    the innermost one running; kept and used later (or by a nested hook), every method throws
 //!    `FlmError` of kind `"stale_handle"`. An expansion hook therefore reaches
 //!    its definition through `cx.definition()`, not through a `UserDefinition`
 //!    made in `register`, whose object belongs to that call:
-//!    `cx.definition().variant_for_use(node)`. Such an instance writes itself
+//!    `cx.definition().variant_for_use(node)`. An associated function of such a
+//!    type that is not a constructor is a static method of the class:
+//!    `DefinitionData.entry_schema()`. An instance writes itself
 //!    as `{"@handle": { kind, call, index }}` when it crosses back to Rust.
 //!
 //!    **A durable object** is the one exception: a template language
@@ -307,28 +316,39 @@
 //!    `compile_template_with` with an equal specification answers the same
 //!    token without compiling the text again. Only a call that has the
 //!    feature's table can use a durable object: the builder, a stage's
-//!    context, an expansion hook's expander, a rule's lowerer, and a
-//!    late-initialization hook's language; an aspect handler (rule 7) has
-//!    none.
+//!    context, an assembly stage's context, an expansion hook's expander, a
+//!    rule's lowerer, and a late-initialization hook's language; an aspect
+//!    handler (rule 7) has none.
 //! 5. **A method generic over a type** takes the registered name:
 //!    `cx.get("flm.blocks.structured")`.
 //! 6. **A free function** is exported by its module and called directly:
-//!    `chars_text(nodes)`, `element_name_under("wc", definition)`.
+//!    `chars_text(nodes)`, `element_name_under("wc", definition)`. One that
+//!    takes the builder (`placing_command(b, command)`) sends nothing in a
+//!    rehearsal, as the builder's own methods.
 //! 7. **A trait an extension implements** (`Stage`, `Expand`, `Lower`,
-//!    `RewriteStage`) is a plain object with the trait's methods, passed where
-//!    Rust passes an `Arc<dyn Trait>`: `b.stage({ decl() {…}, needs() {…}, run(cx, out) {…} })`,
+//!    `RewriteStage`, `AssemblyStage`) is a plain object with the trait's
+//!    methods, passed where Rust passes an `Arc<dyn Trait>`:
+//!    `b.stage({ decl() {…}, needs() {…}, run(cx, out) {…} })`,
 //!    `b.rewrite_stage({ decl() {…}, needs() {…}, restage(node, cx, rs) {…} })`,
+//!    `b.assembly_stage({ decl() {…}, assemble(cx, out) {…} })`,
 //!    `new ElementSpec("wc.badge").with({ Expand: hook })`,
 //!    `ud.element_def_with(owner, name, hook)`. A stage object may leave out
 //!    `needs` (it then needs nothing); an expansion hook
 //!    `{ expand(node, cx, xp) {…} }` may leave out `policy` (it is then
 //!    `"per-plan"`); a rewrite stage object may leave out `needs` likewise.
 //!    A rule's body `{ lower(node, cx, lw) {…} }` is passed to
-//!    `new LoweringRule(name, element, decl, body, mark)`; a backend's emit
+//!    `new LoweringRule(name, element, decl, body, mark)`; the object that
+//!    builds a piece's node, `{ build(registry) {…} }`, to
+//!    `new PieceDecl(name, element, place, node, docs)` (the mirror of
+//!    `PieceDecl::tree`); the object of a command that places pieces,
+//!    `{ shows(record, registry, use) {…} }`, to
+//!    `new PieceCommand(element, command, args, shows)`; a backend's emit
 //!    and final stages, stage objects as `b.stage` takes them, to
-//!    `new BackendDef(name, native, lowering, emit, final_stage)`. `run`
-//!    answers nothing; `expand` answers an `Expansion`, `lower` a `Lowering`,
-//!    `restage` a `Restage`; a thrown value is the handler's failure. A
+//!    `new BackendDef(name, native, lowering, emit, final_stage)`. `run` and
+//!    `assemble` answer nothing, and so does `shows`; `expand` answers an
+//!    `Expansion`, `lower` a `Lowering`, `restage` a `Restage`, `build` a
+//!    `Fragment`; a thrown value is the handler's
+//!    failure. A
 //!    citation provider (`CitationProvider`) and a template module
 //!    (`TemplateModule`) are such objects too, given to `b.contribute_to` or
 //!    `b.peer_slot`; the Rust method `name()` of these two traits is a
@@ -360,7 +380,30 @@
 //!    language is built, with the built language and a `diags` whose
 //!    `push(diagnostic)` adds to the registry's build diagnostics (rule 11);
 //!    `b.finalizer({ finalize(b) {…} })`, called in the build's second
-//!    round with a builder of that round.
+//!    round with a builder of that round. A placeholder function is a
+//!    function: `b.placeholder_function(name, docs, (given, family) => …)`,
+//!    called at each use of a template that names it, with the values of its
+//!    references as positional parameters, in the order written
+//!    ([`TemplateValue`](crate::api::lang::rewrites::userdefs::TemplateValue):
+//!    `null`, a boolean, a number, a string, an array, an object, or a
+//!    `Nodes` for content), and lent nothing else. It answers a value of the
+//!    same types, or a `Node`, the content of this one node;
+//!    `undefined` counts as `null`, and a function, a symbol, a
+//!    BigInt, a number that is not finite or an object of a class (a `Map`, a
+//!    `Date`, a promise) fails the call. An array is always a list, and each item a
+//!    value: an array of nodes (`[...content].filter(…)`) is a list of contents, which a
+//!    template can test, loop over, and give to an argument that is a list
+//!    (`\ref{#[f]{a}}`), but cannot write as a whole
+//!    (`flm.userdefs.unwritable-value`). `Nodes.from([a, b])` (rule 9) joins nodes and
+//!    `Nodes` into one content. An empty `Nodes` in the answer, alone or inside
+//!    an array or an object, stays content when the function received content: a
+//!    function that receives this value later receives a `Nodes` without a node.
+//!    Where the function received no content, and in a value given to
+//!    `ValueBindings`' `with_value` or `ExtraValues`' `value`, content without a node is the
+//!    empty text, which a placeholder function receives as a string. These two methods take
+//!    the same values as a function answers, and refuse the same ones;
+//!    `xp.argument_values(site, variant)` answers the values of a definition's arguments in
+//!    the form in which a function receives them.
 //! 8. **`Result<T, E>`** is `T`, or a thrown `FlmError`: `error.kind` is the
 //!    `ExtError` variant's name (`"handler"`, `"stale_handle"`,
 //!    `"argument"`, `"name_outside_extension"`, `"value"`, `"core"`,
@@ -368,9 +411,10 @@
 //!    what the queued jobs met, the failure's own), `error.message` its text,
 //!    `error.data` its [`data`](crate::ExtError::data) map: `read_chars(nodes)`
 //!    over a node that is not characters throws kind `"core"` with that node's
-//!    index in its tree (not its position in `nodes`) at
-//!    `error.data.data.node`. A handler may catch it; uncaught, the handler
-//!    fails and the diagnostic's data holds it under `data.flm_error`.
+//!    address at `error.data.data.addr`, `null` in a handler whose nodes have
+//!    no address (an expansion hook's, for example). A handler may catch it;
+//!    uncaught, the handler fails and the diagnostic's data holds it under
+//!    `data.flm_error`.
 //! 9. **`Option<T>`** is `T` or `null`. A `Vec<T>` is an array; a tuple is an
 //!    array of its elements. Two kinds of object stand for the collections
 //!    whose length can grow with the document; each is one handle, whose
@@ -387,9 +431,13 @@
 //!      `content`, …) is a `Nodes`, a *sequence* with `len()`, `is_empty()`,
 //!      `get(i)` and a `for … of` that can be repeated. A list of staged nodes
 //!      (`lw.lower_body(cx, node)`, `rs.restage_subtree(node)`, …) is a
-//!      `StagedNodes`, and the rows of an extension's table (`items()`) are a
-//!      `Rows`, both sequences of the same form. A sequence is not an array:
-//!      `[...nodes]` makes an array, with one object per node.
+//!      `StagedNodes`, the rows of an extension's table (`items()`) are a
+//!      `Rows`, the sites of an assembly stage (`cx.sites()`) are a `Sites`,
+//!      the records of the reference points (`refpoints.records()`) are a
+//!      `RefPointRecords`, and the reference sites of a document with their
+//!      resolutions (`resolutions.sites()`) are a `SiteResolutions`, all
+//!      sequences of the same form. A sequence is not an array: `[...nodes]`
+//!      makes an array, with one object per node.
 //!
 //!    What takes several nodes (`chars_text`, `lw.lower_nodes`, …) takes a
 //!    `Nodes`, or a *joined list*, an array of nodes and `Nodes` joined in
@@ -399,11 +447,21 @@
 //!    crosses as its handle, whatever its length, and its items never
 //!    become objects of the engine:
 //!    `Lowering.Emit([lw.text(cx, "["), lw.lower_body(cx, node), lw.text(cx, "]")])`.
+//!
+//!    A `Nodes` can also be built and extended: `Nodes.from(items)` joins the
+//!    items, each a `Node` or a `Nodes`, `push(node)` appends a node, and
+//!    `push_all(nodes)` the nodes of a `Nodes`. The script keeps the parts, so these
+//!    methods, `len()` and `is_empty()` make no call into Rust; `get(i)` and
+//!    `for … of` call it for the nodes of a sequence that Rust answered. The result
+//!    is taken wherever a `Nodes` is, and joins what must be one content of a value
+//!    of a template (rule 7).
 //! 10. **Values are JSON.** Every argument and result crosses as JSON text: a
 //!     number must be an integer (`1.5` is refused with kind `"value"`); an
 //!     `undefined` inside data is left out, as `JSON.stringify` does (write
 //!     `null` for "no value"); a map key must not begin with `$` nor be
-//!     `@handle`. Bytes (`b.digest_input(bytes)`) are a content, as an
+//!     `@handle`. A value of a template (rule 7) is not under these limits: it holds any
+//!     finite number and any map key. A JSON Schema, which a settings declaration holds
+//!     and `DefinitionData.entry_schema()` answers, has the keys `$ref` and `$defs`. Bytes (`b.digest_input(bytes)`) are a content, as an
 //!     artifact's (`flm:core/artifact`): a string (its UTF-8 bytes),
 //!     `{ text }`, or `{ base64 }` (bytes of any kind).
 //! 11. **A diagnostic** a handler reports is the plain object
@@ -468,12 +526,44 @@
 //! `{ projection }`, a standard table written as data; `{ counters }`, the
 //! numbering feature's counter table `flm.counters`, an object with the
 //! methods of [`Counters`](crate::api::stdlib::features::numbering::Counters)
-//! (`record(point)`, `format(point, options)`); and `{ anchors }`, the
-//! references feature's anchors table `flm.anchors`, an object with the
-//! method [`Anchors::id`](crate::api::stdlib::features::refs::Anchors::id).
+//! (`record(point)`, `format(point, options)`); `{ refpoints }`, the table
+//! of the reference points `flm.refpoints`, an object with the methods of
+//! [`RefPoints`](crate::api::stdlib::features::refpoints::RefPoints)
+//! (`point(point)`, and in a stage `records()`, `in_document_order()`,
+//! `of_tree(tree)`); `{ anchors }`, the references feature's anchors table
+//! `flm.anchors`, an object with the method
+//! [`Anchors::id`](crate::api::stdlib::features::refs::Anchors::id);
+//! `{ resolutions }`, the references feature's table of the resolved
+//! references `flm.refs.resolutions`, an object with the methods of
+//! [`RefResolutions`](crate::api::stdlib::features::refs::RefResolutions)
+//! (`site(site)`, and in a stage `sites()`);
+//! and `{ metadata }`, the metadata feature's table of the parsed texts
+//! `flm.metadata.parsed`, an object with the methods of
+//! [`ParsedMetadata`](crate::api::stdlib::features::metadata::ParsedMetadata)
+//! (`value_at(path)`, `text(path)`). A stage's `cx.get(name)` answers the
+//! same forms. The tables of the labels (`flm.labels`,
+//! `flm.refs.label-identities`, `flm.refs.target-identities`) have the form
+//! `{ projection }`; a stage may write the last two, to decide which mentions
+//! are the same label (see [a rule for the identities of
+//! labels](crate::api::stdlib::features::refs#a-rule-for-the-identities-of-labels)).
 //! A point is written `{ addr, index }`: the address of a node (`lw.addr()`
 //! for the node the rule lowers) and the point's index among its reference
-//! points. `lw.lang()` answers the built language, from which
+//! points. A reference site is written in the same form, its index among the
+//! targets of the reference that have the form `type:label`: a stage that
+//! holds a reference node at the address `addr` asks for its resolution with
+//! `cx.get(REF_RESOLUTIONS).resolutions.site({ addr, index: 0 })`, which is
+//! `null` where the reference has no such target. A rule asks in the same way,
+//! for the nodes of every tree of the document, and gets the same answer in
+//! every round of the lowering
+//! ([`Lowerer::addr`](crate::api::core::lowering::Lowerer::addr) says what an
+//! address names in a later round): with `resolved.point`, the point that a
+//! resolution names, it asks for the record of that point.
+//! `lw.tree(addr.tree)` answers the tree that the address `addr` names, and
+//! `lw.tree(id)` is `null` for a tree that the lowering does not reach. The
+//! tables `flm.refpoints` and `flm.refs.resolutions` that it reads at a node
+//! of a synthesized value are those of the value, which hold no row of the
+//! document ([`Lowerer::get`](crate::api::core::lowering::Lowerer::get)).
+//! `lw.lang()` answers the built language, from which
 //! `new TemplateLanguage(lw.lang())` is made (rule 4).
 //!
 //! The documentation of [`crate::api::core::lowering`] describes every
@@ -541,6 +631,74 @@
 //! [`Restager`](crate::api::techy::transform::Restager) describes every
 //! method of `rs`.
 //!
+//! # An assembly stage
+//!
+//! An assembly stage adds trees to a document when a program makes the
+//! document, before any run ([`crate::api::core::assembly`]). A feature's
+//! `register` declares one with `b.assembly_stage(stage)`, `stage` a plain
+//! object whose `decl()` answers an `AssemblyDecl` (`new AssemblyDecl(name)`,
+//! with `.placing_command(command)` for each placing command whose uses the
+//! stage receives) and whose `assemble(cx, out)` runs once for each document
+//! made with the registry, on the thread that makes the document, on that
+//! thread's engine instance. The handler reads the registry
+//! (`cx.registry()`, whose `lang()` is the language) and the uses of its
+//! placing commands (`cx.sites()`, a `Sites` sequence); each site's
+//! `record()` is an array with the plain text of each argument of the use,
+//! `null` for an optional argument that the use leaves out. It adds each tree
+//! as a `Fragment` (`flm:model/doc`): `out.add(Position.Before, fragment)` or
+//! `out.add(Position.After, fragment)`, `out.place(site, fragment)` at a use;
+//! `out.error_at(site, id, message, data)` reports an Error at a use, and
+//! `out.report(diagnostic)` a diagnostic (rule 11), at the span of its `at`,
+//! a node of a tree that the stage made, or without `at` at an empty span
+//! over an empty source of no origin. A fragment is parsed from a text,
+//! `parse_fragment(lang, source, origin, layout)` (`flm:lang`, `origin` the
+//! label that a diagnostic of the parse shows; the call throws only when the
+//! parse gives no tree, and a stage that catches the throw reports it with
+//! `out.report`), or made of a tree composed from parts, `new Fragment(tree,
+//! layout)` with the tree that `copy_pieces_into_value(registry, pieces,
+//! anchor, content)` (`flm:lang/copy`) answers. A placing command is
+//! declared with `placing_command(b, new PlacingCommand(element, command,
+//! args))` (`flm:stdlib/placing`). A fragment of `register`, simplified from
+//! the test extension `tests/js/placer/` of this crate:
+//!
+//! ```javascript
+//! import { AssemblyDecl, Position } from "flm:core/assembly";
+//! import { parse_fragment } from "flm:lang";
+//! import { ArgDef } from "flm:lang/mint";
+//! import { FragmentLayout } from "flm:model/doc";
+//! import { PlacingCommand, placing_command } from "flm:stdlib/placing";
+//!
+//! placing_command(b, new PlacingCommand("placer.note", "placenote", [ArgDef.optional("label")]));
+//! b.assembly_stage({
+//!   decl: () => new AssemblyDecl("placer.assemble").placing_command("placenote"),
+//!   assemble(cx, out) {
+//!     const lang = cx.registry().lang();
+//!     out.add(Position.Before, parse_fragment(lang, "Added before the document.", "placer", FragmentLayout.Blocks));
+//!     for (const site of cx.sites()) {
+//!       const [label] = site.record();
+//!       out.place(site, parse_fragment(lang, `Note: ${label ?? "none"}.`, "placer", FragmentLayout.Blocks));
+//!     }
+//!   },
+//! });
+//! ```
+//!
+//! The library adds the handler's trees to the document once the handler
+//! returns; a handler that throws adds none ([Failures](#failures)).
+//!
+//! A piece that is a tree of the document is declared with
+//! `new PieceDecl(name, element, place, node, docs)` (`flm:core/piece`),
+//! contributed with `b.peer_slot(SLOT, decl)` (`flm:stdlib/backends/pieces`);
+//! `node` is a plain object whose `build(registry)` answers the `Fragment` of
+//! the piece's node. A command that places such pieces is declared with
+//! `piece_command(b, new PieceCommand(element, command, args, shows))`,
+//! `shows` a plain object whose `shows(record, registry, piece_use)` calls
+//! `piece_use.show(piece, written)` for each piece that a use shows. A node
+//! of an element declared with `SyntaxDef.Unwritten(key, args)` is the part
+//! `{ unwritten: { owner, element, key, arguments } }` of a composed tree,
+//! each argument `{ content: pieces }`, `{ fields: [{ name, arguments }] }`
+//! or `null`; `heading_node(registry, kind, title, labels)`
+//! (`flm:stdlib/features/headings`) answers such a part for a heading.
+//!
 //! # A backend of your own
 //!
 //! A feature's `register` declares a whole output format: a backend (its
@@ -562,7 +720,21 @@
 //!   `tree(id)`, `requires(id)`, `rounds(id)` and `node_at(addr)`), walks the
 //!   nodes of each tree from its `root()` (`element_name()`, `payload()`,
 //!   `slot_count()`, `slot_content_nodes(i)`, …) and pushes the text it writes
-//!   into a table of the extension's own;
+//!   into a table of the extension's own. The trees of the content are the
+//!   trees of the document other than the own trees of the pieces that are
+//!   trees of the document: the stage reads the table `TREES`
+//!   (`flm.pieces.trees`, from `flm:stdlib/backends/pieces`) as data,
+//!   `cx.get(TREES)?.projection ?? {}`, and `content_trees(cx, trees)`
+//!   answers the trees of the content, `[id, tree]` pairs in the order of the
+//!   document
+//!   ([`content_trees`](crate::api::stdlib::backends::pieces::content_trees));
+//!   a backend that writes the pieces writes inside each piece the trees that
+//!   its own tree places, which `trees_placed_in_pieces(cx, trees, lowered)`
+//!   answers
+//!   ([`trees_placed_in_pieces`](crate::api::stdlib::backends::pieces::trees_placed_in_pieces)),
+//!   and not among the trees of the content, which
+//!   `content_trees_outside_pieces(cx, trees, lowered)` returns without them
+//!   ([`content_trees_outside_pieces`](crate::api::stdlib::backends::pieces::content_trees_outside_pieces));
 //! - the final stage is a stage object too: it reads that text and pushes the
 //!   output's files into a table declared with `StandardTable.ArtifactSet`, one
 //!   push per file (`Artifact.bytes(new ArtifactId(owner, name), media_type,
@@ -602,7 +774,8 @@
 //! the extension's element.
 //!
 //! The registration, abridged from the test extension `tests/js/typst/` of
-//! this crate (`emit` walks the trees and writes Typst markup):
+//! this crate (`emit` walks the trees of the content and writes Typst
+//! markup):
 //!
 //! ```javascript
 //! const lowered = lowered_table_name("typst");                  // "flm.lowered.typst"
@@ -611,8 +784,10 @@
 //! b.table_named("typst.document", StandardTable.ArtifactSet, "the Typst file");
 //! const emitStage = {
 //!   decl: () => new StageDecl("typst.emit", Effect.Compute, Scope.Document).writes("typst.output"),
-//!   needs: () => new Needs().reads(lowered),
-//!   run(cx, out) { out.table("typst.output").push(emit(cx, cx.get(lowered).lowered)); },
+//!   needs: () => new Needs().reads(lowered).reads(TREES),
+//!   run(cx, out) {
+//!     out.table("typst.output").push(emit(cx, cx.get(lowered).lowered, cx.get(TREES)?.projection ?? {}));
+//!   },
 //! };
 //! const finalStage = {
 //!   decl: () => new StageDecl("typst.final", Effect.Compute, Scope.Document).writes("typst.document"),
@@ -784,11 +959,13 @@
 //!   under `compose.template_config.OUTPUT.NAME`, and a key that it lacks is
 //!   left out with a warning.
 //! - `describe(settings)` runs inside the feature's `register`, given the
-//!   feature's configuration, and answers `{ accepts, requires, config }`
-//!   (`accepts` `"all"` or a list of piece names; `requires` optional;
-//!   `config` the default of each declared setting, and no other key): the
-//!   compose template the binding contributes, with an engine of its own
-//!   that calls `files` and `render`.
+//!   feature's configuration, and answers `{ accepts, requires, lowering,
+//!   reads, config }` (`accepts` `"all"` or a list of piece names; `requires`
+//!   optional; `lowering` optional, the names of the lowering rules that the
+//!   template prefers; `reads` optional, the names of the tables that the
+//!   template reads; `config` the default of each declared setting, and no
+//!   other key): the compose template the binding contributes, with an engine
+//!   of its own that calls `files` and `render`.
 //! - `files(data, cx)` answers the files the template ships, each `{ name,
 //!   extension, media_type, text }` (a text it computed) or `{ name, file,
 //!   media_type }` (a file at the qualified path `file`, read by the
@@ -796,9 +973,12 @@
 //!   otherwise). The program names them and writes them beside the page.
 //! - `render(data, cx)` answers the page, a text. `data` is `{ html, regions:
 //!   [[name, text], …], pieces: [{ name, place, text, words }, …],
-//!   metadata, config, artifacts: [[name, path], …] }`, `artifacts` holding the
-//!   paths of the shipped files (empty for `files`); a number of `metadata` or
-//!   `config` that is not an integer is refused, the refusal naming its key path.
+//!   tables: { NAME: data, … }, metadata, config, artifacts: [[name, path], …]
+//!   }`, `tables` holding the data form of each table that the template reads
+//!   and `artifacts` the paths of the shipped files (empty for `files`). A
+//!   number of `metadata` or `config` that is not an integer is refused, the
+//!   refusal naming its key path. A table whose data form holds bytes is
+//!   refused.
 //!
 //! The shipped files read at a path and the reads of `cx.host("files")`
 //! need `host: ["files"]` in the package object. A failure of `describe`,
@@ -851,18 +1031,23 @@
 //! modules where forwarding does not apply:
 //!
 //! - the methods that hand a script's object to FLM: `FeatureBuilder.stage`,
-//!   `FeatureBuilder.rewrite_stage`, `FeatureBuilder.backend` (for the stage
+//!   `FeatureBuilder.rewrite_stage`, `FeatureBuilder.assembly_stage`,
+//!   `FeatureBuilder.backend` (for the stage
 //!   objects of its backend), `FeatureBuilder.attach`,
+//!   `FeatureBuilder.placeholder_function`,
 //!   `FeatureBuilder.late_init`, `FeatureBuilder.finalizer`,
-//!   `ElementSpec.with`, `UserDefinition.element_def_with`, the constructor
-//!   of `LoweringRule`, and `FeatureBuilder.contribute_to`,
+//!   `ElementSpec.with`, `UserDefinition.element_def_with`, the constructors
+//!   of `LoweringRule`, `PieceDecl` and `PieceCommand`, and `FeatureBuilder.contribute_to`,
 //!   `contribute_first_to` and `peer_slot` (the slot's name decides: any
 //!   object given to `flm.citations.providers` is a citation provider, any
 //!   object given to `flm.compose.templates` a template module, and a value
-//!   given to any other slot is data), which record the object so that
+//!   given to any other slot is sent as it is: data, or the handle of a
+//!   `PieceDecl` given to `flm.pieces`), which record the object so that
 //!   another engine instance finds it again ([The rehearsal](#the-rehearsal));
 //! - `FeatureBuilder.feature`, which answers the registering feature's name
 //!   during a rehearsal without calling Rust;
+//! - the builder method `AssemblyDecl.placing_command`, which adds a command
+//!   that the declaration does not list yet, as its Rust builder does;
 //! - the classes of the `flm-core` data types `ArgDef`, `BodyDef`,
 //!   `Definition`, `StyleDef`, `ScriptDef`, `OutputDef`, `ArtifactId` and
 //!   `Artifact`, whose fields and builder methods are `flm-core`'s and have
@@ -887,7 +1072,8 @@
 //!   Rust's `ValueBindings::with` consumes the bindings and answers new
 //!   ones; `ValueBindings.with(name, tree)` changes the instance it is called
 //!   on and answers that instance, so `new ValueBindings().with("number",
-//!   tree)` reads as in Rust; the builder methods of `ExtraValues` do the
+//!   tree)` reads as in Rust, and `with_value(name, value)` does the same; the
+//!   builder methods of `ExtraValues` do the
 //!   same, and its `over(base)` sends the values as their list.
 //!
 //! An argument crosses, both ways, as its argument code (the codes
@@ -903,7 +1089,8 @@
 //! `ArgDef.optional(name)` are as in Rust.
 //! `ArgDef.mode(mode)`, `ArgDef.scoped(name)`, `ArgDef.event(event)`,
 //! `BodyDef.scoped(name)`, `BodyDef.event(event)` and
-//! `Definition.extra_placeholder(name, substitution)` are builder methods as
+//! `Definition.extra_placeholder(name, substitution)` and
+//! `Definition.extra_placeholder_with_shape(name, substitution, shape)` are builder methods as
 //! in Rust; an event is one of the strings of `FlmEvent`
 //! (`FlmEvent.StandardState` is `"standard-state"`). Not offered, since the
 //! data shape of a declaration cannot carry a parser object:
@@ -1033,9 +1220,10 @@
 //! # The rehearsal
 //!
 //! The package objects, and the objects a feature hands to FLM (a stage, an
-//! expansion hook, a rule's body, a rewrite stage, a handler aspect, a
-//! late-initialization hook, a finalizer, a citation provider, a template
-//! module), are JavaScript objects of the instance that made them. An
+//! expansion hook, a rule's body, a rewrite stage, an assembly stage, the
+//! object that builds a piece's node, the object of a command that places
+//! pieces, a handler aspect, a placeholder function, a late-initialization hook,
+//! a finalizer, a citation provider, a template module), are JavaScript objects of the instance that made them. An
 //! instance other than the loading one calls the default export once when it
 //! is created, so that it holds the package objects. When an instance that
 //! has not run a feature's `register` with the configuration of the
@@ -1044,10 +1232,13 @@
 //! declares nothing (its `feature()` answers the feature's name; every other
 //! method records or does nothing), and then each finalizer that `register`
 //! registered, with such a builder too: a *rehearsal*, after which the
-//! instance holds the objects. A stage, a hook, a rule's body and a rewrite
-//! stage are found again by name; a citation provider and a template module
+//! instance holds the objects. A stage, a hook, a rule's body, a rewrite
+//! stage and an assembly stage are found again by name, the object that
+//! builds a piece's node by its piece, the object of a command that places
+//! pieces by its command; a citation provider and a template module
 //! by their `name`; a handler aspect by its element and its kind
-//! (`Referenceable` or `Sectioning`); a late-initialization hook and a
+//! (`Referenceable` or `Sectioning`); a placeholder function by its name; a
+//! late-initialization hook and a
 //! finalizer by their position among the feature's calls of `late_init` and
 //! `finalizer`. A template module's `describe` is the exception: it runs
 //! inside the `register` that contributes the module, on that instance, and
@@ -1075,14 +1266,18 @@
 //! | Failure | What the handler's caller gets | What the library does |
 //! |---|---|---|
 //! | an exception escapes a handler | the failure's text: an `Error`'s message, any other value by `String()`; the data hold the error's `name`, its `stack`, and for an `FlmError` its data under `flm_error` | `register`: the registry build fails; `read`: the feature's configuration is reported as invalid as a whole ("the value of `F` is invalid: TEXT"), where the document wrote the feature's settings, as a setting that cannot be read is; a stage: the Error `flm.ext.handler-failed` at the stage, what it pushed before kept; a hook: the use site kept as its source text, with that Error |
+//! | an exception escapes an assembly stage's `assemble` | as above | the Error `flm.ext.handler-failed` of the document, whose message names the stage; the stage adds no tree, the diagnostics it reported kept |
+//! | an exception escapes the `build` of a piece's object, or its answer is not a `Fragment` | as above | the Error `flm.ext.handler-failed` of the document, whose message names the piece; the document holds no node of the piece |
+//! | an exception escapes the `shows` of a command's object | as above | the Error `flm.ext.handler-failed` at the use, whose message names the command; the use shows no piece, the Errors it reported kept |
 //! | an exception escapes a lowering rule's body, or its answer is not a `Lowering` | as above | the Error `flm.ext.handler-failed` at the node, whose message names the rule; a childless `flm.pres.unsupported` stand-in in the node's place, the rest of the tree lowered |
+//! | an exception escapes a placeholder function, or its answer is no value of a template | as above | in a user definition or a piece of the metadata, the Error `flm.userdefs.placeholder-function-failed` with the failure's text, the rest of the template written; in a template of a number, a label, a heading or the lead-in of a term, the number, the list, the heading or the term definition is not written, and the Error reported for it contains the failure's text; in a fixed text written when the registry is built, the registry build fails ([failure](flm_core::lang::rewrites::userdefs::function#failure)) |
 //! | an exception escapes a rewrite stage's `restage`, or its answer is not a `Restage` | as above | the Error `flm.ext.handler-failed` at the node, whose message names the stage; the node copied as if the handler had answered `Restage.Descend`, the rest of the tree rewritten |
 //! | a method of `rs` meets a refusal after which the tree cannot be rewritten (content nested too deeply; a refusal of the new tree's builder; an argument's content inside a node the handler removed) | a thrown `FlmError`, kind `"core"`, which the handler may catch | the tree's rewrite is abandoned whatever the handler answers: the Error `flm.ext.rewrite-failed` at the tree's root, or `flm.blocks.nesting-too-deep`; the tree is absent from the output |
 //! | the library meets such a refusal after the handler answered, while it places the answer or finishes the tree (the tree's root replaced by other than one node; an argument's content inside a node the handler removed; a refusal of the new tree's builder) | nothing: the handler has returned | the same: the tree's rewrite is abandoned, the Error `flm.ext.rewrite-failed` at the tree's root, the tree absent from the output |
 //! | the build is cancelled while a stage or a citation provider runs, in the handler's call or in a job it queued | "WHAT was stopped: the build was cancelled", the data `{ "cancelled": true }` | nothing is reported: what the step under way produced is discarded |
 //! | a limit is exceeded, by the handler's call or by a job it queued | the limit's text, the data `{ "limit": "time" \| "memory", … }` | the same |
 //! | the engine instance cannot be created (on a thread other than the loading one) | the reason | the same |
-//! | a stage, a hook, a rule's body or a rewrite stage is not found after the rehearsal | "the stage `NAME` must be declared by `register` of the feature `F` of the package `P` of the extension `S`" ("the rewrite stage `NAME` …" for a rewrite stage); for a handler aspect, "the reference points of the element `E` must be answered by an aspect attached by `register` of …" (or "the sectioning of the element `E` …"); for a build hook, "the late-initialization hook N must be registered by `register` of …" (or "the finalizer N …") | the same |
+//! | a stage, a hook, a rule's body, a rewrite stage, an assembly stage, a piece's object or a placeholder function is not found after the rehearsal | "the stage `NAME` must be declared by `register` of the feature `F` of the package `P` of the extension `S`" ("the rewrite stage `NAME` …" for a rewrite stage, "the assembly stage `NAME` …" for an assembly stage, "the piece `NAME` …" or "the command `NAME` that places pieces …" for a piece's objects); for a placeholder function, "the placeholder function ‘NAME’ must be registered by `register` of …"; for a handler aspect, "the reference points of the element `E` must be answered by an aspect attached by `register` of …" (or "the sectioning of the element `E` …"); for a build hook, "the late-initialization hook N must be registered by `register` of …" (or "the finalizer N …") | the same |
 //! | `register` contributes two citation providers, or two template modules, under one name | "the citation provider `NAME` must be contributed once by `register` of the feature `F` of the package `P` of the extension `S`" (likewise "the template module `NAME` …") | as for any failure of `register` (the first row) |
 //! | a citation provider or a template module is not found after the rehearsal (a second run of `register` declared another name) | "the citation provider `NAME` must be contributed by `register` of the feature `F` of the package `P` of the extension `S`" (likewise "the template module `NAME` …") | as the two rows below |
 //! | a citation provider fails (an exception, a limit, an answer of another shape, a provider not found) | — | every key of the call answers "flm.ext.handler-failed: the citation provider `NAME` of the feature `F` … failed: TEXT", reported by the retrieve stage at each key's first citation; those keys have no entry |
@@ -1132,10 +1327,10 @@ pub use engine::{eval_for_test, set_test_packages, TestPackage};
 ///
 /// Keep it in step with the `rquickjs` line of `flm-ext/Cargo.toml`: rquickjs
 /// exposes no version at run time.
-pub const ENGINE_VERSION: &str = "rquickjs 0.14.0";
+pub const ENGINE_VERSION: &str = "rquickjs 0.15.0";
 
 /// The message QuickJS throws when an engine exceeds its memory limit
-/// (`quickjs.c:8559` in rquickjs-sys 0.14.0, `JS_ThrowOutOfMemory`): the one
+/// (`quickjs.c:8810` in rquickjs-sys 0.15.0, `JS_ThrowOutOfMemory`): the one
 /// fixed text of the engine the binding reads. Check it with
 /// [`ENGINE_VERSION`].
 pub(crate) const OUT_OF_MEMORY_MESSAGE: &str = "out of memory";

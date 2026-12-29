@@ -7,6 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::Overrides;
 use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
@@ -133,7 +134,7 @@ fn doc(registry: &FlmRegistry, text: &str, resolver: Option<Arc<dyn InputResolve
     let options = ParseOptions { input_resolver: resolver, ..ParseOptions::default() };
     let content = assemble(registry.lang(), source, FragmentLayout::default(), &options)
         .expect("the input is shallow enough to parse");
-    Arc::new(Doc::with_options(content, OptionValues::new()))
+    Arc::new(make_doc(content, OptionValues::new(), registry))
 }
 
 fn run(registry: &Arc<FlmRegistry>, workflow: &str, text: &str, files: Memory) -> Run {
@@ -468,7 +469,7 @@ fn a_heading_input_shows_its_heading_numbered_in_sequence_and_referenced_by_its_
     let done = run(&numbered(), html::WORKFLOW, BOOK, book());
     assert_only_unchecked_output(&done);
     let page = common::html::page(&done);
-    let order: Vec<usize> = ["One</h1>", "Intro, see", "id=\"sec-art\"", "<em class=\"flm-pres-span\" data-flm-style=\"emph\">Art</em></h1>", "Second text.", "Coda</h1>", "Third text."]
+    let order: Vec<usize> = ["One</span></h1>", "Intro, see", "id=\"sec-art\"", "<em class=\"flm-pres-span\" data-flm-style=\"emph\">Art</em></span></h1>", "Second text.", "Coda</span></h1>", "Third text."]
         .iter()
         .map(|m| page.find(m).unwrap_or_else(|| panic!("{m} in {page}")))
         .collect();
@@ -501,7 +502,7 @@ fn a_heading_after_a_heading_input_is_numbered_after_it() {
     let done = run(&numbered(), html::WORKFLOW, document, files());
     assert_only_unchecked_output(&done);
     let page = common::html::page(&done);
-    in_order(&page, &[">1</span>. One</h1>", ">2</span>. Two</h1>", "Text.", ">3</span>. Three</h1>", "href=\"#sec-two\" data-flm-kind=\"ref\">§&#x202F;2</a>", "href=\"#sec-three\" data-flm-kind=\"ref\">§&#x202F;3</a>"]);
+    in_order(&page, &[">1</span>. <span class=\"flm-pres-span flm-heading-title\">One</span></h1>", ">2</span>. <span class=\"flm-pres-span flm-heading-title\">Two</span></h1>", "Text.", ">3</span>. <span class=\"flm-pres-span flm-heading-title\">Three</span></h1>", "href=\"#sec-two\" data-flm-kind=\"ref\">§&#x202F;2</a>", "href=\"#sec-three\" data-flm-kind=\"ref\">§&#x202F;3</a>"]);
 
     let done = run(&numbered(), latex_recomposed::WORKFLOW, document, files());
     assert_only_unchecked_output(&done);
@@ -637,7 +638,9 @@ fn a_heading_input_in_a_body_a_definition_drops_is_dropped_with_it() {
         assert!(!out.contains(absent), "{out}");
     }
     in_order(&out, &["One.", "Kept.", "Two."]);
-    assert_eq!(done.tree_order().len(), 1, "{:?}", done.tree_order());
+    // The author's tree, and the trees of the table of contents, of the list
+    // of the footnotes and of the list of cited works.
+    assert_eq!(done.tree_order().len(), 4, "{:?}", done.tree_order());
     // The check reports nothing either.
     let checked = run(&registry, stdlib::CHECK_WORKFLOW, document, files());
     assert_no_diagnostics(&checked);
@@ -652,17 +655,19 @@ fn the_document_holds_one_tree_per_heading_input_placed_at_its_node_and_walked_i
     let registry = std();
     let doc = doc(&registry, "Main.\n\n\\input{a.flm}\n\nMain again.", Some(Arc::new(files)));
     let content = doc.content();
-    assert_eq!(content.len(), 3);
+    // The tree of the table of contents, the three files, then the trees of
+    // the list of the footnotes and of the list of cited works.
+    assert_eq!(content.len(), 6);
     let trees: Vec<_> = content.walk_trees().collect();
-    assert_eq!(trees.len(), 3);
+    assert_eq!(trees.len(), 6);
     let names: Vec<Option<String>> = trees
         .iter()
         .map(|id| content.fragment(*id).and_then(|f| f.source().origin().canonical_path().map(String::from)))
         .collect();
-    assert_eq!(names, [Some("main.flm".into()), Some("a.flm".into()), Some("b.flm".into())]);
+    assert_eq!(names, [None, Some("main.flm".into()), Some("a.flm".into()), Some("b.flm".into()), None, None]);
     // Each placed tree is placed at a node of the tree including it.
-    assert_eq!(content.placed_at(trees[1]).map(|site| site.tree), Some(trees[0]));
     assert_eq!(content.placed_at(trees[2]).map(|site| site.tree), Some(trees[1]));
+    assert_eq!(content.placed_at(trees[3]).map(|site| site.tree), Some(trees[2]));
     // The walk enters each placed tree at its node: "Text of B and of C" comes
     // between "Text of A." and "A again.".
     let words: String = content

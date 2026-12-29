@@ -22,18 +22,20 @@
 //! where the content was written. The copies are the children of a new list
 //! node (a container node, element
 //! [`flm.container`](crate::lang::structural::CONTAINER)) spanning the run,
-//! which is the value's root.
+//! which is the value's root. The mode of the root, text or math, is that of the
+//! content region from which the run is copied, which the first node of the run
+//! can differ from.
 //!
 //! # Copying value pieces
 //!
 //! [`copy_pieces_into_value`] builds a value from a list of value pieces
-//! ([`ValuePiece`]), each of one of four kinds:
+//! ([`ValuePiece`]), each of one of five kinds:
 //!
 //! - a node, copied with its subtree;
 //! - characters that are not a node of their own, which become a new text
-//!   node. An example is the value `Custom` of `tag=Custom`, which shares its
-//!   text node with the key. [`key_value_pieces`] reads the value of a
-//!   key-value entry into such pieces ([`WrittenPiece`]);
+//!   node. An example is a heading's number, which a rule writes as text. A
+//!   reader returns content that mixes nodes and such characters as written
+//!   pieces ([`WrittenPiece`]);
 //! - a new node of a synthesized element around further pieces
 //!   ([`SynthesizedPiece`]), for content that needs a structure of its own. Such
 //!   a node may carry data of its own (a [payload](crate::lang::PresPayload))
@@ -46,7 +48,20 @@
 //! - a new node of a command of the language around further pieces
 //!   ([`CommandPiece`]), for content that needs a command such as emphasis or
 //!   a link. The node is the one a parse of the command would produce, so it
-//!   is read and lowered like the written command.
+//!   is read and lowered like the written command;
+//! - a new node of an element that no document writes and whose nodes take
+//!   arguments ([`UnwrittenPiece`],
+//!   [`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten)) around
+//!   further pieces, such as a heading that a program places in a document
+//!   ([`heading_node`](crate::stdlib::features::headings::heading_node)). The
+//!   node records the specification that minting built for the element, so it
+//!   is read, rewritten, lowered and stored like a parsed node of the element.
+//!
+//! The tack-on argument of an unwritten piece, which a parse of a command
+//! fills with the field macros written after the command (the `\label` after
+//! a heading), holds field pieces ([`ArgumentPieces::Fields`],
+//! [`FieldPiece`]): each becomes the node of a field, which records the
+//! field's specification, with the copies of the pieces of its own arguments.
 //!
 //! # Content shown again and content of the value's own
 //!
@@ -80,7 +95,7 @@ use std::sync::Arc;
 
 use techy::core::node::{
     BodySlotExt, BuildId, CallableData, ChildRegion, ContentNodes, NodeId, NodeKind, NodeRef,
-    NodeSlice, NodeTree, ParsedArgument, ParsedArguments, ParsedSlot, ParsedSlots, SlotRole,
+    NodeTree, ParsedArgument, ParsedArguments, ParsedSlot, ParsedSlots, SlotRole,
 };
 use techy::core::specs::{CallableQuery, CallableSpec, CallableSyntax};
 use techy::core::{Lang, ParsingState};
@@ -88,13 +103,15 @@ use techy::latexlike::{BodyMarker, InvocationSyntaxData};
 use techy::source::{SourceSpan, TextContent};
 use techy::transform::{Restage, RestageContext, RestageError, RestageVisitor};
 
+use crate::lang::build::BuiltLang;
 use crate::lang::guard::{self, GuardPolicy};
-use crate::lang::mint::specs::element_of_spec;
+use crate::lang::mint::specs::{element_of_spec, field_spec_of, mode_around, state_in_mode};
 use crate::lang::mint::FlmSynthesizedSpec;
 use crate::lang::structural::UNKNOWN_MACRO;
 use crate::lang::text::{is_blank, is_blank_text, is_space};
 use crate::lang::{Flm, FlmCallableType, FlmSpan, PresPayload};
 use crate::model::aspects::{CopiedAs, copied_as};
+use crate::model::element::ElementSpec;
 
 /// The reasons a run of nodes or a list of value pieces ([`ValuePiece`]) could
 /// not be copied into a value.
@@ -106,12 +123,37 @@ pub enum CopyError {
         /// techy's description of the limit that was reached.
         detail: String,
     },
+    /// A new node of a [command piece](CommandPiece), of an [unwritten
+    /// piece](UnwrittenPiece) or of a [field piece](FieldPiece) was given more
+    /// arguments than its specification declares. This is an error in the
+    /// program, not something a document causes.
+    TooManyArguments {
+        /// The command or the field as a document writes it (`\emph`,
+        /// `\label`), or the name of the element of an unwritten piece
+        /// (`flm.heading`).
+        construct: String,
+        /// The number of arguments the specification declares.
+        declared: usize,
+        /// The number of arguments given.
+        given: usize,
+    },
+    /// A field piece ([`FieldPiece`]) names a field that the tack-on argument
+    /// it is given in does not declare. This is an error in the program, not
+    /// something a document causes.
+    UnknownField {
+        /// The field's name without its backslash: `label`.
+        field: String,
+        /// The position of the tack-on argument, counted from 1.
+        argument: usize,
+        /// The name of the element of the unwritten piece (`flm.heading`).
+        construct: String,
+    },
     /// Building the copy failed for another reason. This is an error in the
     /// program (for example, the nodes passed to [`copy_run_into_value`] did
     /// not belong to the tree of its `anchor` argument, or a node extension
     /// could not be built), not something a document causes.
     Failed {
-        /// techy's description of what failed.
+        /// The description of what failed, most often techy's.
         detail: String,
     },
 }
@@ -121,6 +163,12 @@ impl std::fmt::Display for CopyError {
         match self {
             CopyError::NestingTooDeep { detail } => {
                 write!(f, "the content nests too deeply to copy: {detail}")
+            }
+            CopyError::TooManyArguments { construct, declared, given } => {
+                write!(f, "Too many arguments for ‘{construct}’ ({given} given, {declared} declared)")
+            }
+            CopyError::UnknownField { field, argument, construct } => {
+                write!(f, "Unknown field ‘\\{field}’ for argument {argument} of ‘{construct}’")
             }
             CopyError::Failed { detail } => write!(f, "copying the content failed: {detail}"),
         }
@@ -235,8 +283,9 @@ pub enum ValueContent {
 
 /// One value piece: a part of the content [`copy_pieces_into_value`] copies: a
 /// node, copied with its subtree; characters that are not a node of their own;
-/// or a new node of a synthesized element or of a command, holding pieces of
-/// its own.
+/// or a new node of a synthesized element, of a command, or of an element that
+/// no document writes and whose nodes take arguments, holding pieces of its
+/// own.
 #[derive(Debug, Clone, Copy)]
 pub enum ValuePiece<'n, 't> {
     /// A node of any tree, copied with its subtree as the copy's purpose says
@@ -251,6 +300,10 @@ pub enum ValuePiece<'n, 't> {
     /// A new node of a command of the language, whose arguments hold the
     /// copies of pieces ([`CommandPiece`]).
     Command(&'n CommandPiece<'n, 't>),
+    /// A new node of an element that no document writes and whose nodes take
+    /// arguments, whose arguments hold the copies of pieces
+    /// ([`UnwrittenPiece`]).
+    Unwritten(&'n UnwrittenPiece<'n, 't>),
 }
 
 /// A new node that [`copy_pieces_into_value`] creates around value pieces
@@ -322,7 +375,7 @@ pub struct CommandPiece<'n, 't> {
     /// The pieces of each argument, in the order in which the command declares
     /// its arguments; `None`, or no entry past the end of the list, for an
     /// argument not provided. More entries than the command has arguments make
-    /// the copy fail ([`CopyError::Failed`]).
+    /// the copy fail ([`CopyError::TooManyArguments`]).
     pub arguments: Vec<Option<Vec<ValuePiece<'n, 't>>>>,
 }
 
@@ -372,21 +425,127 @@ impl std::fmt::Debug for CommandPiece<'_, '_> {
     }
 }
 
-/// One piece of the value of a key-value entry, as the author wrote it in a
-/// bracket: a node of the document, or characters split off a text node that
-/// also holds the key (`Custom` in `tag=Custom`), which are not a node of their
-/// own.
+/// A new node that [`copy_pieces_into_value`] creates for an element that no
+/// document writes and whose nodes take arguments
+/// ([`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten)), whose
+/// arguments hold value pieces ([`ValuePiece`]) or fields ([`FieldPiece`]).
 ///
-/// [`key_value_pieces`] returns the value of an entry as such pieces; examples
-/// are the tag of an `\item`, a list's own label, the alternative text of a
-/// float's `\caption`. Unlike a [`ValuePiece`], it owns its characters, so a
-/// reader can pass it on; a copy takes each piece as a [`ValuePiece`]
-/// ([`WrittenPiece::as_value_piece`]).
+/// Build one with [`UnwrittenPiece::new`], which takes the element's
+/// specification from the language
+/// ([`BuiltLang::unwritten_spec`](crate::lang::BuiltLang::unwritten_spec)),
+/// then fill [`arguments`](UnwrittenPiece::arguments). The node records that
+/// specification and carries its element value. It is recorded as a
+/// synthesized node is ([`FlmSynthesizedSpec`]): as a special character
+/// sequence named after its element, with an empty record of how it was
+/// written. Each provided argument's content is the copies of its pieces, or
+/// the nodes of its fields, as direct children of the node; a text piece gets
+/// an empty span at the start of the node's span.
+#[derive(Clone)]
+pub struct UnwrittenPiece<'n, 't> {
+    /// The element's specification in the language.
+    spec: Arc<dyn CallableSpec<Flm>>,
+    /// The node's span: where a diagnostic about the node points.
+    pub span: FlmSpan,
+    /// The parsing state the node is added under.
+    pub state: Arc<ParsingState<Flm>>,
+    /// The content of each argument, in the order in which the declaration
+    /// lists its arguments; `None`, or no entry past the end of the list, for
+    /// an argument not provided. More entries than the declaration has
+    /// arguments make the copy fail ([`CopyError::TooManyArguments`]).
+    pub arguments: Vec<Option<ArgumentPieces<'n, 't>>>,
+}
+
+/// The content of one argument of an [`UnwrittenPiece`]: value pieces, or the
+/// fields of a tack-on argument.
+#[derive(Debug, Clone)]
+pub enum ArgumentPieces<'n, 't> {
+    /// The pieces of the argument, copied as direct children of the node.
+    Content(Vec<ValuePiece<'n, 't>>),
+    /// The fields of a tack-on argument, each becoming the node of a field
+    /// as a direct child of the node. A field that the argument does not
+    /// declare makes the copy fail ([`CopyError::UnknownField`]).
+    Fields(Vec<FieldPiece<'t>>),
+}
+
+impl<'n, 't> UnwrittenPiece<'n, 't> {
+    /// Returns a node of the element named `element` that the feature `owner`
+    /// declares with the form
+    /// [`SyntaxDef::Unwritten`](crate::lang::mint::SyntaxDef::Unwritten) and
+    /// the key `key` in the language `lang`, at `span` and under `state`, with
+    /// no argument provided yet; `None` when `lang` holds no such declaration.
+    pub fn new(
+        lang: &BuiltLang,
+        owner: &str,
+        element: &str,
+        key: &str,
+        span: FlmSpan,
+        state: Arc<ParsingState<Flm>>,
+    ) -> Option<UnwrittenPiece<'n, 't>> {
+        let spec = Arc::clone(lang.unwritten_spec(owner, element, key)?);
+        Some(UnwrittenPiece { spec, span, state, arguments: Vec::new() })
+    }
+
+    /// Returns the element value the node carries.
+    pub fn element(&self) -> &Arc<ElementSpec> {
+        element_of_spec(&*self.spec).expect("minting builds an unwritten specification with its element")
+    }
+}
+
+impl std::fmt::Debug for UnwrittenPiece<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnwrittenPiece")
+            .field("element", &self.element().name)
+            .field("span", &self.span)
+            .field("arguments", &self.arguments)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A field node in a tack-on argument of an [`UnwrittenPiece`]
+/// ([`ArgumentPieces::Fields`]): the node that a parse produces for a field
+/// macro written after a command, such as `\label{sec:intro}` after a heading,
+/// whose arguments hold pieces of content.
+///
+/// The copy takes the field's specification from the specification of the
+/// enclosing piece, which records the fields of its tack-on arguments, so
+/// that the node records the specification a parse of the field records. The
+/// node is recorded as written with a backslash and nothing after the name.
+/// Each provided argument's content is the copies of its pieces, as direct
+/// children of the node; a text piece gets an empty span at the start of the
+/// enclosing piece's span. A field is data, so its content is given as
+/// written pieces ([`WrittenPiece`]), which own their characters.
+#[derive(Debug, Clone)]
+pub struct FieldPiece<'t> {
+    /// The field's name without its backslash: `label`.
+    pub name: String,
+    /// The pieces of each of the field's arguments, in the order in which the
+    /// field declares them; `None`, or no entry past the end of the list, for
+    /// an argument not provided. More entries than the field has arguments
+    /// make the copy fail ([`CopyError::TooManyArguments`]).
+    pub arguments: Vec<Option<Vec<WrittenPiece<'t>>>>,
+}
+
+impl<'t> FieldPiece<'t> {
+    /// Returns the field `\name` with the pieces of its arguments.
+    pub fn new(name: impl Into<String>, arguments: Vec<Option<Vec<WrittenPiece<'t>>>>) -> FieldPiece<'t> {
+        FieldPiece { name: name.into(), arguments }
+    }
+}
+
+/// One piece of content as data: a node of a tree, or characters that are not
+/// a node of their own.
+///
+/// The readers of a key-value argument return the content of a value as such
+/// pieces, each a node of the document; examples are the tag of an `\item`, a
+/// list's own label, the alternative text of a float's `\caption`. A [field
+/// piece](FieldPiece) holds the content of its arguments as such pieces. Unlike
+/// a [`ValuePiece`], it owns its characters, so a reader can pass it on; a copy
+/// takes each piece as a [`ValuePiece`] ([`WrittenPiece::as_value_piece`]).
 #[derive(Debug, Clone)]
 pub enum WrittenPiece<'t> {
-    /// A node of the tree that holds the bracket, shown as the content it is.
+    /// A node of a tree, shown as the content it is.
     Node(NodeRef<'t, Flm>),
-    /// Characters of the document, as the tree holds them.
+    /// Characters that are not a node of their own.
     Text(String),
 }
 
@@ -416,39 +575,6 @@ impl<'t> WrittenPiece<'t> {
     }
 }
 
-/// Returns the value of a key-value entry as value pieces ([`ValuePiece`]) of
-/// document content: `value` is the entry's value as techy's key-value reader
-/// read it from the bracket whose content is `content`.
-///
-/// The key-value reader builds a tree of its own, whose nodes carry the spans
-/// they were read from. A group or a callable of the value is returned as the
-/// node of the document it was read from, found in `content` by its span;
-/// characters split off a text node that also holds the key are returned as
-/// text. Whitespace at either end is dropped, a node that is whitespace (such
-/// as `~`) included.
-///
-/// The features whose brackets hold such values (lists, floats) all read them
-/// through this function.
-pub fn key_value_pieces<'t>(
-    content: &NodeSlice<'t, Flm>,
-    value: NodeSlice<'_, Flm>,
-) -> Vec<WrittenPiece<'t>> {
-    let pieces: Vec<WrittenPiece<'t>> = value
-        .iter()
-        .map(|piece| {
-            let found = whole_node(content, &piece);
-            match (found, piece.chars()) {
-                (Some(node), _) => WrittenPiece::Node(node),
-                (None, Some(text)) => WrittenPiece::Text(text.to_string()),
-                // A derived node that is not characters always stands for a
-                // whole node of the bracket; nothing else can be answered.
-                (None, None) => WrittenPiece::Text(String::new()),
-            }
-        })
-        .collect();
-    trim_pieces(pieces)
-}
-
 /// Returns `pieces` (value pieces, [`ValuePiece`]) with the whitespace at
 /// either end dropped: the blank pieces at each end (text holding only
 /// whitespace, [`is_blank_text`], and a blank node, [`is_blank`]: a text node
@@ -473,25 +599,6 @@ pub(crate) fn trim_pieces(mut pieces: Vec<WrittenPiece<'_>>) -> Vec<WrittenPiece
         *text = text.trim_end_matches(is_space).to_string();
     }
     pieces
-}
-
-/// Returns the node of the bracket `content` that `piece`, a node of the
-/// key-value reader's own tree, was read from as a whole, if there is one.
-///
-/// The reader's nodes carry the spans they were read from: a group or a
-/// callable of a value is a whole node of the document, found by its span. A
-/// text node split at the key keeps, where the block-structure pass rewrote
-/// it, the span of the whole text node, key included, so characters are
-/// matched to a node only when they are also that node's characters.
-fn whole_node<'t>(
-    content: &NodeSlice<'t, Flm>,
-    piece: &NodeRef<'_, Flm>,
-) -> Option<NodeRef<'t, Flm>> {
-    content.iter().find(|node| {
-        node.span().start() == piece.span().start()
-            && node.span().end() == piece.span().end()
-            && node.chars() == piece.chars()
-    })
 }
 
 /// The visitor that produces the value. It is called once, at the tree's root,
@@ -529,9 +636,9 @@ impl RestageVisitor<Flm, (), ()> for CopyRun<'_, '_> {
 /// Adds the copy of each of `pieces`, in order: a node with its subtree, as
 /// `purpose` says (unchanged for a copy of the value's own, as each element
 /// says for a copy shown again, [`AskEach`]); a text as a new text node at the
-/// empty span `text_at` under `text_state`; a synthesized or command piece as a
-/// new node holding the copy of its own pieces, made the same way, whose texts
-/// get the empty span at the piece's own start.
+/// empty span `text_at` under `text_state`; a synthesized, command or
+/// unwritten piece as a new node holding the copy of its own pieces, made the
+/// same way, whose texts get the empty span at the piece's own start.
 fn stage_pieces(
     cx: &mut RestageContext<'_, Flm, (), ()>,
     pieces: &[ValuePiece<'_, '_>],
@@ -572,6 +679,7 @@ fn stage_pieces(
                 children.push(stage_node_with(cx, kind, piece.span.clone(), state, body, payload)?);
             }
             ValuePiece::Command(piece) => children.push(stage_command(cx, piece, purpose)?),
+            ValuePiece::Unwritten(piece) => children.push(stage_unwritten(cx, piece, purpose)?),
         }
     }
     Ok(children)
@@ -584,44 +692,152 @@ fn stage_command(
     piece: &CommandPiece<'_, '_>,
     purpose: ValueContent,
 ) -> Result<BuildId, CopyError> {
-    let failed = |detail: String| CopyError::Failed { detail };
-    let specs = piece.spec.arguments();
-    if piece.arguments.len() > specs.len() {
-        return Err(failed(format!(
-            "`\\{}` takes {} {}, not {}",
-            piece.name,
-            specs.len(),
-            if specs.len() == 1 { "argument" } else { "arguments" },
-            piece.arguments.len()
-        )));
+    let construct = Construct {
+        label: format!("\\{}", piece.name),
+        spec: &piece.spec,
+        span: &piece.span,
+        state: &piece.state,
+    };
+    let start = construct.start();
+    let (children, arguments) = stage_arguments(cx, &construct, &piece.arguments, |cx, _, pieces| {
+        stage_pieces(cx, pieces, purpose, &start, &piece.state)
+    })?;
+    let kind = NodeKind::callable(macro_data(&piece.name, &piece.spec, arguments));
+    stage_node(cx, kind, piece.span.clone(), Arc::clone(&piece.state), children)
+}
+
+/// Adds the new node of an unwritten piece, each provided argument holding
+/// the copies of its pieces or the nodes of its fields. The node is recorded
+/// as a synthesized node is: as a special character sequence named after its
+/// element, with an empty record of how it was written.
+fn stage_unwritten(
+    cx: &mut RestageContext<'_, Flm, (), ()>,
+    piece: &UnwrittenPiece<'_, '_>,
+    purpose: ValueContent,
+) -> Result<BuildId, CopyError> {
+    let name = piece.element().name.as_str();
+    let construct = Construct {
+        label: name.to_string(),
+        spec: &piece.spec,
+        span: &piece.span,
+        state: &piece.state,
+    };
+    let start = construct.start();
+    let (children, arguments) =
+        stage_arguments(cx, &construct, &piece.arguments, |cx, index, argument| match argument {
+            ArgumentPieces::Content(pieces) => stage_pieces(cx, pieces, purpose, &start, &piece.state),
+            ArgumentPieces::Fields(fields) => {
+                fields.iter().map(|field| stage_field(cx, &construct, index, field, purpose)).collect()
+            }
+        })?;
+    let kind = NodeKind::callable(CallableData {
+        callable_type: FlmCallableType::Specials,
+        name: Box::from(name),
+        spec: Arc::clone(&piece.spec),
+        arguments: ParsedArguments::new(arguments),
+        slots: ParsedSlots::empty(),
+        invocation_syntax: InvocationSyntaxData::Specials,
+    });
+    stage_node(cx, kind, piece.span.clone(), Arc::clone(&piece.state), children)
+}
+
+/// Adds the node of one field of a tack-on argument, at position `index` of
+/// `construct`, each provided argument of the field holding the copies of its
+/// pieces.
+fn stage_field(
+    cx: &mut RestageContext<'_, Flm, (), ()>,
+    construct: &Construct<'_>,
+    index: usize,
+    field: &FieldPiece<'_>,
+    purpose: ValueContent,
+) -> Result<BuildId, CopyError> {
+    let Some(spec) = field_spec_of(&**construct.spec, index, &field.name) else {
+        return Err(CopyError::UnknownField {
+            field: field.name.clone(),
+            argument: index + 1,
+            construct: construct.label.clone(),
+        });
+    };
+    let within = Construct { label: format!("\\{}", field.name), spec, ..*construct };
+    let start = construct.start();
+    let (children, arguments) = stage_arguments(cx, &within, &field.arguments, |cx, _, pieces| {
+        let pieces: Vec<ValuePiece<'_, '_>> = pieces.iter().map(WrittenPiece::as_value_piece).collect();
+        stage_pieces(cx, &pieces, purpose, &start, construct.state)
+    })?;
+    let kind = NodeKind::callable(macro_data(&field.name, spec, arguments));
+    stage_node(cx, kind, construct.span.clone(), Arc::clone(construct.state), children)
+}
+
+/// What the staging of a piece's arguments needs to know of the piece: how a
+/// message names it (`\emph`, `flm.heading`), its specification, and its span
+/// and parsing state, which the texts of its arguments and the nodes of its
+/// fields take.
+struct Construct<'p> {
+    label: String,
+    spec: &'p Arc<dyn CallableSpec<Flm>>,
+    span: &'p FlmSpan,
+    state: &'p Arc<ParsingState<Flm>>,
+}
+
+impl Construct<'_> {
+    /// Returns the empty span at the start of the piece's span, which the
+    /// texts of its arguments take.
+    fn start(&self) -> FlmSpan {
+        SourceSpan::new(self.span.source(), self.span.start()..self.span.start())
     }
-    let start = SourceSpan::new(piece.span.source(), piece.span.start()..piece.span.start());
+}
+
+/// Adds the content of each argument of `construct` that `arguments` provides,
+/// as `stage` adds it from the argument's position and its entry, as direct
+/// children of the node to come, and returns those children with the parsed
+/// arguments that record them, an argument not provided being absent.
+fn stage_arguments<A>(
+    cx: &mut RestageContext<'_, Flm, (), ()>,
+    construct: &Construct<'_>,
+    arguments: &[Option<A>],
+    mut stage: impl FnMut(&mut RestageContext<'_, Flm, (), ()>, usize, &A) -> Result<Vec<BuildId>, CopyError>,
+) -> Result<(Vec<BuildId>, Vec<ParsedArgument<Flm>>), CopyError> {
+    let failed = |detail: String| CopyError::Failed { detail };
+    let specs = construct.spec.arguments();
+    if arguments.len() > specs.len() {
+        return Err(CopyError::TooManyArguments {
+            construct: construct.label.clone(),
+            declared: specs.len(),
+            given: arguments.len(),
+        });
+    }
     let mut children: Vec<BuildId> = Vec::new();
-    let mut arguments = Vec::with_capacity(specs.len());
+    let mut parsed = Vec::with_capacity(specs.len());
     for (index, spec) in specs.iter().enumerate() {
-        let Some(Some(pieces)) = piece.arguments.get(index) else {
-            arguments.push(ParsedArgument::absent(Arc::clone(spec)));
+        let Some(Some(argument)) = arguments.get(index) else {
+            parsed.push(ParsedArgument::absent(Arc::clone(spec)));
             continue;
         };
-        let staged = stage_pieces(cx, pieces, purpose, &start, &piece.state)?;
+        let staged = stage(cx, index, argument)?;
         let from = u32::try_from(children.len()).map_err(|error| failed(error.to_string()))?;
         let count = u32::try_from(staged.len()).map_err(|error| failed(error.to_string()))?;
         children.extend(staged);
         let region = ChildRegion::new(from..from + count, ContentNodes::InRegion(0..count));
-        arguments.push(ParsedArgument::provided(Arc::clone(spec), region, ()));
+        parsed.push(ParsedArgument::provided(Arc::clone(spec), region, ()));
     }
-    let kind = NodeKind::callable(CallableData {
+    Ok((children, parsed))
+}
+
+/// Returns the node data of a macro named `name` of the specification `spec`
+/// with the parsed `arguments`, recorded as written with a backslash and
+/// nothing after the name.
+pub(crate) fn macro_data(name: &str, spec: &Arc<dyn CallableSpec<Flm>>, arguments: Vec<ParsedArgument<Flm>>) -> CallableData<Flm> {
+    CallableData {
         callable_type: FlmCallableType::Macro,
-        name: Box::from(piece.name.as_str()),
-        spec: Arc::clone(&piece.spec),
+        name: Box::from(name),
+        spec: Arc::clone(spec),
         arguments: ParsedArguments::new(arguments),
         slots: ParsedSlots::empty(),
         invocation_syntax: InvocationSyntaxData::Macro {
             escape_char: '\\',
             post_space: TextContent::Owned(Box::from("")),
         },
-    });
-    stage_node(cx, kind, piece.span.clone(), Arc::clone(&piece.state), children)
+    }
 }
 
 /// Adds one new node of `kind` over the already added `children`.
@@ -655,18 +871,35 @@ fn stage_node_with(
 }
 
 /// Returns the span covering the pieces that have a place in a source (the
-/// nodes, the synthesized pieces and the command pieces, from the first to the
-/// last) and the parsing state of the first; `None` when there is none.
+/// nodes, the synthesized pieces, the command pieces and the unwritten pieces,
+/// from the first to the last) and the parsing state for the node that holds their
+/// copies; `None` when there is none.
+///
+/// The state is that of the first of these pieces, unless this piece is a node read
+/// in another mode than the content region in which it stands ([`mode_around`]), such
+/// as an argument read in math mode that the template of a user definition places at
+/// the start of running text. The state is then the first one with the mode of the
+/// region, among those of the pieces, in order, and those of the nodes around the
+/// first piece, from the innermost outwards ([`state_in_mode`]). Where none has this
+/// mode, it is the state of the first piece: a mathematics group does not record the
+/// state in which its content is read, so a run in it whose nodes were all read in text
+/// mode has no state in math mode to take.
 fn where_pieces_stand(pieces: &[ValuePiece<'_, '_>]) -> Option<(FlmSpan, Arc<ParsingState<Flm>>)> {
     let located = |piece: &ValuePiece<'_, '_>| match piece {
         ValuePiece::Node(node) => Some((node.span().clone(), Arc::clone(node.parsing_state()))),
         ValuePiece::Synthesized(piece) => Some((piece.span.clone(), Arc::clone(&piece.state))),
         ValuePiece::Command(piece) => Some((piece.span.clone(), Arc::clone(&piece.state))),
+        ValuePiece::Unwritten(piece) => Some((piece.span.clone(), Arc::clone(&piece.state))),
         ValuePiece::Text(_) => None,
     };
     let (first, state) = pieces.iter().find_map(located)?;
     let (last, _) = pieces.iter().rev().find_map(located)?;
-    Some((covering(&first, &last), state))
+    let span = covering(&first, &last);
+    let Some(ValuePiece::Node(node)) = pieces.iter().find(|piece| located(piece).is_some()) else {
+        return Some((span, state));
+    };
+    let of_pieces = pieces.iter().filter_map(located).map(|(_, state)| state);
+    Some((span, state_in_mode(mode_around(node), of_pieces, node).unwrap_or(state)))
 }
 
 /// Returns the span covering a run from `first` to `last`, or `first` alone
@@ -748,26 +981,35 @@ pub fn copy_run_into_value(
 /// Copies `pieces` (value pieces, [`ValuePiece`]) into a new value tree and
 /// returns it: a list node holding, in order, a copy of each node with its
 /// subtree, a new text node for each text, and a new node for each [synthesized
-/// piece](SynthesizedPiece) and [command piece](CommandPiece), holding the copy
-/// of that piece's own pieces.
+/// piece](SynthesizedPiece), [command piece](CommandPiece) and [unwritten
+/// piece](UnwrittenPiece), holding the copy of that piece's own pieces.
 ///
 /// The root spans the pieces that have a place in a source (nodes, synthesized
-/// pieces and command pieces), from the first to the last, or is an empty span
+/// pieces, command pieces and unwritten pieces), from the first to the last, or
+/// is an empty span
 /// at `anchor`'s start when there is none. A text piece has no place in the
-/// document and gets an empty span at `anchor`'s start. The nodes may belong to
-/// any tree (the tree a node was parsed in, or a tree derived from it, such as
-/// the one techy's key-value reader builds), and each copy keeps the span,
-/// source, parsing state and element of the node it was made from.
+/// document and gets an empty span at `anchor`'s start.
+///
+/// The first of the pieces that have a place decides the mode, text or math, of
+/// the root. For a node, it is the mode of the content region in which the node
+/// stands, so a copy of running text that begins with an argument read in math mode
+/// is text. A copy of nodes of a formula is mathematics, unless every one of them was
+/// read in text mode. For a new node, it is the mode of its parsing state. Without
+/// such a piece, it is the mode of `anchor`.
+///
+/// The nodes may belong to any tree (the tree a node was parsed in, or a tree
+/// derived from it, such as the one techy's key-value reader builds), and each copy
+/// keeps the span, source, parsing state and element of the node it was made from.
 ///
 /// `content` is the purpose of the copy ([`ValueContent`]). For a copy of the
 /// value's own, every node is copied unchanged. For a copy shown again, each
-/// node (including the nodes inside the pieces of a synthesized or command
-/// piece) is copied as its element says ([`copied_as`]): itself over the copies
-/// of its children, itself without some nodes inside it, nothing, or one new
-/// node in its place, at its span and under its parsing state. The node of a
-/// synthesized or command piece itself is added as given: the elements are
-/// asked only about nodes copied out of a tree, not about the nodes the caller
-/// creates.
+/// node (including the nodes inside the pieces of a synthesized, command or
+/// unwritten piece) is copied as its element says ([`copied_as`]): itself over
+/// the copies of its children, itself without some nodes inside it, nothing, or
+/// one new node in its place, at its span and under its parsing state. The node
+/// of a synthesized, command, unwritten or field piece itself is added as
+/// given: the elements are asked only about nodes copied out of a tree, not
+/// about the nodes the caller creates.
 ///
 /// Call this function on a worker thread, as for [`copy_run_into_value`].
 ///

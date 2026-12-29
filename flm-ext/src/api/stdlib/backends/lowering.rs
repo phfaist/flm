@@ -15,7 +15,7 @@ use crate::api::core::registry::LibraryStage;
 use crate::api::core::run::Trees;
 use crate::api::techy::node::{Node, Tree};
 use crate::runtime::ExtError;
-use crate::sealed::{Sealed, Token};
+use crate::sealed::{LoweredTreesCore, Sealed, Token};
 
 /// Mirrors [`LoweredTrees`](flm_core::stdlib::backends::lowering::LoweredTrees):
 /// the lowered trees of one backend, the table `flm.lowered.<backend>`, each
@@ -32,7 +32,7 @@ use crate::sealed::{Sealed, Token};
 /// are in id order.
 ///
 /// The trait is sealed: the adapter alone implements it.
-pub trait LoweredTrees: Sealed {
+pub trait LoweredTrees: Sealed + LoweredTreesCore {
     /// Mirrors the field [`LoweredTrees::trees`](flm_core::stdlib::backends::lowering::LoweredTrees::trees):
     /// every lowered tree, by the id of the document tree it was lowered
     /// from, in id order. What differs: a [`Trees`] of pairs.
@@ -58,14 +58,19 @@ pub trait LoweredTrees: Sealed {
 
     /// Mirrors [`LoweredAddr::resolve`](flm_core::stdlib::backends::lowering::LoweredAddr::resolve):
     /// the node at the address `addr` of a lowered tree, looked up in these
-    /// trees. `None` when this table holds no lowered form of the address's
-    /// document tree, or when that lowered tree has no node at this position.
+    /// trees; an address such as `lowered:tree#0/13` counts the nodes of the
+    /// lowered tree, which are numbered separately from the nodes of the
+    /// document's tree. `None` when this table holds no lowered form of the
+    /// address's document tree, or when that lowered tree has no node at this
+    /// position.
     ///
     /// What differs: the address is its display text, as the projection of
-    /// the text output's position marks writes it, `tree#0/5` (the document
-    /// tree's id, then the node's index in the lowered tree's storage order);
-    /// a text of another form names no node and answers `None`. The node is a
-    /// façade that shares the tree, as [`Tree::root`] answers.
+    /// the text output's position marks writes it (the word `lowered`, the
+    /// document tree's id, then the node's index in the lowered tree's
+    /// storage order). A text of another form names no node and answers
+    /// `None`, and so does the address of a node of the document's tree,
+    /// such as `tree#0/13`. The node is a façade that shares the tree, as
+    /// [`Tree::root`] answers.
     fn node_at<'s>(&self, addr: &str) -> Option<Box<dyn Node<'s> + 's>>;
 }
 

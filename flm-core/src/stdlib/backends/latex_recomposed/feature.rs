@@ -1425,8 +1425,8 @@ impl Default for LatexRecomposedRenderOptions {
 ///
 /// - the tables: the lowered trees that its lowering stage writes
 ///   (`flm.lowered.latex-recomposed`), the three tables that its emit stage
-///   writes, the lowered pieces (document-level values such as the title,
-///   placed beside the content; [`Piece`](crate::core::piece::Piece)), the
+///   writes, the lowered pieces (the parts of the output placed beside the
+///   content, such as the title; [`crate::core::piece`]), the
 ///   output regions, the style-file table,
 ///   the artifact table and the artifact set (see [`mod@super::stages`]);
 /// - the settings, with the render options

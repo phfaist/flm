@@ -19,15 +19,17 @@ use flm_core::lang::{parse_fragment, Flm, FlmOrigin, FlmSource, ParseOptions};
 use flm_core::model::addr::{NodeAddr as CoreNodeAddr, TreeId};
 use flm_core::model::aspects::PointId as CorePointId;
 use flm_core::model::doc::FragmentLayout;
-use flm_core::stdlib::features::refs::Anchors as CoreAnchors;
+use flm_core::stdlib::features::refs::{
+    Anchors as CoreAnchors, RefResolutions as CoreRefResolutions, Resolution as CoreResolution, SiteId,
+};
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_core::techy::core::node::NodeTree;
 
 use crate::adapter::aspects::{ref_point_from_value, ref_point_to_core};
-use crate::adapter::dispatch::extra::{anchors_id, LowererTable, PointArg};
+use crate::adapter::dispatch::extra::{anchors_id, resolutions_site, KeyArg, LowererTable};
 use crate::adapter::handles::{CallTable, Entry, Handle, HandleKind, TableEntry};
 use crate::adapter::node::{NodeFacade, TreeFacade};
-use crate::adapter::tables::{AnchorsFacade, Seen};
+use crate::adapter::tables::{AnchorsFacade, FrozenTrees, Held, RefResolutionsFacade};
 use crate::adapter::typed::{FromApi, IntoApi};
 use crate::adapter::values::{citation_results_from_value, handle_to_value, line_frame_to_value, Args, FromArg, IntoReply, JsonForm};
 use crate::api;
@@ -92,11 +94,29 @@ fn a_walk_entry_and_its_address_built_from_the_api_are_the_dispatcher_s_reply() 
 }
 
 #[test]
+fn the_content_of_a_key_value_argument_built_from_the_api_is_the_dispatcher_s_reply() {
+    let parsed = tree("\\begin{itemize}\\item[Tag] a\\item[tag=x] b\\end{itemize}");
+    let items: Vec<_> = root(&parsed).descendants().filter(|node| node.name().as_deref() == Some("item")).collect();
+    assert_eq!(items.len(), 2);
+    for (item, form) in items.iter().zip(["plain", "list"]) {
+        let read = || api::lang::mint::key_vals_argument(&**item, "options").expect("a key-value argument").expect("written");
+        let (typed, replied) = from_api_and_reply::<_, guest::techy::extract::KeyValsArgument>(read(), read());
+        assert_eq!(typed, replied);
+        assert!(typed.get(form).is_some(), "{typed}");
+        // The guest's form, as a guest without the feature `native` reads it from the reply.
+        let again = guest::techy::extract::KeyValsArgument::from_value(&replied).expect("the guest reads the reply");
+        assert_eq!(again.to_value(), replied);
+    }
+}
+
+#[test]
 fn a_table_a_lowerer_answers_is_the_dispatcher_s_reply() {
-    let tables: [fn() -> LowererTable<'static>; 4] = [
+    let tables: [fn() -> LowererTable<'static>; 6] = [
         || LowererTable::Projection(json!({ "k": [1] })),
         || LowererTable::Counters(Handle { kind: HandleKind::Counters, call: 1, index: 0 }),
+        || LowererTable::RefPoints(Handle { kind: HandleKind::RefPoints, call: 1, index: 0 }),
         || LowererTable::Anchors(Handle { kind: HandleKind::Anchors, call: 1, index: 0 }),
+        || LowererTable::Resolutions(Handle { kind: HandleKind::RefResolutions, call: 1, index: 0 }),
         || LowererTable::Owned(api::core::data::table::TableValue::Projection(json!("p"))),
     ];
     for table in tables {
@@ -119,6 +139,70 @@ fn a_counter_record_and_a_number_segment_built_from_the_api_are_the_dispatcher_s
     for link in [Some(CorePointId { addr: root_addr(&parsed), index: 2 }), None] {
         let segment = || api::stdlib::features::numbering::NumberSegment { content: shared(&parsed), link };
         let (typed, replied) = from_api_and_reply::<_, guest::stdlib::features::numbering::NumberSegment>(segment(), segment());
+        assert_eq!(typed, replied);
+    }
+}
+
+/// A number source with an instance of `parsed` and every other field set.
+fn number_source(parsed: &Arc<NodeTree<Flm>>) -> api::model::aspects::NumberSource<'static> {
+    api::model::aspects::NumberSource {
+        counter: "enumerate".into(),
+        instances: vec![root(parsed)],
+        style: "arabic".into(),
+        advance: vec![0],
+        number_format: Some("(#)".to_string()),
+    }
+}
+
+#[test]
+fn a_record_of_a_reference_point_built_from_the_api_is_the_dispatcher_s_reply() {
+    use api::model::aspects::{AcceptedRefTypes, AnchorPolicy, ContentRef, Label, MalformedLabel, RefPoint};
+    use api::stdlib::features::refpoints::RefPointRecord;
+    let parsed = tree("abc");
+    let span = || api::techy::node::Span { start: 0, end: 3 };
+    let prefix = || "eq-".to_string();
+    let points: [&dyn Fn() -> (AnchorPolicy<'static>, Option<ContentRef<'static>>, AcceptedRefTypes); 5] = [
+        &|| (AnchorPolicy::FromFirstLabel, None, AcceptedRefTypes::Any),
+        &|| (AnchorPolicy::Explicit("a".to_string()), Some(ContentRef::Argument(1)), AcceptedRefTypes::these(["eq"])),
+        &|| (AnchorPolicy::Slug { prefix: prefix(), content: ContentRef::Node(root(&parsed)) }, Some(ContentRef::Body), AcceptedRefTypes::Any),
+        &|| (AnchorPolicy::FromValue { prefix: prefix() }, Some(ContentRef::ArgumentNamed("title".to_string())), AcceptedRefTypes::Any),
+        &|| (AnchorPolicy::Auto { prefix: prefix() }, Some(ContentRef::Synthesized(shared(&parsed))), AcceptedRefTypes::Any),
+    ];
+    for point in points {
+        let record = || {
+            let (anchor, content, accepts) = point();
+            let point = RefPoint {
+                kind: "equation".into(),
+                labels: vec![Label::new("eq", "one")],
+                computed: 1,
+                malformed: vec![MalformedLabel { text: "two".to_string(), span: span(), position: 1 }],
+                anchor,
+                number: Some(number_source(&parsed)),
+                content,
+                accepts,
+            };
+            RefPointRecord { id: CorePointId { addr: root_addr(&parsed), index: 1 }, point, span: span(), construct: Some("equation".to_string()) }
+        };
+        let (typed, replied) = from_api_and_reply::<_, guest::stdlib::features::refpoints::RefPointRecord>(record(), record());
+        assert_eq!(typed, replied);
+    }
+}
+
+#[test]
+fn a_site_with_its_resolution_built_from_the_api_is_the_dispatcher_s_reply() {
+    use api::stdlib::features::refs::{PointDisplay, Resolution, SiteId};
+    let parsed = tree("abc");
+    let resolved = |point: Option<CorePointId>, display: PointDisplay<'static>| Resolution::Resolved { point, href: "#a".to_string(), display };
+    let number = || number_source(&parsed);
+    let resolutions: [&dyn Fn() -> Resolution<'static>; 3] = [
+        &|| resolved(Some(CorePointId { addr: root_addr(&parsed), index: 1 }), PointDisplay { number: Some(number()), content: Some(shared(&parsed)) }),
+        &|| resolved(None, PointDisplay { number: None, content: None }),
+        &|| Resolution::Unresolved { target: api::model::aspects::Label::new("sec", "none") },
+    ];
+    for resolution in resolutions {
+        let site = SiteId { addr: root_addr(&parsed), index: 2 };
+        type Guest = (guest::stdlib::features::refs::SiteId, guest::stdlib::features::refs::Resolution);
+        let (typed, replied) = from_api_and_reply::<_, Guest>((site, resolution()), (site, resolution()));
         assert_eq!(typed, replied);
     }
 }
@@ -176,6 +260,60 @@ fn a_line_frame_given_to_the_api_is_what_the_dispatcher_reads() {
     }
 }
 
+/// What `piece` holds, written out: each node by its span.
+fn piece_shape(piece: &api::lang::copy::ValuePiece<'_>) -> String {
+    use api::lang::copy::ValuePiece as Api;
+    let at = |node: &Option<Box<dyn api::techy::node::Node<'_> + '_>>| format!("{:?}", node.as_ref().map(|node| node.span()));
+    let list = |pieces: &[Api<'_>]| pieces.iter().map(piece_shape).collect::<Vec<_>>().join(", ");
+    match piece {
+        Api::Node(node) => format!("node {:?}", node.span()),
+        Api::Text(text) => format!("text {text}"),
+        Api::Synthesized(piece) => {
+            format!("{} {} at {} [{}] {:?}", piece.element, piece.slot, at(&piece.at), list(&piece.body), piece.payload)
+        }
+        Api::Command(piece) => {
+            let arguments: Vec<String> = piece.arguments.iter().map(|argument| format!("{:?}", argument.as_deref().map(list))).collect();
+            format!("\\{} at {} {}", piece.name, at(&piece.at), arguments.join(" "))
+        }
+        Api::Unwritten(piece) => {
+            use api::lang::copy::ArgumentPieces;
+            let arguments: Vec<String> = piece
+                .arguments
+                .iter()
+                .map(|argument| match argument {
+                    None => "None".to_string(),
+                    Some(ArgumentPieces::Content(pieces)) => format!("[{}]", list(pieces)),
+                    Some(ArgumentPieces::Fields(fields)) => {
+                        format!("fields {}", fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>().join(", "))
+                    }
+                })
+                .collect();
+            format!("{} {} {} at {} {}", piece.owner, piece.element, piece.key, at(&piece.at), arguments.join(" "))
+        }
+    }
+}
+
+#[test]
+fn value_pieces_given_to_the_api_are_what_the_dispatcher_reads() {
+    use guest::lang::copy::{CommandPiece, SynthesizedPiece, ValuePiece};
+    let mut table = CallTable::new(1);
+    let node = guest_root(&mut table, &tree("abc"));
+    let pieces = vec![
+        ValuePiece::Text("x".to_string()),
+        ValuePiece::Synthesized(SynthesizedPiece {
+            element: "ex.entry".to_string(),
+            slot: "body".to_string(),
+            at: Some(node),
+            body: vec![ValuePiece::Node(node)],
+            payload: Some(json!({ "k": 1 })),
+        }),
+        ValuePiece::Command(CommandPiece { name: "emph".to_string(), at: None, arguments: vec![None, Some(vec![ValuePiece::Node(node)])] }),
+    ];
+    let converted = pieces.as_slice().into_api(&mut table).expect("the typed conversion");
+    let host: Vec<api::lang::copy::ValuePiece<'static>> = from_arg(&mut table, pieces.to_value());
+    assert_eq!(converted.iter().map(piece_shape).collect::<Vec<_>>(), host.iter().map(piece_shape).collect::<Vec<_>>());
+}
+
 #[test]
 fn a_presentation_tree_given_to_the_api_is_what_the_dispatcher_reads() {
     use guest::core::lowering::PresTree;
@@ -190,14 +328,23 @@ fn a_presentation_tree_given_to_the_api_is_what_the_dispatcher_reads() {
     assert_eq!(converted, host);
 }
 
+/// A reader that reaches one tree, the first one of a document.
+struct OneTree(Arc<NodeTree<Flm>>);
+
+impl FrozenTrees for OneTree {
+    fn tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>> {
+        (id == TreeId::tree(0)).then(|| Arc::clone(&self.0))
+    }
+}
+
 #[test]
-fn a_point_given_to_the_api_reads_back_as_the_dispatcher_reads_its_data() {
+fn a_point_and_a_site_given_to_the_api_read_back_as_the_dispatcher_reads_their_data() {
     let parsed = tree("abc");
     let point = CorePointId { addr: root_addr(&parsed), index: 0 };
     let anchors = CoreAnchors { ids: BTreeMap::from([(point, Some("eq-1".to_string()))]) };
+    let trees = OneTree(Arc::clone(&parsed));
     let mut table = CallTable::new(1);
-    let seen = Seen::Rule { id: TreeId::tree(0), tree: &parsed };
-    let handle = table.lend(Entry::Anchors(TableEntry::Lent(Box::new(AnchorsFacade::new(&anchors, seen)))));
+    let handle = table.lend(Entry::Anchors(TableEntry::Lent(Box::new(AnchorsFacade::new(&anchors, &trees)))));
     let guest = guest::model::aspects::PointId {
         addr: guest::core::lowering::NodeAddr { tree: TreeId::tree(0).to_string(), node: parsed.root().id().index() },
         index: 0,
@@ -205,8 +352,25 @@ fn a_point_given_to_the_api_reads_back_as_the_dispatcher_reads_its_data() {
     let data = guest.to_value();
     let parts = guest.into_api(&mut table).expect("the typed conversion");
     let typed = anchors_id(&mut table, handle, &parts).expect("the point reads back");
-    let read = anchors_id(&mut table, handle, &PointArg::Data(&data)).expect("the point reads back");
+    let read = anchors_id(&mut table, handle, &KeyArg::Data(&data)).expect("the point reads back");
     assert_eq!((typed.as_deref(), read.as_deref()), (Some("eq-1"), Some("eq-1")));
+
+    let site = SiteId { addr: root_addr(&parsed), index: 0 };
+    let target = api::model::aspects::Label::new("sec", "none");
+    let resolutions = CoreRefResolutions { sites: BTreeMap::from([(site, CoreResolution::Unresolved { target })]) };
+    let mut table = CallTable::new(1);
+    let held = Held::Rule { table: &resolutions, trees: &trees };
+    let handle = table.lend(Entry::RefResolutions(TableEntry::Lent(Box::new(RefResolutionsFacade(held)))));
+    let guest = guest::stdlib::features::refs::SiteId {
+        addr: guest::core::lowering::NodeAddr { tree: TreeId::tree(0).to_string(), node: parsed.root().id().index() },
+        index: 0,
+    };
+    let data = guest.to_value();
+    let parts = guest.into_api(&mut table).expect("the typed conversion");
+    for site in [&parts, &KeyArg::Data(&data)] {
+        let resolution = resolutions_site(&mut table, handle, site).expect("the site reads back");
+        assert!(matches!(resolution, Some(api::stdlib::features::refs::Resolution::Unresolved { .. })));
+    }
 }
 
 #[test]

@@ -48,7 +48,7 @@ fn listed() -> Arc<FlmRegistry> {
 /// footnotes.
 fn in_place() -> Arc<FlmRegistry> {
     two_notes_registry(
-        XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)] },
+        XnotesConfig { kinds: vec![XnoteKind::footnote().placement(XnotePlacement::InPlace)], ..XnotesConfig::empty() },
         "footnote",
     )
 }
@@ -86,7 +86,7 @@ fn two_notes_on_one_node_are_numbered_in_order_marked_side_by_side_and_listed() 
     let run = clean(&listed(), text::WORKFLOW, &[TWO]);
     assert_eq!(
         printed(&run),
-        "A\u{b9}\u{b2} B\u{b3} C\n\nFootnotes\n---------\n\n\u{b9} one\n\n\u{b2} two\n\n\u{b3} three\n"
+        "A\u{b9}\u{b2} B\u{b3} C\n\nFootnotes\n=========\n\n\u{b9} one\n\n\u{b2} two\n\n\u{b3} three\n"
     );
     let table = run.table(XNOTES).expect("declared").expect("written");
     let records = table.of_kind("footnote");

@@ -10,12 +10,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { HelpIndex, HelpPage, IndexEntry, PageAnswer } from '../../shared/help';
 import { HELP_BROWSER } from '../../shared/help';
 import { Icon } from '../controls/icon';
-import { helpView, showFirst, showPage, showResult, showVisit, useHelpIndex } from '../help';
+import { helpView, showFirst, showPage, showResult, stepHelp, useHelpIndex } from '../help';
 import type { Answer } from '../requests';
 import { helpPage } from '../requests';
-import {
-  back, canGoBack, canGoForward, currentPage, entryAt, forward, fragmentOf, homePage, pathOfFragment, pathOfLink, search,
-} from '../state/help';
+import { currentPage, entryAt, fragmentOf, homePage, pathOfFragment, pathOfLink, search } from '../state/help';
+import { canGoBack, canGoForward } from '../state/history';
 import { preview, showSettingsOf } from '../state/store';
 
 /** The most results listed at once. */
@@ -173,10 +172,10 @@ function ToolRow({ alone, home }: { alone: boolean; home: string | null }) {
   const path = currentPage(history);
   return (
     <div class="flm-help-tools">
-      <button type="button" class="flm-icon-button" aria-label="Back" title="Back" disabled={!canGoBack(history)} onClick={() => showVisit(back(history))}>
+      <button type="button" class="flm-icon-button" aria-label="Back" title="Back" disabled={!canGoBack(history)} onClick={() => stepHelp('back')}>
         <Icon name="chevron-left" size={16} />
       </button>
-      <button type="button" class="flm-icon-button" aria-label="Forward" title="Forward" disabled={!canGoForward(history)} onClick={() => showVisit(forward(history))}>
+      <button type="button" class="flm-icon-button" aria-label="Forward" title="Forward" disabled={!canGoForward(history)} onClick={() => stepHelp('forward')}>
         <Icon name="chevron-right" size={16} />
       </button>
       <button type="button" class="flm-icon-button" aria-label="Home" title="Home: all the help pages" disabled={home === null} onClick={() => home !== null && showPage(home)}>

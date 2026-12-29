@@ -13,13 +13,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use flm_core::core::artifact::ArtifactId;
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan, PlanError, PlanRequest};
 use flm_core::core::registry::{DefContent, FlmRegistry};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::dump::diag::expect;
 use flm_core::lang::{FlmOrigin, FlmSource, ParseOptions, parse_fragment};
 use flm_core::model::addr::TreeId;
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::names::Name;
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html::{
@@ -78,17 +79,19 @@ fn render_with_stylesheets_by_address(texts: &[&str]) -> Run {
 }
 
 /// Every stage the `html` workflow schedules, in the order they run.
-const EXPECTED_STAGES: [&str; 27] = [
+const EXPECTED_STAGES: [&str; 37] = [
     "flm.blocks.check-contract",
     "flm.index.build",
     "flm.refpoints.scan",
     "flm.numbering.number",
+    "flm.refs.identify-labels",
+    "flm.refs.identify-targets",
+    "flm.refs.place-targets",
     "flm.refs.scan",
     "flm.refs.anchors",
     "flm.refs.resolve",
     "flm.refs.check-labels",
     "flm.xnotes.collect",
-    "flm.xnotes.build-list.footnote",
     "flm.theorems.check-proofs",
     "flm.graphics.inspect",
     "flm.graphics.publish.html",
@@ -97,10 +100,18 @@ const EXPECTED_STAGES: [&str; 27] = [
     "flm.citations.retrieve",
     "flm.citations.check",
     "flm.citations.build-bibliography",
-    "flm.metadata.build",
+    "flm.metadata.parse",
+    "flm.metadata.build-piece.title",
+    "flm.metadata.build-piece.author",
+    "flm.metadata.build-piece.date",
+    "flm.metadata.build-piece.abstract",
+    "flm.metadata.check-commands",
+    "flm.toc.build",
+    "flm.pieces.find-trees",
+    "flm.xnotes.build-list.footnote",
+    "flm.html.lower",
     "flm.html.pieces",
     "flm.html.emit-pieces",
-    "flm.html.lower",
     "flm.html.emit",
     "flm.html.resolve-definitions",
     "flm.html.regions",
@@ -270,7 +281,7 @@ fn the_page_of_a_document_holding_mathematics_is_the_same_under_every_setting() 
         .expect("the parse yields a tree");
         let mut content = DocContent::new();
         content.place(Arc::new(parsed));
-        let doc = Arc::new(Doc::new(content));
+        let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
         let plan = plan(&registry, html::WORKFLOW, &Overrides::none());
         let mut run = Run::new(doc, plan, Externals::none()).expect("the run starts");
         run.execute(options).expect("the run finishes");
@@ -310,7 +321,7 @@ fn the_page_is_the_same_under_the_three_execution_settings() {
         .expect("the parse yields a tree");
         let mut content = DocContent::new();
         content.place(Arc::new(parsed));
-        Arc::new(Doc::new(content))
+        Arc::new(make_doc(content, OptionValues::new(), &registry))
     };
     let run_with = |options: &RunOptions| {
         let plan = plan(&registry, html::WORKFLOW, &Overrides::none());

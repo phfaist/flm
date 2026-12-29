@@ -39,15 +39,19 @@ use super::{
 ///
 /// - [`ENTRIES`] (`flm.toc.entries`) contains one [`TocEntry`] for each listed
 ///   heading.
-/// - [`PIECE`] (`flm.toc`) contains the table of contents as a
-///   [piece](crate::guide::concepts_overview#pieces): nested lists of entries,
-///   in which each entry contains the title that [`Sectioning::toc_title`]
-///   returns for its heading. The [module
+/// - [`PIECE`] (`flm.toc`) contains the entries as content, one synthesized
+///   value of nested lists, in which each entry contains the title that
+///   [`Sectioning::toc_title`] returns for its heading. The [module
 ///   documentation](super#the-shape-of-the-piece) describes how the entries
 ///   are nested.
 ///
-/// If no heading is listed, the table [`ENTRIES`] is empty and the piece has
-/// no content, so the table of contents does not appear in the output.
+/// If no heading is listed, the table [`ENTRIES`] is empty and the table
+/// [`PIECE`] has no content, so no entry appears in the output.
+///
+/// The [piece](crate::guide::concepts_overview#pieces) `flm.toc` is a tree of
+/// the document, whose node is the marker ([`MARKER`](super::MARKER)). The
+/// marker's rule ([`MARKER_RULE`](super::MARKER_RULE)) writes the value of the
+/// table [`PIECE`] where the marker stands.
 ///
 /// The stage reads the option [`TocOptions`] and the element index
 /// (`flm.element-index`). It also reads the table of reference points
@@ -67,8 +71,8 @@ impl Stage for BuildToc {
             .writes(TableHandle::<Piece>::new(PIECE))
             .docs(
                 "Writes the headings to be listed in the table of contents to the table \
-                 `flm.toc.entries`, in document order. Builds the table of contents as nested \
-                 lists in the piece `flm.toc`.",
+                 `flm.toc.entries`, in document order. Builds the content of the table of \
+                 contents as nested lists and writes it to the table `flm.toc`.",
             )
     }
 
@@ -304,8 +308,8 @@ fn failed(out: &mut StageOut<'_>, detail: String) {
 /// guard](crate::lang::guard)). Any other cause is a fault of the program.
 ///
 /// Reported by [`BuildToc`] at no position in the document. If the error
-/// occurs while the stage builds the table of contents, the piece [`PIECE`]
-/// has no content, so the table of contents does not appear in the output.
+/// occurs while the stage builds the table of contents, the table [`PIECE`]
+/// has no content, so no entry appears in the output.
 /// The table [`ENTRIES`] is written as usual in this case. If the error
 /// occurs while the stage reads its input, the stage writes neither table.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]

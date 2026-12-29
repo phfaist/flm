@@ -1,4 +1,5 @@
-//! `ExtTable`, the type every table a scripted feature declares holds.
+//! `ExtTable`, the type every table a scripted feature declares holds, and the
+//! pieces of the tables that a stage of an extension writes.
 
 use std::sync::Arc;
 
@@ -6,10 +7,12 @@ use flm_core::core::artifact::ArtifactSet;
 use flm_core::core::data::table::{ProjectCx, Table};
 use flm_core::core::registry::DefinitionText;
 use flm_core::model::addr::NodeAddr;
+use flm_core::stdlib::features::refs::{LabelIdentities, LabelIdentity, TargetIdentities, TargetIdentity};
 use flm_core::techy::serialize::SerialValue;
 use serde_json::Value;
 
-use crate::adapter::values::{artifact_from_value, check_data, node_addr_to_value};
+use crate::adapter::tables::FrozenTrees;
+use crate::adapter::values::{artifact_from_value, check_data, field, fields, list_from_value, node_addr_to_value, JsonForm};
 use crate::api::core::data::store::TablePiece;
 use crate::api::core::data::table::{ExtTableRead, Rows};
 use crate::runtime::ExtError;
@@ -154,6 +157,78 @@ impl TablePiece for ArtifactSet {
             detail: violation.to_string(),
             data: Value::Null,
         })
+    }
+}
+
+/// A piece written through a borrow of it, as the store lends the piece of a
+/// table whose items need nothing else to be read.
+impl<P: TablePiece + ?Sized> Sealed for &mut P {}
+
+impl<P: TablePiece + ?Sized> TablePiece for &mut P {
+    fn push(&mut self, item: Value) -> Result<(), ExtError> {
+        (**self).push(item)
+    }
+}
+
+/// The piece of the table of the identities of the labels
+/// ([`LABEL_IDENTITIES`](crate::api::stdlib::features::refs::LABEL_IDENTITIES)),
+/// which a stage writes one reference point at a time.
+pub(crate) struct LabelIdentitiesPiece<'p> {
+    /// The piece.
+    pub(crate) table: &'p mut LabelIdentities,
+    /// The frozen trees that the stage reaches, in which an address is read.
+    pub(crate) trees: &'p (dyn FrozenTrees + 'p),
+}
+
+impl Sealed for LabelIdentitiesPiece<'_> {}
+
+impl TablePiece for LabelIdentitiesPiece<'_> {
+    /// Takes `item`, `{ point, identities }`: the identifier of a reference
+    /// point and the identities of its labels, in the order of the labels. A
+    /// second item for the same point replaces the first.
+    ///
+    /// # Errors
+    ///
+    /// `item` is not of that form ([`ExtError::Value`]); the stage does not
+    /// reach the node of the point ([`ExtError::Argument`]).
+    fn push(&mut self, item: Value) -> Result<(), ExtError> {
+        const WHAT: &str = "an item of the identities of the labels";
+        let map = fields(WHAT, &item, &["point", "identities"])?;
+        let point = self.trees.point("push", field(&map, "point"))?;
+        let identities = list_from_value(WHAT, "identities", field(&map, "identities"), LabelIdentity::from_value)?;
+        self.table.by_point.insert(point, identities);
+        Ok(())
+    }
+}
+
+/// The piece of the table of the identities of the targets
+/// ([`TARGET_IDENTITIES`](crate::api::stdlib::features::refs::TARGET_IDENTITIES)),
+/// which a stage writes one reference site at a time.
+pub(crate) struct TargetIdentitiesPiece<'p> {
+    /// The piece.
+    pub(crate) table: &'p mut TargetIdentities,
+    /// The frozen trees that the stage reaches, in which an address is read.
+    pub(crate) trees: &'p (dyn FrozenTrees + 'p),
+}
+
+impl Sealed for TargetIdentitiesPiece<'_> {}
+
+impl TablePiece for TargetIdentitiesPiece<'_> {
+    /// Takes `item`, `{ site, target }`: the identifier of a reference site
+    /// and the identity of its target. A second item for the same site
+    /// replaces the first.
+    ///
+    /// # Errors
+    ///
+    /// `item` is not of that form ([`ExtError::Value`]); the stage does not
+    /// reach the node of the site ([`ExtError::Argument`]).
+    fn push(&mut self, item: Value) -> Result<(), ExtError> {
+        const WHAT: &str = "an item of the identities of the targets";
+        let map = fields(WHAT, &item, &["site", "target"])?;
+        let site = self.trees.site("push", field(&map, "site"))?;
+        let target = TargetIdentity::from_value(field(&map, "target"))?;
+        self.table.sites.insert(site, target);
+        Ok(())
     }
 }
 

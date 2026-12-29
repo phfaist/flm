@@ -39,7 +39,7 @@ Definition (kept term): A term defined through a user definition.
 See expanded term.
 
 Footnotes
----------
+=========
 
 ¹ The note holds example.net and entropy.
 

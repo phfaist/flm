@@ -252,7 +252,7 @@ fn the_html_backend_writes_a_run_in_heading_with_the_attributes_of_a_block_headi
         html.contains(
             "<span class=\"flm-pres-deco-runin flm-heading-runin\"><span class=\"flm-pres-runin--heading\" \
              id=\"sec-note\" data-flm-heading=\"paragraph\" data-flm-level=\"4\" \
-             data-flm-toc=\"false\">Note</span>.</span>"
+             data-flm-toc=\"false\"><span class=\"flm-pres-span flm-heading-title\">Note</span></span>.</span>"
         ),
         "{html}"
     );
@@ -260,7 +260,7 @@ fn the_html_backend_writes_a_run_in_heading_with_the_attributes_of_a_block_headi
         html.contains(
             "<h2 class=\"flm-pres-block--heading\" id=\"sec-details\" \
              data-flm-heading=\"subsection\" data-flm-level=\"2\" data-flm-toc=\"true\">\
-             Details</h2>"
+             <span class=\"flm-pres-span flm-heading-title\">Details</span></h2>"
         ),
         "{html}"
     );
@@ -318,9 +318,9 @@ fn a_reference_to_a_run_in_heading_resolves_and_displays_its_title() {
 /// The rule's declaration lists every presentation element it may build, and a
 /// backend claiming those productions must be able to render them. With no level
 /// listed the rule can build no decoration and no run-in title, so a default
-/// registry must not ask its backend for them. The span of a numbered heading's
-/// number is built at any level by the rule of the number node, which the
-/// heading rule's content holds.
+/// registry must not ask its backend for them. The span of the title is built
+/// at any level by this rule, and the span of a numbered heading's number by the
+/// rule of the number node, which the heading rule's content holds.
 #[test]
 fn the_rule_declares_the_decoration_only_where_a_level_is_listed() {
     let produces = |registry: &Arc<FlmRegistry>| {
@@ -337,10 +337,10 @@ fn the_rule_declares_the_decoration_only_where_a_level_is_listed() {
             .map(|name| name.to_string())
             .collect::<Vec<String>>()
     };
-    assert_eq!(produces(&default_registry()), [pres::BLOCK_HEADING]);
+    assert_eq!(produces(&default_registry()), [pres::SPAN, pres::BLOCK_HEADING]);
     assert_eq!(
         produces(&run_in_registry()),
-        [pres::BLOCK_HEADING, pres::DECO_RUNIN, pres::RUNIN_HEADING]
+        [pres::SPAN, pres::BLOCK_HEADING, pres::DECO_RUNIN, pres::RUNIN_HEADING]
     );
     let registry = default_registry();
     let idx = *registry.rules_for(NUMBER_ELEMENT).first().expect("the number rule");

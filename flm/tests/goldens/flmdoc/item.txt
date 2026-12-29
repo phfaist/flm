@@ -28,7 +28,7 @@ Fields
 
 \label{…} label (flm.refs.defined-label): The label a reference points at.
 
-Declared by: the feature headings <flm info features/headings>
+Declared by: the feature headings [features/headings]
 
 Element: flm.headings.heading
 

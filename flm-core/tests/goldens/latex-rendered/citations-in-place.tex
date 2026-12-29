@@ -1,16 +1,16 @@
 % ===== latex-rendered:document =====
-% flm: latex-rendered; style file flmx.d2f11400.sty
+% flm: latex-rendered; style file flmx.c5500388.sty
 \documentclass{article}
-\usepackage{flmx.d2f11400}
+\usepackage{flmx.c5500388}
 \begin{document}
 The bound is tight\flmxSpan[role=flm.citations.space]{ }\flmxSpan[role=flm.citations.mark, kinds={attached in-place}]{[D.
 Knuth, \flmxSpan[style=emph]{The Art of Computer Programming}, 1984][L. Lamport, \flmxSpan[style=emph]{LaTeX:
 A Document Preparation System}, 1994; Thm 4]}. As shown in \flmxSpan[role=flm.citations.word]{refs. }\flmxSpan[role=flm.citations.mark, kinds={standalone in-place}]{[P.
 Shor, Scheme for reducing decoherence, 1995][D. Gottesman, Stabilizer codes, 1997]}.
 \end{document}
-% ===== latex-rendered:style flmx.d2f11400.sty =====
+% ===== latex-rendered:style flmx.c5500388.sty =====
 \NeedsTeXFormat{LaTeX2e}[2022/06/01]
-\ProvidesPackage{flmx.d2f11400}
+\ProvidesPackage{flmx.c5500388}
 % the definitions of a document written by FLM's latex-rendered backend
 % the engine: LuaLaTeX
 \RequirePackage{iftex}
@@ -440,11 +440,12 @@ Shor, Scheme for reducing decoherence, 1995][D. Gottesman, Stabilizer codes, 199
 %     target=citation-1, doc-role=biblioref]{1}]}
 % Under the superscript form, the mark carries the style superscript.
 % The list of cited works is a block of role flm.citations.bibliography
-% (kind token citations) holding its title as an unnumbered heading and a
+% (kind token citations) holding the heading of the list (by default its
+% title, an unnumbered heading of the heading kind backmatter) and a
 % labeled list, each item's label a span of role flm.citations.entry.number:
 %   \begin{flmxBlock}[role=flm.citations.bibliography, kinds={citations},
 %     doc-role=bibliography]
-%   \flmxHeading[kind=citations, level=2, toc=false, plain={References}, alternate={References}]{References}
+%   \flmxHeading[kind=backmatter, level=1, toc=false, plain={References}, alternate={\flmxSpan[role=flm.heading.title]{References}}]{\flmxSpan[role=flm.heading.title]{References}}
 %   \begin{flmxList}[kinds={numbered citations labeled}, depth=1]
 %   \flmxItem[label={\flmxSpan[role=flm.citations.entry.number]{[1]}}, anchor=citation-1]
 %   D. Knuth, The Art of Computer Programming, 1984

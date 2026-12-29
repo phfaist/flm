@@ -281,7 +281,7 @@ fn the_image_of_a_sketch_is_a_block_as_a_figure_s_is() {
 }
 
 #[test]
-fn the_reported_cases_are_reported_by_every_render_and_none_by_check() {
+fn the_reported_cases_are_reported_by_every_render_and_an_unknown_key_by_check() {
     let registry = registry();
     let case = cases().into_iter().find(|case| case.name == "reported").expect("the reported case");
     for workflow in WORKFLOWS {
@@ -289,16 +289,17 @@ fn the_reported_cases_are_reported_by_every_render_and_none_by_check() {
         let count = |identifier: &str| {
             run.diagnostics().iter().filter(|d| d.identifier() == identifier).count()
         };
+        // The keys are checked before the document is lowered, so `check`
+        // reports them too: one of `\includegraphics`, one of `\caption`.
+        assert_eq!(count("flm.key-vals.unknown-key"), 2, "under {workflow}");
         // Every condition below is reported while the document is lowered:
         // every render reports it, `check` none (the inventory of what
         // `check` does not see).
         let lowered = if workflow == CHECK_WORKFLOW { 0 } else { 1 };
-        assert_eq!(count("flm.graphics.unknown-key"), lowered, "under {workflow}");
         assert_eq!(count("flm.graphics.empty-path"), lowered, "under {workflow}");
         assert_eq!(count("flm.floats.content-refused"), lowered, "under {workflow}");
         assert_eq!(count("flm.floats.caption-repeated"), lowered, "under {workflow}");
         assert_eq!(count("flm.floats.nonumber-without-effect"), lowered, "under {workflow}");
-        assert_eq!(count("flm.floats.caption-unknown-key"), lowered, "under {workflow}");
         // The recomposed LaTeX writes the reference for LaTeX to resolve.
         let shown = if workflow == CHECK_WORKFLOW || workflow == latex_recomposed::WORKFLOW { 0 } else { 1 };
         assert_eq!(count("flm.refs.nothing-to-show"), shown, "under {workflow}");

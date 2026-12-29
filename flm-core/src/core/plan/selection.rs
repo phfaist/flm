@@ -269,7 +269,7 @@ fn unchecked_outputs(
 /// the rule is set aside, or it is marked for other backends and so is not a
 /// candidate here. A preference passed over because an earlier preference chose
 /// a rule for the same element counts as honored and gives no warning, because
-/// the caller ranked the two itself.
+/// the order of the two in the plan request ranks them.
 ///
 /// A name that no rule of this registry carries is not one of these cases: the
 /// plan refuses such a request before choosing anything
@@ -548,7 +548,7 @@ impl<'a> Solver<'a> {
             }
         }
         // A preference naming a stage the deduction ruled out is reported even
-        // when no contest ever looked at that preference: the caller asked for
+        // when no contest ever looked at that preference: the plan request asked for
         // something that did not happen, and the reason is the same either way.
         for stage in self.prefer.iter().copied() {
             if let Some(excluded) = self.excluded.get(&stage) {

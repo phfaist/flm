@@ -196,7 +196,7 @@ impl<'c, A, T: FromApi<'c, A>> FromApi<'c, Result<A, ExtError>> for T {
 /// The error as [`not_characters`] words it, or the value of `T`.
 impl<'c, A, T: FromApi<'c, A>> FromApi<'c, Result<A, NotCharacters>> for T {
     fn from_api(api: Result<A, NotCharacters>, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
-        T::from_api(api.map_err(not_characters)?, table)
+        T::from_api(api.map_err(|error| not_characters(error, table))?, table)
     }
 }
 
@@ -255,10 +255,15 @@ plain!(
     api::core::registry::StandardTable,
     api::core::services::Arity,
     api::progress::Unit,
+    api::lang::copy::ValueContent,
+    api::core::assembly::Position,
+    api::model::doc::FragmentLayout,
+    api::stdlib::backends::pieces::PieceTrees,
     api::stdlib::backends::latex::LatexArgShape,
     api::core::stage::StageDecl,
     api::core::stage::Needs,
     api::core::stage::RewriteDecl,
+    api::core::assembly::AssemblyDecl,
     api::core::lowering::LoweringDecl,
     api::core::lowering::DefaultMark,
     api::core::registry::OutputDef,
@@ -271,6 +276,8 @@ plain!(
     api::stdlib::features::refs::LabelUse,
     api::model::aspects::Label,
     api::model::aspects::MalformedLabel,
+    api::lang::FlmOrigin,
+    api::stdlib::features::headings::HeadingKinds,
     api::techy::node::Span,
     api::lang::text::CharsContent,
     api::stdlib::features::math::NormalizedLine,
@@ -295,6 +302,7 @@ plain_borrowed!(
     str,
     [u8],
     [api::stdlib::features::refs::LabelUse],
+    [api::model::aspects::Label],
     [api::stdlib::features::citations::EntryPiece],
     [String],
     [api::techy::node::NodeKindName],
@@ -348,6 +356,18 @@ impl<'c> IntoApi<'c> for guest::techy::transform::RestagedSlot {
     }
 }
 
+/// A fragment: the entry cloned, as `FromArg` reads it (`cloned_entry!`).
+impl<'c> IntoApi<'c> for &guest::model::doc::Fragment {
+    type Api = api::model::doc::Fragment;
+
+    fn into_api(self, table: &mut CallTable<'c>) -> Result<Self::Api, ExtError> {
+        match table.entry(self.handle)? {
+            Entry::Fragment(fragment) => Ok(fragment.clone()),
+            other => Err(mismatch(HandleKind::Fragment, other.kind())),
+        }
+    }
+}
+
 /// The structs of the kinds whose entry the table owns and a call clones
 /// (`cloned_entry!` of the dispatcher's readers): the entry cloned.
 macro_rules! cloned {
@@ -372,6 +392,8 @@ cloned!(
     guest::core::lowering::LoweringRule => LoweringRule: api::core::lowering::LoweringRule,
     guest::lang::rewrites::userdefs::ValueBindings => ValueBindings: api::lang::rewrites::userdefs::ValueBindings,
     guest::core::registry::LibraryStage => LibraryStage: api::core::registry::LibraryStage,
+    guest::core::piece::PieceDecl => PieceDecl: api::core::piece::PieceDecl,
+    guest::stdlib::backends::pieces::PieceCommand => PieceCommand: api::stdlib::backends::pieces::PieceCommand,
 );
 
 // The structs of the handle kinds, lent.
@@ -396,7 +418,11 @@ lent!(
     guest::techy::node::Tree => Tree: Box<dyn api::techy::node::Tree>,
     guest::techy::extract::KeyVals => KeyVals: Box<dyn api::techy::extract::KeyVals<'c> + 'c>,
     guest::techy::extract::KeyValEntry => KeyValEntry: Box<dyn api::techy::extract::KeyValEntry<'c> + 'c>,
+    guest::techy::extract::ParsedKeyVals => ParsedKeyVals: Box<dyn api::techy::extract::ParsedKeyVals<'c> + 'c>,
+    guest::techy::extract::ParsedKeyValEntry => ParsedKeyValEntry: Box<dyn api::techy::extract::ParsedKeyValEntry<'c> + 'c>,
+    guest::techy::extract::ParsedKeyValValue => ParsedKeyValValue: Box<dyn api::techy::extract::ParsedKeyValValue<'c> + 'c>,
     guest::lang::rewrites::userdefs::UserDefinition => UserDefinition: api::lang::rewrites::userdefs::UserDefinition,
+    guest::stdlib::features::userdefs::DefinitionData => DefinitionData: api::stdlib::features::userdefs::DefinitionData,
     guest::core::lowering::LoweringRule => LoweringRule: api::core::lowering::LoweringRule,
     guest::lang::rewrites::userdefs::Staged => Staged: api::core::lowering::Staged,
     guest::core::registry::LibraryStage => LibraryStage: api::core::registry::LibraryStage,
@@ -409,10 +435,16 @@ lent!(
     guest::core::data::table::ExtTableRead => ExtTableRead: Box<dyn api::core::data::table::ExtTableRead + 'c>,
     guest::core::stage::TreesTable => TreesTable: Box<dyn api::core::stage::TreesTable + 'c>,
     guest::stdlib::backends::lowering::LoweredTrees => LoweredTrees: Box<dyn api::stdlib::backends::lowering::LoweredTrees + 'c>,
+    guest::stdlib::features::metadata::ParsedMetadata => ParsedMetadata: Box<dyn api::stdlib::features::metadata::ParsedMetadata + 'c>,
     guest::progress::ProgressScope => ProgressScope: Box<dyn api::progress::ProgressScope>,
     guest::progress::Pending => Pending: Box<dyn api::progress::Pending>,
     guest::progress::Task => Task: Box<dyn api::progress::Task>,
     guest::progress::Counted => Counted: Box<dyn api::progress::Counted>,
+    guest::core::assembly::Site => Site: Box<dyn api::core::assembly::Site>,
+    guest::model::doc::Fragment => Fragment: api::model::doc::Fragment,
+    guest::core::registry::FlmRegistry => FlmRegistry: Box<dyn api::core::registry::FlmRegistry + 'c>,
+    guest::core::piece::PieceDecl => PieceDecl: api::core::piece::PieceDecl,
+    guest::stdlib::backends::pieces::PieceCommand => PieceCommand: api::stdlib::backends::pieces::PieceCommand,
 );
 
 /// The traversals, lent as their entry; the guest's struct holds the handle
@@ -441,6 +473,33 @@ impl<'c> FromApi<'c, api::core::data::table::Rows> for guest::core::data::table:
     fn from_api(api: api::core::data::table::Rows, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
         let len = api.len();
         Ok(Self { handle: table.lend(Entry::Rows(api)), len })
+    }
+}
+
+/// The sites of an assembly stage, lent as their entry; the guest's struct
+/// holds the handle and the length.
+impl<'c> FromApi<'c, api::core::assembly::Sites> for guest::core::assembly::Sites {
+    fn from_api(api: api::core::assembly::Sites, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        let len = api.len();
+        Ok(Self { handle: table.lend(Entry::Sites(api)), len })
+    }
+}
+
+/// The records of a table of the reference points, lent as their entry; the
+/// guest's struct holds the handle and the length.
+impl<'c> FromApi<'c, api::stdlib::features::refpoints::RefPointRecords> for guest::stdlib::features::refpoints::RefPointRecords {
+    fn from_api(api: api::stdlib::features::refpoints::RefPointRecords, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        let len = api.len();
+        Ok(Self { handle: table.lend(Entry::RefPointRecords(api)), len })
+    }
+}
+
+/// The reference sites with their resolutions, lent as their entry; the
+/// guest's struct holds the handle and the length.
+impl<'c> FromApi<'c, api::stdlib::features::refs::SiteResolutions> for guest::stdlib::features::refs::SiteResolutions {
+    fn from_api(api: api::stdlib::features::refs::SiteResolutions, table: &mut CallTable<'c>) -> Result<Self, ExtError> {
+        let len = api.len();
+        Ok(Self { handle: table.lend(Entry::SiteResolutions(api)), len })
     }
 }
 

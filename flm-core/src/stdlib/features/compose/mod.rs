@@ -40,6 +40,13 @@
 //! 2. It selects the pieces of the render from the chosen compose template, with
 //!    [`chosen_template`] and [`select_pieces`] (see [Which pieces a render
 //!    builds](self#which-pieces-a-render-builds)).
+//! 3. It checks the names that the chosen compose template lists, and adds the lowering
+//!    rules that this compose template prefers to the plan request, after the rules that the
+//!    caller or the workflow prefers. The function [`check_and_prefer_rules`] does both (see
+//!    [Which lowering rules a compose template
+//!    prefers](self#which-lowering-rules-a-compose-template-prefers) and [Names that no
+//!    feature declares](self#names-that-no-feature-declares)). If it returns an error, the
+//!    host reports the error and builds no plan.
 //!
 //! In a registry without the feature `compose`, the backend's final stage assembles each
 //! output.
@@ -56,13 +63,32 @@
 //!   it supports.
 //! - [`TEMPLATES_SLOT`] (`flm.compose.templates`) takes the compose templates
 //!   ([`Template`]), each with a name and the output that it serves. The feature `compose`
-//!   contributes no compose template. [`Template::from_data`] creates a compose template
-//!   from a description given as data, such as the `flmtemplate.yaml` file of a compose
-//!   template of an extension.
+//!   contributes one compose template named `none` for each of the outputs `html`, `text`,
+//!   `latex-recomposed` and `latex-rendered`, applied by the template engine
+//!   `content-only` ([`none_templates`]). Their package is the name given to
+//!   [`ComposeFeature::new`]. [`Template::from_data`] creates a compose template from a
+//!   description given as data, such as the `flmtemplate.yaml` file of a compose template
+//!   of an extension.
 //!
 //! A feature of another package contributes to these service slots as a peer
 //! ([`FeatureBuilder::peer_slot`]). The registry then still builds when the feature
 //! `compose` is switched off.
+//!
+//! # Which compose template an output uses
+//!
+//! The render option `template` of the feature `compose` ([`ComposeOptions::template`])
+//! gives the compose template of each output. It is either one name, used for every output,
+//! or a map from the name of an output to the name of its compose template. An output for
+//! which it gives no name uses the compose template `none` ([`DEFAULT_TEMPLATE`]). The
+//! default is the empty map, so that every output uses `none` when no source of settings
+//! contains `template`.
+//!
+//! The setting `template` carries the mark [`Mark::MergeObjectKeyValues`]. The maps that
+//! several sources of settings contain are therefore combined output by output, and one
+//! name replaces the values of the lower sources. A map in a source above one name replaces
+//! this name: an output that the map does not contain then uses `none`. For instance, a host
+//! whose own defaults contain `{html: page, text: page}` gives an author who writes
+//! `{html: article}` the compose template `article` on HTML and `page` on plain text.
 //!
 //! # The settings of a compose template
 //!
@@ -100,7 +126,8 @@
 //!
 //! 1. It looks up the compose template that the author of the document, or the person who
 //!    runs the render, selected for the output with the render option [`ComposeOptions`],
-//!    or [`DEFAULT_TEMPLATE`] if none is selected ([`chosen_template`]).
+//!    or `none` ([`DEFAULT_TEMPLATE`]) if no compose template is selected
+//!    ([`chosen_template`]).
 //! 2. It applies the compose template, with its template engine, to the values listed
 //!    [below](self#what-a-compose-template-reads).
 //! 3. It adds the result as the entry artifact to the output's artifact set, together with
@@ -121,14 +148,77 @@
 //! | Name | Value |
 //! |---|---|
 //! | `regions` | A map from the name of each output region to its text, such as `regions.content` for the document's content. [The region names](crate::core::region#the-region-names) lists the output regions of each backend. On HTML, the content and each piece are wrapped in a `<div>` element ([below](self#on-html-one-element-per-region-and-the-composers-table)). |
-//! | `pieces` | A map from the name of each piece placed during the render to the piece ([`PieceValue`]), in the order of the output regions. A piece has the keys `text` (its text in the output's format, as in `regions`), `words` (its text as plain characters) and `place` (`before-content` or `after-content`). |
-//! | `metadata` | The document's metadata ([`DocMeta`]): `title`, `author`, `date`, and every other key of the metadata. `author` is a list with one map per author, with the keys `name`, `affiliation` (a list), `email` (if the author has one), `note` (a list), and the author's other keys. The title, the date, and the name, the affiliations and the notes of an author are FLM source as the author wrote it, such as `A \emph{fine} paper`. To write the title, use the piece instead: `pieces["flm.metadata.title"].text`, or `.words` for plain text. |
+//! | `pieces` | A map from the name of each piece placed during the render that has an output region to the piece ([`PieceValue`]), in the order of the output regions. A piece with nothing to write, such as the list of the footnotes of a document without footnotes, has no region. A piece has the keys `text` (its text in the output's format, as in `regions`), `words` (its text as plain characters) and `place` (`before-content` or `after-content`). |
+//! | `tables` | A map from the name of each table that the compose template reads to the data form of the table ([below](self#the-tables-a-compose-template-reads)). |
+//! | `metadata` | The document's metadata ([`DocMeta`]), as [`template_value`] gives it: `title`, `author`, `date`, and every other key of the metadata, in the order written. `author` is a list with one map per author, with the keys `name`, `affiliation` (a list), `email` (if the author has one), `note` (a list), and the author's other keys. A value of `title`, `author` or `date` that does not have the form of the feature's default field, which another declaration of the field may admit, is given as written. The title, the date, and the name, the affiliations and the notes of an author are FLM source as the author wrote it, such as `A \emph{fine} paper`. To write the title, use the piece instead: `pieces["flm.metadata.title"].text`, or `.words` for plain text. |
 //! | `config` | The compose template's own settings ([above](self#the-settings-of-a-compose-template)). |
 //! | `artifacts` | A map from the name of each file or folder that the compose template ships to its path ([below](self#files-a-compose-template-ships)). For instance, `artifacts.style` gives `paper-style.css`. The path of a folder has no trailing slash, so a page writes `{{ artifacts.icons }}/check.svg`. |
 //!
 //! A template engine reports an error when the compose template refers to a value that is
 //! not provided, such as an output region that the output does not have. The compose
 //! template then cannot be applied.
+//!
+//! # The tables a compose template reads
+//!
+//! A *table* contains data that one stage writes and other stages read, such as the
+//! numbers of the sections or the anchors of the elements that can be referred to
+//! ([`crate::core::data::table`]). A compose template can list the names of tables in its
+//! description ([`Template::reads`]). It then receives these tables in the map `tables`,
+//! each under its name. For instance, a compose template that states how many headings the
+//! table of contents contains lists the table `flm.toc.entries`
+//! ([`toc::ENTRIES`](crate::stdlib::features::toc::ENTRIES)). Any table of the registry can
+//! be listed, including the tables of extensions.
+//!
+//! Each table is given in its *data form*, which is the plain data that [`Table::project`]
+//! writes for it. The documentation of the value type of a table describes its keys. In
+//! this data:
+//!
+//! - A node is given by a text such as `flm.heading@1:1 tree#0/5`. The part before the
+//!   space describes the node (its element, and its line and column in its own source
+//!   text). The part after the space is the address of the node, which identifies the node
+//!   among all nodes of the document. [`ProjectCx::node_ref`] describes both parts.
+//! - A reference point is given by the text of its node, followed by `#` and the index of
+//!   the reference point among those of the node, such as `flm.heading@1:1 tree#0/5#0`. The
+//!   keys of the table `flm.anchors` and the field `point` of an entry of
+//!   `flm.toc.entries` are such texts, so a compose template can look up the anchor of an
+//!   entry under its `point`.
+//! - A tree is given by its identifier, such as `tree#0`, and a [synthesized
+//!   value](crate::guide::concepts_overview#synthesized-values) by its plain text.
+//! - Bytes, such as the content of a file of an artifact set, are a map with the key
+//!   `$bytes`, whose value is the bytes encoded in base64.
+//!
+//! The composer declares a required read ([`needs`](Stage::needs)) of each listed table,
+//! except the external tables and the tables that the composer writes itself, which are
+//! described below. A plan that contains the composer therefore also contains the stage
+//! that writes the table, and runs it before the composer. A host has nothing to do for
+//! these tables when it prepares the plan. As for every required read, building the plan
+//! fails if the table cannot be obtained: for instance, if no stage writes it
+//! ([`PlanError::Unsatisfiable`](crate::core::plan::PlanError::Unsatisfiable)), or if the
+//! stage that writes it depends on the composer
+//! ([`PlanError::Cycle`](crate::core::plan::PlanError::Cycle)).
+//!
+//! A compose template can also list an external table, such as `flm.refs.external-index`
+//! ([`EXTERNAL_INDEX`](crate::stdlib::features::refs::EXTERNAL_INDEX)). No stage writes an
+//! external table: a host that has a value for it installs this value when it constructs
+//! the run ([`Externals`](crate::core::run::Externals)). The composer declares an optional
+//! read of an external table, so the compose template is also applied in a run without a
+//! value for the table.
+//!
+//! A listed name has no key in `tables` in two cases:
+//!
+//! - The name is not the name of a table of the registry. A compose template can therefore
+//!   list a table of a feature that is not always registered.
+//! - The name is the name of an external table, and the host installed no value for this
+//!   table in the run.
+//!
+//! A compose template can test whether a key is present. It cannot tell the two cases
+//! apart.
+//!
+//! A compose template may not list a table that the composer of its output writes, because
+//! the composer writes its tables after it has applied the compose template. These tables
+//! are the artifact set of the output, such as `flm.output.html.document`, and on HTML also
+//! the table [`HTML_REGIONS`]. If a compose template lists one of them, the plan is built,
+//! and the composer reports the error [`TemplateFailed`] when it runs.
 //!
 //! # Files a compose template ships
 //!
@@ -224,12 +314,17 @@
 //!
 //! # Which pieces a render builds
 //!
-//! A *piece* is a document-level value that a backend places before or after the
+//! A *piece* is a part of the output that a backend places before or after the
 //! document's content, such as the title, the list of footnotes or the bibliography
-//! ([`Piece`]). A compose template accepts a set of pieces ([`Template::accepts`]). When a
-//! host prepares the plan of an output, it sets the selection of pieces of the output's
-//! backend to the pieces that the chosen compose template accepts, with [`select_pieces`].
-//! A piece that the compose template does not accept is then not built at all.
+//! ([`crate::core::piece`]). A compose template accepts a set of pieces
+//! ([`Template::accepts`]). When a host prepares the plan of an output, it sets the
+//! selection of pieces of the output's backend to the pieces that the chosen compose
+//! template accepts, with [`select_pieces`]. A piece that the compose template does not
+//! accept is then not placed, and has no region. A piece that is a value, such as the
+//! title, is then not built at all. A piece that is a tree of the document, such as the
+//! list of footnotes or the table of contents, is lowered with the other trees of the
+//! document in every render, and its content is then built, except on the recomposed
+//! LaTeX, which writes neither the lists nor the table of contents.
 //!
 //! A compose template can also require pieces ([`Template::requires`]). [`select_pieces`]
 //! adds the required pieces to the pieces placed during the render, including pieces that
@@ -237,9 +332,54 @@
 //! a required piece only if the compose template also accepts it: a required piece that
 //! the compose template does not accept is not placed, and the composer reports it as
 //! [`RequiredPieceNotAccepted`]. The method [`needs`](Stage::needs) of the composer
-//! returns each required piece among the tables that the composer reads. A plan in which
-//! no stage provides a required piece therefore fails to build, with an error that gives
-//! the name of the piece.
+//! returns the table of each required piece that is a value among the tables that the
+//! composer reads. A plan in which no stage provides such a piece therefore fails to
+//! build, with an error that gives the name of the piece. Each required piece must be
+//! declared by a feature of the registry ([below](self#names-that-no-feature-declares)).
+//!
+//! # Which lowering rules a compose template prefers
+//!
+//! A *lowering rule* writes one element of the document as nodes of the presentation
+//! vocabulary ([`crate::core::lowering`]). When several lowering rules can write the same
+//! element, the plan selects one of them for each backend
+//! ([`SelectedRules`](crate::core::plan::SelectedRules)). A compose template can state in
+//! its description which lowering rules it prefers ([`Template::lowering`]), so that the
+//! content that it receives has the form that its layout needs. For instance, a compose
+//! template that places the number of each heading in a column of its own prefers the rule
+//! `flm.heading.lower.parts`
+//! ([`headings::PARTS_RULE`](crate::stdlib::features::headings::PARTS_RULE)), which writes
+//! the number and the title of a heading without the text that otherwise joins them.
+//!
+//! When a host prepares the plan of an output, it adds these rules to the plan request with
+//! [`check_and_prefer_rules`]. The rules are placed after those that the plan request
+//! already prefers on the backend of the output, which come from the caller or from the
+//! workflow. A preference of the caller or of the workflow for an element therefore takes
+//! precedence over a preference of the compose template for the same element.
+//!
+//! A plan selects the lowering rules once for each backend. The rules that a compose
+//! template prefers therefore also apply to the other outputs of the same backend in the
+//! plan. A compose template that prefers a rule can only be used with a registry that
+//! contains this rule ([below](self#names-that-no-feature-declares)).
+//!
+//! # Names that no feature declares
+//!
+//! The description of a compose template lists pieces, lowering rules and tables by name. A
+//! listed name may be one that no feature of the registry declares, for instance because
+//! the name is mistyped, or because the feature that declares it is switched off. The
+//! effect depends on the list:
+//!
+//! - In `requires` and `lowering`, such a name is an error. [`check_and_prefer_rules`]
+//!   returns it as an [`UndeclaredName`], which contains the name, the key of the
+//!   description and the compose template, and leaves the plan request as it is. A host can
+//!   thus report the error before it builds the plan. The function [`check_names`] makes
+//!   the same check alone.
+//! - In `accepts`, such a name is ignored ([`accepted_pieces`]).
+//! - In `reads`, such a name is ignored, and has no key in the value `tables`
+//!   ([above](self#the-tables-a-compose-template-reads)).
+//!
+//! A caller can also build a plan without this check. If the compose template then requires
+//! a piece that no feature declares, the composer reports the error [`TemplateFailed`] when
+//! it runs, and the output is not made.
 
 pub mod engines;
 
@@ -254,25 +394,24 @@ use crate::core::artifact::{
 };
 use crate::core::data::store::StageOut;
 use crate::core::data::table::{PieceClass, ProjectCx, Table, TableHandle, TableName};
-use crate::core::piece::{Piece, PieceDecl};
-use crate::core::plan::PlanCx;
+use crate::core::piece::PieceDecl;
+use crate::core::plan::{PlanCx, PlanRequest};
 use crate::core::region::{self, Region, Regions, RegionsOutput};
-use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, Finalizer, FlmFeature, FlmRegistry};
+use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, Finalizer, FlmFeature, FlmRegistry, TableEntry};
 use crate::core::run::StageCx;
 use crate::core::services::Arity;
 use crate::core::settings::{Mark, SettingsDecl, SettingsError, SettingsErrorKind, rewrite_marked, sort_marked};
 use crate::core::stage::{Effect, Needs, Scope, Stage, StageDecl};
+use crate::dump::project::StageProjection;
 use crate::lang::{FlmOrigin, FlmSpan};
 use crate::model::digest::Fnv1a64;
-use crate::model::names::Name;
+use crate::model::names::{CapName, Name, RuleName};
 use crate::model::options::{Bind, OptionKey, hash_value};
 use crate::stdlib::backends::pieces::{self as core_pieces, PiecesRenderOptions};
-use crate::stdlib::backends::html;
+use crate::stdlib::backends::{html, latex_recomposed, latex_rendered, text};
 use crate::stdlib::backends::html::escape::escape_attr_into;
 use crate::stdlib::backends::lowering::{NAMER_SLOT, REGIONS_SLOT};
-use crate::stdlib::features::metadata::{
-    AFFILIATION_KEY, AUTHOR_KEY, DocMeta, EMAIL_KEY, MetaAuthor, MetaText, NAME_KEY, NOTE_KEY,
-};
+use crate::stdlib::features::metadata::{template_value, DocMeta};
 use crate::techy::error::{Diagnostic, DiagnosticInfo};
 use crate::techy::serialize::SerialValue;
 use crate::techy::source::{Source, SourceSpan};
@@ -296,12 +435,13 @@ pub const ENGINES_SLOT: &str = "flm.compose.engines";
 pub const TEMPLATES_SLOT: &str = "flm.compose.templates";
 
 /// The name of the compose template used for an output when no name is given for that
-/// output in the render option [`ComposeOptions::template`], `simple`.
+/// output in the render option [`ComposeOptions::template`], `none`.
 ///
-/// The feature `compose` contributes no compose template of this name. If no compose
-/// template named `simple` serves the output, the composer of the output reports
-/// [`TemplateFailed`].
-pub const DEFAULT_TEMPLATE: &str = "simple";
+/// The feature `compose` contributes a compose template of this name for each of the
+/// outputs `html`, `text`, `latex-recomposed` and `latex-rendered` ([`none_templates`]). For
+/// any other output, if no feature contributes a compose template named `none`, the composer
+/// of the output reports [`TemplateFailed`].
+pub const DEFAULT_TEMPLATE: &str = "none";
 
 /// The prefix of the `id` of the `<div>` element that contains an output region on an HTML
 /// page, `flm-region-` (see [`region_id`]).
@@ -320,8 +460,10 @@ pub const HTML_REGIONS: TableName<ComposedRegions> = TableName::new("flm.compose
 ///
 /// Reported by the composer of the output (the stage `flm.compose.<output>`) when a step of
 /// the application fails. For instance, the error is reported when no compose template of
-/// the chosen name serves the output ([`chosen_template`]), when the template engine that
-/// the compose template refers to is not contributed, when the template engine returns an
+/// the chosen name serves the output ([`chosen_template`]), when the compose template
+/// requires a piece that no feature declares (see [Names that no feature
+/// declares](self#names-that-no-feature-declares)), when the template engine that the
+/// compose template refers to is not contributed, when the template engine returns an
 /// error, or when the compose template ships files and no artifact namer is contributed
 /// (see [Files a compose template ships](self#files-a-compose-template-ships)).
 ///
@@ -499,7 +641,8 @@ fn region_element(name: &str, inside: &str) -> String {
 /// The pieces that a compose template accepts ([`Template::accepts`]).
 ///
 /// A host selects the pieces of a render of the compose template's output from the
-/// accepted pieces, with [`select_pieces`]. The other pieces are then not built.
+/// accepted pieces, with [`select_pieces`]. The other pieces are then not placed, and
+/// those that are values are not built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Accepts {
     /// Every piece declared in the registry.
@@ -543,6 +686,10 @@ pub struct Template {
     /// messages, for instance `<identity>#<package>` for a package of an extension. The
     /// error about two compose templates with the same name and output gives the package
     /// of each.
+    ///
+    /// The code that creates the compose template gives this name. [`Template::from_data`]
+    /// takes it as its first argument, and the compose templates `none` of the feature
+    /// `compose` have the name given to [`ComposeFeature::new`].
     pub package: String,
     /// The name of the output that the compose template serves.
     pub output: String,
@@ -562,15 +709,32 @@ pub struct Template {
     pub source: Option<String>,
     /// The pieces that the compose template accepts. A host selects the pieces of a render
     /// of the compose template's output from these pieces, with [`select_pieces`]. The
-    /// other pieces are then not built.
+    /// other pieces are then not placed, and those that are values are not built.
     pub accepts: Accepts,
     /// The pieces that the compose template requires. [`select_pieces`] adds them to the
     /// pieces placed during the render, including pieces that are not placed by default.
     /// A required piece is placed only if the compose template also accepts it
     /// ([`accepts`](Template::accepts)); for a required piece that it does not accept, the
-    /// composer reports [`RequiredPieceNotAccepted`]. A plan in which no stage provides a
-    /// required piece fails to build.
+    /// composer reports [`RequiredPieceNotAccepted`]. Each name must be the name of a piece
+    /// that a feature of the registry declares: [`check_and_prefer_rules`] returns an error
+    /// for any other name. A plan in which no stage provides a required piece fails to
+    /// build.
     pub requires: Vec<Name>,
+    /// The names of the lowering rules that the compose template prefers, most preferred
+    /// first. [`check_and_prefer_rules`] adds them to the preferences of the plan request
+    /// for the backend of the compose template's output (see [Which lowering rules a
+    /// compose template prefers](self#which-lowering-rules-a-compose-template-prefers)). It
+    /// returns an error if one of these names is not the name of a lowering rule of the
+    /// registry.
+    pub lowering: Vec<RuleName>,
+    /// The names of the tables that the compose template reads. The composer passes the
+    /// data form of each of these tables to the template engine
+    /// ([`TemplateContext::tables`]). A name that is not the name of a table of the
+    /// registry is ignored, and so is the name of an external table for which the host
+    /// installed no value in the run (see [The tables a compose template
+    /// reads](self#the-tables-a-compose-template-reads), which also states when a plan with
+    /// a listed table fails).
+    pub reads: Vec<CapName>,
     /// The default values of the compose template's own settings, by setting name. Other
     /// values can be given with the render option [`ComposeOptions::template_config`].
     /// [`Template::from_data`] takes these values from the `default` of each setting in
@@ -728,6 +892,10 @@ struct Description {
     accepts: AcceptsData,
     #[serde(default)]
     requires: Vec<String>,
+    #[serde(default)]
+    lowering: Vec<String>,
+    #[serde(default)]
+    reads: Vec<String>,
     #[serde(default)]
     settings: Option<Value>,
     #[serde(default)]
@@ -946,6 +1114,10 @@ impl Template {
     ///   names ([`Accepts`]);
     /// - `requires` (optional): the pieces that the compose template requires, a list of
     ///   piece names;
+    /// - `lowering` (optional): the lowering rules that the compose template prefers, a list
+    ///   of rule names, most preferred first ([`Template::lowering`]);
+    /// - `reads` (optional): the tables that the compose template reads, a list of table
+    ///   names ([`Template::reads`]);
     /// - `settings` (optional): the JSON Schema of the compose template's own settings
     ///   ([`Template::settings`]);
     /// - `delimiters` (optional): the delimiters of the language of the compose template
@@ -1104,6 +1276,8 @@ impl Template {
             source,
             accepts,
             requires: description.requires.into_iter().map(Name::from).collect(),
+            lowering: description.lowering.into_iter().map(RuleName::from).collect(),
+            reads: description.reads.into_iter().map(CapName::from).collect(),
             config,
             settings: Some(settings),
             delimiters: description.delimiters,
@@ -1132,8 +1306,9 @@ pub struct PieceValue {
 
 /// A `TemplateContext` contains the values that the composer passes to the template engine
 /// when it applies a compose template. A template engine makes these values available to
-/// the compose template under the names `regions`, `pieces`, `metadata`, `config` and
-/// `artifacts` (see [What a compose template reads](self#what-a-compose-template-reads)).
+/// the compose template under the names `regions`, `pieces`, `tables`, `metadata`, `config`
+/// and `artifacts` (see [What a compose template
+/// reads](self#what-a-compose-template-reads)).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TemplateContext {
     /// Whether the text that the compose template produces is HTML. In this case, a
@@ -1150,6 +1325,13 @@ pub struct TemplateContext {
     pub regions: Vec<(String, String)>,
     /// The pieces placed during the render, in the order of the output regions.
     pub pieces: Vec<PieceValue>,
+    /// The tables that the compose template reads ([`Template::reads`]): a map from the
+    /// name of each table to its data form ([`Table::project`]), in the order of the list
+    /// of the compose template. A name of the list is not in the map if it is not the name
+    /// of a table of the registry, or if it is the name of an external table for which the
+    /// host installed no value in the run (see [The tables a compose template
+    /// reads](self#the-tables-a-compose-template-reads)).
+    pub tables: Map<String, Value>,
     /// The document's metadata, as a JSON map (see [What a compose template
     /// reads](self#what-a-compose-template-reads)). The map is empty if the option type
     /// [`DocMeta`] is not declared in any feature of the registry, for instance when the
@@ -1333,8 +1515,8 @@ impl TemplateChoice {
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ComposeOptions {
-    /// The name of the compose template of each output. The default is
-    /// [`DEFAULT_TEMPLATE`] (`simple`) for every output.
+    /// The name of the compose template of each output. The default is a map with no entry,
+    /// which gives every output the compose template [`DEFAULT_TEMPLATE`] (`none`).
     pub template: TemplateChoice,
     /// The settings of the compose templates, by output and by compose template, as in
     /// `{latex-rendered: {simple: {documentclass: report}}}`. The keys of the outer map are
@@ -1361,7 +1543,7 @@ impl ComposeOptions {
 impl Default for ComposeOptions {
     fn default() -> ComposeOptions {
         ComposeOptions {
-            template: TemplateChoice::Name(String::from(DEFAULT_TEMPLATE)),
+            template: TemplateChoice::ByOutput(BTreeMap::new()),
             template_config: BTreeMap::new(),
         }
     }
@@ -1386,12 +1568,17 @@ impl Hash for ComposeOptions {
 /// Returns the settings declaration of the feature `compose`. Its keys are the fields of
 /// [`ComposeOptions`], set per render request.
 ///
+/// A host combines the maps that the sources of settings contain for `template` output by
+/// output, while one name replaces the values of the lower sources
+/// ([`Mark::MergeObjectKeyValues`]).
+///
 /// A host combines the sources of settings key by key at each of the three levels of
 /// `template_config`: the outputs, the compose templates of an output, and the settings of
 /// a compose template. When a source gives one setting of a compose template, the values
 /// that lower sources give for its other settings therefore remain in effect. These levels
-/// are not marked with [`remove_false`](SettingsDecl::remove_false), because a setting of a
-/// compose template can have the value `false`.
+/// are not declared as collections ([`collection`](SettingsDecl::collection)), in which an
+/// entry written `false` is removed, because a setting of a compose template can have the
+/// value `false`.
 ///
 /// The schema of the settings of each compose template is declared in the feature that
 /// contributes the compose template, as the entry `template_config.OUTPUT.NAME`
@@ -1403,9 +1590,11 @@ fn settings() -> SettingsDecl {
             "The compose template used for each output (`template`), and the settings of each \
              compose template (`template_config`). `template` is the name of a compose template \
              for every output, or a map from the name of an output to the name of its compose \
-             template. `template_config` is a map from the name of an output to a map from the \
-             name of a compose template to its settings. Set per render request.",
+             template; an output without a name uses the compose template `none`. \
+             `template_config` is a map from the name of an output to a map from the name of a \
+             compose template to its settings. Set per render request.",
         )
+        .merge_entries("template", no_entries)
         .merge_entries("template_config", no_entries)
         .merge_entries("template_config.*", no_entries)
         .merge_entries("template_config.*.*", no_entries)
@@ -1488,7 +1677,8 @@ pub fn declare_template_settings(
     decl.entry_data(FEATURE, path, label, schema)
 }
 
-/// Returns an empty map: no level of `template_config` has default entries.
+/// Returns an empty map: neither `template` nor a level of `template_config` has default
+/// entries.
 fn no_entries() -> Result<Value, String> {
     Ok(Value::Object(Map::new()))
 }
@@ -1501,7 +1691,8 @@ fn no_entries() -> Result<Value, String> {
 /// The returned compose template has the name given in `options` for `output`
 /// ([`TemplateChoice::for_output`]), and serves `output` ([`Template::output`]). A host
 /// calls this function when it prepares the plan of an output, and passes the result to
-/// [`select_pieces`] (see [Using the feature in a host](self#using-the-feature-in-a-host)).
+/// [`select_pieces`] and [`check_and_prefer_rules`] (see [Using the feature in a
+/// host](self#using-the-feature-in-a-host)).
 ///
 /// # Errors
 ///
@@ -1585,7 +1776,7 @@ pub fn accepted_pieces(registry: &FlmRegistry, template: &Template) -> Vec<Name>
 ///
 /// - It sets the selection of pieces of the backend of `output` to the pieces that
 ///   `template` accepts ([`accepted_pieces`], [`PiecesRenderOptions::backends`]). The
-///   other pieces are then not built.
+///   other pieces are then not placed, and those that are values are not built.
 /// - It adds the pieces that `template` requires ([`Template::requires`]) to
 ///   [`PiecesRenderOptions::include`], so that these pieces are selected even if they are
 ///   not placed by default. The backend of `output` places a required piece only if
@@ -1605,6 +1796,139 @@ pub fn select_pieces(
         accepted_pieces(registry, template).into_iter().collect(),
     );
     pieces.include.extend(template.requires.iter().cloned());
+}
+
+/// The error that is returned when a compose template requires a piece or prefers a lowering
+/// rule that no feature of the registry declares.
+///
+/// Returned by [`check_names`] and [`check_and_prefer_rules`]. A piece is declared by a
+/// contribution to the service slot `flm.pieces`
+/// ([`declared_pieces`](crate::stdlib::backends::pieces::declared_pieces)), and a lowering
+/// rule by its registration ([`FlmRegistry::rules`]).
+///
+/// The message of the error gives the name, the key and the compose template, in the form of
+/// the messages of the composer ([`TemplateFailed`]). For instance: `Missing piece ‘flm.toc’
+/// for the key ‘requires’: no feature in use declares this piece [in compose template
+/// ‘blogpost’ for output ‘html’]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndeclaredName {
+    /// The name of the compose template.
+    pub template: String,
+    /// The name of the output that the compose template serves.
+    pub output: String,
+    /// The key of the description that lists the name.
+    pub key: NameKey,
+    /// The name, as the compose template lists it.
+    pub name: Name,
+}
+
+/// A `NameKey` is a key of the description of a compose template under which each name must
+/// be declared in the registry ([`UndeclaredName::key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameKey {
+    /// The key `requires`, which lists pieces ([`Template::requires`]).
+    Requires,
+    /// The key `lowering`, which lists lowering rules ([`Template::lowering`]).
+    Lowering,
+}
+
+impl UndeclaredName {
+    fn new(template: &Template, key: NameKey, name: &Name) -> UndeclaredName {
+        UndeclaredName { template: template.name.clone(), output: template.output.clone(), key, name: name.clone() }
+    }
+
+    /// Returns the part of the message that states the problem, without the names of the
+    /// compose template and of the output.
+    fn detail(&self) -> String {
+        let UndeclaredName { key, name, .. } = self;
+        match key {
+            NameKey::Requires => {
+                format!("Missing piece ‘{name}’ for the key ‘requires’: no feature in use declares this piece")
+            }
+            NameKey::Lowering => {
+                format!("Missing lowering rule ‘{name}’ for the key ‘lowering’: no feature in use declares this rule")
+            }
+        }
+    }
+}
+
+impl fmt::Display for UndeclaredName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} [in compose template ‘{}’ for output ‘{}’]", self.detail(), self.template, self.output)
+    }
+}
+
+impl std::error::Error for UndeclaredName {}
+
+/// Checks the names that the compose template `template` lists under the keys `requires` and
+/// `lowering` of its description against the registry `registry`.
+///
+/// Each name of [`Template::requires`] must be the name of a piece that a feature of
+/// `registry` declares, and each name of [`Template::lowering`] must be the name of a
+/// lowering rule of `registry`. The names under `accepts` and `reads` are not checked,
+/// because a compose template may list names there that no feature declares (see [Names that
+/// no feature declares](self#names-that-no-feature-declares)).
+///
+/// A host that prepares a plan calls [`check_and_prefer_rules`], which makes this check.
+///
+/// # Errors
+///
+/// Returns the first name that is not declared, first among those of
+/// [`Template::requires`], then among those of [`Template::lowering`].
+pub fn check_names(registry: &FlmRegistry, template: &Template) -> Result<(), UndeclaredName> {
+    check_required_pieces(registry, template)?;
+    match template.lowering.iter().find(|rule| registry.rule_idx(rule).is_none()) {
+        Some(rule) => Err(UndeclaredName::new(template, NameKey::Lowering, rule)),
+        None => Ok(()),
+    }
+}
+
+/// Checks the pieces that the compose template `template` requires, as [`check_names`] does.
+fn check_required_pieces(registry: &FlmRegistry, template: &Template) -> Result<(), UndeclaredName> {
+    match template.requires.iter().find(|piece| declared_piece(registry, piece).is_none()) {
+        Some(piece) => Err(UndeclaredName::new(template, NameKey::Requires, piece)),
+        None => Ok(()),
+    }
+}
+
+/// Returns the declaration of the piece `name` in `registry`, or `None` if no feature
+/// declares a piece of this name.
+fn declared_piece<'r>(registry: &'r FlmRegistry, name: &Name) -> Option<&'r PieceDecl> {
+    core_pieces::declared_pieces(registry).find(|decl| &decl.name == name)
+}
+
+/// Checks the names that the compose template `template` lists ([`check_names`]), then adds
+/// the lowering rules that it prefers ([`Template::lowering`]) to the plan request `request`,
+/// for a render of the output `output`. A host calls this function when it prepares the plan
+/// of an output that a composer serves (see [Using the feature in a
+/// host](self#using-the-feature-in-a-host)). `registry` is the registry for which the plan is
+/// built.
+///
+/// The rules are added to the lowering rules that `request` prefers on the backend of
+/// `output` ([`PlanRequest::lowering`](PlanRequest#structfield.lowering)), after the rules
+/// already listed there. For each element, the first rule of the list that can write the
+/// element is selected. Call this function when `request` already contains the preferences
+/// of the workflow and of the caller, which then take precedence over those of the compose
+/// template. This is the case for a plan request that
+/// [`workflow_request`](crate::core::plan::workflow_request) returns.
+///
+/// If you call this function for two outputs of the same backend, the rules of the second
+/// call are added after those of the first, and the list applies to both outputs.
+///
+/// # Errors
+///
+/// Returns an error if `template` requires a piece or prefers a lowering rule that no feature
+/// of `registry` declares ([`check_names`]). `request` is then unchanged.
+pub fn check_and_prefer_rules(
+    registry: &FlmRegistry,
+    template: &Template,
+    output: &RegionsOutput,
+    request: &mut PlanRequest,
+) -> Result<(), UndeclaredName> {
+    check_names(registry, template)?;
+    let selection = request.lowering.entry(output.backend.clone()).or_default();
+    selection.prefer.extend(template.lowering.iter().cloned());
+    Ok(())
 }
 
 // --- the composer's table on HTML ----------------------------------------------------------
@@ -1716,19 +2040,61 @@ impl Table for ComposedRegions {
 /// The feature `compose` provides the service slots [`ENGINES_SLOT`] and [`TEMPLATES_SLOT`]
 /// and the table [`HTML_REGIONS`]. It contributes the template engine `content-only`
 /// ([`ContentOnlyEngine`]), and registers a composer for each output that is made of output
-/// regions. It contributes no compose template.
+/// regions. It also contributes one compose template named `none` for each of the outputs
+/// `html`, `text`, `latex-recomposed` and `latex-rendered`, applied by `content-only`
+/// ([`none_templates`]). The package of these compose templates ([`Template::package`]) is
+/// the name given to [`ComposeFeature::new`].
 ///
 /// The feature `compose` is not among the standard features that
 /// [`stdlib::add_features`](crate::stdlib::add_features) adds. A host that assembles its
 /// outputs through compose templates adds `ComposeFeature` to its registry.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ComposeFeature;
+#[derive(Debug, Clone)]
+pub struct ComposeFeature {
+    /// The name of the package that contains the feature, which the compose templates
+    /// `none` have as their package.
+    package: String,
+}
 
 impl ComposeFeature {
-    /// Returns the feature `compose`.
-    pub fn new() -> ComposeFeature {
-        ComposeFeature
+    /// Returns the feature `compose` for the package `package`.
+    ///
+    /// `package` is the name of the package to which the caller adds the feature, as it
+    /// appears in messages. The compose templates `none` that the feature contributes have
+    /// this name as their package ([`Template::package`]). A program that adds the feature
+    /// to a registry directly gives the name that its messages are to show for these
+    /// compose templates.
+    pub fn new(package: &str) -> ComposeFeature {
+        ComposeFeature { package: package.to_string() }
     }
+}
+
+/// Returns the compose templates that the feature `compose` contributes: one named `none`
+/// for each of the outputs `html`, `text`, `latex-recomposed` and `latex-rendered`, in
+/// this order, with the package `package` ([`Template::package`]).
+///
+/// The template engine `content-only` ([`ContentOnlyEngine`]) applies them. They write the
+/// document's content and the pieces placed before and after it, with nothing around them.
+/// They accept every piece ([`Accepts::All`]), have no settings and ship no file.
+///
+/// A program can call this function to list these compose templates without building a
+/// registry, for instance in its help.
+pub fn none_templates(package: &str) -> [Template; 4] {
+    [html::OUTPUT, text::BACKEND, latex_recomposed::BACKEND, latex_rendered::OUTPUT].map(|output| Template {
+        name: String::from("none"),
+        package: package.to_string(),
+        output: output.to_string(),
+        engine: String::from(CONTENT_ONLY),
+        text: String::new(),
+        source: None,
+        accepts: Accepts::All,
+        requires: Vec::new(),
+        lowering: Vec::new(),
+        reads: Vec::new(),
+        config: Map::new(),
+        settings: None,
+        delimiters: None,
+        artifacts: Vec::new(),
+    })
 }
 
 impl FlmFeature for ComposeFeature {
@@ -1759,6 +2125,9 @@ impl FlmFeature for ComposeFeature {
             "The compose templates. Each compose template has a name and serves one output.",
         )?;
         b.contribute_to::<dyn TemplateEngine>(ENGINES_SLOT, Arc::new(ContentOnlyEngine))?;
+        for template in none_templates(&self.package) {
+            b.contribute_to::<Template>(TEMPLATES_SLOT, Arc::new(template))?;
+        }
         b.table(
             HTML_REGIONS,
             "The page of an HTML output in two parts: the text of the content, of each piece and \
@@ -1812,6 +2181,12 @@ impl ComposeStage {
         TableHandle::new(self.output.document.clone())
     }
 
+    /// Returns whether the composer writes the table `table`, according to its declaration
+    /// ([`decl`](Stage::decl)).
+    fn writes(&self, table: &TableEntry) -> bool {
+        self.decl().writes.iter().any(|written| written.name == table.def.name)
+    }
+
     fn fail(&self, out: &mut StageOut<'_>, template: Option<&str>, detail: impl ToString) {
         out.diags.push(Diagnostic::error(
             TemplateFailed {
@@ -1851,19 +2226,27 @@ impl Stage for ComposeStage {
         if cx.registry().option_decl(&OptionKey::of::<DocMeta>()).is_some() {
             needs = needs.option::<DocMeta>();
         }
-        // A required piece is read, so that a plan in which nobody provides it fails.
+        // A required piece that is a value is read, so that a plan in which nobody
+        // provides it fails. A required piece that is a tree of the document needs only
+        // its declaration: the `pieces` feature adds its tree to every document. A name
+        // that is not the name of a piece adds no read, because plan building asks every
+        // stage for its needs, also a stage that the plan does not contain; the composer
+        // reports such a name when it runs.
         let default = ComposeOptions::default();
         let options = cx.render_option::<ComposeOptions>().unwrap_or(&default);
         if let Ok(template) = chosen_template(cx.registry(), options, self.output.output.as_str()) {
-            let declared: Vec<&PieceDecl> = core_pieces::declared_pieces(cx.registry()).collect();
             for name in &template.requires {
-                // A piece nobody declares is read under its table's usual name, which is
-                // the piece's, so that the plan fails naming it.
-                let table = match declared.iter().find(|decl| &decl.name == name) {
-                    Some(decl) => decl.table.clone(),
-                    None => TableHandle::<Piece>::new(name.clone()),
-                };
-                needs = needs.reads(table);
+                if let Some(table) = declared_piece(cx.registry(), name).and_then(PieceDecl::table) {
+                    needs = needs.reads(table.clone());
+                }
+            }
+            // A stage may not read a table that it writes. The composer reports such a name
+            // of the list when it runs, with the name of the compose template.
+            for entry in tables_read(cx.registry(), template).filter(|entry| !self.writes(entry)) {
+                // No stage writes an external table, and the caller of the run may install
+                // no value for it: a required read would then fail the run.
+                let reads = if entry.external { &mut needs.reads_opt } else { &mut needs.reads };
+                reads.push(entry.def.table_ref());
             }
         }
         needs
@@ -1879,6 +2262,10 @@ impl Stage for ComposeStage {
             Ok(template) => template,
             Err(detail) => return self.fail(out, Some(name), detail),
         };
+        // The caller may have built the plan without the check of the names.
+        if let Err(undeclared) = check_required_pieces(cx.registry(), template) {
+            return self.fail(out, Some(name), undeclared.detail());
+        }
         // A required piece that the compose template does not accept is not placed.
         if let Accepts::Only(accepted) = &template.accepts {
             for piece in template.requires.iter().filter(|piece| !accepted.contains(piece)) {
@@ -1912,11 +2299,15 @@ impl Stage for ComposeStage {
                 Err(error) => return self.fail(out, Some(name), error),
             }
         }
+        let tables = match table_values(self, cx, template) {
+            Ok(tables) => tables,
+            Err(detail) => return self.fail(out, Some(name), detail),
+        };
         // The metadata is read where a feature of the registry declares it, as the plan
         // does; a failed read is reported as the stage's other failed reads are.
         let metadata = if cx.registry().option_decl(&OptionKey::of::<DocMeta>()).is_some() {
             match cx.option::<DocMeta>() {
-                Ok(meta) => meta_value(meta),
+                Ok(meta) => template_value(meta),
                 Err(error) => return self.fail(out, Some(name), error),
             }
         } else {
@@ -1933,7 +2324,7 @@ impl Stage for ComposeStage {
                 config.insert(key.clone(), value.clone());
             }
         }
-        let mut context = context(&self.output, regions, metadata, config, Vec::new());
+        let mut context = context(&self.output, regions, tables, metadata, config, Vec::new());
         let namer = cx.services_all().shared_service_named::<dyn ArtifactNamer>(NAMER_SLOT).cloned();
         let scope = NamingScope::of(cx.registry(), cx.plan().demands());
         let shipper = Arc::new(Shipper { namer, scope, shipped: Mutex::new(Vec::new()), warnings: Mutex::new(Vec::new()) });
@@ -2126,45 +2517,6 @@ impl TemplateShipper for Shipper {
     }
 }
 
-/// Returns the document's metadata `meta` as the map that a compose template reads as
-/// `metadata`: the keys `title`, `author` and `date` if the metadata contains them, and
-/// every other key of the metadata (see [What a compose template
-/// reads](self#what-a-compose-template-reads)).
-fn meta_value(meta: &DocMeta) -> Value {
-    let mut map = Map::new();
-    if let Some(title) = &meta.title {
-        map.insert(String::from("title"), Value::String(title.text.clone()));
-    }
-    if !meta.authors.is_empty() {
-        map.insert(String::from(AUTHOR_KEY), Value::Array(meta.authors.iter().map(author_value).collect()));
-    }
-    if let Some(date) = &meta.date {
-        map.insert(String::from("date"), Value::String(date.text.clone()));
-    }
-    for (key, value) in &meta.other {
-        map.insert(key.clone(), value.clone());
-    }
-    Value::Object(map)
-}
-
-/// Returns the author `author` of the metadata as a compose template reads it: a map with
-/// the keys `name`, `affiliation` (a list), `email` (if the author has one), `note` (a
-/// list), and the other keys of the author. Each text is given as written in the metadata.
-fn author_value(author: &MetaAuthor) -> Value {
-    let texts = |texts: &[MetaText]| Value::Array(texts.iter().map(|text| Value::String(text.text.clone())).collect());
-    let mut map = Map::new();
-    map.insert(String::from(NAME_KEY), Value::String(author.name.text.clone()));
-    map.insert(String::from(AFFILIATION_KEY), texts(&author.affiliations));
-    if let Some(email) = &author.email {
-        map.insert(String::from(EMAIL_KEY), Value::String(email.text.clone()));
-    }
-    map.insert(String::from(NOTE_KEY), texts(&author.notes));
-    for (key, value) in &author.other {
-        map.insert(key.clone(), value.clone());
-    }
-    Value::Object(map)
-}
-
 /// Returns the text of the output region `region` as the composer passes it to the
 /// template engine. On HTML, the text of the content and of each piece is wrapped in the
 /// `<div>` element of the region ([`region_element`]).
@@ -2184,13 +2536,64 @@ fn artifact_id(artifact: &TemplateArtifact) -> ArtifactId {
     ArtifactId::new(FEATURE, artifact.name())
 }
 
+/// Returns the tables of `registry` that the compose template `template` lists
+/// ([`Template::reads`]), in the order of its list. A name that is not the name of a table
+/// of `registry` is left out.
+fn tables_read<'r>(registry: &'r FlmRegistry, template: &'r Template) -> impl Iterator<Item = &'r TableEntry> + 'r {
+    template.reads.iter().filter_map(|name| registry.table_named(name.as_str()))
+}
+
+/// Returns the data form of each table that the compose template `template` reads, under
+/// the name of the table ([`TemplateContext::tables`]). `composer` is the composer that
+/// applies `template`, and `cx` is its context. The returned map contains every table that
+/// [`tables_read`] returns, except an external table for which the caller of the run
+/// installed no value.
+///
+/// # Errors
+///
+/// Returns an error message in the following cases:
+///
+/// - `template` lists a table that `composer` itself writes.
+/// - The data form of a table cannot be written as JSON, because it contains a map key that
+///   begins with `$`.
+/// - The composer did not declare the read of a table, or a table that is not external is
+///   not present. Neither occurs in a run of a plan: [`ComposeStage::needs`] declares a read
+///   of every listed table that the composer does not write, and this read is required if
+///   the table is not external.
+fn table_values(
+    composer: &ComposeStage,
+    cx: &StageCx<'_>,
+    template: &Template,
+) -> Result<Map<String, Value>, String> {
+    let projection = StageProjection::new(cx);
+    let mut tables = Map::new();
+    for entry in tables_read(cx.registry(), template) {
+        let name = entry.def.name.as_str();
+        if composer.writes(entry) {
+            return Err(format!(
+                "Invalid table ‘{name}’ in ‘reads’: a compose template may not read a table made from its own result"
+            ));
+        }
+        let table = match cx.view().get_erased(name).map_err(|error| error.to_string())? {
+            Some(table) => table,
+            None if entry.external => continue,
+            None => return Err(format!("Missing table ‘{name}’")),
+        };
+        let value = serde_json::to_value(entry.def.ty.project(&**table, &projection))
+            .map_err(|error| format!("Failed to convert the table ‘{name}’ to JSON: {error}"))?;
+        tables.insert(String::from(name), value);
+    }
+    Ok(tables)
+}
+
 /// Returns the values that the composer passes to the template engine ([`TemplateContext`])
-/// for the output `output`: the output regions `regions`, the metadata `metadata`, the
-/// settings `config` of the compose template, and the paths `artifacts` of the files that
-/// the compose template ships.
+/// for the output `output`: the output regions `regions`, the tables `tables` that the
+/// compose template reads, the metadata `metadata`, the settings `config` of the compose
+/// template, and the paths `artifacts` of the files that the compose template ships.
 fn context(
     output: &RegionsOutput,
     regions: &Regions,
+    tables: Map<String, Value>,
     metadata: Value,
     config: Map<String, Value>,
     artifacts: Vec<(String, String)>,
@@ -2209,7 +2612,7 @@ fn context(
         }
         values.push((region.name.to_string(), text));
     }
-    TemplateContext { html: is_html(output), regions: values, pieces, metadata, config, artifacts }
+    TemplateContext { html: is_html(output), regions: values, pieces, tables, metadata, config, artifacts }
 }
 
 /// Returns the kind of the entry of the output region `region` in the table

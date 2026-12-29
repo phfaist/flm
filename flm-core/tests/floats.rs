@@ -216,13 +216,13 @@ fn under_numbered_every_float_is_numbered_and_staged_with_the_line_under_its_con
             r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "1")))) "#,
             r#"block{flm.floats.float figure numbered #figure-2}("#,
             r#"block{flm.floats.float.content}(par("B.")) "#,
-            r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "2") ": " "A photo"))) "#,
-            r#"block{flm.floats.float figure numbered #figure-3}("#,
+            r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "2") ": " span{flm.floats.float.text}("A photo")))) "#,
+            r#"block{flm.floats.float figure numbered #figure-c}("#,
             r#"block{flm.floats.float.content}(par("C.")) "#,
             r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "3")))) "#,
-            r#"block{flm.floats.float figure numbered #figure-4}("#,
+            r#"block{flm.floats.float figure numbered #figure-d}("#,
             r#"block{flm.floats.float.content}(par("D.")) "#,
-            r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "4") ": " "Last")))"#,
+            r#"block{flm.floats.float.caption figure numbered}(par(span{flm.floats.float.number}("Figure\u{a0}" "4") ": " span{flm.floats.float.text}("Last"))))"#,
         )
     );
 }
@@ -238,7 +238,7 @@ fn a_nonumber_leaves_the_caption_alone_or_nothing_under_the_content() {
         concat!(
             r#"block{flm.floats.float figure unnumbered}(block{flm.floats.float.content}(par("A."))) "#,
             r#"block{flm.floats.float figure unnumbered}(block{flm.floats.float.content}(par("B.")) "#,
-            r#"block{flm.floats.float.caption figure unnumbered}(par("A photo"))) "#,
+            r#"block{flm.floats.float.caption figure unnumbered}(par(span{flm.floats.float.text}("A photo")))) "#,
             r#"block{flm.floats.float figure unnumbered #figure-c}(block{flm.floats.float.content}(par("C.")))"#,
         )
     );
@@ -538,20 +538,23 @@ fn a_second_caption_is_an_error_and_the_first_is_kept() {
 fn a_caption_s_bracket_holds_alt_and_nothing_else() {
     let registry = std();
     for (bracket, expected) in [
-        ("[Short]", vec!["flm.floats.caption-unknown-key"]),
-        ("[alt=A, width=2]", vec!["flm.floats.caption-unknown-key"]),
+        ("[Short]", vec!["flm.key-vals.unknown-key"]),
+        ("[alt=A, width=2]", vec!["flm.key-vals.unknown-key"]),
         ("[alt]", vec!["flm.floats.caption-missing-value"]),
-        ("[alt=A, alt=B]", vec!["flm.floats.caption-repeated-key"]),
+        ("[=A]", vec!["flm.key-vals.unknown-key"]),
+        ("[alt=A, alt=B]", vec![]),
         ("[alt=A]", vec![]),
         ("[]", vec![]),
+        ("[~]", vec![]),
+        ("[%% a comment\n ]", vec![]),
     ] {
         let document = format!("\\begin{{figure}}\\nonumber\\label{{figure:a}}X.\\caption{bracket}{{Long}}\\end{{figure}}\\ref{{figure:a}}");
         let run = render(&registry, &document);
         assert_eq!(identifiers(&run), expected, "{bracket}");
     }
-    // The first `alt` is kept.
+    // The last `alt` counts.
     let text = text_with(&registry, "\\begin{figure}\\nonumber\\label{figure:a}X.\\caption[alt=A, alt=B]{Long}\\end{figure}\n\n\\ref{figure:a}");
-    assert!(text.ends_with("\n\nA"), "{text}");
+    assert!(text.ends_with("\n\nB"), "{text}");
 }
 
 #[test]

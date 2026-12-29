@@ -21,6 +21,7 @@ import { BackendDef, OutputDef, StandardTable } from "flm:core/registry";
 import { Artifact, ArtifactId } from "flm:core/artifact";
 import { LoweringRule, LoweringDecl, DefaultMark, Lowering } from "flm:core/lowering";
 import { LoweringStage, lowered_table_name } from "flm:stdlib/backends/lowering";
+import { TREES } from "flm:stdlib/backends/pieces";
 import { ALL, BLOCK, UNSUPPORTED } from "flm:stdlib/backends/pres";
 import { TEXT, GROUP, OPAQUE_WRAPPER, COMMENT, CONTAINER, PARBREAK } from "flm:lang/structural";
 import { ArgDef, ElementDef, SyntaxDef } from "flm:lang/mint";
@@ -30,6 +31,7 @@ import { BlockRole } from "flm:model/aspects";
 import { emit } from "./emit.js";
 
 const BACKEND = "typst";
+const LOWERED = lowered_table_name(BACKEND);       // the lowered trees, "flm.lowered.typst"
 const OUTPUT = "typst.output";                     // the emitted text, one item
 const DOCUMENT = "typst.document";                 // the artifact set
 const MEDIA_TYPE = "application/x-typst";
@@ -56,10 +58,6 @@ export default function (ext) {
 }
 
 function register(b) {
-  // The library's name of the backend's lowered trees, "flm.lowered.typst" (a
-  // function of the extension API is called from a handler, never at a module's
-  // top level).
-  const LOWERED = lowered_table_name(BACKEND);
   // The presentation element with a data payload, `{ kind }`.
   b.presentation_element(CALLOUT, "a callout and its kind, written natively by the typst backend");
   // `\tcallout[kind]{text}`, a block.
@@ -94,11 +92,12 @@ function register(b) {
   b.table_named(LOWERED, StandardTable.LoweredTrees, "the typst backend's lowered trees, one per document tree");
   b.table(OUTPUT, "the document as Typst markup, one item");
   b.table_named(DOCUMENT, StandardTable.ArtifactSet, "the Typst document as a one-artifact set");
-  // The emit stage: the lowered trees, in document order, as one text.
+  // The emit stage: the lowered trees of the content, in document order, as
+  // one text; the table `flm.pieces.trees` tells the content from the pieces.
   const emitStage = {
     decl: () => new StageDecl("typst.emit", Effect.Compute, Scope.Document).writes(OUTPUT).docs("writes the lowered trees as Typst markup"),
-    needs: () => new Needs().reads(LOWERED),
-    run(cx, out) { out.table(OUTPUT).push(emit(cx, cx.get(LOWERED).lowered)); },
+    needs: () => new Needs().reads(LOWERED).reads(TREES),
+    run(cx, out) { out.table(OUTPUT).push(emit(cx, cx.get(LOWERED).lowered, cx.get(TREES)?.projection ?? {})); },
   };
   // The final stage: the text as the entry artifact `typst:document`.
   const finalStage = {

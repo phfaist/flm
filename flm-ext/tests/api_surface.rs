@@ -161,6 +161,13 @@ fn the_fragments_are_spliced_once() {
             None => ["class", "function", "const"].iter().map(|word| stub.matches(&format!("export {word} {} ", hand.item)).count()
                 + stub.matches(&format!("export {word} {}(", hand.item)).count()).sum::<usize>(),
             Some((class, method)) => {
+                // A constructor of another name than `new` is the class's
+                // `constructor`.
+                let constructor = inventory
+                    .module(hand.module)
+                    .and_then(|module| module.items.iter().find(|item| item.name == class))
+                    .is_some_and(|item| methods(item).iter().any(|function| function.name == method && function.is_constructor(class)));
+                let method = if constructor { "constructor" } else { method };
                 let start = stub.find(&format!("export class {class} ")).unwrap_or_else(|| panic!("the stub `{stub_path}` must hold the class `{class}`"));
                 let body = &stub[start..start + stub[start..].find("\n}\n").unwrap_or(stub.len() - start)];
                 body.lines().filter(|line| line.starts_with(&format!("  {method}("))).count()
@@ -177,17 +184,20 @@ fn the_fragments_are_spliced_once() {
 fn the_surface_has_the_pinned_counts() {
     let inventory = read_inventory();
     let count = |class: ItemClass| inventory.of_class(class).count();
-    assert_eq!(count(ItemClass::SealedTrait), 35, "the sealed façade traits");
-    assert_eq!(count(ItemClass::ExtensionTrait), 10, "the extension-side traits");
-    assert_eq!(count(ItemClass::OpaqueType), 13, "the opaque value types");
-    assert_eq!(count(ItemClass::Constant), 117, "the constants");
+    assert_eq!(count(ItemClass::SealedTrait), 46, "the sealed façade traits");
+    assert_eq!(count(ItemClass::ExtensionTrait), 14, "the extension-side traits");
+    assert_eq!(count(ItemClass::OpaqueType), 20, "the opaque value types");
+    assert_eq!(count(ItemClass::Constant), 133, "the constants");
     let dispatched: Vec<&str> = inventory.modules.iter().filter(|module| has_module_arms(module)).map(|module| module.path.as_str()).collect();
     assert_eq!(
         dispatched,
         [
             "core/artifact",
             "core/lowering",
+            "core/piece",
             "host",
+            "lang",
+            "lang/copy",
             "lang/mint",
             "lang/movable",
             "lang/rewrites/blocks",
@@ -196,35 +206,42 @@ fn the_surface_has_the_pinned_counts() {
             "lang/text",
             "math_passthrough",
             "math_passthrough/latex",
+            "model/doc",
             "stdlib/backends/html",
             "stdlib/backends/latex",
             "stdlib/backends/latex/packages",
             "stdlib/backends/latex/preamble",
             "stdlib/backends/lowering",
+            "stdlib/backends/pieces",
             "stdlib/backends/pres",
             "stdlib/backends/text",
             "stdlib/features/citations",
             "stdlib/features/compose",
+            "stdlib/features/headings",
             "stdlib/features/math",
+            "stdlib/features/metadata",
             "stdlib/features/numbering",
+            "stdlib/features/refpoints",
             "stdlib/features/refs",
             "stdlib/features/userdefs",
+            "stdlib/features/xnotes",
+            "stdlib/placing",
             "techy/extract",
         ],
         "the modules with functions, constructors or constants"
     );
     // The guest client's surface: its structs, the methods of its impl
     // blocks and its module functions (including workflow lowering preferences).
-    assert_eq!(guest_out::counts(&guest_out::emit(&inventory)), (43, 179, 44), "the structs, methods and functions of `src/guest/generated.rs`");
+    assert_eq!(guest_out::counts(&guest_out::emit(&inventory)), (61, 235, 59), "the structs, methods and functions of `src/guest/generated.rs`");
 }
 
 /// Whether `module` is reached through a module handle: it has a free
-/// function, a constant, or an opaque type's constructor that is dispatched.
+/// function, a constant, or an opaque type's associated function that is dispatched.
 fn has_module_arms(module: &Module) -> bool {
     module.items.iter().any(|item| match (&item.class, &item.kind) {
         (ItemClass::Function | ItemClass::Constant, _) => true,
         (ItemClass::OpaqueType, ItemKind::Type { methods, .. }) => {
-            methods.iter().any(|method| method.is_constructor() && !mapping::is_excluded(&item.name, &method.name))
+            methods.iter().any(|method| method.is_associated() && !mapping::is_excluded(&item.name, &method.name))
         }
         _ => false,
     })
@@ -448,9 +465,10 @@ fn snake_case(name: &str) -> String {
 /// `EXTRA_METHODS`, `HAND_ARMS`, `HAND_WRITTEN` and `STATIC_OBJECTS` names an
 /// item that exists; every entry of `GUEST_OWN` is a type row, every entry
 /// of `GUEST_HAND` a row of `HAND_WRITTEN`, every entry of `GUEST_ADDED` a
-/// module that holds no item of its name, every entry of `GUEST_OMITTED` a
-/// free function of its module, and every entry of `EXTRA_METHODS` has its
-/// Rust signature.
+/// module that holds no item of its name, every entry of `GUEST_REEXPORTED`
+/// a type row not offered to a script, every entry of `GUEST_OMITTED` a free
+/// function of its module, and every entry of `EXTRA_METHODS` has its Rust
+/// signature.
 fn check_lists(inventory: &Inventory, failures: &mut Vec<String>) {
     let method_of = |owner: &str, method: &str| -> bool {
         inventory.items().any(|(module, item)| {
@@ -534,6 +552,11 @@ fn check_lists(inventory: &Inventory, failures: &mut Vec<String>) {
     for (path, name) in mapping::GUEST_ADDED {
         if !inventory.module(path).is_some_and(|module| module.items.iter().all(|item| item.name != *name)) {
             failures.push(format!("the entry `{path}::{name}` of `GUEST_ADDED` must name a module that holds no item `{name}`"));
+        }
+    }
+    for name in mapping::GUEST_REEXPORTED {
+        if mapping::row(name).is_none_or(|row| row.ts != mapping::Ts::NotOffered) {
+            failures.push(format!("the entry `{name}` of `GUEST_REEXPORTED` must name a type row not offered to a script in `{MAPPING_FILE}`"));
         }
     }
     for (path, name) in mapping::GUEST_OMITTED {
@@ -788,7 +811,7 @@ fn the_constants_are_read_from_the_compiled_table() {
         inventory.of_class(ItemClass::Constant).map(|(module, item)| (module.path.clone(), item.name.clone())).collect();
     let table: Vec<(&str, &str, Value)> = names.iter().map(|(module, name)| (module.as_str(), name.as_str(), json!(name))).collect();
     let values = constant_values(&inventory, &table, false).expect("every constant");
-    assert_eq!(values.len(), 117);
+    assert_eq!(values.len(), 133);
     assert_eq!(values[0].2, json!(values[0].1));
     let missing = table.iter().filter(|(_, name, _)| *name != "TAG").cloned().collect::<Vec<_>>();
     assert_eq!(
@@ -830,13 +853,18 @@ fn names_answers_every_constant_of_its_module() {
         "stdlib/backends/latex",
         "stdlib/backends/latex/packages",
         "stdlib/backends/latex/preamble",
+        "stdlib/backends/pieces",
         "stdlib/backends/pres",
         "stdlib/backends/text",
         "stdlib/features/citations",
         "stdlib/features/compose",
+        "stdlib/features/headings",
         "stdlib/features/math",
+        "stdlib/features/metadata",
         "stdlib/features/numbering",
+        "stdlib/features/refpoints",
         "stdlib/features/refs",
+        "stdlib/features/xnotes",
     ]);
     for module in inventory.modules.iter().filter(|module| module.items.iter().any(|item| item.class == ItemClass::Constant)) {
         let handle = module_handle(&module.path).unwrap_or_else(|| panic!("the module `{}` has a handle", module.path));

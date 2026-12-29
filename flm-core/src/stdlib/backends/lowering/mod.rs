@@ -36,10 +36,11 @@
 //!   presentation node, the driver moves every decoration out of the node's
 //!   content slots into an attached slot of that node (see [decorations,
 //!   roles and kinds](crate::guide::concepts_overview#decorations-roles-and-kinds)).
-//! - A **piece** is a document-level synthesized value that a backend places
-//!   before or after the document's content
-//!   ([`Piece`](crate::core::piece::Piece)); [`lower_value`] lowers one, for
-//!   the pieces stage ([`super::pieces`]).
+//! - A **piece** is a part of the output that a backend places before or
+//!   after the document's content ([`crate::core::piece`]). Its content is a
+//!   document-level synthesized value, which [`lower_value`] lowers for the
+//!   pieces stage ([`super::pieces`]), or a tree of the document, which the
+//!   lowering stage lowers with the other trees.
 //! - A **node region** is one of a node's arguments or one of its slots
 //!   ([`NodeRegion`](crate::core::lowering::NodeRegion)). A rule may lower a
 //!   node region of another node where its own node is placed, which is how a
@@ -103,18 +104,20 @@ pub use driver::{
 };
 pub(crate) use driver::lower_written_pieces;
 pub use error::{
-    ContentNotCharacters, FieldNotRead, LoweringFailed, MathUnprocessed, NestingTooDeep, NoRule,
-    RegionNotFound, RoundsExceeded, RuleFailed, UnsupportedElement,
+    ContentNotCharacters, FieldNotRead, KeyValueNotRead, LoweringFailed, MathUnprocessed,
+    NestingTooDeep, NoRule, RegionNotFound, RoundsExceeded, RuleFailed, UnsupportedElement,
 };
 pub use feature::{
     FEATURE_NAME, LoweringFeature, NAMER_SLOT, REGIONS_SLOT, feature, native_implications,
 };
 pub use pointer::{ContentPointer, PointerCheck, lower_content_pointer};
 pub use rules::{
-    BLOCKS_STRUCTURED, FIELD_RULE, FieldRule, MATH_RULE, MathGroupRule, PARAGRAPH_RULE,
+    BLOCKS_STRUCTURED, FIELD_RULE, FieldRule, KEY_VALUE_RULE, KeyValueRule, MATH_RULE,
+    MathGroupRule, PARAGRAPH_RULE,
     ParagraphRule, UNKNOWN_ENVIRONMENT_RULE, UNKNOWN_MACRO_RULE, UnknownEnvironmentRule,
     UnknownMacroRule, VERBATIM_RULE, VerbatimRule, default_rules, is_blank, lower_arg_named_or_nothing,
     lower_arg_or_nothing, lower_blocks_with_edges, lower_paragraph, stage_trimmed, stage_trimmed_runs,
 };
+pub(crate) use rules::part_span;
 pub use stage::{LoweringStage, rank, rules_needs, selection_requires};
 pub use table::{LoweredAddr, LoweredTree, LoweredTrees, lowered_table, lowered_table_name};

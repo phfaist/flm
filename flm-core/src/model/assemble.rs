@@ -42,7 +42,8 @@ use techy::core::node::NodeId;
 use techy::core::{Language, ParsingState};
 use techy::error::Diagnostic;
 
-use crate::lang::input::{heading_source, is_placing, InputPlacementLost, PlacedRoot, Placements};
+use crate::lang::input::{heading_source, InputPlacementLost, PlacedRoot, Placements};
+use crate::lang::placing::is_placing;
 use crate::lang::parse::{language_for_assembly, parse_with};
 use crate::lang::{Flm, FlmSource, FragmentError, ParseOptions};
 use crate::lang::BuiltLang;
@@ -76,9 +77,9 @@ use crate::model::doc::{DocContent, Fragment, FragmentLayout};
 /// ([`BuiltLang::initial_state`]). To parse it from another state, use
 /// [`assemble_with_state`].
 ///
-/// Use [`Doc::new`](crate::model::doc::Doc::new) or
-/// [`Doc::with_options`](crate::model::doc::Doc::with_options) to make a
-/// document of the result.
+/// Use [`make_doc`](crate::core::assembly::make_doc) to make a document of
+/// the result: it collects the uses of the placing commands in the trees,
+/// and runs the assembly stages of a registry.
 ///
 /// # Errors
 ///

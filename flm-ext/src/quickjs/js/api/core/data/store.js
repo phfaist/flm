@@ -8,13 +8,15 @@ import { Handle, Traversal, Sequence, call, module, register_class, record_stage
 export class StageOut extends Handle {
   // Mirrors `StageOut::table`: the piece of the table named `name` this stage writes.
   table(name) { return call(this, "table", [name]); }
+  // Mirrors `StageOut::table` for a table of value type `Piece` (`StandardTable::Piece`): writes
+  // `content` as the content of the piece whose table is `name`.
+  piece(name, content) { return call(this, "piece", [name, content]); }
   // Mirrors a push on the field `StageOut::diags`: reports `diagnostic`.
   diags(diagnostic) { return call(this, "diags", [diagnostic]); }
 }
 register_class("stage_out", StageOut);
 
-// No flm-core counterpart: the piece of an extension's own table a stage writes (the method `push`
-// of the adapter's `ExtTable`, a table type of this crate).
+// No flm-core counterpart: the piece of a table a stage writes, one item of data at a time.
 export class TablePiece extends Handle {
   // Appends `item` to the table.
   push(item) { return call(this, "push", [item]); }

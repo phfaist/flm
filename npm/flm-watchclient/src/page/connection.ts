@@ -23,11 +23,14 @@ import type { Problem } from '../shared/protocol';
 import { EVENTS, on, readHello, readUpdate, servedBy } from '../shared/protocol';
 import { endFlashes, show } from './flash';
 import { startGestures } from './gestures';
+import { scrollToPlace, startHistoryKeys, startLinks } from './history';
 import { documentChanged, inspectPlace, setInspect, setReferences, startInspect } from './inspect';
 import { mark } from './marks';
 import { elementsOf, placedElements } from './places';
+import { startPrintKey } from './print';
 import { applyUpdate, reload } from './regions';
 import { listen } from './tools';
+import { setZoom, startZoomKeys } from './zoom';
 import { DEFAULT_VIEWER, readViewer } from '../shared/viewer';
 
 /**
@@ -60,8 +63,18 @@ export function start(): void {
   endFlashes();
   startGestures();
   startInspect();
+  startZoomKeys();
+  startPrintKey();
+  startLinks();
+  startHistoryKeys();
   listen(waiting, (message) => {
     switch (message.type) {
+      case 'attach':
+        setZoom(message.zoom, false);
+        break;
+      case 'zoom':
+        setZoom(message.zoom, true);
+        break;
       case 'show-place':
         show(elementsOf(message.place, placedElements(document)), true);
         break;
@@ -75,6 +88,9 @@ export function start(): void {
         break;
       case 'inspect-place':
         inspectPlace(message.place);
+        break;
+      case 'scroll-to':
+        scrollToPlace(message.place);
         break;
     }
   });

@@ -18,20 +18,20 @@ mod common;
 use std::sync::Arc;
 
 use flm_core::core::artifact::{ArtifactId, ArtifactNamer, ArtifactRef, NamingScope, RelPath};
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::registry::{FlmFeature, FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::core::settings::PackageSettings;
 use flm_core::dump::golden::assert_text_golden;
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html;
 use flm_core::stdlib::backends::lowering::NAMER_SLOT;
 use flm_core::stdlib::features::compose::{
     stage_name, ComposeFeature, ComposeOptions, Template, TemplateChoice, TemplateFailed, TEMPLATES_SLOT,
 };
-use flm_core::stdlib::features::metadata::{DocMeta, MetaText};
 use flm_core::stdlib::{self, StdlibConfig};
 use flm_ext::host::HostService;
 use flm_ext::quickjs::{JsHost, JsSettings};
@@ -130,7 +130,7 @@ fn package(service: &Arc<MemoryHostFiles>, tiny_js: &str, config: Value) -> Pack
 /// standard package adds it), `package`, and [`TinyNamer`].
 fn registry(package: PackageEntry) -> Arc<FlmRegistry> {
     let mut standard = stdlib::add_features(PackageEntry::new("std"), StdlibConfig::new());
-    standard.features.push(Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>);
+    standard.features.push(Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>);
     let mut builder = RegistryBuilder::new();
     builder.use_package(standard);
     builder.use_package(flm_core::math_passthrough::package());
@@ -170,9 +170,9 @@ fn render(registry: &Arc<FlmRegistry>, config: Value) -> Run {
         .expect("the document parses");
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
-    let meta = DocMeta::default().title(MetaText::new("Tiny notes"));
+    let meta = common::metadata(serde_json::json!({"title": "Tiny notes"}));
     let plan = Arc::new(Plan::for_workflow(registry, html::WORKFLOW, &overrides).expect("a plan"));
-    let doc = Doc::with_options(content, OptionValues::new().with(meta));
+    let doc = make_doc(content, OptionValues::new().with(meta), registry);
     let mut run = Run::new(Arc::new(doc), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run

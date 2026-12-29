@@ -1,0 +1,15 @@
+---
+flm:
+  math: false
+  use: [flmdoc]
+---
+\begin{docitem}[anchor=macro-section, declared-by=\docref{features/headings}{headings}, within={a, b}, modes=`text`,]{macro}{\section}
+\docsummary{Starts a section.}
+\begin{docparams}
+\docparam[layout=blocks, reader={a=b, c}, events={\begin{docinlinelist} \item[writer={x, y}] one \item[optional] two \end{docinlinelist}}, repeatable]{a}{b}{}{Text}
+\docparam[ ]{c}{}{}{No facts}
+\end{docparams}
+\end{docitem}
+\begin{docentries}[title={Values, listed}, intro=An \emph{introduction}, level=2]
+\docentry[absent, from = first, from = {last, \emph{of all}}]{name}{A summary}
+\end{docentries}

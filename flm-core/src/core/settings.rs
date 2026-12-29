@@ -59,19 +59,33 @@
 //! a declaration refuses a key of that name, as it refuses a key declared
 //! twice.
 //!
-//! # Collections of named things
+//! # Collections of named entries
 //!
-//! A collection of named things, such as the xnote kinds or the float types, is
-//! written in data as a map from a name to an entry, in the order written;
+//! A collection of named entries, such as the xnote kinds or the float types,
+//! is written in data as a map from a name to an entry, in the order written;
 //! [`named`] provides the function that reads such a field
-//! ([`named::deserialize`]). Its feature marks
-//! the key as combined key by key ([`SettingsDecl::merge_entries`]), giving
-//! its default entries as data ([`SettingsDecl::default_entries`]), and as one
-//! in which an entry written `false` is removed
-//! ([`SettingsDecl::remove_false`]). A host that combines several sources of
-//! settings combines such a key one entry at a time, with the default entries
-//! as the lowest source, instead of letting one source's value replace
-//! another's whole. This module reads one map per feature, already combined.
+//! ([`named::deserialize`]). Its feature declares the key as a collection
+//! ([`SettingsDecl::collection`]), giving its default entries as data
+//! ([`SettingsDecl::default_entries`]) and the form of its entries
+//! ([`Entries`]). A host that combines several sources of settings combines
+//! such a key one entry at a time, with the default entries as the lowest
+//! source, and removes an entry written `false`. Within an entry, the form
+//! decides:
+//!
+//! - **Records** ([`Entries::Records`]): an entry is a map of fields read into
+//!   one Rust structure, and the sources are combined field by field, the
+//!   feature's default entry of that name being the lowest source. A source
+//!   that writes one field of an entry keeps the other fields that the lower
+//!   sources give it; the value of one field is replaced whole. An entry that
+//!   no lower source has holds the fields written alone, and its reader
+//!   requires what it requires of any entry it reads.
+//! - **Entries replaced whole** ([`Entries::Whole`]): the source of the
+//!   highest rank that writes an entry gives all of it. A definition whose
+//!   template refers to its own arguments, an entry whose fields depend on
+//!   its field `kind`, and an entry that is not a map of fields take this
+//!   form.
+//!
+//! This module reads one map per feature, already combined.
 //!
 //! # Marks
 //!
@@ -81,9 +95,26 @@
 //! `{"type": "object", "x-flm-marks": ["merge-object-key-values",
 //! "remove-key-when-value-is-false"]}`. The declaration keeps each mark with
 //! the path of its node ([`KeyMark`]). A declaration written in Rust sets marks
-//! by path, with one method per mark; a part declared from data writes them on
-//! the nodes of its schema. Either way, the schema that
-//! [`SettingsDecl::json_schema`] prints carries every mark on its node.
+//! by path, with one method per mark, and the marks of a collection of named
+//! entries with [`SettingsDecl::collection`]; a part declared from data writes
+//! them on the nodes of its schema, a collection of records with
+//! `merge-object-key-values` on the node of its entries
+//! (`additionalProperties`) too. Either way, the schema that
+//! [`SettingsDecl::json_schema`] prints carries every mark on its node. That
+//! schema describes the value combined from every source;
+//! [`SettingsDecl::source_json_schema`] describes what one source may write, which
+//! differs at the places marked [`Mark::MergeObjectKeyValues`],
+//! [`Mark::RemoveKeyWhenValueIsFalse`] and [`Mark::SetToDefaultWithNull`].
+//!
+//! A mark that states what a value means ([`Mark::Path`], [`Mark::Markup`]), on
+//! a node that states a `type`, applies only to the values of the types the
+//! node lists, so that the alternatives at one path keep their own marks; a
+//! mark that states how the sources are combined applies at its place, whatever
+//! types the node states ([`KeyMark`], "By type"). A node marked [`Mark::Markup`]
+//! states how its texts are read under [`MARKUP_KEYWORD`] (`x-flm-markup`,
+//! [`MarkupReading`]):
+//! `{"type": "string", "x-flm-marks": ["markup"], "x-flm-markup": {"layout":
+//! "blocks"}}` holds a text laid out as blocks.
 //!
 //! # Settings declared from data
 //!
@@ -120,12 +151,16 @@
 //! - **The marks.** The declaration reads the marks from the nodes of the
 //!   schema, each at its node's path ([`KeyMark`]): a property `K` of an
 //!   object adds the segment `K`, `additionalProperties` and `items` add the
-//!   segment `*`, and a `$ref` into the schema's own `$defs` is followed. The
-//!   default entries of an object combined key by key are the `default` of its
-//!   node, the empty map when it has none.
+//!   segment `*`, and a `$ref` into the schema's own `$defs` is followed. It
+//!   reads with them the node's `type`, the types they apply to, and its
+//!   [`MARKUP_KEYWORD`]. The default entries of an object combined key by key
+//!   are the `default` of its node, the empty map when it has none.
 //! - **The schema.** [`SettingsDecl::json_schema`] takes the keys' schemas from
 //!   the schema given, with the binding added as for a Rust type and the marks
 //!   written on their nodes; the schema's own `$defs` join those of the result.
+//!   A reference into the schema (a `$ref` that begins with `#`) has the form
+//!   `#/$defs/NAME`, where `NAME`, with the escapes of a URI and of a JSON
+//!   pointer, is a definition under the `$defs` of the same schema.
 //! - **Mistakes.** The data constructors return a [`SettingsError`] of the kind
 //!   [`SettingsErrorKind::InvalidDeclaration`] where the constructors taking a
 //!   Rust type panic: their input comes from outside the program, and nothing it
@@ -138,7 +173,8 @@
 //! combines them with [`cascade`]: every value is recorded with where it was
 //! written, the source of the highest rank decides each key, a package wins
 //! over the packages it uses and its peers must agree, a key marked as combined
-//! key by key is combined one entry at a time over its default entries, and the
+//! key by key is combined one entry at a time over its default entries (and the
+//! entries of a collection of records field by field), and the
 //! result is read through the declarations above, each problem placed where the
 //! value at fault was written. The host keeps its sources and the texts that
 //! name them; the cascade reads no file.
@@ -165,6 +201,8 @@ pub mod cascade;
 mod marks;
 pub mod named;
 
+pub(crate) use marks::{local_ref, ALTERNATIVES};
+
 /// The key that switches a feature on or off in a source of settings
 /// (`citations: {enabled: false}`), reserved in every feature's settings: a
 /// [`SettingsDecl`] refuses a key of this name (the constructors that take a
@@ -189,9 +227,179 @@ impl<T: DeserializeOwned + schemars::JsonSchema + Any + Send + Sync> SettingsDat
 /// ["merge-object-key-values", "remove-key-when-value-is-false"]}`.
 pub const MARKS_KEYWORD: &str = "x-flm-marks";
 
+/// The keyword under which a node of a JSON Schema marked [`Mark::Markup`]
+/// states how each of its texts is read ([`MarkupReading`]), as a map:
+/// `{"type": "string", "x-flm-marks": ["markup"], "x-flm-markup": {"layout":
+/// "blocks"}}`.
+pub const MARKUP_KEYWORD: &str = "x-flm-markup";
+
+/// A type of JSON value, as the keyword `type` of a JSON Schema names it.
+///
+/// The marks that state what a value means ([`Mark::Path`], [`Mark::Markup`]),
+/// on a node that states a `type`, apply to the values of the types it lists
+/// ([`KeyMark::types`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ValueType {
+    /// `null`.
+    Null,
+    /// `boolean`: `true` or `false`.
+    Boolean,
+    /// `object`: a map.
+    Object,
+    /// `array`: a list.
+    Array,
+    /// `number`: any number.
+    Number,
+    /// `integer`: a number without a fractional part, which is also a
+    /// `number`.
+    Integer,
+    /// `string`: a text.
+    String,
+}
+
+impl ValueType {
+    /// Every type, in the order in which [`KeyMark::types`] lists them.
+    pub const ALL: [ValueType; 7] = [
+        ValueType::Null,
+        ValueType::Boolean,
+        ValueType::Object,
+        ValueType::Array,
+        ValueType::Number,
+        ValueType::Integer,
+        ValueType::String,
+    ];
+
+    /// The type's name, as the keyword `type` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ValueType::Null => "null",
+            ValueType::Boolean => "boolean",
+            ValueType::Object => "object",
+            ValueType::Array => "array",
+            ValueType::Number => "number",
+            ValueType::Integer => "integer",
+            ValueType::String => "string",
+        }
+    }
+
+    /// The type named `name`, or `None` when no type has that name.
+    pub fn from_name(name: &str) -> Option<ValueType> {
+        ValueType::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    /// A type of `value`: the first of [`ValueType::ALL`] that admits it.
+    pub(crate) fn of(value: &Value) -> Option<ValueType> {
+        ValueType::ALL.into_iter().find(|kind| kind.admits(value))
+    }
+
+    /// Whether `value` has this type. A number without a fractional part has
+    /// both the type `integer` and the type `number`.
+    pub fn admits(self, value: &Value) -> bool {
+        match (self, value) {
+            (ValueType::Null, Value::Null)
+            | (ValueType::Boolean, Value::Bool(_))
+            | (ValueType::Object, Value::Object(_))
+            | (ValueType::Array, Value::Array(_))
+            | (ValueType::Number, Value::Number(_))
+            | (ValueType::String, Value::String(_)) => true,
+            (ValueType::Integer, Value::Number(number)) => {
+                number.is_i64() || number.is_u64() || number.as_f64().is_some_and(|float| float.fract() == 0.0)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a value can have both this type and `other`: the two are the
+    /// same, or one is `number` and the other `integer`.
+    pub(crate) fn meets(self, other: ValueType) -> bool {
+        use ValueType::{Integer, Number};
+        self == other || matches!((self, other), (Number, Integer) | (Integer, Number))
+    }
+}
+
+impl fmt::Display for ValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Whether the marks of a node that applies to the values of `types` apply to
+/// `value`: `None` applies to every value ([`KeyMark::types`]).
+pub(crate) fn admits(types: Option<&[ValueType]>, value: &Value) -> bool {
+    types.is_none_or(|types| types.iter().any(|kind| kind.admits(value)))
+}
+
+/// How each text of a value marked [`Mark::Markup`] is read, as the node of
+/// the value states it under [`MARKUP_KEYWORD`] (`x-flm-markup`).
+///
+/// A key of the map has the name and the values of the key of the block `flm:`
+/// of a document's front matter that says the same about the document's
+/// content. A key that the map does not write takes its default, and so does
+/// every key for a node that does not write the keyword, or a mark that a
+/// declaration written in Rust sets ([`SettingsDecl::markup`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub struct MarkupReading {
+    /// `layout`: how the top level of each text is laid out.
+    pub layout: MarkupLayout,
+}
+
+/// How the top level of a text marked [`Mark::Markup`] is laid out: the key
+/// `layout` of [`MarkupReading`].
+///
+/// A text is either inline content or blocks; the declaration states which,
+/// since a text may be placed before it is read ([`FragmentLayout`] gives
+/// the layout a text is parsed with).
+///
+/// [`FragmentLayout`]: crate::model::doc::FragmentLayout
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MarkupLayout {
+    /// `inline`, the default: the text is inline content, holding no
+    /// paragraph break and no block.
+    #[default]
+    Inline,
+    /// `blocks`: the text is laid out as blocks, and may hold paragraph
+    /// breaks and blocks; a single line of it is one paragraph.
+    Blocks,
+}
+
+impl MarkupLayout {
+    /// Every layout, in the order of their names in a message.
+    pub const ALL: [MarkupLayout; 2] = [MarkupLayout::Inline, MarkupLayout::Blocks];
+
+    /// The layout's name, as the key `layout` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            MarkupLayout::Inline => "inline",
+            MarkupLayout::Blocks => "blocks",
+        }
+    }
+
+    /// The layout named `name`, or `None` when no layout has that name.
+    pub fn from_name(name: &str) -> Option<MarkupLayout> {
+        MarkupLayout::ALL.into_iter().find(|layout| layout.name() == name)
+    }
+}
+
+impl From<MarkupLayout> for crate::model::doc::FragmentLayout {
+    fn from(layout: MarkupLayout) -> Self {
+        match layout {
+            MarkupLayout::Inline => crate::model::doc::FragmentLayout::Inline,
+            MarkupLayout::Blocks => crate::model::doc::FragmentLayout::Blocks,
+        }
+    }
+}
+
 /// A mark that a declaration sets on one of its settings, or on a value at any
 /// depth below one: how sources of settings combine the value, or what the
 /// value means.
+///
+/// The marks form two families. Four state how the sources of settings are
+/// combined at a place: [`Mark::MergeObjectKeyValues`],
+/// [`Mark::RemoveKeyWhenValueIsFalse`], [`Mark::SortObjectKeys`] and
+/// [`Mark::SetToDefaultWithNull`]. Two state what a value means: [`Mark::Path`]
+/// and [`Mark::Markup`]. Only the latter follow the types of their node
+/// ([`KeyMark`], "By type").
 ///
 /// A mark is written on the node of the JSON Schema that it concerns, under
 /// [`MARKS_KEYWORD`] (`x-flm-marks`), as its name ([`Mark::name`]); see
@@ -200,10 +408,50 @@ pub const MARKS_KEYWORD: &str = "x-flm-marks";
 pub enum Mark {
     /// `merge-object-key-values`, on an object: sources of settings are
     /// combined key by key. The `default` of the object's node is its default
-    /// entries ([`SettingsDecl::default_entries`]).
+    /// entries ([`SettingsDecl::default_entries`]). Set on the entries of a
+    /// collection as well as on the collection, it combines each entry field
+    /// by field ([`Entries::Records`]).
+    ///
+    /// The schema of a marked place can admit values of other types beside the
+    /// map, for instance a text or a map (`anyOf` a node of type `string` and a
+    /// node of type `object`). At such a place the maps are combined key by
+    /// key, and a value of another type is taken or replaced whole:
+    ///
+    /// - Where every source writes a map, the maps are combined over the
+    ///   default entries.
+    /// - A value of another type replaces everything that the lower sources
+    ///   write at the place, and the default entries.
+    /// - A map replaces a value of another type that a lower source writes, and
+    ///   with it everything that this value replaces. The value at the place is
+    ///   then the combination of the maps that the higher sources write,
+    ///   without the default entries.
+    /// - Peers must agree on the form. They are the packages of one rank that
+    ///   remain once each package over which another package that writes the
+    ///   place wins is ignored ([`cascade`], "The rule between packages").
+    ///   Their maps are compared key by key, their values of other types must
+    ///   be equal, and a map beside a value of another type is a disagreement,
+    ///   unless a source of a higher rank also writes the place. The value of
+    ///   this source then replaces both, as does the value of a package that
+    ///   wins over both.
+    /// - A package whose map replaces a value of another type can be the peer
+    ///   of a package that writes a map. The two maps are then combined key by
+    ///   key, without the default entries.
+    ///
+    /// For example, over `simple` written in one source, a source that writes
+    /// `{html: article}` gives `{html: article}`, and a still higher source that
+    /// writes `{text: plain}` gives `{html: article, text: plain}`.
+    ///
+    /// The types that a place admits beside the map are those that the
+    /// declared schema ([`SettingsDecl::json_schema`]) states at the place, on
+    /// its node, on the alternatives of the node and in the definition that a
+    /// `$ref` names, with `type`, `const` or `enum`. A place whose schema
+    /// states no other type admits a map only. A value of a type that the
+    /// place does not admit is a problem.
     MergeObjectKeyValues,
     /// `remove-key-when-value-is-false`, on an object: a key whose value is
-    /// `false` is removed.
+    /// `false` is removed. Where the key's value is itself combined key by
+    /// key, the source of the highest rank that writes the key decides between
+    /// `false` and a map ([`cascade`], "Values combined key by key").
     RemoveKeyWhenValueIsFalse,
     /// `sort-object-keys`, on an object: the keys that each source of
     /// settings writes are taken in the order of their names, compared by
@@ -250,6 +498,14 @@ impl Mark {
     pub fn from_name(name: &str) -> Option<Mark> {
         Mark::ALL.into_iter().find(|mark| mark.name() == name)
     }
+
+    /// Whether the mark states what a value means ([`Mark::Path`],
+    /// [`Mark::Markup`]), and so applies to the values of its node's types
+    /// only; the other marks state how the sources are combined at their place
+    /// ([`KeyMark`], "By type").
+    pub(crate) fn applies_by_type(self) -> bool {
+        matches!(self, Mark::Path | Mark::Markup)
+    }
 }
 
 impl fmt::Display for Mark {
@@ -262,11 +518,13 @@ impl fmt::Display for Mark {
 /// a value at any depth below one.
 ///
 /// A declaration written in Rust sets marks with
-/// [`SettingsDecl::merge_entries`], [`SettingsDecl::remove_false`],
-/// [`SettingsDecl::sort_keys`], [`SettingsDecl::default_on_null`],
+/// [`SettingsDecl::merge_entries`], [`SettingsDecl::collection`] (which sets
+/// [`Mark::MergeObjectKeyValues`] and [`Mark::RemoveKeyWhenValueIsFalse`] on a
+/// collection, and [`Mark::MergeObjectKeyValues`] on its entries when they are
+/// records), [`SettingsDecl::sort_keys`], [`SettingsDecl::default_on_null`],
 /// [`SettingsDecl::markup`] and [`SettingsDecl::path`]; a part declared from
 /// data writes them on the nodes of its schema. A host reads them with
-/// [`SettingsDecl::marks`] and [`SettingsDecl::mark_at`], and the JSON Schema
+/// [`SettingsDecl::marks`] and [`SettingsDecl::marks_at`], and the JSON Schema
 /// writes each on its node ([`SettingsDecl::json_schema`]).
 ///
 /// The marked value is identified by its path below the feature's name, its
@@ -287,14 +545,46 @@ impl fmt::Display for Mark {
 /// (the numbering feature) every text of each counter style's join. A
 /// value that holds texts of different kinds is not marked as a whole; the
 /// values below it are marked one by one.
+///
+/// # By type
+///
+/// A mark that states what a value means ([`Mark::Path`], [`Mark::Markup`]),
+/// on a node that states a `type`, applies to a value at the path only when
+/// the value has one of the types the node lists ([`types`](KeyMark::types),
+/// [`applies_to`](KeyMark::applies_to)); such a mark of a node without `type`,
+/// or set by a declaration written in Rust, applies to every value. Where the
+/// type is a list or a map, the mark covers every text inside the value. The
+/// rule tells apart the nodes that share one path, the alternatives of a node:
+/// for `anyOf: [{type: string, x-flm-marks: [markup]}, {type: object}]`, a text
+/// at the path is FLM markup and the texts inside a map are not. A path
+/// may thus have one `KeyMark` for each list of types; two nodes at one path
+/// that apply to a common type of value and differ in their marks, or in their
+/// [`MARKUP_KEYWORD`], are a mistake of the declaration.
+///
+/// A mark that states how the sources of settings are combined belongs to the
+/// place: the cascade applies it at the path to what the sources write there,
+/// whatever types the node states, because the cascade selects or combines the
+/// values of a place before any value is in effect. Where the nodes of a place
+/// marked [`Mark::MergeObjectKeyValues`] state other types beside the map, the
+/// documentation of that mark says how the values of these types combine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyMark {
     /// The path of the marked value below the feature's name, its segments
     /// separated by `.`, with `*` meaning every entry of a map and every item of
     /// a list.
     pub path: String,
+    /// The types that the marked node states under its keyword `type`, which
+    /// the marks that state what a value means ([`Mark::Path`],
+    /// [`Mark::Markup`]) apply to, each once, in the order of
+    /// [`ValueType::ALL`]; `None` for every value, for a node that states no
+    /// `type` and for a mark that a declaration written in Rust sets.
+    pub types: Option<Vec<ValueType>>,
     /// The marks of the value, each once, in the order of [`Mark::ALL`].
     pub marks: Vec<Mark>,
+    /// How each text is read, for a value marked [`Mark::Markup`]: what the
+    /// node writes under [`MARKUP_KEYWORD`], or the default reading where it
+    /// does not write it. `None` for a value without that mark.
+    pub markup: Option<MarkupReading>,
 }
 
 impl KeyMark {
@@ -302,20 +592,78 @@ impl KeyMark {
     pub fn has(&self, mark: Mark) -> bool {
         self.marks.contains(&mark)
     }
+
+    /// Whether the marks [`Mark::Path`] and [`Mark::Markup`] apply to `value`,
+    /// a value at the path: whether it has one of the
+    /// [`types`](KeyMark::types).
+    pub fn applies_to(&self, value: &Value) -> bool {
+        admits(self.types.as_deref(), value)
+    }
+}
+
+/// Adds `marked` to `marks`: its marks join those of the entry with the same
+/// path and the same types, or it becomes an entry of its own.
+///
+/// # Errors
+///
+/// [`marks::Fault::Conflict`], and `marks` unchanged, when an entry at the same
+/// path applies to a common type of value and reads markup otherwise
+/// ([`KeyMark::markup`]): a text there would have two readings.
+fn add_key_mark(marks: &mut Vec<KeyMark>, marked: KeyMark) -> Result<(), marks::Fault> {
+    let conflict = marks.iter().find_map(|known| match (known.markup, marked.markup) {
+        (Some(a), Some(b)) if known.path == marked.path && a != b => {
+            marks::shared_type(known.types.as_deref(), marked.types.as_deref())
+        }
+        _ => None,
+    });
+    if let Some(shared) = conflict {
+        return Err(marks::Fault::Conflict { path: marked.path, keyword: MARKUP_KEYWORD, shared });
+    }
+    match marks.iter_mut().find(|known| known.path == marked.path && known.types == marked.types) {
+        Some(known) => {
+            for mark in marked.marks {
+                if !known.has(mark) {
+                    known.marks.push(mark);
+                }
+            }
+            known.marks.sort();
+            if known.markup.is_none() {
+                known.markup = marked.markup;
+            }
+        }
+        None => marks.push(marked),
+    }
+    Ok(())
 }
 
 /// Calls `visit` on every value in `data` (settings that `schema`, the object
 /// schema of a part declared from data, describes) at a node that the schema
-/// marks with `mark`. The paths of the marked nodes are read as [`KeyMark`]
-/// says. A schema whose marks cannot be read marks nothing here: its
-/// declaration reports the fault ([`SettingsDecl::entry_data`]).
+/// marks with `mark`, once for a value that several such nodes mark. For a mark
+/// that states what a value means ([`Mark::Path`], [`Mark::Markup`]), only the
+/// values that have one of the node's types are visited; a mark that states how
+/// the sources are combined visits every value at its place ([`KeyMark`], "By
+/// type"). The paths of the marked nodes are read as [`KeyMark`] says. A
+/// schema whose marks cannot be read marks nothing here: its declaration
+/// reports the fault ([`SettingsDecl::entry_data`]).
 fn marked_values(schema: &Value, mark: Mark, data: &mut Map<String, Value>, visit: &mut dyn FnMut(&mut Value)) {
     let Ok(read) = marks::read(schema) else { return };
-    for node in read.iter().filter(|node| node.marks.contains(&mark)) {
+    let marked: Vec<&marks::ReadMark> = read.iter().filter(|node| node.marks.contains(&mark)).collect();
+    let mut done: Vec<&str> = Vec::new();
+    for node in &marked {
+        if done.contains(&node.path.as_str()) {
+            continue;
+        }
+        done.push(&node.path);
+        let at_path: Vec<Option<&[ValueType]>> =
+            marked.iter().filter(|other| other.path == node.path).map(|other| other.types.as_deref()).collect();
         let mut segments = node.path.split('.');
         let Some(value) = segments.next().and_then(|key| data.get_mut(key)) else { continue };
         let below: Vec<&str> = segments.collect();
-        values_at(value, &below, visit);
+        values_at(value, &below, &mut |value| {
+            if !mark.applies_by_type() || at_path.iter().any(|types| admits(*types, value)) {
+                visit(value);
+            }
+        });
     }
 }
 
@@ -387,7 +735,7 @@ fn values_at(value: &mut Value, segments: &[&str], visit: &mut dyn FnMut(&mut Va
 
 /// Calls `visit` on every text in `value`: `value` itself, or every text
 /// inside a list or a map.
-fn texts_in(value: &mut Value, visit: &mut dyn FnMut(&mut String)) {
+pub(crate) fn texts_in(value: &mut Value, visit: &mut dyn FnMut(&mut String)) {
     match value {
         Value::String(text) => visit(text),
         Value::Array(items) => items.iter_mut().for_each(|item| texts_in(item, visit)),
@@ -398,10 +746,15 @@ fn texts_in(value: &mut Value, visit: &mut dyn FnMut(&mut String)) {
 
 /// Calls `visit` on every text in `value` at the place that `segments`
 /// designates below it (`*` matching every entry of a map and every item of a
-/// list); where the value at that place is a list or a map, on every text
-/// inside it.
-pub(crate) fn texts_at(value: &mut Value, segments: &[&str], visit: &mut dyn FnMut(&mut String)) {
-    values_at(value, segments, &mut |place| texts_in(place, visit));
+/// list), for a value at that place that one of `marks`, the marks at one path,
+/// applies to ([`KeyMark::applies_to`]); where that value is a list or a map,
+/// on every text inside it.
+pub(crate) fn texts_at(value: &mut Value, segments: &[&str], marks: &[&KeyMark], visit: &mut dyn FnMut(&mut String)) {
+    values_at(value, segments, &mut |place| {
+        if marks.iter().any(|mark| mark.applies_to(place)) {
+            texts_in(place, visit);
+        }
+    });
 }
 
 /// One settings key of a feature, as [`SettingsDecl::keys`] and
@@ -437,6 +790,17 @@ struct Part {
     read: ReadFn,
     declare: DeclareFn,
     schema: SchemaFn,
+}
+
+impl Part {
+    /// The JSON Schema of the part alone, with the definitions it refers to under
+    /// `$defs`.
+    fn own_schema(&self) -> Value {
+        let mut generator = schemars::SchemaGenerator::default();
+        let mut schema = (self.schema)(&mut generator);
+        schema.insert("$defs".into(), Value::Object(generator.take_definitions(true)));
+        schema.to_value()
+    }
 }
 
 /// The value read for one [`Part`]: a configuration, or the function that sets
@@ -483,7 +847,7 @@ pub struct ReadError {
 /// ([`config`](SettingsDecl::config) or [`config_from`](SettingsDecl::config_from)),
 /// any number of option types ([`options`](SettingsDecl::options)) and marks on
 /// the values they declare ([`merge_entries`](SettingsDecl::merge_entries),
-/// [`remove_false`](SettingsDecl::remove_false),
+/// [`collection`](SettingsDecl::collection),
 /// [`sort_keys`](SettingsDecl::sort_keys),
 /// [`default_on_null`](SettingsDecl::default_on_null),
 /// [`markup`](SettingsDecl::markup), [`path`](SettingsDecl::path)), each method
@@ -537,7 +901,9 @@ pub struct SettingsDecl {
     /// declare ([`with_entries`](SettingsDecl::with_entries)).
     in_force: Vec<EntryDecl>,
     /// The schema of the parts, against which the paths of the marks set by
-    /// method are checked: made on the first mark set after a part is added.
+    /// method are checked, and which states the types that a place admits
+    /// ([`other_types_at`](SettingsDecl::other_types_at)): made at its first use
+    /// after a part is added.
     /// It holds no mark set by method; a data part keeps the `x-flm-marks` of
     /// its own schema there.
     bare: OnceLock<Arc<Value>>,
@@ -614,6 +980,36 @@ impl EntryDecl {
 /// [`SettingsDecl::merge_entries`] calls it once, when the mark is set.
 pub type DefaultEntries = fn() -> Result<Value, String>;
 
+/// The form of the entries of a collection of named entries
+/// ([`SettingsDecl::collection`]), which says how the sources of settings
+/// combine one entry.
+///
+/// In either form, the collection is combined entry by entry, with the
+/// feature's default entries as the lowest source, and `false` written for an
+/// entry removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entries {
+    /// Each entry is a record: a map of fields read into one Rust structure,
+    /// such as an xnote kind or a heading kind. Within an entry, the sources
+    /// are combined field by field: a field that a source writes replaces the
+    /// same field of the lower sources, and a field that it does not write
+    /// keeps the lower value, the feature's default entry of that name being
+    /// the lowest source. The value of one field is replaced whole: a list or
+    /// a map inside an entry is not combined further, unless its own path is
+    /// marked. A source therefore cannot define again, from nothing, an entry
+    /// that a lower source has: the entry keeps the fields that the lower
+    /// sources write and that the source does not. An entry that no lower
+    /// source has holds the fields written alone.
+    Records,
+    /// Each entry is replaced whole: the source of the highest rank that
+    /// writes an entry gives all of it. This form serves an entry whose fields
+    /// depend on one another, such as a definition whose template refers to
+    /// its own arguments, or an entry whose fields depend on its field `kind`;
+    /// and an entry that is not a map of fields, such as a text, a list, or a
+    /// JSON Schema kept as data.
+    Whole,
+}
+
 impl SettingsDecl {
     /// Creates the declaration of the settings of the feature named `feature`,
     /// with no key yet.
@@ -644,7 +1040,9 @@ impl SettingsDecl {
     ///
     /// When a field of `C` has the name of a key already declared or is named
     /// [`ENABLED_KEY`] (`enabled`), when the declaration already has a
-    /// configuration, or when `C` is not read from a map of named fields.
+    /// configuration, when `C` is not read from a map of named fields, or when
+    /// the JSON Schema of `C` holds a reference that
+    /// [`config_data`](SettingsDecl::config_data) refuses.
     pub fn config<C: SettingsData + Options>(self, docs: impl Into<String>) -> SettingsDecl {
         self.config_from::<C, C>(docs)
     }
@@ -661,7 +1059,9 @@ impl SettingsDecl {
     ///
     /// When a field of `D` has the name of a key already declared or is named
     /// [`ENABLED_KEY`] (`enabled`), when the declaration already has a
-    /// configuration, or when `D` is not read from a map of named fields.
+    /// configuration, when `D` is not read from a map of named fields, or when
+    /// the JSON Schema of `D` holds a reference that
+    /// [`config_data`](SettingsDecl::config_data) refuses.
     pub fn config_from<D, C>(self, docs: impl Into<String>) -> SettingsDecl
     where
         D: SettingsData,
@@ -726,7 +1126,15 @@ impl SettingsDecl {
     /// object as combined key by key with a `default` that is not a map, or
     /// are read while a definition of `$defs` that refers to itself is read
     /// (a mark is kept with its path, and a path names one depth of the
-    /// definition).
+    /// definition); when a marked node's `type` is not a type name or a list
+    /// of them; when two marked nodes at one path apply to a common type of
+    /// value and differ in their marks or their [`MARKUP_KEYWORD`] ([`KeyMark`]);
+    /// when a node writes [`MARKUP_KEYWORD`] without the mark
+    /// [`Mark::Markup`], or writes in it a key other than `layout` or a layout
+    /// other than `inline` and `blocks`; and when a reference into `schema` (a
+    /// `$ref` that begins with `#`) has another form than `#/$defs/NAME`, or
+    /// names a definition that `schema` does not hold under its own `$defs`. The
+    /// definitions of another part of the declaration do not serve.
     pub fn config_data(self, schema: Value, docs: impl Into<String>) -> Result<SettingsDecl, SettingsError> {
         self.data_config(schema, docs.into(), Arc::new(|data: Value| Ok(ReadValue::Config(Arc::new(DataValue(data))))))
     }
@@ -862,8 +1270,9 @@ impl SettingsDecl {
     /// When `bind` is [`Bind::Registry`] (a value fixed with the registry is
     /// the feature's configuration: see [`config`](SettingsDecl::config)), when
     /// a field of `O` has the name of a key already declared or is named
-    /// [`ENABLED_KEY`] (`enabled`), or when `O` is not read from a map of named
-    /// fields.
+    /// [`ENABLED_KEY`] (`enabled`), when `O` is not read from a map of named
+    /// fields, or when the JSON Schema of `O` holds a reference that
+    /// [`config_data`](SettingsDecl::config_data) refuses.
     pub fn options<O: SettingsData + Options>(
         self,
         bind: Bind,
@@ -909,8 +1318,9 @@ impl SettingsDecl {
     }
 
     /// Adds `part`, or returns the fault it makes: a key named
-    /// [`ENABLED_KEY`], or a contradiction with the parts already declared (a
-    /// key declared twice, or a second configuration).
+    /// [`ENABLED_KEY`], a contradiction with the parts already declared (a key
+    /// declared twice, or a second configuration), or a reference of its schema
+    /// that leads to no definition of its own ([`check_references`]).
     fn try_part(mut self, part: Part) -> Result<SettingsDecl, SettingsError> {
         if part.keys.iter().any(|key| key == ENABLED_KEY) {
             let detail = format!(
@@ -930,6 +1340,8 @@ impl SettingsDecl {
             let detail = format!("the feature `{}` declares two configurations", self.feature);
             return Err(self.invalid(String::new(), detail));
         }
+        check_references(&part.own_schema(), &format!("the feature ‘{}’", self.feature))
+            .map_err(|detail| self.invalid(String::new(), detail))?;
         self.parts.push(part);
         self.bare = OnceLock::new();
         Ok(self)
@@ -947,19 +1359,22 @@ impl SettingsDecl {
     /// ([`Mark::MergeObjectKeyValues`]), and returns the declaration: a host that
     /// combines two sources of settings combines that object one key at a time.
     /// See [`KeyMark`] for the form of the path, which reaches a value at any
-    /// depth.
+    /// depth. The schema at `path` may admit a value of another type beside the
+    /// object, such as a text; [`Mark::MergeObjectKeyValues`] states how the
+    /// sources then combine.
     ///
     /// `default_entries` returns, as data, the entries the object holds when no
     /// source writes it: the feature's own default. A host treats them as the
     /// lowest-ranked source, so an entry a source writes replaces the default
-    /// entry of that name, and the default entries no source writes stay. The
-    /// function usually writes the default of the key's Rust field as data
-    /// ([`named::to_data`] for a list of named entries). Read them back with
-    /// [`default_entries`](SettingsDecl::default_entries); the JSON Schema
-    /// gives them as the `default` of the object's node.
+    /// entry of that name (field by field where the entries are combined key by
+    /// key too), and the default entries no source writes stay. The function
+    /// usually writes the default of the key's Rust field as data. Read them
+    /// back with [`default_entries`](SettingsDecl::default_entries); the JSON
+    /// Schema gives them as the `default` of the object's node.
     ///
-    /// A collection of named things is also marked with
-    /// [`remove_false`](SettingsDecl::remove_false).
+    /// A collection of named entries, in which an entry written `false` is
+    /// removed, is declared with [`collection`](SettingsDecl::collection),
+    /// which sets this mark.
     ///
     /// # Panics
     ///
@@ -993,21 +1408,51 @@ impl SettingsDecl {
     /// The default entries of the object at `path`, marked as combined key by
     /// key ([`Mark::MergeObjectKeyValues`]): the entries it holds when no source
     /// of settings writes it, as a map from each entry's name to the rest of the
-    /// entry, in the feature's order. Returns `None` when the object is not
-    /// marked so.
+    /// entry, in the feature's order. Returns `None` for an object that holds
+    /// none: one not marked so, and the entries of a collection of records
+    /// (`kinds.*` for [`Entries::Records`]), whose lowest source is the default
+    /// entry of each name.
     pub fn default_entries(&self, path: &str) -> Option<&Map<String, Value>> {
         self.defaults.iter().find(|(marked, _)| marked == path).map(|(_, entries)| entries)
     }
 
-    /// Marks the object at `path` as one in which a key whose value is `false`
-    /// is removed ([`Mark::RemoveKeyWhenValueIsFalse`]) and returns the
-    /// declaration. See [`KeyMark`] for the form of the path.
+    /// Declares the object at `path` as a collection of named entries, a map
+    /// from each entry's name to the entry, whose entries have the form
+    /// `entries`, and returns the declaration. See [`KeyMark`] for the form of
+    /// the path.
+    ///
+    /// The collection is combined key by key ([`Mark::MergeObjectKeyValues`])
+    /// over its default entries, which `default_entries` returns as data, as
+    /// for [`merge_entries`](SettingsDecl::merge_entries), and an entry written
+    /// `false` is removed ([`Mark::RemoveKeyWhenValueIsFalse`]). A host that
+    /// combines several sources of settings combines the collection one entry
+    /// at a time, with the default entries as the lowest source: a source adds,
+    /// changes or removes one entry and keeps the others. `entries` says how
+    /// the sources combine one entry:
+    ///
+    /// - [`Entries::Records`]: each entry is a record, combined field by field.
+    ///   The path of the entries (`kinds.*` for the collection `kinds`) is
+    ///   combined key by key too, with no default entries of its own: the
+    ///   lowest source of an entry is the default entry of its name, when the
+    ///   collection's default entries have one.
+    /// - [`Entries::Whole`]: each entry is replaced whole.
+    ///
+    /// The function `default_entries` usually writes the default of the key's
+    /// Rust field as data ([`named::to_data`] for a list of named entries).
     ///
     /// # Panics
     ///
-    /// When `path` reaches no node of the declaration's schema.
-    pub fn remove_false(self, path: impl Into<String>) -> SettingsDecl {
-        self.mark(path.into(), Mark::RemoveKeyWhenValueIsFalse)
+    /// When `path` reaches no node of the declaration's schema, or, for
+    /// [`Entries::Records`], when the entries below it reach none; and when
+    /// `default_entries` fails or returns something other than a map: these
+    /// are mistakes in the feature's code, not in any data.
+    pub fn collection(self, path: impl Into<String>, entries: Entries, default_entries: DefaultEntries) -> SettingsDecl {
+        let path = path.into();
+        let decl = self.merge_entries(path.clone(), default_entries).mark(path.clone(), Mark::RemoveKeyWhenValueIsFalse);
+        match entries {
+            Entries::Records => decl.mark(format!("{path}.*"), Mark::MergeObjectKeyValues),
+            Entries::Whole => decl,
+        }
     }
 
     /// Marks the object at `path` as one whose keys each source of settings
@@ -1035,12 +1480,15 @@ impl SettingsDecl {
         self.mark(path.into(), Mark::SetToDefaultWithNull)
     }
 
-    /// Marks the value at `path` as text in FLM markup ([`Mark::Markup`]) and
-    /// returns the declaration. See [`KeyMark`] for the form of the path.
+    /// Marks the value at `path` as text in FLM markup ([`Mark::Markup`]),
+    /// read as an inline text ([`MarkupReading::default`]), and returns the
+    /// declaration. See [`KeyMark`] for the form of the path.
     ///
     /// # Panics
     ///
-    /// When `path` reaches no node of the declaration's schema.
+    /// When `path` reaches no node of the declaration's schema, and when a
+    /// node of a part declared from data marks the same path `markup` with
+    /// another reading ([`MARKUP_KEYWORD`]).
     pub fn markup(self, path: impl Into<String>) -> SettingsDecl {
         self.mark(path.into(), Mark::Markup)
     }
@@ -1061,40 +1509,42 @@ impl SettingsDecl {
     ///
     /// # Panics
     ///
-    /// When `path` reaches no node of the declaration's schema.
-    fn mark(self, path: String, mark: Mark) -> SettingsDecl {
-        let bare = Arc::clone(self.bare.get_or_init(|| Arc::new(self.bare_schema())));
-        if !marks::reaches(&bare, &path) {
+    /// When `path` reaches no node of the declaration's schema, and for
+    /// [`Mark::Markup`] when a node of a part declared from data marks the
+    /// same path with another reading of the markup.
+    fn mark(mut self, path: String, mark: Mark) -> SettingsDecl {
+        if !marks::reaches(self.bare(), &path) {
             panic!("missing setting ‘{path}’ for the mark ‘{mark}’ of the feature ‘{}’", self.feature);
         }
-        self.with_mark(path, mark)
-    }
-
-    /// Adds `mark` to the marks of the value at `path`.
-    fn with_mark(mut self, path: String, mark: Mark) -> SettingsDecl {
-        match self.marks.iter_mut().find(|marked| marked.path == path) {
-            Some(marked) => {
-                if !marked.has(mark) {
-                    marked.marks.push(mark);
-                    marked.marks.sort();
-                }
-            }
-            None => self.marks.push(KeyMark { path, marks: vec![mark] }),
+        let markup = (mark == Mark::Markup).then(MarkupReading::default);
+        let marked = KeyMark { path: path.clone(), types: None, marks: vec![mark], markup };
+        if add_key_mark(&mut self.marks, marked).is_err() {
+            panic!(
+                "conflicting mark ‘{mark}’ on ‘{path}’ of the feature ‘{}’: the settings schema marks it with \
+                 another ‘{MARKUP_KEYWORD}’",
+                self.feature
+            );
         }
         self
     }
 
     /// Adds the marks that the schema `schema` of a part declared from data
     /// writes on its nodes, each with its default entries.
+    ///
+    /// # Errors
+    ///
+    /// A [`SettingsError`] of the kind [`SettingsErrorKind::InvalidDeclaration`]
+    /// when the marks are faulty ([`read_marks`]), and when a node marks a path
+    /// `markup` with another reading than a mark already set there.
     fn with_read_marks(mut self, schema: &Value) -> Result<SettingsDecl, SettingsError> {
-        let read = read_marks(schema, &self.feature, "", &format!("the feature ‘{}’", self.feature))?;
+        let holder = format!("the feature ‘{}’", self.feature);
+        let read = read_marks(schema, &self.feature, "", &holder)?;
         for written in read {
-            for mark in written.marks {
-                self = self.with_mark(written.path.clone(), mark);
+            if let Some(entries) = written.default.clone() {
+                self = self.with_default(written.path.clone(), entries);
             }
-            if let Some(entries) = written.default {
-                self = self.with_default(written.path, entries);
-            }
+            add_key_mark(&mut self.marks, written.key_mark())
+                .map_err(|fault| mark_fault(fault, &self.feature, "", &holder))?;
         }
         Ok(self)
     }
@@ -1109,8 +1559,7 @@ impl SettingsDecl {
     /// When `path` reaches no node of the declaration's schema.
     pub fn open_entries(self, path: impl Into<String>) -> SettingsDecl {
         let path = path.into();
-        let bare = Arc::clone(self.bare.get_or_init(|| Arc::new(self.bare_schema())));
-        if !marks::reaches(&bare, &path) {
+        if !marks::reaches(self.bare(), &path) {
             panic!("missing setting ‘{path}’ for the entries that the feature ‘{}’ opens", self.feature);
         }
         let mut decl = self;
@@ -1147,9 +1596,9 @@ impl SettingsDecl {
     ///
     /// A [`SettingsError`] of the kind [`SettingsErrorKind::InvalidDeclaration`]
     /// when `path` holds `*` or an empty segment, when the declaration already
-    /// declares that entry, when `schema` has no `properties` map, or when the
-    /// marks of its nodes are faulty as [`config_data`](SettingsDecl::config_data)
-    /// states.
+    /// declares that entry, when `schema` has no `properties` map, or when one
+    /// of its references or the marks of its nodes are faulty as
+    /// [`config_data`](SettingsDecl::config_data) states.
     pub fn entry_data(
         mut self,
         owner: impl Into<FeatureName>,
@@ -1180,15 +1629,10 @@ impl SettingsDecl {
         };
         let mut marks: Vec<KeyMark> = Vec::new();
         let mut defaults = Vec::new();
-        for written in read_marks(&schema, &owner, &path, &format!("the {label}"))? {
-            match marks.iter_mut().find(|marked| marked.path == written.path) {
-                Some(marked) => {
-                    marked.marks.extend(written.marks);
-                    marked.marks.sort();
-                    marked.marks.dedup();
-                }
-                None => marks.push(KeyMark { path: written.path.clone(), marks: written.marks }),
-            }
+        let holder = format!("the {label}");
+        check_references(&schema, &holder).map_err(at)?;
+        for written in read_marks(&schema, &owner, &path, &holder)? {
+            add_key_mark(&mut marks, written.key_mark()).map_err(|fault| mark_fault(fault, &owner, &path, &holder))?;
             if let Some(entries) = written.default {
                 defaults.push((written.path, entries));
             }
@@ -1231,18 +1675,23 @@ impl SettingsDecl {
                 let owned: Vec<KeyMark> =
                     self.marks.iter().filter(|marked| cascade::names(&marked.path, place)).cloned().collect();
                 for marked in owned {
-                    for mark in &marked.marks {
-                        decl = decl.with_mark(concrete.clone(), *mark);
-                    }
                     if let Some(entries) = self.default_entries(&marked.path) {
                         decl = decl.with_default(concrete.clone(), entries.clone());
                     }
+                    // Where two of the owner's marks whose paths name this
+                    // place read markup otherwise for a common type,
+                    // `add_key_mark` refuses the second, and the copy at this
+                    // place is the first alone: none of the second's marks is
+                    // copied here. The owner's marks, which `decl` keeps at
+                    // their own paths, still carry both.
+                    let _ = add_key_mark(&mut decl.marks, KeyMark { path: concrete.clone(), ..marked });
                 }
             }
+            // The entry's marks lie below its path, where no mark is copied
+            // above; they were checked against each other by `entry_data`.
             for marked in &entry.marks {
-                for mark in &marked.marks {
-                    decl = decl.with_mark(format!("{}.{}", entry.path, marked.path), *mark);
-                }
+                let marked = KeyMark { path: format!("{}.{}", entry.path, marked.path), ..marked.clone() };
+                let _ = add_key_mark(&mut decl.marks, marked);
             }
             for (path, entries) in &entry.defaults {
                 decl = decl.with_default(format!("{}.{path}", entry.path), entries.clone());
@@ -1258,6 +1707,30 @@ impl SettingsDecl {
     pub fn entry_in_force(&self, path: &str) -> Option<&EntryDecl> {
         self.in_force.iter().find(|entry| entry.path == path)
     }
+}
+
+/// Checks that every reference of `schema`, the schema of one part of a declaration or of
+/// an entry, that leads into the schema names a definition of its own `$defs`. `holder` is
+/// as in [`read_marks`].
+///
+/// # Errors
+///
+/// The first other reference, as a message for a person.
+fn check_references(schema: &Value, holder: &str) -> Result<(), String> {
+    let Some((pointer, reference)) = marks::stray_reference(schema) else { return Ok(()) };
+    let place = place_in_schema(&pointer);
+    Err(match marks::ref_name(&reference) {
+        Some(_) => format!("Missing definition for the reference ‘{reference}’ {place} of the settings schema of {holder}"),
+        None => format!(
+            "Invalid reference ‘{reference}’ {place} of the settings schema of {holder}: a reference into the \
+             schema must have the form ‘#/$defs/NAME’"
+        ),
+    })
+}
+
+/// The place of the node at the JSON pointer `pointer` of a schema, for a message.
+fn place_in_schema(pointer: &str) -> String {
+    if pointer.is_empty() { "on the root".to_string() } else { format!("at ‘{pointer}’") }
 }
 
 /// The marks that `schema`, a schema given as data, writes on its nodes, each
@@ -1278,48 +1751,110 @@ fn read_marks(
     prefix: &str,
     holder: &str,
 ) -> Result<Vec<marks::ReadMark>, SettingsError> {
+    marks::read(schema).map_err(|fault| mark_fault(fault, feature, prefix, holder))
+}
+
+/// The error of `fault`, a fault of the marks of a schema that [`read_marks`]
+/// reads with the same `feature`, `prefix` and `holder`.
+fn mark_fault(fault: marks::Fault, feature: &FeatureName, prefix: &str, holder: &str) -> SettingsError {
     let full = |path: &str| match (prefix.is_empty(), path.is_empty()) {
         (true, _) => path.to_string(),
         (false, true) => prefix.to_string(),
         (false, false) => format!("{prefix}.{path}"),
     };
-    marks::read(schema).map_err(|fault| {
-        let (path, detail) = match fault {
-            marks::Fault::NotAList(path) => {
-                let detail = format!("‘{MARKS_KEYWORD}’ on ‘{path}’ of {holder} must be a list of mark names");
-                (full(&path), detail)
-            }
-            marks::Fault::Unknown(path, name) => {
-                let names: Vec<String> = Mark::ALL.iter().map(|mark| format!("‘{mark}’")).collect();
-                let detail = format!("unknown mark ‘{name}’ on ‘{path}’ of {holder} (the marks are {})", names.join(", "));
-                (full(&path), detail)
-            }
-            marks::Fault::DefaultNotAMap(path) => {
-                let detail = format!(
-                    "the default of ‘{path}’ of {holder} must be a map (mark ‘{}’)",
-                    Mark::MergeObjectKeyValues
-                );
-                (full(&path), detail)
-            }
-            marks::Fault::Outside(pointer) => {
-                let place = if pointer.is_empty() { "on the root".to_string() } else { format!("at ‘{pointer}’") };
-                let detail = format!(
-                    "misplaced ‘{MARKS_KEYWORD}’ {place} of the settings schema of {holder}: marks must be written on \
-                     a setting or on a value below one"
-                );
-                (prefix.to_string(), detail)
-            }
-            marks::Fault::Recursive(path, definition) => {
-                let detail = format!(
-                    "invalid mark on ‘{path}’ of {holder}: \
-                     marks may not be placed inside the recursive definition ‘{definition}’"
-                );
-                (full(&path), detail)
-            }
-        };
-        let path = if path.is_empty() { feature.to_string() } else { format!("{feature}.{path}") };
-        SettingsError { path, kind: SettingsErrorKind::InvalidDeclaration, detail }
-    })
+    let (path, detail) = match fault {
+        marks::Fault::NotAList(path) => {
+            let detail = format!("‘{MARKS_KEYWORD}’ on ‘{path}’ of {holder} must be a list of mark names");
+            (full(&path), detail)
+        }
+        marks::Fault::Unknown(path, name) => {
+            let names: Vec<String> = Mark::ALL.iter().map(|mark| format!("‘{mark}’")).collect();
+            let detail = format!("Unknown mark ‘{name}’ on ‘{path}’ of {holder} (the marks are {})", names.join(", "));
+            (full(&path), detail)
+        }
+        marks::Fault::DefaultNotAMap(path) => {
+            let detail = format!(
+                "The default of ‘{path}’ of {holder} must be a map (mark ‘{}’)",
+                Mark::MergeObjectKeyValues
+            );
+            (full(&path), detail)
+        }
+        marks::Fault::Outside(pointer, keyword) => {
+            let place = place_in_schema(&pointer);
+            let detail = format!(
+                "Misplaced ‘{keyword}’ {place} of the settings schema of {holder}: ‘{keyword}’ must be \
+                 written on a setting or on a value below one"
+            );
+            (prefix.to_string(), detail)
+        }
+        marks::Fault::Recursive(path, definition) => {
+            let detail = format!(
+                "Invalid mark on ‘{path}’ of {holder}: \
+                 marks may not be placed inside the recursive definition ‘{definition}’"
+            );
+            (full(&path), detail)
+        }
+        marks::Fault::Type(path) => {
+            let names: Vec<String> = ValueType::ALL.iter().map(|kind| format!("‘{kind}’")).collect();
+            let detail = format!(
+                "Invalid ‘type’ on ‘{path}’ of {holder} (a type must be one of {}, or a list of them)",
+                names.join(", ")
+            );
+            (full(&path), detail)
+        }
+        marks::Fault::Conflict { path, keyword, shared } => {
+            let values = match shared {
+                Some(kind) => format!("values of type ‘{kind}’"),
+                None => "every value".to_string(),
+            };
+            let detail = format!(
+                "Conflicting ‘{keyword}’ on ‘{path}’ of {holder} (two schemas at that place apply to {values})"
+            );
+            (full(&path), detail)
+        }
+        marks::Fault::MarkupWithoutMark(path) => {
+            let detail = format!(
+                "‘{MARKUP_KEYWORD}’ on ‘{path}’ of {holder} may not be written without the mark ‘{}’",
+                Mark::Markup
+            );
+            (full(&path), detail)
+        }
+        marks::Fault::MarkupNotAMap(path) => {
+            let detail = format!("‘{MARKUP_KEYWORD}’ on ‘{path}’ of {holder} must be a map");
+            (full(&path), detail)
+        }
+        marks::Fault::MarkupKey(path, key) => {
+            let detail =
+                format!("Unknown key ‘{key}’ in ‘{MARKUP_KEYWORD}’ on ‘{path}’ of {holder} (the key is ‘layout’)");
+            (full(&path), detail)
+        }
+        marks::Fault::MarkupLayout(path, value) => {
+            let names: Vec<String> = MarkupLayout::ALL.iter().map(|layout| format!("‘{}’", layout.name())).collect();
+            let detail = format!(
+                "Invalid layout ‘{value}’ in ‘{MARKUP_KEYWORD}’ on ‘{path}’ of {holder} (the layouts are {})",
+                names.join(", ")
+            );
+            (full(&path), detail)
+        }
+    };
+    let path = if path.is_empty() { feature.to_string() } else { format!("{feature}.{path}") };
+    SettingsError { path, kind: SettingsErrorKind::InvalidDeclaration, detail }
+}
+
+/// The marks that `schema`, an object schema given as data whose `properties` are the
+/// keys of a map, writes on its nodes, as a declaration keeps them ([`KeyMark`]), each
+/// at its path from the map. The messages name the schema's holder by `holder` (the
+/// label of the declaration, with its article).
+///
+/// # Errors
+///
+/// The fault of the marks, as a message for a person.
+pub(crate) fn schema_marks(schema: &Value, feature: &FeatureName, holder: &str) -> Result<Vec<KeyMark>, String> {
+    let mut marks: Vec<KeyMark> = Vec::new();
+    for written in read_marks(schema, feature, "", holder).map_err(|error| error.detail)? {
+        add_key_mark(&mut marks, written.key_mark()).map_err(|fault| mark_fault(fault, feature, "", holder).detail)?;
+    }
+    Ok(marks)
 }
 
 impl SettingsDecl {
@@ -1366,21 +1901,23 @@ impl SettingsDecl {
     }
 
     /// Whether a mark of the declaration sets `mark` on the place `place`, the
-    /// key first, then the names below it: a mark's path names the place when
-    /// each of its segments is the place's name there, or `*` (see [`KeyMark`]).
+    /// key first, then the names below it, for a value of any type: a mark's
+    /// path names the place when each of its segments is the place's name
+    /// there, or `*` (see [`KeyMark`]).
     pub fn is_marked(&self, place: &[String], mark: Mark) -> bool {
         self.marks.iter().any(|marks| marks.has(mark) && cascade::names(&marks.path, place))
     }
 
-    /// The marks on the value at `path` (see [`KeyMark`]), or `None` when no
+    /// The marks on the values at `path` (see [`KeyMark`]): one [`KeyMark`]
+    /// for each list of types that a node at the path states, none when no
     /// mark is set there.
-    pub fn mark_at(&self, path: &str) -> Option<&KeyMark> {
-        self.marks.iter().find(|mark| mark.path == path)
+    pub fn marks_at<'d>(&'d self, path: &'d str) -> impl Iterator<Item = &'d KeyMark> + 'd {
+        self.marks.iter().filter(move |mark| mark.path == path)
     }
 
-    /// Whether the value at `path` carries `mark`.
+    /// Whether a value at `path`, of any type, carries `mark`.
     pub fn has_mark(&self, path: &str, mark: Mark) -> bool {
-        self.mark_at(path).is_some_and(|marked| marked.has(mark))
+        self.marks_at(path).any(|marked| marked.has(mark))
     }
 
     fn part_of(&self, key: &str) -> Option<&Part> {
@@ -1470,6 +2007,12 @@ impl SettingsDecl {
 
     /// Returns the JSON Schema of the feature's settings.
     ///
+    /// The schema describes the feature's settings as
+    /// [`read`](SettingsDecl::read) reads them: the value combined from every
+    /// source ([`cascade`]), which a program checks when it reads the settings.
+    /// What one source may write differs at the places that some marks name:
+    /// [`source_json_schema`](SettingsDecl::source_json_schema) describes it.
+    ///
     /// The schema is an object whose description joins the descriptions given
     /// with each Rust type of the declaration. Its properties are the feature's
     /// settings keys, each with the description from its field's Rust
@@ -1512,6 +2055,79 @@ impl SettingsDecl {
         marks::print(&mut root, &self.marks, |path| self.default_entries(path));
         plain_descriptions(&mut root);
         root
+    }
+
+    /// Returns the JSON Schema of what one source of the feature's settings may
+    /// write, such as one file of settings.
+    ///
+    /// [`json_schema`](SettingsDecl::json_schema) describes the value combined
+    /// from every source, which a program checks when it reads the settings.
+    /// One source writes a part of that value, which the sources combine by the
+    /// marks ([`cascade`]). This schema is the one that `json_schema` returns,
+    /// with three changes, each read from the marks written on its nodes under
+    /// [`MARKS_KEYWORD`]:
+    ///
+    /// - [`Mark::RemoveKeyWhenValueIsFalse`]: each entry of a marked object may
+    ///   also be `false`, which removes the entry of that name that the lower
+    ///   sources give. The object's `additionalProperties` becomes `anyOf` the
+    ///   value `false`, with a description, and the entry's schema.
+    /// - [`Mark::SetToDefaultWithNull`]: a marked setting may also be `null`,
+    ///   which gives the setting its default. The setting's node becomes `anyOf`
+    ///   the value `null`, with a description, and the keywords that constrained
+    ///   its value; the keywords that describe the node stay on it.
+    /// - [`Mark::MergeObjectKeyValues`]: a marked place requires no key, since
+    ///   one source may write some of the keys there and leave the others to
+    ///   the lower sources; the keys that `json_schema` requires there hold for
+    ///   the combined value. A place is the marked node, its alternatives
+    ///   (`anyOf`, `oneOf`, `allOf`, and theirs in turn), and the definition of
+    ///   the schema's `$defs` that one of them names with `$ref`, with that
+    ///   definition's alternatives and the definitions they name in turn. A
+    ///   definition is changed where it stands in `$defs`, so a node without
+    ///   the mark that names the same definition requires none of its keys
+    ///   either. The nodes below a place keep their `required`: the value of
+    ///   one key there is replaced whole.
+    ///
+    /// No other mark changes the schema, and every mark stays written on its
+    /// node.
+    pub fn source_json_schema(&self) -> Value {
+        let mut schema = self.json_schema();
+        marks::removable_entries(&mut schema);
+        marks::null_gives_default(&mut schema);
+        marks::optional_keys_where_combined(&mut schema);
+        schema
+    }
+
+    /// The types of value that the declared schema admits at the place `place`
+    /// (the key first, then the names below it) beside a map: the types other
+    /// than `object` that the nodes there state. They are read from the schema
+    /// of the entry in force that holds the place, or else from the schema of
+    /// the feature's own settings.
+    pub(crate) fn other_types_at(&self, place: &[String]) -> BTreeSet<ValueType> {
+        let within = |entry: &&EntryDecl| {
+            let segments: Vec<&str> = entry.path.split('.').collect();
+            place.len() >= segments.len() && segments.iter().zip(place).all(|(segment, name)| segment == name)
+        };
+        let mut types = match self.in_force.iter().find(within) {
+            Some(entry) => marks::types_at(&entry.schema, &place[entry.path.split('.').count()..]),
+            None => marks::types_at(self.bare(), place),
+        };
+        types.remove(&ValueType::Object);
+        types
+    }
+
+    /// The schema of the values at the path `path` of the feature's settings
+    /// ([`KeyMark`]), as [`json_schema`](SettingsDecl::json_schema) describes them, the
+    /// marks on its nodes included, with the definitions it refers to under its own
+    /// `$defs`. `None` when the path, which passes through no alternative (`anyOf`),
+    /// reaches no object schema.
+    pub(crate) fn json_schema_at(&self, path: &str) -> Option<Value> {
+        marks::excerpt(&self.json_schema(), path)
+    }
+
+    /// The schema of the parts ([`bare_schema`](SettingsDecl::bare_schema)),
+    /// made once and kept.
+    fn bare(&self) -> &Value {
+        self.bare.get_or_init(|| Arc::new(self.bare_schema()))
     }
 
     /// The JSON Schema of the feature's settings, as
@@ -1723,13 +2339,7 @@ fn closing(chars: &[char], start: usize, open: char, close: char) -> Option<usiz
 /// The schema that a `$ref` refers to, or the schema itself when it is not a
 /// reference.
 fn resolve_ref(generator: &schemars::SchemaGenerator, schema: &Value) -> Value {
-    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        let name = reference.rsplit('/').next().unwrap_or(reference);
-        if let Some(found) = generator.definitions().get(name) {
-            return found.clone();
-        }
-    }
-    schema.clone()
+    local_ref(schema).and_then(|name| generator.definitions().get(&name)).unwrap_or(schema).clone()
 }
 
 /// The keys of a part declared from data: the names of the `properties` of
@@ -1758,7 +2368,7 @@ fn data_schema(schema: Value) -> SchemaFn {
 }
 
 /// Reads `T` from `data`; the error carries the path of the offending key.
-fn deserialize<T: DeserializeOwned>(data: Value) -> Result<T, ReadError> {
+pub(crate) fn deserialize<T: DeserializeOwned>(data: Value) -> Result<T, ReadError> {
     serde_path_to_error::deserialize::<_, T>(data).map_err(|error| {
         let path = error.path().to_string();
         let path = if path == "." { String::new() } else { path };
@@ -1862,7 +2472,7 @@ impl FeatureSettings {
     }
 
     /// The option values a host sets on the document
-    /// ([`Doc::with_options`](crate::model::doc::Doc::with_options)): those of
+    /// ([`make_doc`](crate::core::assembly::make_doc)): those of
     /// every option type bound to the document ([`Bind::Document`]) or to either
     /// site ([`Bind::Either`]) at least one of whose keys was written.
     pub fn document_options(&self) -> &OptionValues {

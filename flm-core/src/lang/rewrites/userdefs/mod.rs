@@ -35,8 +35,9 @@
 //!
 //! The expand pass ([`expand`]) replaces every use site in a tree by the template
 //! of the definition, *instantiated* with the arguments of the use site: the pass
-//! replaces each placeholder by its value, and each conditional by the branch
-//! that its test selects. The pass runs in two [rewrite
+//! replaces each placeholder by its value, each conditional by the branch that
+//! its test selects, and each loop `\Foreach` by a copy of its body for each
+//! item. The pass runs in two [rewrite
 //! stages](crate::core::stage::RewriteStage) of the `userdefs` feature, one for
 //! each [`ExpandPolicy`]. A program can also call [`expand`] on a tree of its
 //! own.
@@ -66,13 +67,20 @@
 //!   keep their positions in the document, and the pass does not parse them
 //!   again. Therefore the template of a definition has no influence on how the
 //!   parser reads the arguments.
+//! - The value of a comma-separated argument is a list, and that of a key-value
+//!   argument a map ([`value_reader`](crate::lang::mint::value_reader)). A template
+//!   writes the content of an item or of a key (`#{keys.0}`, `#{o.alt}`). It gives the
+//!   whole list or map to an argument that is a list, which takes its entries
+//!   (`\ref{#{keys}}`, [entries of a list](mod@instantiate#entries-of-a-list)).
 //! - The pass creates a source for each use site. This source contains the text
 //!   of the template and stores the position of the use site. The nodes that the
 //!   pass copies from the template keep their positions in this text. A program
 //!   can therefore trace each expanded node to its position in the template and
 //!   to the use site.
 //! - The pass then expands the instantiated template, one level deeper, so that
-//!   it also expands the use sites in the template and in the arguments.
+//!   it also expands the use sites in the template and in the arguments. The
+//!   instance of a `per-plan` definition is expanded whole, the use sites of
+//!   `always` definitions included ([`ExpandSet::within_instance`]).
 //!   [`ExpandOptions::recursion_limit`] is the maximum number of nested
 //!   expansions. This limit applies to every [`Expand`] implementation,
 //!   including those of other crates.
@@ -87,7 +95,11 @@
 //!
 //! The expand pass reports a problem at a use site, such as a use of a refused
 //! definition, as an Error diagnostic. The pass replaces this use site by its
-//! literal source text and expands the rest of the tree.
+//! literal source text and expands the rest of the tree. A placeholder is alone
+//! replaced by nothing, and is reported in the same way, in three cases: its value is a
+//! list or a map that its place does not accept; its value is a text or a truth value, it stands
+//! in a formula, and the language states no command for such a value; its function
+//! returns an error.
 //!
 //! In some cases, the expand pass fails and returns no expanded tree
 //! ([`ExpandFailure`]), for instance for a tree that is nested more deeply than
@@ -106,6 +118,13 @@
 //!   template text into a [`CompiledTemplate`] ([`compile_template`],
 //!   [`compile_template_with`]). The compiler checks every placeholder of the
 //!   template.
+//! - [`foreach`]: the loop `\Foreach` of the template language, and what a compiled
+//!   template holds of it ([`Foreach`]).
+//! - [`function`]: the functions that a placeholder can apply to its references
+//!   ([`PlaceholderFunction`]), and what a compiled template holds of such a placeholder
+//!   ([`FunctionCall`]).
+//! - [`values`]: what a reference of a template stands for ([`TemplateValue`]),
+//!   and what is known of it when the template is compiled ([`Shape`]).
 //! - [`hook`]: the [`Expand`] aspect; the [`Expander`] interface, through which
 //!   an `Expand` implementation instantiates a template or reports a problem at
 //!   a use site; and [`PlaceholderBindings`], which returns the value of each
@@ -121,30 +140,39 @@
 //! - [`diagnostics`]: the conditions that the template compiler and the expand
 //!   pass report.
 
+mod argument_default;
 pub mod definition;
 pub mod diagnostics;
+pub mod foreach;
+pub mod function;
 pub mod hook;
 pub mod instantiate;
 pub mod pass;
 pub mod template;
+pub mod values;
 
 pub use definition::{
-    compile, compile_with, CompiledDefinition, Definition, DefinitionBindings, DefinitionKind,
+    compile, compile_with, ArgumentValue, ArgumentValues, CompiledDefinition, Definition, DefinitionBindings, DefinitionKind,
     DefinitionModes,
     EffectiveSignature, ModeVariant, NotRecomposable, RegistryBuildFacts, UserDefinition,
 };
 
 pub use diagnostics::{
-    BadDefinition, BadPlaceholder, DefinitionProblem, ExpansionFailed, PlaceholderProblem,
-    RecursionLimit,
+    BadDefinition, BadForeach, BadPlaceholder, BadTruthValue, DefinitionProblem, ExpansionFailed, ForeachProblem,
+    PlaceholderFunctionFailed, PlaceholderProblem, RecursionLimit, TextInFormula,
+    UnwritablePlace, UnwritableValue,
 };
+pub use foreach::Foreach;
+pub use function::{FunctionCall, PlaceholderFunction};
 pub use hook::{
     Expand, ExpandCx, ExpandError, ExpandPolicy, ExpandSet, Expander, Expansion,
     PlaceholderBindings, PlaceholderValue,
 };
 pub use instantiate::{instantiate, ExtraValues, LayeredBindings, ValueBindings};
+pub(crate) use pass::expand_kept;
 pub use pass::{expand, ExpandFailure, ExpandOptions, DEFAULT_RECURSION_LIMIT};
 pub use template::{
     compile_in_modes, compile_template, compile_template_with, CompiledTemplate, PlaceholderRef,
-    PlaceholderTarget, PlaceholderVocabulary, TemplateLanguage, TemplateSpec,
+    PlaceholderTarget, PlaceholderVocabulary, ResolvedReference, TemplateLanguage, TemplateSpec,
 };
+pub use values::{position_of, Shape, StatedShape, TemplateValue};

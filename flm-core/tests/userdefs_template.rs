@@ -8,11 +8,12 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::registry::BuildError;
 use flm_core::model::element::element_of;
 use flm_core::lang::mint::{ArgDef, ArgStdKind, ElementDef, SyntaxDef};
 use flm_core::lang::rewrites::userdefs::{
     compile, BadDefinition, BadPlaceholder, Definition, DefinitionProblem, PlaceholderProblem,
-    PlaceholderTarget,
+    PlaceholderTarget, TemplateValue,
 };
 use flm_core::lang::rewrites::blocks::check_parse_contract;
 use flm_core::lang::{Flm, FlmCallableType, FlmGroupType};
@@ -22,6 +23,7 @@ use techy::core::node::NodeTree;
 use techy::error::{Diagnostic, DiagnosticInfo};
 use techy::latexlike::Mode;
 
+use common::pipeline::{feature, registry_error};
 use common::userdefs::{expanded, recomposed, setup, setup_definitions, Setup};
 use common::{element, macro_def};
 
@@ -56,6 +58,11 @@ fn verb_macro() -> ElementDef {
         SyntaxDef::Macro { args: vec![ArgDef::new(ArgStdKind::Verbatim { delimiters: None })] },
         element("t.verbcode"),
     )
+}
+
+/// The macro `name` of another feature, with the arguments `args`.
+fn command(name: &str, args: Vec<ArgDef>) -> ElementDef {
+    ElementDef::new("t", [name], SyntaxDef::Macro { args }, element(&format!("t.{name}")))
 }
 
 /// A specials `~` of another feature.
@@ -408,14 +415,110 @@ fn a_body_reference_in_a_macro_is_refused_at_build() {
 }
 
 #[test]
-fn a_substitution_argument_on_a_base_reference_is_refused_at_build() {
+fn a_bracket_that_names_no_function_is_refused_at_build() {
     let setup = setup_definitions(vec![
         Definition::macro_("f", vec![ArgDef::mandatory("a")]).text("#[x]{1}"),
     ]);
     let bad = bad_placeholders(&setup);
     assert_eq!(bad.len(), 1);
-    assert_eq!(bad[0].reference, "1");
-    assert_eq!(bad[0].reason, PlaceholderProblem::SubstitutionNotAccepted);
+    assert_eq!(bad[0].reference, "[x]{1}");
+    assert_eq!(bad[0].reason, PlaceholderProblem::UnknownFunction { function: "x".into() });
+}
+
+/// The braces are missing, whatever the form of the placeholder and of the command that reads it.
+/// Each definition is refused with this one problem.
+#[test]
+fn a_placeholder_that_is_an_argument_without_braces_is_refused_at_build() {
+    let marked = ArgDef::new(ArgStdKind::Embellishments { markers: vec!['_', '^'] });
+    let commands = || {
+        let args = vec![ArgDef::new(ArgStdKind::Star), ArgDef::optional("o"), ArgDef::mandatory("a")];
+        vec![
+            command("bold", vec![ArgDef::mandatory("a")]),
+            command("head", args),
+            command("op", vec![marked.clone()]),
+            command("kept", vec![ArgDef::mandatory("a").with_opaque_wrapper()]),
+        ]
+    };
+    for (template, placeholder, reference, reader) in [
+        (r"\bold#2", "#2", "2", r"\bold"),
+        (r"\bold #2", "#2", "2", r"\bold"),
+        (r"\bold#{b}", "#{b}", "b", r"\bold"),
+        (r"\bold#[q]{x}", "#[q]{x}", "x", r"\bold"),
+        (r"\bold##", "##", "#", r"\bold"),
+        (r"\head#1{#2}", "#1", "1", r"\head"),
+        (r"\op_{#1}^#2", "#2", "2", r"\op"),
+        (r"\kept#1", "#1", "1", r"\kept"),
+        (r"\ifblank#1{x}{y}", "#1", "1", r"\ifblank"),
+    ] {
+        let definition = Definition::macro_("f", vec![ArgDef::mandatory("a"), ArgDef::mandatory("b")])
+            .extra_placeholder("x", true)
+            .text(template);
+        let setup = setup(vec![definition], commands());
+        let problem = PlaceholderProblem::MissingBraces {
+            placeholder: placeholder.into(),
+            command: reader.into(),
+        };
+        let expected = BadPlaceholder::new("\\f", reference, problem);
+        assert_eq!(bad_placeholders(&setup), [&expected], "{template}");
+        assert_eq!(setup.build_diagnostics.len(), 1, "{:?}", setup.build_diagnostics);
+        assert!(setup.definition("f").compiled().is_none(), "{template}");
+    }
+    // A placeholder with a second problem has the same form in both.
+    let definition = Definition::macro_("f", vec![ArgDef::mandatory("a")]).text(r"\bold#[x]{1,a}");
+    let setup = setup(vec![definition], commands());
+    let unknown = PlaceholderProblem::UnknownFunction { function: "x".into() };
+    let braces = PlaceholderProblem::MissingBraces {
+        placeholder: "#[x]{1,a}".into(),
+        command: r"\bold".into(),
+    };
+    let expected = [unknown, braces].map(|problem| BadPlaceholder::new("\\f", "[x]{1, a}", problem));
+    assert_eq!(bad_placeholders(&setup), expected.iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_placeholder_beside_a_command_or_between_delimiters_needs_no_braces() {
+    let keyed = ArgStdKind::KeyVals { plain_form: false, keys: Vec::new(), additional_keys: true };
+    let until = ArgStdKind::Terminated {
+        terminator: ";".into(),
+        repeat_char: None,
+        opener: String::new(),
+        head: String::new(),
+        raw: false,
+    };
+    let commands = vec![
+        command("keyed", vec![ArgDef::new(keyed)]),
+        command("until", vec![ArgDef::new(until)]),
+        command("frac", vec![]).modes([Mode::Math]),
+        command("hat", vec![]).modes([Mode::Math]),
+    ];
+    let definition = Definition::macro_("f", vec![ArgDef::mandatory("a"), ArgDef::mandatory("b")])
+        .text(r"\keyed[alt=#1, #2]\until#1;\(\frac#1#2 x^#1_#2 \hat#1\)");
+    // Content after the value of a key is an error of the list, and no braces are missing.
+    let after_value = Definition::macro_("g", vec![ArgDef::mandatory("a")]).text(r"\keyed[alt={x}#1]");
+    let refused = setup(vec![after_value], commands.clone());
+    assert!(!refused.build_diagnostics.is_empty());
+    assert!(bad_placeholders(&refused).is_empty(), "{:?}", refused.build_diagnostics);
+    let setup = setup(vec![definition], commands);
+    assert!(setup.build_diagnostics.is_empty(), "{:?}", setup.build_diagnostics);
+    let (tree, diagnostics, _) = expanded(&setup, r"\f{u}{v}", 8);
+    assert!(diagnostics.is_empty(), "{}", diagnostics.render_all());
+    assert_eq!(recomposed(&tree), r"\keyed[alt=u, v]\untilu;\(\fracuv x^u_v \hatu\)");
+}
+
+#[test]
+fn a_function_name_registered_twice_is_refused_at_build() {
+    let registers_f = |name| {
+        feature(name, |b| b.placeholder_function("f", "No value.", |_| Ok(TemplateValue::Absent)))
+    };
+    let error = registry_error(vec![registers_f("t"), registers_f("u")]);
+    assert!(
+        matches!(
+            error.errors.as_slice(),
+            [BuildError::Duplicate { name, first, second, .. }] if name == "f" && first == "t" && second == "u"
+        ),
+        "{}",
+        error.render()
+    );
 }
 
 #[test]

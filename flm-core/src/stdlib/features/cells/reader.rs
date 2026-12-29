@@ -108,7 +108,7 @@ pub struct Grid<'t> {
 ///
 /// # Errors
 ///
-/// [`LowerError::PlaceholderCharacters`] where a placement, a mapping, a
+/// [`LowerError::NeedsUseSite`] where a placement, a mapping, a
 /// styles argument, a `\merge` range or a list of names holds a placeholder
 /// of a user definition's template that is lowered without being expanded:
 /// its characters are not known until the template is expanded.

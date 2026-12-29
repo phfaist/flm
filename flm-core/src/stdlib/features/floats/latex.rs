@@ -256,10 +256,10 @@ use crate::stdlib::backends::pres::{BODY_SLOT, PhysicalLength};
 use crate::stdlib::features::numbering::{COUNTERS, compile_text, instantiate_fixed};
 use crate::stdlib::features::refs::{self, ANCHORS, SAFE_LABELS, SafeLabels};
 
-use super::body::{Caption, is_float_field, read_float};
+use super::body::{Caption, is_float_field, label_uses, read_float};
 use super::config::FloatType;
 use super::content::{ContentPropertiesReads, FloatContentHandler, Handlers};
-use super::elements::FloatElement;
+use super::elements::{FloatElement, float_point};
 use super::{
     CAPTION_FIELD, CAPTION_TEXT_ARG, CHECK_HANDLERS, CONTENT_SLOT, FEATURE, FLOAT, TYPES_SLOT,
 };
@@ -751,8 +751,9 @@ impl Lower for FloatLatexRule {
             content.push(command(cx, lw, CAPTION_FIELD, shapes, slots)?);
         }
         let mut labels = Vec::new();
-        for written in refs::label_uses_in(fields.body.labels.iter().copied()) {
-            labels.push(refs::stage_label(cx, lw, &written.text, written.label.as_ref())?);
+        let point = float_point(lw.addr());
+        for (mention, written) in label_uses(fields).iter().enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &written.text)?);
         }
         match (&fields.caption, case) {
             (Some(caption), FloatCase::CapOnly) if !labels.is_empty() => {

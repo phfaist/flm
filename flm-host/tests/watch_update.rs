@@ -1,14 +1,14 @@
 //! The comparison of two builds (the module `watch::update`), and the problems of the document
 //! snapshot (the module `watch::snapshot`), over real builds of documents
-//! held in memory. It performs no input or output, so these tests pass with the crate's
-//! default features off.
+//! held in memory. It performs no input or output, so these tests pass in a build
+//! with the cargo features `session` and `watch-update` alone.
 
 use std::sync::Arc;
 
 use flm_core::progress::Scope;
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::MemoryFiles;
 use flm_host::output::{MemorySink, NamedFile, Naming, Sink};
-use flm_host::packages::ExtensionFolder;
 use flm_host::report::{Record, RecordSeverity, Reported};
 use flm_host::session::{Input, Request, build, prepare};
 use flm_core::stdlib::features::compose::region_id;

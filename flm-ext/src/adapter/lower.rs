@@ -29,6 +29,7 @@
 //! childless `flm.pres.unsupported` stand-in in the node's place.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -41,7 +42,8 @@ use flm_core::core::lowering::{
 use flm_core::core::registry::{BuildError, FeatureBuilder as CoreFeatureBuilder, Finalizer};
 use flm_core::core::stage::TreesTable as CoreTreesTable;
 use flm_core::dump::project::{node_ref_value, tree_ref_value, ProjectOptions};
-use flm_core::lang::{Flm, FlmDiagnostic, PresPayload};
+use flm_core::lang::{Flm, FlmDiagnostic, FlmSpan, PresPayload};
+use flm_core::model::aspects::PointId;
 use flm_core::model::addr::{NodeAddr, TreeId};
 use flm_core::model::names::{BackendName, CapName, ElementName, Name};
 use flm_core::model::options::{OptionRef, TypeKey};
@@ -58,9 +60,14 @@ use crate::adapter::node::NodeFacade;
 use crate::adapter::payloads::{payload_from_value, DataPayload};
 use crate::adapter::stage::{projection_value, tree_id_of, tree_of, LoweredTreesFacade, TreesTableFacade};
 use crate::adapter::table::ExtTable;
-use crate::adapter::tables::{AnchorsFacade, CountersFacade, Seen};
-use flm_core::stdlib::features::numbering::Counters as CoreCounters;
-use flm_core::stdlib::features::refs::Anchors as CoreAnchors;
+use crate::adapter::tables::{
+    AnchorsFacade, CountersFacade, FrozenTrees, Held, NumberReports, ParsedMetadataFacade, PointsCore, RefPointsFacade,
+    RefResolutionsFacade,
+};
+use flm_core::stdlib::features::numbering::{Counters as CoreCounters, OutsideDocument};
+use flm_core::stdlib::features::metadata::ParsedMetadata as CoreParsedMetadata;
+use flm_core::stdlib::features::refpoints::RefPoints as CoreRefPoints;
+use flm_core::stdlib::features::refs::{Anchors as CoreAnchors, RefResolutions as CoreRefResolutions};
 use crate::adapter::values::{check_data, diagnostic_to_core};
 use crate::api::core::data::table::TableValue;
 use crate::api::core::lowering::{ExtRule, Lower, LowerCx, Lowerer, Lowering, Staged};
@@ -202,6 +209,7 @@ impl CoreLower for ExtLower {
         let site = NodeFacade::lent(node);
         let lent_cx = address_of(cx);
         let mut cx_facade = LowerCxFacade { cx };
+        let numbers = NumberReports::default();
         let mut lw_facade = LowererFacade {
             lw,
             lent_cx,
@@ -212,8 +220,10 @@ impl CoreLower for ExtLower {
             staged: HashSet::new(),
             placed: HashSet::new(),
             failure: None,
+            numbers: &numbers,
         };
         let answer = self.body.lower(&site, &mut cx_facade, &mut lw_facade);
+        numbers.report(lw_facade.lw);
         if let Some(failure) = lw_facade.failure.take() {
             return Err(failure);
         }
@@ -225,7 +235,7 @@ impl CoreLower for ExtLower {
             }
         });
         answer.map_err(|error| {
-            let handler = format!("the lowering rule `{}`", self.rule);
+            let handler = format!("Lowering rule ‘{}’", self.rule);
             let condition = ExtCondition::handler_failed(&error, &handler);
             LowerError::Refused(Box::new(FlmDiagnostic::error(condition, node.span().clone())))
         })
@@ -286,6 +296,9 @@ pub struct LowererFacade<'a, 'n> {
     placed: HashSet<BuildId>,
     /// The first `flm-core` error met while staging.
     failure: Option<LowerError>,
+    /// The conditions the readers of the counters met, reported when the
+    /// call ends.
+    numbers: &'a NumberReports,
 }
 
 impl LowererFacade<'_, '_> {
@@ -375,7 +388,7 @@ impl LowererFacade<'_, '_> {
 
     /// The projection of `table`, of the type `ty`, as data.
     fn projection(&self, table: &(dyn Any + Send + Sync), ty: TableType) -> Result<Value, ExtError> {
-        let projection = ty.project(table, &LoweringProjectCx { site: self.site, tree: self.lw.tree_id() });
+        let projection = ty.project(table, &LoweringProjectCx(self));
         projection_value(&projection)
     }
 
@@ -433,6 +446,22 @@ impl LowererFacade<'_, '_> {
 
 impl Sealed for LowererFacade<'_, '_> {}
 
+impl FrozenTrees for LowererFacade<'_, '_> {
+    fn tree(&self, id: TreeId) -> Option<Arc<NodeTree<Flm>>> {
+        self.lw.tree(id)
+    }
+}
+
+impl PointsCore for LowererFacade<'_, '_> {
+    fn point_from_value(&self, _: Token, method: &str, value: &Value) -> Result<PointId, ExtError> {
+        (self as &dyn FrozenTrees).point(method, value)
+    }
+
+    fn point_at(&self, _: Token, method: &str, tree: &str, node: usize, index: u32) -> Result<PointId, ExtError> {
+        (self as &dyn FrozenTrees).point_at(method, tree, node, index)
+    }
+}
+
 impl DurableOwner for LowererFacade<'_, '_> {
     fn durable_table(&self, _: Token) -> Arc<DurableTable> {
         Arc::clone(&self.owner.durable)
@@ -442,6 +471,10 @@ impl DurableOwner for LowererFacade<'_, '_> {
 impl LowererCore for LowererFacade<'_, '_> {
     fn with_core(&self, _: Token, f: &mut dyn FnMut(&dyn CoreLowerer)) {
         f(&*self.lw);
+    }
+
+    fn keep_number_condition(&self, _: Token, point: PointId, condition: OutsideDocument, span: &FlmSpan) {
+        self.numbers.keep(point, condition, span);
     }
 
     fn stage_core(
@@ -468,13 +501,13 @@ impl LowererCore for LowererFacade<'_, '_> {
         Ok(staged)
     }
 
-    /// The numbering feature's counters and the references feature's
-    /// anchors are answered as their projections: the counters table cannot
-    /// be copied (it holds the compiled joiners of the run, and is not
-    /// `Clone`), and the façade of either reads a point against the tree
-    /// being lowered, which the lowerer lends only for a borrow. The
-    /// dispatcher's `get` records such a table instead, and asks the
-    /// lowerer for it again on every call on it
+    /// The numbering feature's counters, the reference points, and the
+    /// references feature's anchors and resolutions are answered as their
+    /// projections: the counters table cannot be copied (it holds the compiled
+    /// joiners of the run, and is not `Clone`), and the façade of each borrows
+    /// the lowerer, which answers the frozen trees of the addresses it is
+    /// asked by. The dispatcher's `get` records such a table instead,
+    /// and asks the lowerer for it again on every call on it
     /// ([`TableEntry::Recorded`](crate::adapter::handles::TableEntry::Recorded)).
     fn get_owned<'s>(&self, _: Token, name: &str) -> Result<Option<TableValue<'s>>, ExtError> {
         let Some((table, ty)) = self.read(name)? else { return Ok(None) };
@@ -487,6 +520,9 @@ impl LowererCore for LowererFacade<'_, '_> {
         }
         if let Some(table) = table.downcast_ref::<CoreLoweredTrees>() {
             return Ok(Some(TableValue::Lowered(Box::new(LoweredTreesFacade::new(table)))));
+        }
+        if let Some(table) = table.downcast_ref::<CoreParsedMetadata>() {
+            return Ok(Some(TableValue::Metadata(Box::new(ParsedMetadataFacade::new(Cow::Owned(table.clone()))))));
         }
         Ok(Some(TableValue::Projection(self.projection(table, ty)?)))
     }
@@ -521,6 +557,12 @@ impl Lowerer for LowererFacade<'_, '_> {
         self.lw.addr_of(&node.core_node_ref(Token::new())).map_err(|error| lower_error(&error))
     }
 
+    fn tree(&self, id: &str) -> Option<Box<dyn Tree>> {
+        // The tree in which the façades of the tables read the rule's addresses.
+        let tree = FrozenTrees::tree(self, tree_id_of(id)?)?;
+        Some(tree_of(&tree))
+    }
+
     fn placement(&self) -> Option<String> {
         self.lw.placement().map(|id| id.to_string())
     }
@@ -536,12 +578,20 @@ impl Lowerer for LowererFacade<'_, '_> {
         if let Some(table) = table.downcast_ref::<CoreLoweredTrees>() {
             return Ok(Some(TableValue::Lowered(Box::new(LoweredTreesFacade::new(table)))));
         }
-        let seen = Seen::Rule { id: self.lw.tree_id(), tree: self.site.tree() };
         if let Some(table) = table.downcast_ref::<CoreCounters>() {
-            return Ok(Some(TableValue::Counters(Box::new(CountersFacade::new(table, seen)))));
+            return Ok(Some(TableValue::Counters(Box::new(CountersFacade::new(table, self, Some(self.numbers))))));
+        }
+        if let Some(table) = table.downcast_ref::<CoreRefPoints>() {
+            return Ok(Some(TableValue::RefPoints(Box::new(RefPointsFacade(Held::Rule { table, trees: self })))));
         }
         if let Some(table) = table.downcast_ref::<CoreAnchors>() {
-            return Ok(Some(TableValue::Anchors(Box::new(AnchorsFacade::new(table, seen)))));
+            return Ok(Some(TableValue::Anchors(Box::new(AnchorsFacade::new(table, self)))));
+        }
+        if let Some(table) = table.downcast_ref::<CoreRefResolutions>() {
+            return Ok(Some(TableValue::Resolutions(Box::new(RefResolutionsFacade(Held::Rule { table, trees: self })))));
+        }
+        if let Some(table) = table.downcast_ref::<CoreParsedMetadata>() {
+            return Ok(Some(TableValue::Metadata(Box::new(ParsedMetadataFacade::new(Cow::Borrowed(table))))));
         }
         Ok(Some(TableValue::Projection(self.projection(table, ty)?)))
     }
@@ -666,26 +716,16 @@ impl TreesTable for TreesCopy {
     }
 }
 
-/// `flm-core`'s [`ProjectCx`] for a table a rule reads: a node of the tree
-/// being lowered renders as `elem@line:col` ([`node_ref_value`], default
-/// options); any other address renders as `?@<tree>/<node index>`, as the
-/// library's own projection does for an address no tree resolves. A tree
-/// renders as its id's display text.
-struct LoweringProjectCx<'n> {
-    /// The node being lowered, whose tree is `tree`.
-    site: NodeRef<'n, Flm>,
-    /// The id of the tree being lowered.
-    tree: TreeId,
-}
+/// `flm-core`'s [`ProjectCx`] for a table a rule reads: a node address renders
+/// in the form that [`ProjectCx::node_ref`] describes ([`node_ref_value`],
+/// default options), the node read in its frozen tree, with the description
+/// `?` for a tree that the lowerer cannot reach. A tree renders as its id's
+/// display text.
+struct LoweringProjectCx<'t>(&'t dyn FrozenTrees);
 
 impl ProjectCx for LoweringProjectCx<'_> {
     fn node_ref(&self, addr: NodeAddr) -> SerialValue {
-        let tree = self.site.tree();
-        if addr.tree == self.tree && tree.get(addr.node).is_some() {
-            node_ref_value(tree, addr.node, &ProjectOptions::default())
-        } else {
-            SerialValue::Str(format!("?@{}/{}", addr.tree, addr.node.index()))
-        }
+        node_ref_value(self.0.tree(addr.tree).as_deref(), addr, &ProjectOptions::default())
     }
 
     fn tree_ref(&self, id: TreeId) -> SerialValue {

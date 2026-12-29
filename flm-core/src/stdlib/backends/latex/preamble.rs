@@ -177,7 +177,7 @@
 //!   | Kind | Form |
 //!   |---|---|
 //!   | a macro the piece offers a user | `\ProvideDocumentCommand` |
-//!   | an expandable macro a piece defines: the blank test ([`if_blank_piece`]), the three that read a packed argument ([`user_args_piece`]), a float case's placement ([`floats::latex`](crate::stdlib::features::floats::latex)), which a float environment's bracket test must see | `\providecommand`, which makes a long expandable macro |
+//!   | an expandable macro a piece defines: the blank test ([`if_blank_piece`]), the truth test ([`if_true_piece`]), the three that read a packed argument ([`user_args_piece`]), a float case's placement ([`floats::latex`](crate::stdlib::features::floats::latex)), which a float environment's bracket test must see | `\providecommand`, which makes a long expandable macro |
 //!   | an environment the piece offers a user | `\ProvideDocumentEnvironment` |
 //!   | a recomposed user definition written under its own prefix, a macro or an environment ([`super::names`]) | `\providecommand`, `\ProvideDocumentEnvironment` |
 //!   | a recomposed user definition written under a name the document owns (the render option `bare_names`) | `\long\def`, `\DeclareDocumentEnvironment`: unconditionally, since the name is listed precisely so that the document's definition replaces LaTeX's own |
@@ -325,6 +325,10 @@ pub const MATH_ENVIRONMENT: &str = "flm.latex.def.math-environment";
 /// user definition's own "is this blank?" test becomes. See
 /// [`if_blank_piece`].
 pub const IF_BLANK: &str = "flm.latex.def.ifblank";
+/// `flm.latex.def.iftrue` — `\flmIfTrueTF` and `\flmIfArgTrueTF`, the truth
+/// test that `\IfBooleanTF` about an argument of a recomposed user definition
+/// becomes. See [`if_true_piece`].
+pub const IF_TRUE: &str = "flm.latex.def.iftrue";
 /// `flm.latex.def.userargs` — `\flmArg`, `\flmIfArgTF` and `\flmIfArgBlankTF`,
 /// which read one argument of a recomposed user definition that takes more
 /// than nine of them and therefore receives them all in one group. See
@@ -465,6 +469,18 @@ pub const NO_CASE_CHANGE: &str = "NoCaseChange";
 /// left to the document's definitions ([`super::names`]), and nothing this
 /// library writes may take a name there.
 pub const BLANK_COMMAND: &str = "flmIfBlankTF";
+
+/// The truth test that `\IfBooleanTF` about an argument that is not a marker
+/// becomes in a recomposed user definition, `flmIfTrueTF`, which the
+/// [truth-test piece](if_true_piece) defines.
+pub const TRUTH_COMMAND: &str = "flmIfTrueTF";
+
+/// The truth test of a recomposed user definition whose arguments are handed
+/// over in one group, `flmIfArgTrueTF`, which the [truth-test
+/// piece](if_true_piece) defines:
+/// `\flmIfArgTrueTF{<n>}{<arguments>}{<then>}{<else>}` is [`TRUTH_COMMAND`]
+/// about argument `<n>`.
+pub const IF_ARG_TRUE_COMMAND: &str = "flmIfArgTrueTF";
 
 /// The accessor that reads one argument of a recomposed user definition whose
 /// arguments are handed over in one group, `flmArg`, which the
@@ -1715,6 +1731,75 @@ pub fn if_blank_piece() -> LatexPreambleDef {
     )
 }
 
+/// The truth test that `\IfBooleanTF` about an argument of a recomposed user
+/// definition becomes, for an argument that is not a marker such as `*`: the
+/// definition piece [`IF_TRUE`].
+///
+/// This piece defines two commands:
+///
+/// - [`TRUTH_COMMAND`] (`\flmIfTrueTF{<content>}{<then>}{<else>}`) runs `<else>`
+///   where `<content>` is empty or is the word `false`, and `<then>` otherwise.
+///   Spaces are ignored.
+/// - [`IF_ARG_TRUE_COMMAND`]
+///   (`\flmIfArgTrueTF{<n>}{<arguments>}{<then>}{<else>}`) asks the same about
+///   argument `<n>` of a definition that takes all its arguments in one group
+///   ([`user_args_piece`]).
+///
+/// The two commands answer as FLM does for a blank value, `true` and `false`.
+/// FLM reports every other content as an error
+/// ([`BadTruthValue`](crate::lang::rewrites::userdefs::BadTruthValue)), except the
+/// characters of a marker such as `*`, for which the test holds. This is the
+/// reason why the commands compare the content with `false` and not with `true`:
+/// a marker that has a default value reaches this test, either with its own
+/// characters or with the default value.
+///
+/// The template of one definition can pass its own argument on to the truth test of
+/// another, through `\flmArg` or a conditional: `<content>` then holds these commands
+/// and not the word. The test therefore reads `<content>` one character at a time, and
+/// expands what stands at the front before it reads each character
+/// (`\flmTruthWord` and `\flmTruthLetters`, which only this piece uses). It stops at
+/// the first thing that is not a letter. A complete expansion of `<content>`
+/// (`\exp_args:Ne`) would answer the same for these cases, but it stops the
+/// compilation where `<content>` holds a command such as `\footnote` or `\emph`.
+///
+/// Both commands are long and expandable, for the reasons that
+/// [`if_blank_piece`] gives, and are written in expl3 as that piece is. They are
+/// not a customization point.
+///
+/// Requires nothing.
+pub fn if_true_piece() -> LatexPreambleDef {
+    LatexPreambleDef::new(
+        "iftrue",
+        "\
+% \\flmIfTrueTF{<content>}{<then>}{<else>}: the branch that a user definition's own
+% \"is this true?\" test selects -- <else> where <content> is empty or the word
+% false, spaces ignored, <then> otherwise.
+% \\flmIfArgTrueTF{<n>}{<arguments>}{<then>}{<else>} asks the same about argument <n>
+% of a definition that takes all its arguments in one group. Not a customization
+% point: change your own definition, not this. Both are long, so that an argument
+% holding a paragraph break is tested rather than stopping the compilation, and
+% expandable, so that the test never stops the expansion of a definition that has
+% to expand. This block uses expl3, LaTeX's programming layer, which is part of the
+% format and needs no package.
+%
+% <content> may hold the word behind \\flmArg or a conditional, where one definition
+% passes its argument on to another. \\flmTruthWord therefore expands what stands at
+% the front of <content>, and \\flmTruthLetters gives the first character and, where
+% it is a letter, goes on with the rest. Expanding all of <content> at once would stop
+% the compilation at a command such as \\footnote.
+\\ExplSyntaxOn
+\\providecommand\\flmTruthWord[1]{\\exp_args:Nf \\flmTruthLetters {\\exp_args:Nf \\tl_trim_spaces:n {#1}}}
+\\providecommand\\flmTruthLetters[1]{\\str_head:n {#1} \\tl_if_head_eq_catcode:nNT {#1} a {\\flmTruthWord {\\tl_tail:n {#1}}}}
+\\providecommand\\flmIfTrueTF[3]{\\str_case_e:nnTF {\\flmTruthWord {#1}} {{}{}{false}{}} {#3} {#2}}
+\\providecommand\\flmIfArgTrueTF[4]{\\exp_args:Ne \\flmIfTrueTF {\\tl_item:nn {#2} {#1}} {#3} {#4}}
+\\ExplSyntaxOff
+",
+        "`\\flmIfTrueTF{content}{then}{else}` and `\\flmIfArgTrueTF`: read an argument as a \
+         truth value; needed where one of the document's own definitions tests an argument \
+         that way",
+    )
+}
+
 /// Reading one argument of a recomposed user definition that takes more than
 /// nine: the definition piece [`USER_ARGS`].
 ///
@@ -1847,7 +1932,7 @@ pub fn tab_width_piece() -> LatexPreambleDef {
 /// contributes them, which is also the order the style file writes them in:
 /// [`REFS`], [`HYPERREF`], [`LABEL_DISPLAY_TEXT`], [`ZREF_CLEVER_TYPE`],
 /// [`LABELS`], [`HEADING`], [`VERBATIM`], [`MATH_ENVIRONMENT`], [`IF_BLANK`],
-/// [`USER_ARGS`], [`TAB_WIDTH`], followed by the pieces derived from the
+/// [`IF_TRUE`], [`USER_ARGS`], [`TAB_WIDTH`], followed by the pieces derived from the
 /// Unicode-to-LaTeX table ([`chunk_pieces`]).
 ///
 /// The order puts a piece before the pieces that call it, so that the style
@@ -1869,6 +1954,7 @@ pub fn standard_pieces() -> Vec<LatexPreambleDef> {
         verbatim_piece(),
         math_environment_piece(),
         if_blank_piece(),
+        if_true_piece(),
         user_args_piece(),
         tab_width_piece(),
     ];

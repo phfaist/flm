@@ -23,6 +23,7 @@ const SEQUENCES: &[(&str, &str)] = &[("techy/node", "Nodes"), ("lang/rewrites/us
 /// The exports of each module (`flm:` left out), listed by hand.
 const EXPECTED: &[(&str, &[&str])] = &[
     ("core/artifact", &["media_type_of", "Artifact", "ArtifactId"]),
+    ("core/assembly", &["Position", "AssemblyDecl", "AssemblyCx", "Site", "Sites", "AssemblyOut"]),
     ("core/data/store", &["StageOut", "TablePiece"]),
     ("core/data/table", &["ExtTableRead", "Rows"]),
     (
@@ -32,9 +33,10 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "Lowerer", "pres_tree",
         ],
     ),
+    ("core/piece", &["PiecePlace", "PieceDecl"]),
     (
         "core/registry",
-        &["FeatureBuilder", "CallableKind", "DefContent", "StyleDef", "ScriptDef", "StandardTable", "BackendDef", "LibraryStage", "OutputDef"],
+        &["FeatureBuilder", "CallableKind", "DefContent", "StyleDef", "ScriptDef", "StandardTable", "BackendDef", "LibraryStage", "OutputDef", "FlmRegistry"],
     ),
     ("core/run", &["StageCx", "Walk", "Trees", "RewriteCx"]),
     ("core/services", &["Arity"]),
@@ -43,12 +45,12 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("core/stage", &["StageDecl", "Needs", "Effect", "Scope", "Severity", "TreesTable", "RewriteDecl"]),
     ("host", &["HostService", "Files", "path"]),
     // The submodules `copy`, `mint`, `movable`, `structural` and `text`, as namespaces.
-    ("lang", &["BuiltLang", "FlmDiagnostics", "copy", "mint", "movable", "structural", "text"]),
-    ("lang/copy", &[]),
+    ("lang", &["BuiltLang", "FlmDiagnostics", "parse_fragment", "written_origin", "copy", "mint", "movable", "structural", "text"]),
+    ("lang/copy", &["ValueContent", "copy_pieces_into_value"]),
     (
         "lang/mint",
         &[
-            "ArgLayout", "BodyLayout", "Mode", "FlmEvent", "CallableKind", "FallbackKind", "ArgDef", "arg_def_from_code", "BodyDef", "SyntaxDef",
+            "ArgLayout", "BodyLayout", "Mode", "FlmEvent", "CallableKind", "FallbackKind", "ArgDef", "arg_def_from_code", "key_vals_argument", "BodyDef", "SyntaxDef",
             "ElementDef", "FallbackDef", "ScopedPackageDef",
         ],
     ),
@@ -74,17 +76,18 @@ const EXPECTED: &[(&str, &[&str])] = &[
         &[
             "TEXT", "COMMENT", "CONTAINER", "GROUP", "MATH", "VERBATIM", "OPAQUE_WRAPPER", "PARAGRAPH", "PARBREAK", "PLACEHOLDER",
             "UNKNOWN_MACRO", "UNKNOWN_ENVIRONMENT", "NAMES",
-            // The name of the language's field element.
-            "FIELD",
+            // The names of the language's field element and of the node of a key's value.
+            "FIELD", "KEY_VALS_VALUE",
         ],
     ),
     ("lang/text", &["chars_text", "read_chars"]),
     ("math_passthrough", &["math_rule_named", "environment_rule_named", "DefaultMark", "LoweringRule", "latex"]),
     ("math_passthrough/latex", &["math_rule_named", "environment_rule_named", "LoweringRule"]),
     ("model/aspects", &["InlineSpacing", "Placement", "BlockRole", "RefPoint", "NumberSource", "AnchorPolicy", "ContentRef", "AcceptedRefTypes"]),
+    ("model/doc", &["FragmentLayout", "Fragment"]),
     ("model/element", &["Aspect", "ElementSpec"]),
     ("progress", &["Unit", "ProgressScope", "Pending", "Task", "Counted"]),
-    ("stdlib/backends/html", &["TAG"]),
+    ("stdlib/backends/html", &["TAG", "EFFECTIVE_SETTINGS"]),
     ("stdlib/backends/lowering", &["LoweredTrees", "LoweringStage", "lowered_table_name", "is_blank", "stage_trimmed"]),
     (
         "stdlib/backends/latex",
@@ -105,10 +108,11 @@ const EXPECTED: &[(&str, &[&str])] = &[
     (
         "stdlib/backends/latex/preamble",
         &[
-            "HEADING", "HYPERREF", "ID_PREFIX", "IF_BLANK", "LABELS", "LABEL_DISPLAY_TEXT", "MATH_ENVIRONMENT", "REFS", "SLOT", "TAB_WIDTH",
+            "HEADING", "HYPERREF", "ID_PREFIX", "IF_BLANK", "IF_TRUE", "LABELS", "LABEL_DISPLAY_TEXT", "MATH_ENVIRONMENT", "REFS", "SLOT", "TAB_WIDTH",
             "USER_ARGS", "VERBATIM", "ZREF_CLEVER_TYPE", "piece_id", "LatexPreambleDef",
         ],
     ),
+    ("stdlib/backends/pieces", &["SLOT", "TREES", "pieces_of_tree", "own_trees", "content_trees", "trees_placed_in_pieces", "content_trees_outside_pieces", "PieceCommand", "PieceUse", "piece_command"]),
     (
         "stdlib/backends/pres",
         &[
@@ -120,6 +124,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("stdlib/backends/text", &["FLUSH_RIGHT", "RULED"]),
     ("stdlib/features/citations", &["PROVIDERS_SLOT", "CitationEntry", "ProviderCx"]),
     ("stdlib/features/compose", &["TEMPLATES_SLOT", "ENGINES_SLOT", "TemplateCx"]),
+    ("stdlib/features/headings", &["FEATURE", "HEADING", "BACKMATTER", "EFFECTIVE_SETTINGS", "heading_kinds", "heading_node"]),
     (
         "stdlib/features/math",
         &[
@@ -134,6 +139,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "group_tex", "line_tex",
         ],
     ),
+    ("stdlib/features/metadata", &["FIELDS_SLOT", "PARSED", "ParsedMetadata", "VALUE"]),
     (
         "stdlib/features/numbering",
         &[
@@ -143,17 +149,26 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "FormatOptions",
         ],
     ),
+    ("stdlib/features/refpoints", &["RefPoints", "RefPointRecords", "REFPOINTS"]),
     (
         "stdlib/features/refs",
         &[
-            "Anchors", "ANCHORS", "SAFE_LABELS", "LABELS", "REF_RESOLUTIONS", "FIELDS_ARG", "LABEL_FIELD", "TARGET_ARG", "LABEL_PACKAGE",
+            "Anchors", "RefResolutions", "SiteResolutions", "ANCHORS", "SAFE_LABELS", "LABELS", "REF_RESOLUTIONS", "LABEL_IDENTITIES", "TARGET_IDENTITIES", "FIELDS_ARG",
+            "LABEL_FIELD", "TARGET_ARG", "LABEL_PACKAGE",
             "TARGET_ARG_ROLE", "DEFINED_LABEL_ARG_ROLE", "label_fields_arg",
-            "label_uses", "point_labels", "stage_label", "stage_label_group",
+            "label_uses", "point_labels", "site_targets", "stage_label", "stage_label_group",
         ],
     ),
-    ("stdlib/features/userdefs", &["element_name_under", "expand_in_tree_rule_for", "write_math_run", "LoweringRule"]),
+    ("stdlib/features/userdefs", &["DefinitionData", "element_name_under", "expand_in_tree_rule_for", "write_math_run", "LoweringRule"]),
+    ("stdlib/features/xnotes", &["EFFECTIVE_SETTINGS"]),
+    ("stdlib/placing", &["PlacingCommand", "placing_command"]),
     ("techy/error", &["Severity"]),
-    ("techy/extract", &["parse_keyval_drop_annotations", "KeyVals", "KeyValEntry"]),
+    (
+        "techy/extract",
+        &[
+            "keyvals_argument", "ParsedKeyVals", "ParsedKeyValEntry", "ParsedKeyValValue", "parse_keyval_drop_annotations", "KeyVals", "KeyValEntry",
+        ],
+    ),
     ("techy/node", &["Node", "Descendants", "Tree", "NodeKindName", "Nodes"]),
     ("techy/transform", &["Staged", "Restage", "Restager", "RestagedArgument", "RestagedSlot"]),
 ];

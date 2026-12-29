@@ -2,7 +2,10 @@
 //! handler aspects of the extension API ([`Referenceable`], [`Sectioning`]),
 //! and the conversions of what the handlers answer: a reference point into
 //! `flm-core`'s ([`ref_point_to_core`]), and a reference point read from data
-//! ([`ref_point_from_value`], the shape a JSON binding writes).
+//! ([`ref_point_from_value`], the shape a JSON binding writes). A point or a
+//! number source that a table of the library holds is converted the other way,
+//! from `flm-core`'s (`ref_point_from_core`, `number_source_from_core`) and
+//! into the same data ([`ref_point_to_value`], [`number_source_to_value`]).
 //!
 //! # One call
 //!
@@ -27,7 +30,7 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use flm_core::lang::{Flm, FlmSpan};
 use flm_core::model::aspects::{
@@ -36,13 +39,17 @@ use flm_core::model::aspects::{
     Sectioning as CoreSectioning,
 };
 use flm_core::model::names::{Name, RefKind};
-use flm_core::techy::core::node::{NodeId, NodeRef};
+use flm_core::techy::core::node::{NodeId, NodeRef, NodeTree};
 use flm_core::techy::source::SourceSpan;
 
-use crate::adapter::handles::CallTable;
+use crate::adapter::handles::{CallTable, Entry};
 use crate::adapter::names::Owner;
 use crate::adapter::node::NodeFacade;
-use crate::adapter::values::{field, fields, handle_from_value, label_from_value, node_from_table, nodes_from_value, required_text, tree_from_table};
+use crate::adapter::stage::tree_of;
+use crate::adapter::values::{
+    field, fields, handle_from_value, handle_to_value, label_from_value, lend_nodes, node_from_table, nodes_from_value, required_text,
+    tree_from_table, JsonForm,
+};
 use crate::api::model::aspects::{
     AcceptedRefTypes, AnchorPolicy, ContentRef, MalformedLabel, NumberSource, RefPoint, Referenceable, Sectioning,
 };
@@ -203,6 +210,130 @@ pub fn ref_point_to_core(point: RefPoint<'_>, node: &NodeRef<'_, Flm>) -> Result
         number,
         content: point.content.map(|content| content_ref_to_core(content, node)).transpose()?,
         accepts: point.accepts,
+    })
+}
+
+// --- from flm-core -----------------------------------------------------------------------------
+
+/// The nodes `ids` of `tree`, each sharing it; none where there is no tree.
+fn nodes_of<'s>(ids: &[NodeId], tree: Option<&Arc<NodeTree<Flm>>>) -> Vec<Box<dyn Node<'s> + 's>> {
+    let Some(tree) = tree else { return Vec::new() };
+    ids.iter()
+        .filter(|id| tree.get(**id).is_some())
+        .map(|id| Box::new(NodeFacade::shared(Arc::clone(tree), *id)) as Box<dyn Node<'s> + 's>)
+        .collect()
+}
+
+/// `source`, the number source of a point of `tree`, as the extension API's,
+/// its instances as nodes that share `tree`; no instance where `tree` is
+/// `None`, a tree that the reader of the source cannot reach.
+pub(crate) fn number_source_from_core<'s>(source: &CoreNumberSource, tree: Option<&Arc<NodeTree<Flm>>>) -> NumberSource<'s> {
+    NumberSource {
+        counter: source.counter.clone(),
+        instances: nodes_of(&source.instances, tree),
+        style: source.style.clone(),
+        advance: source.advance.clone(),
+        number_format: source.number_format.clone(),
+    }
+}
+
+/// `content`, the content of a point of `tree`, as the extension API's, a node
+/// as one that shares `tree`.
+fn content_ref_from_core<'s>(content: &CoreContentRef, tree: &Arc<NodeTree<Flm>>) -> ContentRef<'s> {
+    match content {
+        CoreContentRef::Argument(position) => ContentRef::Argument(*position),
+        CoreContentRef::ArgumentNamed(name) => ContentRef::ArgumentNamed(name.clone()),
+        CoreContentRef::Body => ContentRef::Body,
+        CoreContentRef::Node(id) => ContentRef::Node(Box::new(NodeFacade::shared(Arc::clone(tree), *id))),
+        CoreContentRef::Synthesized(tree) => ContentRef::Synthesized(tree_of(tree)),
+    }
+}
+
+/// `policy`, the anchor policy of a point of `tree`, as the extension API's.
+fn anchor_policy_from_core<'s>(policy: &CoreAnchorPolicy, tree: &Arc<NodeTree<Flm>>) -> AnchorPolicy<'s> {
+    match policy {
+        CoreAnchorPolicy::Explicit(id) => AnchorPolicy::Explicit(id.clone()),
+        CoreAnchorPolicy::FromFirstLabel => AnchorPolicy::FromFirstLabel,
+        CoreAnchorPolicy::Slug { prefix, content } => {
+            AnchorPolicy::Slug { prefix: prefix.clone(), content: content_ref_from_core(content, tree) }
+        }
+        CoreAnchorPolicy::FromValue { prefix } => AnchorPolicy::FromValue { prefix: prefix.clone() },
+        CoreAnchorPolicy::Auto { prefix } => AnchorPolicy::Auto { prefix: prefix.clone() },
+    }
+}
+
+/// `point`, a reference point of `tree`, as the extension API's, its nodes as
+/// nodes that share `tree`.
+pub(crate) fn ref_point_from_core<'s>(point: &CoreRefPoint, tree: &Arc<NodeTree<Flm>>) -> RefPoint<'s> {
+    let malformed = |label: &CoreMalformedLabel| {
+        let range = label.span.range();
+        MalformedLabel { text: label.text.clone(), span: Span { start: range.start, end: range.end }, position: label.position }
+    };
+    RefPoint {
+        kind: point.kind.clone(),
+        labels: point.labels.clone(),
+        computed: point.computed,
+        malformed: point.malformed.iter().map(malformed).collect(),
+        anchor: anchor_policy_from_core(&point.anchor, tree),
+        number: point.number.as_ref().map(|source| number_source_from_core(source, Some(tree))),
+        content: point.content.as_ref().map(|content| content_ref_from_core(content, tree)),
+        accepts: point.accepts.clone(),
+    }
+}
+
+// --- into data ---------------------------------------------------------------------------------
+
+/// A number source in the data form that a reference point of an extension
+/// gives, `{"counter", "instances", "style", "advance", "number_format"}`, its
+/// instances lent into `table` as one sequence.
+pub fn number_source_to_value<'c>(table: &mut CallTable<'c>, source: NumberSource<'c>) -> Value {
+    json!({
+        "counter": source.counter.as_str(),
+        "instances": lend_nodes(table, source.instances),
+        "style": source.style.as_str(),
+        "advance": source.advance,
+        "number_format": source.number_format,
+    })
+}
+
+/// A content reference in the data form that [`content_ref_from_value`] reads,
+/// its node or its tree lent into `table`.
+pub fn content_ref_to_value<'c>(table: &mut CallTable<'c>, content: ContentRef<'c>) -> Value {
+    match content {
+        ContentRef::Argument(position) => json!({ "argument": position }),
+        ContentRef::ArgumentNamed(name) => json!({ "argument_named": name }),
+        ContentRef::Body => Value::String("body".to_string()),
+        ContentRef::Node(node) => json!({ "node": handle_to_value(table.lend(Entry::Node(node))) }),
+        ContentRef::Synthesized(tree) => json!({ "synthesized": handle_to_value(table.lend(Entry::Tree(tree))) }),
+    }
+}
+
+/// An anchor policy in the data form that a reference point of an extension
+/// gives, a slug's content as [`content_ref_to_value`] writes it.
+fn anchor_policy_to_value<'c>(table: &mut CallTable<'c>, policy: AnchorPolicy<'c>) -> Value {
+    match policy {
+        AnchorPolicy::Explicit(id) => json!({ "explicit": id }),
+        AnchorPolicy::FromFirstLabel => Value::String("from_first_label".to_string()),
+        AnchorPolicy::Slug { prefix, content } => {
+            json!({ "slug": { "prefix": prefix, "content": content_ref_to_value(table, content) } })
+        }
+        AnchorPolicy::FromValue { prefix } => json!({ "from_value": { "prefix": prefix } }),
+        AnchorPolicy::Auto { prefix } => json!({ "auto": { "prefix": prefix } }),
+    }
+}
+
+/// A reference point in the data form that [`ref_point_from_value`] reads,
+/// every field present, its nodes and trees lent into `table`.
+pub fn ref_point_to_value<'c>(table: &mut CallTable<'c>, point: RefPoint<'c>) -> Value {
+    json!({
+        "kind": point.kind.as_str(),
+        "labels": point.labels.iter().map(JsonForm::to_value).collect::<Vec<_>>(),
+        "computed": point.computed,
+        "malformed": point.malformed.iter().map(JsonForm::to_value).collect::<Vec<_>>(),
+        "anchor": anchor_policy_to_value(table, point.anchor),
+        "number": point.number.map(|source| number_source_to_value(table, source)),
+        "content": point.content.map(|content| content_ref_to_value(table, content)),
+        "accepts": point.accepts.to_value(),
     })
 }
 

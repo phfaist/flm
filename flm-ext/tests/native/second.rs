@@ -12,8 +12,8 @@
 //! `pdf`) from a thread it starts, records the answer, and writes the text. Its
 //! `define` counts its runs on
 //! each thread, one per instance created there, and sends a request (the media
-//! type of `pdf`), which the host refuses since no handler call of this
-//! extension runs; it records the answer on each thread. The rule's body of
+//! type of `pdf`), which is answered since the load is a call of this
+//! extension; it records the answer on each thread. The rule's body of
 //! `\secondpanic` sends the same request when it is dropped (with the instance
 //! that recorded it), and records the answer likewise. Each record also says
 //! whether the stub's rule was lowering its content on the thread

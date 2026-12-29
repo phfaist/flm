@@ -6,8 +6,9 @@
 //! (the submodules of the surface as namespaces last). A
 //! façade trait or an opaque type is a class (`private constructor()` where
 //! Rust has no constructor, `protected` when a hand-written class extends
-//! it); an extension-side trait an interface, a method with a default body
-//! optional; a unit enum a `Readonly` object of its
+//! it), an associated function that is not a constructor a static method; an extension-side trait an interface, a method with a default body
+//! optional, or the type of a function that a script implements it with
+//! (`mapping::FUNCTIONS_IN_SCRIPTS`); a unit enum a `Readonly` object of its
 //! tokens and the union of them under the same name; a data enum the frozen
 //! object of its static constructors and the union of the mapping table's
 //! row; a data struct with a class in the stub a class; a data type with a
@@ -294,6 +295,9 @@ impl Emitter<'_> {
     fn list_class(&self, list: &mapping::ListRow) -> String {
         let items = self.list_items(list);
         let mut body = String::from("    private constructor();\n");
+        if !list.members.is_empty() {
+            body.push_str(&indented(list.members, "    "));
+        }
         body.push_str(&sequence_members(&items));
         format!("{}  export class {} implements Iterable<{items}> {{\n{body}  }}\n", jsdoc(list.doc, "  "), list.class())
     }
@@ -307,6 +311,9 @@ impl Emitter<'_> {
         match (&item.class, &item.kind) {
             (ItemClass::SealedTrait | ItemClass::OpaqueType, _) => format!("{doc}{}", self.class(module, item)),
             (ItemClass::ExtensionTrait, ItemKind::Trait { methods, .. }) => {
+                if let Some(function) = mapping::function_in_scripts(&item.name) {
+                    return format!("{doc}  export type {} = {function};\n", item.name);
+                }
                 let mut out = format!("{doc}  export interface {} {{\n", item.name);
                 for method in methods {
                     out.push_str(&jsdoc(&method.doc, "    "));
@@ -371,7 +378,7 @@ impl Emitter<'_> {
             _ => &[],
         };
         let mut body = String::new();
-        let constructor = methods.iter().find(|method| method.is_constructor() && !mapping::is_excluded(&item.name, &method.name));
+        let constructor = methods.iter().find(|method| method.is_constructor(&item.name) && !mapping::is_excluded(&item.name, &method.name));
         match constructor {
             Some(new) => body.push_str(&self.method_text(module, item, new, "constructor")),
             None if mapping::is_extended_by_hand(&item.name) => body.push_str("    protected constructor();\n"),
@@ -381,7 +388,7 @@ impl Emitter<'_> {
         // (`sequence_members`).
         let indexed = matches!(kind.receiver, Receiver::Indexed(_));
         let declared = |method: &&Function| {
-            !method.is_constructor() && !mapping::is_excluded(&item.name, &method.name) && !(indexed && method.name == "get")
+            !method.is_constructor(&item.name) && !mapping::is_excluded(&item.name, &method.name) && !(indexed && method.name == "get")
         };
         for method in methods.iter().filter(declared) {
             match mapping::EXTRA_METHODS.iter().find(|extra| extra.owner == kind.kind && extra.name == method.name) {
@@ -414,10 +421,13 @@ impl Emitter<'_> {
     }
 
     /// One method of a class, `name` its name in the class (`constructor`
-    /// for `new`): the hand list's text, or the signature.
+    /// for the constructor): the hand list's text, or the signature. The
+    /// hand list names a constructor `Class.constructor` when it is `new`,
+    /// by its Rust name otherwise.
     fn method_text(&self, module: &Module, item: &Item, method: &Function, name: &str) -> String {
         let doc = jsdoc(&method.doc, "    ");
-        let key = format!("{}.{name}", item.name);
+        let listed = if name == "constructor" && method.name != "new" { method.name.as_str() } else { name };
+        let key = format!("{}.{listed}", item.name);
         if let Some(hand) = mapping::HAND_WRITTEN.iter().find(|hand| hand.module == module.path && hand.item == key) {
             return format!("{doc}{}", indented(hand.ts, "    "));
         }
@@ -425,7 +435,8 @@ impl Emitter<'_> {
         if name == "constructor" {
             format!("{doc}    constructor({});\n", params.join(", "))
         } else {
-            format!("{doc}    {name}({}): {};\n", params.join(", "), self.ts(&method.output))
+            let member = if method.is_associated() { "static " } else { "" };
+            format!("{doc}    {member}{name}({}): {};\n", params.join(", "), self.ts(&method.output))
         }
     }
 
@@ -434,7 +445,7 @@ impl Emitter<'_> {
         let ItemKind::Type { fields, methods, .. } = &item.kind else { return String::new() };
         let mut body = String::new();
         for method in methods {
-            if method.is_constructor() {
+            if method.is_constructor(&item.name) {
                 body.push_str(&self.method_text(module, item, method, "constructor"));
                 continue;
             }

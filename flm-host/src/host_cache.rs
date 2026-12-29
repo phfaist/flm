@@ -4,7 +4,7 @@
 //! A package declares the caches its handlers use (the key `caches`,
 //! [`flm_ext::host::CacheDeclaration`]) beside the host services they call (the key `host`);
 //! a handler calls this service as `cx.host("cache").call(method, args)`. The loader of
-//! every preparation offers it ([`packages::loader`](crate::packages::loader)). When a
+//! every preparation offers it ([`prepare`](crate::session::prepare)). When a
 //! package that declares `cache` loads, the service checks each cache the package declares
 //! alone, and refuses the package when cachette refuses one
 //! ([`ExtensionCache::check_package`]).
@@ -57,8 +57,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use flm_core::progress::Scope;
 use flm_ext::host::{HostAnswer, HostCaller, HostService, HostServiceError};
 use serde_json::{Map, Value};
@@ -66,6 +64,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cache::cachette::{BlobName, BlobSelection, Cost, FoundValue, Freshness, PutOptions, Record, ValuesSession};
 use crate::cache::{ExtensionCache, ServiceCaches};
+use crate::host_content::{ContentShape, content_bytes, content_value};
 
 /// The service's name, as a package declares it.
 pub const NAME: &str = "cache";
@@ -226,38 +225,6 @@ fn blob_content(name: &str, content: &Value) -> Result<Vec<u8>, HostServiceError
             refused(format!("‘base64’ of the blob ‘{name}’ must be base64 in the standard alphabet, with padding"))
         }
     })
-}
-
-/// Why a content written as data is refused ([`content_bytes`]).
-pub(crate) enum ContentShape {
-    /// The value is neither `{ text }` nor `{ base64 }`.
-    NotAForm,
-    /// The text of `{ base64 }` is not base64 in the standard alphabet, with padding.
-    InvalidBase64,
-}
-
-/// The bytes of the content `content`, written `{ text }` or `{ base64 }` in the standard
-/// alphabet with padding. The host services `cache` and `programs` take the content of a
-/// blob and of a file in this form.
-pub(crate) fn content_bytes(content: &Value) -> Result<Vec<u8>, ContentShape> {
-    let Some(map) = content.as_object().filter(|map| map.len() == 1) else { return Err(ContentShape::NotAForm) };
-    match (map.get("text"), map.get("base64")) {
-        (Some(Value::String(text)), None) => Ok(text.clone().into_bytes()),
-        (None, Some(Value::String(encoded))) => BASE64.decode(encoded).map_err(|_| ContentShape::InvalidBase64),
-        _ => Err(ContentShape::NotAForm),
-    }
-}
-
-/// The content `bytes` as data: `{ text }` when it is UTF-8, `{ base64 }` otherwise, in the
-/// standard alphabet with padding. The host services `cache`, `programs` and `download`
-/// answer the content of a blob, of a file and of a downloaded file in this form.
-pub(crate) fn content_value(bytes: Vec<u8>) -> Value {
-    let mut map = Map::new();
-    match String::from_utf8(bytes) {
-        Ok(text) => map.insert(String::from("text"), Value::String(text)),
-        Err(error) => map.insert(String::from("base64"), Value::String(BASE64.encode(error.as_bytes()))),
-    };
-    Value::Object(map)
 }
 
 /// The text under which the service stores the value of `key`: the SHA-256, in lowercase

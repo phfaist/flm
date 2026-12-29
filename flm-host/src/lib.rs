@@ -1,22 +1,31 @@
-//! This crate is the host library of FLM. It processes documents stored in files with the
-//! library [`flm_core`], and writes the outputs to files.
+//! This crate is the host library of FLM. It contains the parts from which a host is built,
+//! and their assembly for documents stored in files.
 //!
 //! FLM is a LaTeX-like markup language. The library [`flm_core`] transforms the text of a
 //! document into outputs, such as an HTML page, plain text or a LaTeX document, and
 //! reports the problems that it finds in the document. `flm_core` reads no file and writes
 //! none: a *host*, which is the program that embeds `flm_core`, provides the files and the
-//! settings. This crate does this work for documents stored in files: it finds and reads
-//! a document, reads the settings of the document, finds the packages that the document
-//! uses and the workflow of the requested profile, builds the registry and the plan, runs
-//! `flm_core`, and writes the outputs.
+//! settings. A program can use this crate in two ways:
+//!
+//! - **For documents stored in files**, a program uses the assembly (cargo feature
+//!   `session`, on by default). The crate then does the work of the host: it finds and reads
+//!   a document, reads the settings of the document, finds the packages that the document
+//!   uses and the workflow of the requested profile, builds the registry and the plan, runs
+//!   `flm_core`, and writes the outputs.
+//! - **In a host of its own**, a program that calls `flm_core` directly uses single parts of
+//!   this crate, each compiled under its own cargo feature. For instance, the program can use
+//!   the template engine `minijinja` with the built-in compose templates (module
+//!   [`compose_minijinja`]), the formatter of diagnostics (module [`report`]), or the loader
+//!   of extensions (module [`packages`]). The program writes the rest of the host itself.
 //!
 //! This crate leaves the interaction with the user to the program: it parses no
 //! command-line argument, prints nothing and sets no exit status. For instance, the
 //! `flm` program turns its command line into a [`session::Request`], calls this crate,
 //! and prints the results. The guide chapter "The flm command-line tool", in the
-//! documentation of `flm_core`, describes the `flm` program for its users. The section
-//! "The host library, for a program that reads files" of the guide chapter "Embedding
-//! flm-core" describes what this crate adds to `flm_core`.
+//! documentation of `flm_core`, describes the `flm` program for its users. In the guide
+//! chapter "Embedding flm-core", the section "The host library, for a program that reads
+//! files" describes what this crate adds to `flm_core`, and the section "The parts of the
+//! host library, for a host of your own" shows the second way of using this crate.
 //!
 //! # Preparing and building a document
 //!
@@ -36,6 +45,7 @@
 //!    which contains the diagnostics, the list of the files that were read, and the run.
 //!
 //! ```
+//! # #[cfg(feature = "session")] {
 //! use std::sync::Arc;
 //!
 //! use flm_core::progress::Scope;
@@ -58,6 +68,7 @@
 //! let built = build(&prepared, &Scope::none()).map_err(|error| format!("{error:?}"))?;
 //! assert!(!built.has_errors());
 //! assert_eq!(sink.files()["paper.txt"].bytes, b"=====\nNotes\n=====\n\nHello world.\n");
+//! # }
 //! # Ok::<(), String>(())
 //! ```
 //!
@@ -90,27 +101,73 @@
 //!
 //! # Modules
 //!
-//! | Module | Contents |
-//! |---|---|
-//! | [`session`] | the two operations *prepare* and *build*, and the request, which describes what to build |
-//! | [`seed`] | splits a file into its front matter and its content, and reads the front matter: a block of YAML at the top of the file, which contains the metadata of the document and, under the key `flm`, its settings |
-//! | [`settings`] | combines the settings of a document from all their sources (the program's defaults, the packages of extensions, the front matter, the workflow, the command line), and records where each value was written |
-//! | [`packages`] | finds the packages that a document uses, among the compiled packages and the packages of extensions |
-//! | [`extensions`] | finds an extension in the folders of the search path, and reads its files |
-//! | [`bundled`] | finds an extension among the extensions compiled into the program and the collections of extensions that the program loaded |
-//! | [`inclusion`] | finds and reads the file that an `\input` command refers to |
-//! | [`files`] | reads files for the other modules, and records the list of the files that one build read |
-//! | [`output`] | turns the artifacts of an output into named files, and passes them to a sink, which writes them to the disk or stores them in memory |
-//! | [`report`] | formats a diagnostic as text for a person, or as data for a program |
-//! | [`cache`] | the caches, which store the results of costly work, such as converted images and downloaded files |
-//! | [`download`] | downloads the file at an `https` address through the downloader given in the request |
-//! | [`roots`] | reads the file at a path with a root, such as `doc:figures/a.png` |
-//! | [`stdpkg`] | the package `std` and the default settings of the program |
-//! | `graphics` | (cargo feature `graphics`) finds image files, measures images, and converts them to other formats |
-//! | `citations` | (cargo feature `citations`) obtains the details of cited works from the arXiv, from doi.org or from bibliography files, and formats the citation entries |
-//! | [`host_files`], [`host_cache`], [`host_download`], `host_programs` | the host services `files`, `cache`, `download` and `programs` (cargo feature `fs`), which the code of an extension calls |
-//! | [`author_settings`] | (cargo feature `fs`) reads and writes the author's settings file, `.flm/settings.json` in the home folder, which holds the viewer settings of the live preview and the keys that a program reads itself |
-//! | [`watch`] | the live preview: builds the document again when a file that it read changes, and serves the output to a browser on the same machine |
+//! The modules of this crate are of two kinds. A *part* does one task of a host, such as
+//! reading a front matter or finding an extension. The *assembly* combines the parts to
+//! process documents stored in files. It consists of the modules [`stdpkg`], [`session`] and
+//! [`watch`]. A host of your own can also use [`stdpkg`], and the piece of [`watch`] that is
+//! compiled under the cargo feature `watch-update`: both compile without [`session`].
+//!
+//! The modules are ordered: a module uses only modules that are listed before it in the
+//! tables below, and no part uses the assembly. Therefore, a program can compile a part with
+//! the few modules that this part uses, and without all others. The column "May use" lists
+//! the public modules that the code of a module is allowed to use. The code does not
+//! necessarily use all of them.
+//!
+//! The modules [`place`] and [`path_reader`] are always compiled. Every other module is
+//! compiled under the cargo feature of its name, written with `-` in place of `_`, with three
+//! exceptions:
+//!
+//! - [`bundled`] is compiled under `extensions`;
+//! - [`static_files`] is compiled under `extensions` and under `compose-minijinja-templates`;
+//! - [`watch`] is compiled in two pieces, under `watch-update` and under `watch`.
+//!
+//! The cargo feature of a module turns on the features of the modules that it uses. The
+//! default features compile every module except [`graphics`], [`citations`] and the piece of
+//! [`watch`] that is compiled under `watch`.
+//!
+//! The parts:
+//!
+//! | Module | Contents | May use |
+//! |---|---|---|
+//! | [`place`] | a position in a file, a problem at such a position, and where the content of each file starts | |
+//! | [`path_reader`] | the interface of a reader of paths with a root, such as `doc:figures/a.png`, through which the template engine `minijinja`, the citation provider and the host services `files` and `download` read files | |
+//! | [`files`] | reads files for the other modules, and records the list of the files that one build read | |
+//! | [`cache`] | the caches, which store the results of costly work, such as converted images and downloaded files | |
+//! | [`schema`] | checks a value against its JSON Schema, as the interface [`SchemaChecker`](flm_core::core::schema::SchemaChecker) of `flm_core` states | |
+//! | [`author_settings`] | reads and writes the author's settings file, `.flm/settings.json` in the home folder, which holds the viewer settings of the live preview and the keys that a program reads itself | |
+//! | [`preview`] | the feature `preview`, which contains the script and the stylesheet of the page of the live preview | |
+//! | [`yaml`] | reads a YAML text, such as a front matter or the manifest of an extension, into values that keep the place at which each is written | [`place`] |
+//! | [`download`] | downloads the file at an `https` address through a downloader that the program gives | [`cache`] |
+//! | [`output`] | turns the artifacts of an output into named files, and passes them to a sink, which writes them to the disk or stores them in memory | [`files`] |
+//! | [`seed`] | splits a file into its front matter and its content, and reads the front matter: a block of YAML at the top of the file, which contains the metadata of the document and, under the key `flm`, its settings | [`place`], [`yaml`] |
+//! | [`static_files`] | the files of an extension, or of the package `std`, held in the program | [`files`], [`yaml`] |
+//! | [`write`](mod@write) | the feature `write`, which passes the files of the outputs to the sink | [`output`] |
+//! | [`graphics`] | finds image files, measures images, and converts them to other formats; contains the feature `graphics-files` | [`files`], [`output`], and [`cache`] under the cargo feature `magick` |
+//! | [`citations`] | obtains the details of cited works from the arXiv, doi.org, Hexagon, GitHub or bibliography files, and formats the citation entries; contains the feature `citations-standard` | [`path_reader`], [`files`], [`cache`], [`yaml`], [`download`] |
+//! | [`compose_minijinja`] | the template engine `minijinja`, the feature that contributes it to a registry, and the built-in compose templates | [`path_reader`], and [`static_files`] under the cargo feature `compose-minijinja-templates` |
+//! | [`roots`] | the reader of this crate, which implements the interface of [`path_reader`]: the document's folder, the extensions, the program's own files and the downloads | [`path_reader`], [`files`], [`cache`], [`download`] |
+//! | [`host_files`] | the host service `files`, with which an extension reads files | [`path_reader`] |
+//! | [`host_download`] | the host service `download`, with which an extension reads the file at an `https` address | [`path_reader`] |
+//! | [`host_cache`] | the host service `cache`, with which an extension stores values in its caches | [`cache`] |
+//! | [`host_programs`] | the host service `programs`, with which an extension runs programs installed on the machine | [`cache`], [`files`] |
+//! | [`extensions`] | finds an extension in the folders of the search path, and reads its files | [`place`], [`files`], [`yaml`], [`static_files`] |
+//! | [`bundled`] | finds an extension among the extensions compiled into the program and the collections of extensions that the program loaded | [`yaml`], [`static_files`], [`extensions`] |
+//! | [`packages`] | finds the packages that a document uses, among the compiled packages and the packages of extensions, and creates the loader of extensions | [`place`], [`yaml`], [`seed`], [`extensions`], [`bundled`] |
+//! | [`settings`] | combines the settings of a document from all their sources (the program's defaults, the packages of extensions, the front matter, the workflow, the command line), and records where each value was written | [`place`], [`yaml`] |
+//! | [`inclusion`] | finds and reads the file that an `\input` command refers to | [`place`], [`files`], [`yaml`], [`seed`] |
+//! | [`report`] | formats a diagnostic as text for a person, or as data for a program | [`place`] |
+//!
+//! The assembly:
+//!
+//! | Module | Contents | May use |
+//! |---|---|---|
+//! | [`stdpkg`] | the package `std` and the default settings of the program | [`path_reader`], [`files`], [`cache`], [`preview`], [`output`], [`write`](mod@write), [`graphics`], [`citations`], [`compose_minijinja`], [`roots`] |
+//! | [`session`] | the two operations *prepare* and *build*, and the request, which describes what to build | [`stdpkg`], and every part except [`author_settings`], [`preview`] and [`report`] |
+//! | [`watch`] | the live preview: builds the document again when a file that it read changes, and serves the output to a browser on the same machine | [`place`], [`files`], [`author_settings`], [`preview`], [`yaml`], [`output`], [`seed`], [`settings`], [`report`], [`session`] |
+//!
+//! The module [`stdpkg`] uses [`graphics`] and [`citations`], and [`session`] uses
+//! [`graphics`], [`citations`] and [`host_programs`], only when the cargo features of these
+//! modules are on. The features `stdpkg` and `session` do not turn them on.
 //!
 //! # The packages that a document uses
 //!
@@ -139,7 +196,7 @@
 //! ([`flm_core::stdlib`]), followed by these features:
 //!
 //! - `compose`, a feature of `flm_core` that assembles an output through a compose
-//!   template, and `compose-standard`, which provides the template engine `minijinja` and
+//!   template, and `compose-minijinja`, which provides the template engine `minijinja` and
 //!   the compose templates of the host;
 //! - `write`, which passes the output files to the sink;
 //! - `preview`, which contains the script and the stylesheet of the page of the live
@@ -215,32 +272,74 @@
 //! default settings.
 //!
 //! A program with one thread, such as a WebAssembly module, cannot create a thread. For
-//! such a program, use this crate without its default features, and turn on the features
-//! that the program needs, for instance `docs` and the engines that it runs. Before the
-//! first call into `flm_core`, mark the thread of the program as a worker thread with
-//! [`mark_worker_thread`](flm_core::lang::guard::mark_worker_thread); the argument of this
-//! function contains the size of the stack of the thread. Each step of a build then runs
-//! on that thread.
-//! The section "Threads, the `parallel` feature, and WebAssembly" of the guide chapter
-//! "Embedding flm-core" describes such a program.
+//! such a program, use this crate without its default features, and turn on `session` and
+//! the features that the program needs, for instance `docs` and the engines that it runs.
+//! Before the first call into `flm_core`, mark the thread of the program as a worker thread
+//! with [`mark_worker_thread`](flm_core::lang::guard::mark_worker_thread); the argument of
+//! this function contains the size of the stack of the thread. Each step of a build then
+//! runs on that thread. The section "Threads, the `parallel` feature, and WebAssembly" of
+//! the guide chapter "Embedding flm-core" describes such a program.
 //!
 //! # Cargo features
 //!
-//! | Feature | What it adds |
-//! |---|---|
-//! | `fs` (default) | reading files from the disk ([`files::DiskFiles`]), writing outputs to the disk ([`output::DiskSink`]), the host service `programs`, and the author's settings file ([`author_settings`]) |
-//! | `parallel` (default) | the feature `parallel` of `flm-core`: with it, parts of a build run in parallel on a thread pool |
-//! | `docs` (default) | the feature `docs` of `flm-core`: with it, the declarations in the registry contain their documentation texts, which `flm info` shows |
-//! | `graphics` | the module `graphics` for image files, and the feature `graphics-files` of the package `std` |
-//! | `svg2pdf` | the converter `svg2pdf` of the module `graphics`, which converts an SVG drawing into a PDF file within the program; turns on `graphics` |
-//! | `resvg` | the converter `resvg` of the module `graphics`, which converts an SVG drawing into a PNG image within the program; turns on `graphics` |
-//! | `citations` | the module `citations`, and the feature `citations-standard` of the package `std` |
-//! | `watch` | the loop, the file watcher and the server of the live preview (module [`watch`]); turns on `fs` |
-//! | `js` | the engine `js`, which runs extensions written in JavaScript |
-//! | `wasm` | the engine `wasm`, which runs extensions compiled to WebAssembly, and the collections of extensions in a request |
-//! | `native` | the engine `native`, which runs extensions written in Rust and compiled into the program, and the table of code of [`bundled::Bundled`] |
-//! | `sqlite` | the SQLite storage of the caches, for a cache manager over a folder on disk |
-//! | `download` | the downloader that connects to the internet (`download::network_downloader`) |
+//! The first table lists the features that compile modules, and the second table lists the
+//! features that add items to modules compiled under other features. The column "Optional
+//! crates" lists the dependencies of this crate that are compiled only under some of its
+//! features. A feature also brings the optional crates of the features that it turns on. Only
+//! the features `default` and `watch` turn on `session`.
+//!
+//! | Feature | What it compiles | Turns on | Optional crates |
+//! |---|---|---|---|
+//! | `files` | [`files`], without the disk | | |
+//! | `cache` | [`cache`] | | `cachette` |
+//! | `schema` | [`schema`] | | `jsonschema` |
+//! | `author-settings` (default) | [`author_settings`] | `fs` | |
+//! | `preview` | [`preview`] | | |
+//! | `yaml` | [`yaml`] | | `saphyr` |
+//! | `download` | [`download`], without a downloader | `cache` | `sha2` |
+//! | `output` | [`output`], without the sink that writes to the disk | `files` | |
+//! | `seed` | [`seed`] | `yaml` | `percent-encoding` |
+//! | `write` | [`write`](mod@write) | `output` | |
+//! | `graphics` | [`graphics`]; with it, the package `std` contains the feature `graphics-files` | `files`, `output` | `image`, `png`, `kamadak-exif`, `lopdf`, `roxmltree` |
+//! | `citations` | [`citations`]; with it, the package `std` contains the feature `citations-standard` | `cache`, `files`, `yaml`, `download` | `autocitefetch`, `autocitefetch-std`, `hayagriva`, `percent-encoding` |
+//! | `compose-minijinja` | [`compose_minijinja`], without the built-in compose templates | | `minijinja` |
+//! | `compose-minijinja-templates` | the built-in compose templates ([`compose_minijinja::templates`]), whose files are compiled into the program, and [`static_files`] | `compose-minijinja`, `files`, `yaml` | |
+//! | `roots` | [`roots`] | `files`, `cache`, `download` | |
+//! | `host-files` | [`host_files`] | | |
+//! | `host-download` | [`host_download`] | | |
+//! | `host-cache` | [`host_cache`] | `cache` | `sha2` |
+//! | `host-programs` (default) | [`host_programs`] | `fs`, `cache`, `files` | `nix` (Unix), `junction` (Windows) |
+//! | `extensions` | [`extensions`], [`bundled`] and [`static_files`] | `files`, `yaml` | |
+//! | `packages` | [`packages`] | `extensions`, `seed` | |
+//! | `settings` | [`settings`] | `yaml` | |
+//! | `inclusion` | [`inclusion`] | `files`, `seed` | |
+//! | `report` (default) | [`report`] | | |
+//! | `stdpkg` | [`stdpkg`] | `write`, `preview`, `compose-minijinja-templates`, `roots`, `cache`, `files`, `output` | |
+//! | `session` (default) | [`session`] | `stdpkg`, `packages`, `roots`, `host-files`, `host-cache`, `host-download`, `inclusion`, `settings`, `seed`, `schema`, `download` | |
+//! | `watch-update` (default) | the piece of [`watch`] that needs neither the disk nor a server: the comparison of two builds ([`watch::update`]), the snapshot of a document ([`watch::snapshot`]) and the settings of a build for the preview ([`watch::build_settings`]) | `output`, `report`, `settings`, `preview` | |
+//! | `watch` | the rest of [`watch`]: the loop, the file watcher and the server of the live preview | `watch-update`, `session`, `fs`, `author-settings` | `notify`, `notify-debouncer-full`, `tiny_http`, `percent-encoding`, `which`, `yaml-edit`, `flate2`, `zip` |
+//!
+//! | Feature | What it adds | Turns on | Optional crates |
+//! |---|---|---|---|
+//! | `fs` (default) | reading files from the disk ([`files::DiskFiles`], with the feature `files`) and writing outputs to the disk ([`output::DiskSink`], with the feature `output`) | | |
+//! | `parallel` (default) | the feature `parallel` of `flm-core`: with it, parts of a build run in parallel on a thread pool | | |
+//! | `docs` (default) | the feature `docs` of `flm-core`: with it, the declarations in the registry contain their documentation texts, which `flm info` shows | | |
+//! | `sqlite` | the SQLite storage of the caches, for a cache manager over a folder on disk (the feature `sqlite` of `cachette`) | `cache` | |
+//! | `download-ureq` | the downloader that connects to the internet ([`download::network_downloader`]) | `download` | `ureq` |
+//! | `magick` | the converter `magick` ([`graphics::MagickConverter`]), which converts an image of any format into any other by running ImageMagick | `graphics`, `cache` | `sha2` |
+//! | `svg2pdf` | the converter `svg2pdf` ([`graphics::Svg2PdfConverter`]), which converts an SVG drawing into a PDF file within the program | `graphics` | `svg2pdf`, `usvg` |
+//! | `resvg` | the converter `resvg` ([`graphics::ResvgConverter`]), which converts an SVG drawing into a PNG image within the program | `graphics` | `resvg`, `usvg` |
+//! | `citations-ureq` | the fetcher of citation records that connects to the internet ([`citations::network_fetcher`]) | `citations` | `ureq`, through `autocitefetch-std` |
+//! | `js` | the engine `js`, which runs extensions written in JavaScript (the feature `quickjs` of `flm-ext`) | `packages` | |
+//! | `wasm` | the engine `wasm`, which runs extensions compiled to WebAssembly, and the collections of extensions (the feature `wasm` of `flm-ext`) | `packages` | |
+//! | `native` | the engine `native`, which runs extensions written in Rust and compiled into the program, and the table of code of [`bundled::Bundled`] (the feature `native` of `flm-ext`) | `packages` | |
+//!
+//! The content of the package `std` depends on the features `graphics`, `magick`, `svg2pdf`,
+//! `resvg` and `citations`. Cargo compiles this crate once for a program, with the features
+//! that all the crates of the program ask for. If your host needs a package with a fixed list
+//! of registry features, create your own package from the parts. In every package, the
+//! registry feature `graphics-files` contains the converters `svg2pdf` and `resvg` when their
+//! cargo features are on.
 //!
 //! The engines `js`, `wasm` and `native` are off by default: turn on the engines that your
 //! program runs. Each engine compiles for WebAssembly. The build of the engine `js`
@@ -254,9 +353,13 @@
 // checks them.
 #![cfg_attr(
     not(all(
+        feature = "magick",
         feature = "svg2pdf",
         feature = "resvg",
         feature = "citations",
+        feature = "citations-ureq",
+        feature = "download-ureq",
+        feature = "host-programs",
         feature = "watch",
         feature = "js",
         feature = "wasm"
@@ -264,29 +367,63 @@
     allow(rustdoc::broken_intra_doc_links)
 )]
 
-#[cfg(feature = "fs")]
+#[cfg(feature = "author-settings")]
 pub mod author_settings;
+#[cfg(feature = "cache")]
 pub mod cache;
 #[cfg(feature = "citations")]
 pub mod citations;
+#[cfg(feature = "compose-minijinja")]
+pub mod compose_minijinja;
+#[cfg(feature = "download")]
 pub mod download;
+#[cfg(feature = "files")]
 pub mod files;
 #[cfg(feature = "graphics")]
 pub mod graphics;
+#[cfg(feature = "extensions")]
 pub mod bundled;
+#[cfg(feature = "extensions")]
 pub mod extensions;
+#[cfg(feature = "host-cache")]
 pub mod host_cache;
+#[cfg(any(feature = "host-cache", feature = "host-download", feature = "host-programs"))]
+mod host_content;
+#[cfg(feature = "host-download")]
 pub mod host_download;
+#[cfg(feature = "host-files")]
 pub mod host_files;
-#[cfg(feature = "fs")]
+#[cfg(feature = "host-programs")]
 pub mod host_programs;
+#[cfg(feature = "inclusion")]
 pub mod inclusion;
+#[cfg(feature = "output")]
 pub mod output;
+#[cfg(feature = "packages")]
 pub mod packages;
+pub mod path_reader;
+pub mod place;
+#[cfg(feature = "preview")]
+pub mod preview;
+#[cfg(feature = "report")]
 pub mod report;
+#[cfg(feature = "roots")]
 pub mod roots;
+#[cfg(feature = "schema")]
+pub mod schema;
+#[cfg(feature = "seed")]
 pub mod seed;
+#[cfg(feature = "session")]
 pub mod session;
+#[cfg(feature = "settings")]
 pub mod settings;
+#[cfg(any(feature = "compose-minijinja-templates", feature = "extensions"))]
+pub mod static_files;
+#[cfg(feature = "stdpkg")]
 pub mod stdpkg;
+#[cfg(feature = "watch-update")]
 pub mod watch;
+#[cfg(feature = "write")]
+pub mod write;
+#[cfg(feature = "yaml")]
+pub mod yaml;

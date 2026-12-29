@@ -9,9 +9,9 @@
 //! enums ([`unit_enum_tokens`], evaluated through the crate), the frozen
 //! objects of static constructors ([`STATIC_OBJECTS`]), the six lists
 //! [`NOT_DISPATCHED`], [`OPTIONAL_IN_SCRIPTS`], [`CALL_OVERRIDES`],
-//! [`EXTRA_METHODS`], [`HAND_ARMS`] and [`HAND_WRITTEN`], and the four lists
+//! [`EXTRA_METHODS`], [`HAND_ARMS`] and [`HAND_WRITTEN`], and the five lists
 //! of the WebAssembly guest client ([`GUEST_OWN`], [`GUEST_HAND`],
-//! [`GUEST_ADDED`], [`GUEST_OMITTED`]). The test
+//! [`GUEST_ADDED`], [`GUEST_REEXPORTED`], [`GUEST_OMITTED`]). The test
 //! `the_mapping_table_matches_the_inventory` checks it against the inventory
 //! in both directions.
 //!
@@ -117,7 +117,7 @@ const fn sequence(kind: &'static str, rust: &'static str, items: &'static str) -
     KindRow { kind, rust: Some(rust), entry: Some(rust), receiver: Receiver::Indexed(items), rehearsable: false }
 }
 
-/// The 59 handle kinds, in the order of `HandleKind` (`src/adapter/handles.rs`).
+/// The 81 handle kinds, in the order of `HandleKind` (`src/adapter/handles.rs`).
 pub const KINDS: &[KindRow] = &[
     KindRow { rehearsable: true, ..kind("feature_builder", "FeatureBuilder", "Builder", Receiver::LentMut) },
     kind("stage_cx", "StageCx", "StageCx", Receiver::LentRef),
@@ -128,9 +128,13 @@ pub const KINDS: &[KindRow] = &[
     kind("node", "Node", "Node", Receiver::Boxed),
     kind("key_vals", "KeyVals", "KeyVals", Receiver::Boxed),
     kind("key_val_entry", "KeyValEntry", "KeyValEntry", Receiver::Boxed),
+    kind("parsed_key_vals", "ParsedKeyVals", "ParsedKeyVals", Receiver::Boxed),
+    kind("parsed_key_val_entry", "ParsedKeyValEntry", "ParsedKeyValEntry", Receiver::Boxed),
+    kind("parsed_key_val_value", "ParsedKeyValValue", "ParsedKeyValValue", Receiver::Boxed),
     kind("expand_cx", "ExpandCx", "ExpandCx", Receiver::LentMut),
     kind("expander", "Expander", "Expander", Receiver::LentMut),
     kind("user_definition", "UserDefinition", "UserDefinition", Receiver::Cloned),
+    kind("definition_data", "DefinitionData", "DefinitionData", Receiver::Cloned),
     kind("mode_variant", "ModeVariant", "ModeVariant", Receiver::Boxed),
     kind("compiled_template", "CompiledTemplate", "CompiledTemplate", Receiver::Boxed),
     kind("placeholder_bindings", "PlaceholderBindings", "PlaceholderBindings", Receiver::Boxed),
@@ -164,13 +168,40 @@ pub const KINDS: &[KindRow] = &[
     // function that takes it is a hand arm.
     kind("built_lang", "BuiltLang", "BuiltLang", Receiver::Recorded),
     kind("flm_diagnostics", "FlmDiagnostics", "FlmDiagnostics", Receiver::LentMut),
+    kind("placeholder_function", "PlaceholderFunction", "PlaceholderFunction", Receiver::Arc),
     kind("late_init", "LateInit", "LateInit", Receiver::Arc),
     kind("finalizer", "Finalizer", "Finalizer", Receiver::Arc),
+    // An assembly stage and what its `assemble` is lent: its context, whose
+    // `lang` answers a language recorded as the context (a hand arm), and
+    // its output; a site, a box the table owns, copied out of the table when
+    // taken as an argument, as a node is; a fragment, shared through an
+    // `Arc`.
+    kind("assembly_stage", "AssemblyStage", "AssemblyStage", Receiver::Arc),
+    kind("assembly_cx", "AssemblyCx", "AssemblyCx", Receiver::LentRef),
+    kind("assembly_out", "AssemblyOut", "AssemblyOut", Receiver::LentMut),
+    kind("site", "Site", "Site", Receiver::Boxed),
+    kind("fragment", "Fragment", "Fragment", Receiver::Cloned),
+    // The registry, a box the table owns: answered by a context's
+    // `registry`, or lent to a handler; its `lang` answers a language
+    // recorded as the registry (a hand arm).
+    kind("flm_registry", "FlmRegistry", "FlmRegistry", Receiver::Boxed),
+    // A piece that is a tree of the document: its declaration and the
+    // declaration of a command that places it, values the table owns and a
+    // call clones; the two objects the binding lends in, shared through an
+    // `Arc`; and the use of the command, lent to the command's object.
+    kind("piece_decl", "PieceDecl", "PieceDecl", Receiver::Cloned),
+    kind("build_piece_node", "BuildPieceNode", "BuildPieceNode", Receiver::Arc),
+    kind("piece_command", "PieceCommand", "PieceCommand", Receiver::Cloned),
+    kind("shows_pieces", "ShowsPieces", "ShowsPieces", Receiver::Arc),
+    kind("piece_use", "PieceUse", "PieceUse", Receiver::LentMut),
     // The tables a reader answers typed: every method is a hand
     // arm, which reads the point back through the façade and asks a
     // recorded table of its lowerer again.
     kind("counters", "Counters", "Counters", Receiver::Recorded),
+    kind("ref_points", "RefPoints", "RefPoints", Receiver::Recorded),
     kind("anchors", "Anchors", "Anchors", Receiver::Recorded),
+    kind("ref_resolutions", "RefResolutions", "RefResolutions", Receiver::Recorded),
+    kind("parsed_metadata", "ParsedMetadata", "ParsedMetadata", Receiver::Boxed),
     // A template language, resolved for the call from its durable token; no
     // method of its own.
     kind("template_language", "TemplateLanguage", "TemplateLanguage", Receiver::Cloned),
@@ -192,6 +223,9 @@ pub const KINDS: &[KindRow] = &[
     // The sequences: their length crosses with their handle, their items
     // are pulled through their arm `pull`.
     sequence("rows", "Rows", "Value"),
+    sequence("sites", "Sites", "Box<dyn Site>"),
+    sequence("ref_point_records", "RefPointRecords", "RefPointRecord"),
+    sequence("site_resolutions", "SiteResolutions", "(SiteId, Resolution)"),
     // The sequences a binding makes of a list of the typed API: their class
     // is the binding's own ([`LISTS`]).
     sequence("nodes", "Nodes", "Box<dyn Node>"),
@@ -203,13 +237,20 @@ pub fn kind_of(rust: &str) -> Option<&'static KindRow> {
     KINDS.iter().find(|row| row.rust == Some(rust))
 }
 
+/// Whether the normalized type `ty` is a façade of a rehearsable kind (the
+/// builder): a free function that takes one sends nothing in a rehearsal,
+/// as the builder's own methods do.
+pub fn is_rehearsable(ty: &str) -> bool {
+    leaves(ty).kinds.iter().any(|kind| kind_of(kind).is_some_and(|row| row.rehearsable))
+}
+
 /// A sequence that a binding makes of a list of the typed API, which keeps
 /// the list as a `Vec` (no item of `src/api/` stands for the sequence): its
 /// kind row ([`Receiver::Indexed`], `rust` naming the class) holds its
 /// entry, a `SequenceEntry` of the items (`src/adapter/handles.rs`). The
 /// dispatcher has the arms `pull(from, max, bytes)` and `get(i)` (a copy of
 /// the item, or `null`), generated; the JavaScript class extends `Sequence`
-/// with `get(i)`, and the declaration is the class of a sequence, both in the
+/// with `get(i)` (and with [`members`](ListRow::members)), and the declaration is the class of a sequence, both in the
 /// module `module`; the guest client's struct is written by hand in that
 /// module's file of `src/guest/hand/`, since an extension also joins one of
 /// its own ([`list`](ListRow::list) and `taken` are rows of [`GUEST_OWN`]).
@@ -229,6 +270,10 @@ pub struct ListRow {
     pub taken: &'static str,
     /// The class's description, which the stub and the declarations carry.
     pub doc: &'static str,
+    /// The TypeScript members that the class has beside those of a sequence,
+    /// each with its comment, for a sequence that a script also builds; its
+    /// JavaScript class is then a fragment (`js_out.rs`). Empty for any other.
+    pub members: &'static str,
 }
 
 impl ListRow {
@@ -266,7 +311,14 @@ pub const LISTS: &[ListRow] = &[
         taken: "[Box<dyn Node>]",
         doc: "A sequence of nodes: several nodes in order, which a method returns as one object, with `len()`, `is_empty()`, `get(i)` \
               and iteration, which can be repeated. A function that takes several nodes takes a sequence, or an array of nodes and \
-              sequences, joined in order.",
+              sequences, joined in order. `Nodes.from` builds a sequence from nodes and sequences, for a value in which an array is a \
+              list.",
+        members: "/** Builds the sequence of the nodes of `items`, in order: each item is a node, or a sequence, whose nodes are joined. `Nodes.from([])` is empty content. Makes no call into Rust, unless `items` is itself a sequence. */
+static from(items: Iterable<Node | Nodes>): Nodes;
+/** Appends the node `item`, without a call into Rust. */
+push(item: Node): void;
+/** Appends the nodes of `other`, in order, without a call into Rust. */
+push_all(other: Nodes): void;",
     },
     ListRow {
         kind: "staged_nodes",
@@ -275,6 +327,7 @@ pub const LISTS: &[ListRow] = &[
         doc: "A sequence of staged nodes: several staged nodes in order, which a method returns as one object, with `len()`, \
               `is_empty()`, `get(i)` and iteration, which can be repeated. A function that takes several staged nodes takes a \
               sequence, or an array of staged nodes and sequences, joined in order.",
+        members: "",
     },
 ];
 
@@ -318,12 +371,23 @@ pub const HANDLE_LISTS: &[HandleList] = &[
         member: "line_frames",
         reason: "the frames of the lines of one display-math environment, as records; the content of each line is a sequence",
     },
-    HandleList { owner: "KeyVals", member: "iter", reason: "the entries of one key-value argument" },
     HandleList {
-        owner: "KeyValEntry",
-        member: "value_pieces",
-        reason: "the pieces of the value of one entry of a key-value argument, a node or a text each",
+        owner: "ArgumentValues",
+        member: "arguments",
+        reason: "the arguments of one definition; the content of each value is a sequence",
     },
+    HandleList {
+        owner: "TemplateValue::List",
+        member: "0",
+        reason: "the items of one list of the data that a template or a placeholder function reads; the content of each item is a sequence",
+    },
+    HandleList {
+        owner: "TemplateValue::Map",
+        member: "0",
+        reason: "the entries of one map of the data that a template or a placeholder function reads; the content of each entry is a sequence",
+    },
+    HandleList { owner: "ParsedKeyVals", member: "iter", reason: "the entries of one key-value argument" },
+    HandleList { owner: "KeyVals", member: "iter", reason: "the entries of the content that the extension split itself" },
     HandleList {
         owner: "lang/movable",
         member: "tied_nodes",
@@ -346,6 +410,38 @@ pub const HANDLE_LISTS: &[HandleList] = &[
         member: "defaults",
         reason: "the default values of the optional arguments of one definition, one per argument",
     },
+    HandleList {
+        owner: "UnwrittenPiece",
+        member: "arguments",
+        reason: "the arguments of one node composed from parts, one per argument its element declares",
+    },
+    HandleList {
+        owner: "ArgumentPieces::Content",
+        member: "0",
+        reason: "the parts of one argument of a node composed from parts, which the extension gave",
+    },
+    HandleList {
+        owner: "ArgumentPieces::Fields",
+        member: "0",
+        reason: "the fields of one argument of a node composed from parts, which the extension gave",
+    },
+    HandleList {
+        owner: "FieldPiece",
+        member: "arguments",
+        reason: "the arguments of one field of a node composed from parts, one per argument the field declares, each holding the parts \
+                 the extension gave",
+    },
+    HandleList {
+        owner: "SynthesizedPiece",
+        member: "body",
+        reason: "the parts of the body of one node composed from parts, which the extension gave",
+    },
+    HandleList {
+        owner: "CommandPiece",
+        member: "arguments",
+        reason: "the arguments of one command node composed from parts, one per argument the command declares, each holding the parts \
+                 the extension gave",
+    },
 ];
 
 /// The opaque value types (rule 3 of `ItemClass`): `api` structs
@@ -354,6 +450,7 @@ pub const HANDLE_LISTS: &[HandleList] = &[
 /// `placeholder_bindings` and a `library_stage`.
 pub const OPAQUE_TYPES: &[&str] = &[
     "UserDefinition",
+    "DefinitionData",
     "LoweringRule",
     "ElementDef",
     "Staged",
@@ -366,6 +463,12 @@ pub const OPAQUE_TYPES: &[&str] = &[
     "Descendants",
     "Trees",
     "Rows",
+    "Fragment",
+    "Sites",
+    "RefPointRecords",
+    "SiteResolutions",
+    "PieceDecl",
+    "PieceCommand",
 ];
 
 /// The opaque types with no kind of their own: only a constructor, which
@@ -437,7 +540,7 @@ pub const TYPES: &[TypeRow] = &[
     // Scalars and data.
     read("str", Ts::Text("string"), "Args::text, passed by reference"),
     both("String", Ts::Text("string"), "Args::text; a string"),
-    read("Option<String>", Ts::Text("string | null"), "the FromArg of Option<String>: null, or a string"),
+    both("Option<String>", Ts::Text("string | null"), "the FromArg and the IntoReply of Option<String>: null, or a string"),
     both("usize", Ts::Text("number"), "Args::index; a number"),
     answered("u32", Ts::Text("number"), "a number"),
     read("u64", Ts::Text("number"), "the FromArg of u64: a number from 0 up"),
@@ -469,10 +572,14 @@ pub const TYPES: &[TypeRow] = &[
     unit("Arity"),
     unit("Unit"),
     unit("TiedReason"),
+    unit("ValueContent"),
+    unit("Position"),
+    unit("PiecePlace"),
+    unit("FragmentLayout"),
     read(
         "Contributed",
         Ts::Text("any"),
-        "data, as it is, or a handle of kind citation_provider or template_module (FromArg for Contributed)",
+        "data, as it is, or a handle of kind citation_provider, template_module or piece_decl (FromArg for Contributed)",
     ),
     answered("HostHandle", Ts::Text("Files | HostService"), "lent as Entry::Files or Entry::HostService"),
     read("Vec<Mode>", Ts::Text("Mode[]"), "Mode's JsonForm, per item"),
@@ -517,7 +624,9 @@ pub const TYPES: &[TypeRow] = &[
     inside("Accepts", Ts::Text("type Accepts = \"all\" | string[]"), "template_description_from_value, inside TemplateDescription"),
     inside(
         "TemplateDescription",
-        Ts::Text("interface TemplateDescription { accepts: Accepts; requires?: string[]; config?: { [key: string]: any } }"),
+        Ts::Text(
+            "interface TemplateDescription { accepts: Accepts; requires?: string[]; lowering?: string[]; reads?: string[]; config?: { [key: string]: any } }",
+        ),
         "template_description_from_value",
     ),
     inside(
@@ -530,7 +639,7 @@ pub const TYPES: &[TypeRow] = &[
     inside(
         "TemplateContext",
         Ts::Text(
-            "interface TemplateContext { html: boolean; regions: [string, string][]; pieces: PieceValue[]; metadata: any; config: { [key: string]: any }; artifacts: [string, string][] }",
+            "interface TemplateContext { html: boolean; regions: [string, string][]; pieces: PieceValue[]; tables: { [name: string]: any }; metadata: any; config: { [key: string]: any }; artifacts: [string, string][] }",
         ),
         "template_context_to_value",
     ),
@@ -591,7 +700,7 @@ pub const TYPES: &[TypeRow] = &[
     answered("NodeAddr", Ts::Text("interface NodeAddr { tree: string; node: number }"), "node_addr_to_value"),
     answered(
         "TableValue",
-        Ts::Text("interface TableValue { ext?: ExtTableRead; trees?: TreesTable; lowered?: LoweredTrees; projection?: any; counters?: Counters; anchors?: Anchors }"),
+        Ts::Text("interface TableValue { ext?: ExtTableRead; trees?: TreesTable; lowered?: LoweredTrees; projection?: any; counters?: Counters; refpoints?: RefPoints; anchors?: Anchors; resolutions?: RefResolutions; metadata?: ParsedMetadata }"),
         "table_value_to_value",
     ),
     answered("Span", Ts::Text("interface Span { start: number; end: number }"), "JsonForm for Span"),
@@ -609,7 +718,7 @@ pub const TYPES: &[TypeRow] = &[
         from_arg: Some("Vec<Box<dyn Node>>"),
         into_reply: None,
         ts: Ts::Text("Nodes | (Node | Nodes)[]"),
-        note: "nodes_from_value: a sequence, or a joined list of nodes and sequences, passed by reference",
+        note: "nodes_from_value: a sequence, or a joined list of nodes and sequences, bare or under the key `@content`, passed by reference",
     },
     answered(
         "EquationLine",
@@ -623,7 +732,19 @@ pub const TYPES: &[TypeRow] = &[
         Ts::Text("interface LabelUse { text: string; span: Span; label: Label | null }"),
         "the IntoReply of values.rs; inside EquationLine (equation_line_to_value)",
     ),
-    read("Option<Label>", Ts::Text("Label | null"), "the FromArg of Option<Label>: null, or a label"),
+    TypeRow {
+        rust: "[Label]",
+        from_arg: Some("Vec<Label>"),
+        into_reply: None,
+        ts: Ts::Text("Label[]"),
+        note: "the FromArg of Vec<Label>, passed by reference",
+    },
+    answered("HeadingKinds", Ts::Text("interface HeadingKinds { kinds: HeadingKind[] }"), "JsonForm for HeadingKinds"),
+    inside(
+        "HeadingKind",
+        Ts::Text("interface HeadingKind { name: string; level: number; label_types: string[] }"),
+        "JsonForm for HeadingKind, inside HeadingKinds",
+    ),
     TypeRow {
         rust: "[LabelUse]",
         from_arg: Some("Vec<LabelUse>"),
@@ -647,7 +768,51 @@ pub const TYPES: &[TypeRow] = &[
     ),
     inside("FrameReader", Ts::Text("StageCx | Lowerer"), "the hand-written arm line_frames"),
     answered("NormalizedLine", Ts::Text("interface NormalizedLine { text: string; trailing: string }"), "JsonForm for NormalizedLine"),
-    answered("WrittenPiece", Ts::Text("type WrittenPiece = { node: Node } | { text: string }"), "written_piece_to_value"),
+    inside(
+        "WrittenPiece",
+        Ts::Text("type WrittenPiece = { node: Node } | { text: string }"),
+        "written_piece_to_value and written_piece_from_value, inside FieldPiece",
+    ),
+    read(
+        "ValuePiece",
+        Ts::Text(
+            "type ValuePiece = { node: Node } | { text: string } | { synthesized: SynthesizedPiece } | { command: CommandPiece } | { unwritten: UnwrittenPiece }",
+        ),
+        "value_piece_from_value; written inside UnwrittenPiece (value_piece_to_value)",
+    ),
+    inside(
+        "SynthesizedPiece",
+        Ts::Text("interface SynthesizedPiece { element: string; slot: string; at?: Node | null; body?: ValuePiece[]; payload?: any }"),
+        "value_piece_from_value, inside ValuePiece",
+    ),
+    inside(
+        "CommandPiece",
+        Ts::Text("interface CommandPiece { name: string; at?: Node | null; arguments?: (ValuePiece[] | null)[] }"),
+        "value_piece_from_value, inside ValuePiece",
+    ),
+    answered(
+        "UnwrittenPiece",
+        Ts::Text("interface UnwrittenPiece { owner: string; element: string; key: string; at?: Node | null; arguments?: (ArgumentPieces | null)[] }"),
+        "unwritten_piece_to_value; read inside ValuePiece (value_piece_from_value)",
+    ),
+    inside(
+        "ArgumentPieces",
+        Ts::Text("type ArgumentPieces = { content: ValuePiece[] } | { fields: FieldPiece[] }"),
+        "value_piece_from_value and unwritten_piece_to_value, inside UnwrittenPiece",
+    ),
+    inside(
+        "FieldPiece",
+        Ts::Text("interface FieldPiece { name: string; arguments?: (WrittenPiece[] | null)[] }"),
+        "value_piece_from_value and unwritten_piece_to_value, inside ArgumentPieces",
+    ),
+    TypeRow {
+        rust: "[ValuePiece]",
+        from_arg: Some("Vec<ValuePiece>"),
+        into_reply: None,
+        ts: Ts::Text("ValuePiece[]"),
+        note: "the FromArg of Vec<ValuePiece>, each piece read by value_piece_from_value, passed by reference",
+    },
+    read("Vec<ValuePiece>", Ts::Text("ValuePiece[]"), "the FromArg of Vec<ValuePiece>, each piece read by value_piece_from_value"),
     answered("TiedNode", Ts::Text("interface TiedNode { node: Node; reason: TiedReason }"), "tied_node_to_value"),
     answered("TexPart", Ts::Text("type TexPart = { tex: string } | { hole: TextHole }"), "tex_part_to_value"),
     inside("TextHole", Ts::Text("interface TextHole { command: string; node: Node }"), "tex_part_to_value, inside TexPart"),
@@ -659,12 +824,14 @@ pub const TYPES: &[TypeRow] = &[
         ts: Ts::Hand,
         note: "written as data, with its code or its structured syntax (arg_def_to_value), which arg_defs_from_value reads back",
     },
+    read("Vec<ArgDef>", Ts::Text("ArgDef[] | string"), "arg_defs_from_value (FromArg for Vec<ArgDef>)"),
     // The structured syntax of an argument: the kinds the host reads and
-    // writes, a tack-on argument with its fields.
+    // writes, a tack-on argument with its fields and a key-value argument
+    // with its keys.
     inside(
         "ArgStdKind",
         Ts::Text(
-            "{ syntax: \"mandatory\" } | { syntax: \"optional\" } | { syntax: \"star\" } | { syntax: \"marker\"; marker: string } | { syntax: \"delimited-group\"; delimiters: [string, string] } | { syntax: \"optional-delimited-group\"; delimiters: [string, string] } | { syntax: \"any-delimited-group\" } | { syntax: \"optional-any-delimited-group\" } | { syntax: \"braced-only\" } | { syntax: \"embellishments\"; markers: string[] } | { syntax: \"key-vals\" } | { syntax: \"chars-group\" } | { syntax: \"verbatim\"; delimiters?: [string, string] } | { syntax: \"tack-on\"; fields: TackOnField[] } | { syntax: \"terminated\"; terminator: string; repeat_char?: string; opener?: string; head?: string; raw?: boolean }",
+            "{ syntax: \"mandatory\" } | { syntax: \"optional\" } | { syntax: \"star\" } | { syntax: \"marker\"; marker: string } | { syntax: \"delimited-group\"; delimiters: [string, string] } | { syntax: \"optional-delimited-group\"; delimiters: [string, string] } | { syntax: \"any-delimited-group\" } | { syntax: \"optional-any-delimited-group\" } | { syntax: \"braced-only\" } | { syntax: \"embellishments\"; markers: string[] } | { syntax: \"key-vals\"; plain_form?: boolean; keys?: KeyValsKey[]; additional_keys?: boolean } | { syntax: \"key-value\" } | { syntax: \"comma-list\"; optional?: boolean; chars?: boolean } | { syntax: \"chars-group\" } | { syntax: \"verbatim\"; delimiters?: [string, string] } | { syntax: \"tack-on\"; fields: TackOnField[] } | { syntax: \"terminated\"; terminator: string; repeat_char?: string; opener?: string; head?: string; raw?: boolean }",
         ),
         "JsonForm for ArgStdKind (serde), inside ArgDef: arg_def_to_value and arg_defs_from_value",
     ),
@@ -673,9 +840,25 @@ pub const TYPES: &[TypeRow] = &[
         Ts::Text("interface TackOnField { name: string; args?: ArgDef[] | string; repeatable?: boolean; docs?: string }"),
         "inside ArgStdKind, its structured syntax tack-on",
     ),
+    inside(
+        "KeyValsKey",
+        Ts::Text("interface KeyValsKey { name: string; value?: ArgDef | string; docs?: string }"),
+        "inside ArgStdKind, its structured syntax key-vals",
+    ),
     inside("BodyDef", Ts::Hand, "body_def_from_value, inside SyntaxDef"),
     both("UserDefinition", Ts::Handle, "the entry cloned; lent as Entry::UserDefinition"),
+    answered("DefinitionData", Ts::Handle, "lent as Entry::DefinitionData"),
+    both("Fragment", Ts::Handle, "the entry cloned; lent as Entry::Fragment"),
+    read(
+        "PieceTrees",
+        Ts::Text("{ [tree: string]: string[] }"),
+        "JsonForm (values.rs, serde_form!): the projection of the table `flm.pieces.trees`",
+    ),
     both("LoweringRule", Ts::Handle, "the entry cloned; lent as Entry::LoweringRule"),
+    both("PieceDecl", Ts::Handle, "the entry cloned; lent as Entry::PieceDecl"),
+    both("PieceCommand", Ts::Handle, "the entry cloned; lent as Entry::PieceCommand"),
+    read("Arc<dyn BuildPieceNode>", Ts::Text("BuildPieceNode"), "the entry's Arc, cloned (Entry::BuildPieceNode)"),
+    read("Arc<dyn ShowsPieces>", Ts::Text("ShowsPieces"), "the entry's Arc, cloned (Entry::ShowsPieces)"),
     answered("Box<dyn ModeVariant>", Ts::Handle, "lent as Entry::ModeVariant"),
     answered("Box<dyn CompiledTemplate>", Ts::Handle, "lent as Entry::CompiledTemplate"),
     answered("Box<dyn PlaceholderBindings>", Ts::Handle, "lent as Entry::PlaceholderBindings"),
@@ -685,12 +868,12 @@ pub const TYPES: &[TypeRow] = &[
     // hand-written (`HAND_WRITTEN`).
     answered(
         "PlaceholderRef",
-        Ts::Text("interface PlaceholderRef { written: string; target: PlaceholderTarget; substitution: string | null }"),
+        Ts::Text("interface PlaceholderRef { written: string; target: PlaceholderTarget; path: string[]; substitution: string | null; function: string | null }"),
         "JsonForm for PlaceholderRef (answered_as_its_form)",
     ),
     inside(
         "PlaceholderTarget",
-        Ts::Text("{ argument: number } | \"body\" | { extra: string }"),
+        Ts::Text("{ argument: number } | \"body\" | { extra: string } | { loop_variable: string }"),
         "JsonForm for PlaceholderTarget, inside PlaceholderRef",
     ),
     read("ExtraValues", Ts::Hand, "extra_values_from_value"),
@@ -707,11 +890,43 @@ pub const TYPES: &[TypeRow] = &[
     ),
     inside(
         "PlaceholderVocabulary",
-        Ts::Text("interface PlaceholderVocabulary { arity: number; names?: (string | null)[]; body?: boolean; extras?: { name: string; substitution: boolean }[] }"),
+        Ts::Text("interface PlaceholderVocabulary { arity: number; names?: (string | null)[]; shapes?: Shape[]; body?: boolean; extras?: ExtraPlaceholder[]; accepted?: string | null }"),
         "template_spec_from_value, inside TemplateSpec",
+    ),
+    inside(
+        "ExtraPlaceholder",
+        Ts::Text("interface ExtraPlaceholder { name: string; substitution?: boolean; shape?: Shape }"),
+        "JsonForm for ExtraPlaceholder, inside PlaceholderVocabulary",
+    ),
+    inside(
+        "Shape",
+        Ts::Text("type Shape = \"content\" | \"scalar\" | \"unknown\" | { list: Shape } | { map: Record<string, Shape> } | { one_of: Shape[] }"),
+        "JsonForm for Shape, inside PlaceholderVocabulary and ExtraPlaceholder",
+    ),
+    read(
+        "TemplateValue",
+        Ts::Text("type TemplateValue = null | boolean | number | string | Node | Nodes | TemplateValue[] | { [key: string]: TemplateValue }"),
+        "template_value_from_value",
+    ),
+    answered(
+        "ArgumentValues",
+        Ts::Text("interface ArgumentValues { arguments: ArgumentValue[]; body: TemplateValue }"),
+        "IntoReply for ArgumentValues: each value as template_value_to_value writes it",
+    ),
+    inside(
+        "ArgumentValue",
+        Ts::Text("interface ArgumentValue { name: string | null; number: number | null; value: TemplateValue }"),
+        "IntoReply for ArgumentValues",
     ),
     answered("Box<dyn KeyVals>", Ts::Handle, "lent as Entry::KeyVals"),
     answered("Box<dyn KeyValEntry>", Ts::Handle, "lent as Entry::KeyValEntry"),
+    answered(
+        "KeyValsArgument",
+        Ts::Text("type KeyValsArgument = { plain: Nodes } | { list: ParsedKeyVals }"),
+        "the IntoReply of values.rs, the nodes lent as a sequence, the list as Entry::ParsedKeyVals",
+    ),
+    answered("Box<dyn ParsedKeyValEntry>", Ts::Handle, "lent as Entry::ParsedKeyValEntry"),
+    answered("Box<dyn ParsedKeyValValue>", Ts::Handle, "lent as Entry::ParsedKeyValValue"),
     read("Arc<dyn Stage>", Ts::Text("Stage"), "the entry's Arc, cloned (Entry::Stage)"),
     read("Arc<dyn Expand>", Ts::Text("Expand"), "expand_from_table"),
     read("Arc<dyn Lower>", Ts::Text("Lower"), "lower_from_table"),
@@ -724,7 +939,7 @@ pub const TYPES: &[TypeRow] = &[
     inside(
         "SyntaxDef",
         Ts::Text(
-            "{ macro: { args: ArgDef[] | string } } | { environment: { args: ArgDef[] | string; body: BodyDef } } | { specials: { trigger: string; args: ArgDef[] | string } } | \"synthesized\"",
+            "{ macro: { args: ArgDef[] | string } } | { environment: { args: ArgDef[] | string; body: BodyDef } } | { specials: { trigger: string; args: ArgDef[] | string } } | \"synthesized\" | { unwritten: { key: string; args: ArgDef[] | string } }",
         ),
         "syntax_def_from_value",
     ),
@@ -735,7 +950,7 @@ pub const TYPES: &[TypeRow] = &[
     ),
     inside("InlineSpacing", Ts::Text("{ absorb_before: boolean; absorb_after: boolean }"), "JsonForm for InlineSpacing"),
     // Not offered: re-exports under api/ with no JavaScript form.
-    inside("FixedBlockRole", Ts::NotOffered, "the aspect { BlockRoleAspect: role } holds the block role itself"),
+    inside("FixedBlockRole", Ts::NotOffered, "the aspect { BlockRoleAspect: role } holds the block role itself; the guest re-exports it (GUEST_REEXPORTED)"),
     inside("NotCharacters", Ts::NotOffered, "an error, rendered as ExtError::Core of kind not-characters"),
     inside("NodeRegion", Ts::NotOffered, "taken by lower_region only, which is not dispatched"),
     // The artifacts of an output: plain data, re-exported; an
@@ -762,6 +977,10 @@ pub const TYPES: &[TypeRow] = &[
     read("RewriteDecl", Ts::Class, "JsonForm for RewriteDecl"),
     both("Restage", Ts::Text("\"descend\" | { emit: StagedNodes | (Staged | StagedNodes)[] }"), "restage_from_value; restage_to_value"),
     read("Arc<dyn RewriteStage>", Ts::Text("RewriteStage"), "the entry's Arc, cloned (Entry::RewriteStage)"),
+    read("AssemblyDecl", Ts::Class, "JsonForm for AssemblyDecl"),
+    read("Arc<dyn AssemblyStage>", Ts::Text("AssemblyStage"), "the entry's Arc, cloned (Entry::AssemblyStage)"),
+    answered("Sites", Ts::Handle, "lent as Entry::Sites, its length beside its handle (sequence_to_value)"),
+    read("PlacingCommand", Ts::Class, "placing_command_from_value"),
     answered("Box<dyn RestagedArgument>", Ts::Handle, "lent as Entry::RestagedArgument"),
     answered("Box<dyn RestagedSlot>", Ts::Handle, "lent as Entry::RestagedSlot"),
     read(
@@ -784,7 +1003,7 @@ pub const TYPES: &[TypeRow] = &[
         Ts::Text(
             "interface RefPoint { kind: string; labels: Label[]; computed: number; malformed: MalformedLabel[]; anchor: AnchorPolicy; number: NumberSource | null; content: ContentRef | null; accepts: AcceptedRefTypes }",
         ),
-        "ref_point_from_value and ref_point_to_core (adapter/aspects.rs); answered by Referenceable.points",
+        "ref_point_from_value and ref_point_to_core (adapter/aspects.rs); answered by Referenceable.points; ref_point_to_value writes it inside RefPointRecord",
     ),
     answered(
         "MalformedLabel",
@@ -794,7 +1013,7 @@ pub const TYPES: &[TypeRow] = &[
     inside(
         "NumberSource",
         Ts::Text("interface NumberSource { counter: string; instances: Nodes | (Node | Nodes)[]; style: string; advance: number[]; number_format: string | null }"),
-        "inside RefPoint",
+        "inside RefPoint; number_source_to_value writes it inside RefPointRecord and Resolution",
     ),
     inside(
         "AnchorPolicy",
@@ -805,22 +1024,62 @@ pub const TYPES: &[TypeRow] = &[
     ),
     inside(
         "ContentRef",
-        Ts::Text("type ContentRef = { argument: number } | { argument_named: string } | \"body\" | { node: Node } | { synthesized: Node }"),
-        "inside RefPoint; answered by Sectioning.toc_title",
+        Ts::Text("type ContentRef = { argument: number } | { argument_named: string } | \"body\" | { node: Node } | { synthesized: Tree }"),
+        "inside RefPoint; answered by Sectioning.toc_title; content_ref_to_value writes it inside RefPointRecord",
     ),
     inside("AcceptedRefTypes", Ts::Text("type AcceptedRefTypes = \"any\" | { these: string[] }"), "inside RefPoint"),
     both(
         "Label",
         Ts::Text("interface Label { ref_type: string; ref_label: string }"),
-        "the FromArg (as Option<Label>) and IntoReply of values.rs; inside RefPoint (ref_point_from_value)",
+        "the FromArg and IntoReply of values.rs; inside RefPoint (ref_point_from_value)",
+    ),
+    inside(
+        "LabelIdentity",
+        Ts::Text("interface LabelIdentity { scope?: string | null; label: Label }"),
+        "JsonForm for LabelIdentity, inside TargetIdentity and an item of the table LABEL_IDENTITIES",
+    ),
+    inside(
+        "TargetIdentity",
+        Ts::Text("type TargetIdentity = { identity: LabelIdentity } | \"at_use\""),
+        "JsonForm for TargetIdentity, inside an item of the table TARGET_IDENTITIES",
+    ),
+    answered(
+        "FlmOrigin",
+        Ts::Text("interface FlmOrigin { canonical_path: string | null; is_definition: boolean }"),
+        "JsonForm for FlmOrigin",
     ),
     inside(
         "PointId",
         Ts::Text("interface PointId { addr: NodeAddr; index: number }"),
-        "point_id_to_value writes it; the Counters and Anchors façades take it and read it back",
+        "point_id_to_value writes it; the Counters, RefPoints and Anchors façades and `stage_label` take it, and the façade or the lowerer reads it back",
     ),
+    answered(
+        "RefPointRecord",
+        Ts::Text("interface RefPointRecord { id: PointId; point: RefPoint; span: Span; construct: string | null }"),
+        "ref_point_record_to_value",
+    ),
+    answered("RefPointRecords", Ts::Handle, "lent as Entry::RefPointRecords, its length beside its handle (sequence_to_value)"),
+    inside(
+        "SiteId",
+        Ts::Text("interface SiteId { addr: NodeAddr; index: number }"),
+        "site_id_to_value writes it; the RefResolutions façade takes it and reads it back",
+    ),
+    answered(
+        "Resolution",
+        Ts::Text(
+            "type Resolution = { resolved: { point: PointId | null; href: string; display: PointDisplay } } | { unresolved: { target: Label } }",
+        ),
+        "resolution_to_value",
+    ),
+    inside("PointDisplay", Ts::Text("interface PointDisplay { number: NumberSource | null; content: Tree | null }"), "inside Resolution"),
+    answered("SiteResolutions", Ts::Handle, "lent as Entry::SiteResolutions, its length beside its handle (sequence_to_value)"),
     // The builder's rows.
     read("ScopedPackageDef", Ts::Class, "scoped_package_def_from_table"),
+    read(
+        "Arc<dyn PlaceholderFunction>",
+        Ts::Text("PlaceholderFunction"),
+        "the entry's Arc, cloned (Entry::PlaceholderFunction)",
+    ),
     read("Arc<dyn LateInit>", Ts::Text("LateInit"), "the entry's Arc, cloned (Entry::LateInit)"),
     read("Arc<dyn Finalizer>", Ts::Text("Finalizer"), "the entry's Arc, cloned (Entry::Finalizer)"),
     // The numbering library: the declarations are flm-core's own,
@@ -929,10 +1188,14 @@ pub fn unit_enum_tokens(rust: &str) -> Option<Vec<(&'static str, Value)>> {
         "NodeKindName" => api::techy::node::NodeKindName: [Chars, Group, Callable, Comment, List],
         "Mode" => api::lang::mint::Mode: [Text, Math],
         "FlmEvent" => api::lang::mint::FlmEvent: [ExitMathContext, StandardScope, StandardState],
-        "StandardTable" => api::core::registry::StandardTable: [LoweredTrees, LoweredPieces, Regions, ArtifactSet],
+        "StandardTable" => api::core::registry::StandardTable: [LoweredTrees, LoweredPieces, Regions, ArtifactSet, Piece],
         "Arity" => api::core::services::Arity: [Single, OrderedMany],
         "Unit" => api::progress::Unit: [Items, Bytes],
         "TiedReason" => api::lang::movable::TiedReason: [Replaced, Numbered, Labeled],
+        "ValueContent" => api::lang::copy::ValueContent: [Shown, Own],
+        "Position" => api::core::assembly::Position: [Before, After],
+        "PiecePlace" => api::core::piece::PiecePlace: [BeforeContent, AfterContent],
+        "FragmentLayout" => api::model::doc::FragmentLayout: [Blocks, Inline, InlineOrBlocks],
         "LatexArgShape" => api::stdlib::backends::latex::LatexArgShape: [Star, Optional, Mandatory, EscVerb],
     )
 }
@@ -1031,6 +1294,11 @@ pub const STATIC_OBJECTS: &[StaticObject] = &[
                 "Specials(trigger: string, args: ArgDef[] | string): { specials: { trigger: string; args: ArgDef[] | string } }",
             ),
             member("Synthesized", "Synthesized: \"synthesized\"", "Synthesized: \"synthesized\""),
+            member(
+                "Unwritten",
+                "Unwritten(key, args) { return { unwritten: { key, args } }; }",
+                "Unwritten(key: string, args: ArgDef[] | string): { unwritten: { key: string; args: ArgDef[] | string } }",
+            ),
         ],
     },
     StaticObject {
@@ -1112,11 +1380,20 @@ const RUST_READER: &str = "a reader for Rust callers";
 
 /// The methods not dispatched.
 pub const NOT_DISPATCHED: &[Exclusion] = &[
-    excluded("Lowerer", "lower_region", "an address crosses as data that nothing takes back"),
+    excluded("Lowerer", "lower_region", "a node region has no data form"),
     excluded("ExtTableRead", "items_at", "reached through `Lowerer.get_at`"),
     excluded("Rows", "len", "a sequence's length crosses with its handle: each binding answers it"),
     excluded("Rows", "is_empty", "a sequence's length crosses with its handle: each binding answers it"),
     excluded("Rows", "iter", "each binding iterates a sequence by its pulls"),
+    excluded("Sites", "len", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("Sites", "is_empty", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("Sites", "iter", "each binding iterates a sequence by its pulls"),
+    excluded("RefPointRecords", "len", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("RefPointRecords", "is_empty", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("RefPointRecords", "iter", "each binding iterates a sequence by its pulls"),
+    excluded("SiteResolutions", "len", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("SiteResolutions", "is_empty", "a sequence's length crosses with its handle: each binding answers it"),
+    excluded("SiteResolutions", "iter", "each binding iterates a sequence by its pulls"),
     excluded("LoweringRule", "name", RUST_READER),
     excluded("LoweringRule", "element", RUST_READER),
     excluded("LoweringRule", "mark", RUST_READER),
@@ -1167,6 +1444,18 @@ pub const OPTIONAL_IN_SCRIPTS: &[Optional] = &[
         reason: "the binding calls `answer_all` when the object has it, else `answer` once per request",
     },
 ];
+
+/// The extension-side traits that a script implements as a function, where it
+/// implements every other one as an object with the trait's methods: the trait, and the
+/// function's type in `flm.d.ts`.
+pub const FUNCTIONS_IN_SCRIPTS: &[(&str, &str)] =
+    &[("PlaceholderFunction", "(...values: TemplateValue[]) => TemplateValue")];
+
+/// The type of the function with which a script implements the trait `owner`, if it is
+/// in [`FUNCTIONS_IN_SCRIPTS`].
+pub fn function_in_scripts(owner: &str) -> Option<&'static str> {
+    FUNCTIONS_IN_SCRIPTS.iter().find(|(rust, _)| *rust == owner).map(|(_, ts)| *ts)
+}
 
 /// Whether `owner::method` is in [`OPTIONAL_IN_SCRIPTS`].
 pub fn is_optional_in_scripts(owner: &str, method: &str) -> bool {
@@ -1299,6 +1588,10 @@ pub struct HandArm {
     pub typed: Option<&'static str>,
 }
 
+/// Why the readers of several rows of a table that a rule's lowerer answers
+/// are hand-written.
+const RECORDED: &str = "a table a rule's lowerer answers is recorded, and asked of the lowerer again on every call";
+
 /// The hand-written arms of façade methods; the stub and the declarations
 /// are generated for them as for any other method.
 pub const HAND_ARMS: &[HandArm] = &[HandArm {
@@ -1314,14 +1607,14 @@ pub const HAND_ARMS: &[HandArm] = &[HandArm {
         kind: "lowerer",
         method: "get",
         reason: "`get` answers a borrow of the lowerer, which cannot be lent beside it: an extension's own table and a rewrite's trees \
-                 are answered as owned copies (`get_owned`), the counters and anchors tables recorded and asked of the lowerer again",
+                 are answered as owned copies (`get_owned`), the counters, reference points, anchors and resolutions tables recorded and asked of the lowerer again",
         typed: Some("let got = extra::lowerer_get(table, self.handle, name)?;\n\
                      FromApi::from_api(got, table)"),
     },
     HandArm {
         kind: "counters",
         method: "record",
-        reason: "the point is read back from data by the façade, against the trees its reader sees",
+        reason: "the point is read back from data by the façade, in the frozen trees its reader reaches",
         typed: Some("let point = IntoApi::into_api(point, table)?;\n\
                      let record = extra::counters_record(table, self.handle, &point)?;\n\
                      FromApi::from_api(record, table)"),
@@ -1329,7 +1622,7 @@ pub const HAND_ARMS: &[HandArm] = &[HandArm {
     HandArm {
         kind: "counters",
         method: "format",
-        reason: "the point is read back from data by the façade, against the trees its reader sees",
+        reason: "the point is read back from data by the façade, in the frozen trees its reader reaches",
         typed: Some("let point = IntoApi::into_api(point, table)?;\n\
                      let segments = extra::counters_format(table, self.handle, &point, options)?;\n\
                      FromApi::from_api(segments, table)"),
@@ -1337,9 +1630,53 @@ pub const HAND_ARMS: &[HandArm] = &[HandArm {
     HandArm {
         kind: "anchors",
         method: "id",
-        reason: "the point is read back from data by the façade, against the trees its reader sees",
+        reason: "the point is read back from data by the façade, in the frozen trees its reader reaches",
         typed: Some("let point = IntoApi::into_api(point, table)?;\n\
                      extra::anchors_id(table, self.handle, &point)"),
+    },
+    HandArm {
+        kind: "ref_points",
+        method: "point",
+        reason: "the point is read back from data by the façade, in the frozen trees its reader reaches",
+        typed: Some("let point = IntoApi::into_api(point, table)?;\n\
+                     let record = extra::refpoints_point(table, self.handle, &point)?;\n\
+                     FromApi::from_api(record, table)"),
+    },
+    HandArm {
+        kind: "ref_points",
+        method: "records",
+        reason: RECORDED,
+        typed: Some("let records = extra::refpoints_sequence(table, self.handle, |points| points.records())?;\n\
+                     FromApi::from_api(records, table)"),
+    },
+    HandArm {
+        kind: "ref_points",
+        method: "in_document_order",
+        reason: RECORDED,
+        typed: Some("let records = extra::refpoints_sequence(table, self.handle, |points| points.in_document_order())?;\n\
+                     FromApi::from_api(records, table)"),
+    },
+    HandArm {
+        kind: "ref_points",
+        method: "of_tree",
+        reason: RECORDED,
+        typed: Some("let records = extra::refpoints_sequence(table, self.handle, |points| points.of_tree(tree))?;\n\
+                     FromApi::from_api(records, table)"),
+    },
+    HandArm {
+        kind: "ref_resolutions",
+        method: "site",
+        reason: "the site is read back from data by the façade, in the frozen trees its reader reaches",
+        typed: Some("let site = IntoApi::into_api(site, table)?;\n\
+                     let resolution = extra::resolutions_site(table, self.handle, &site)?;\n\
+                     FromApi::from_api(resolution, table)"),
+    },
+    HandArm {
+        kind: "ref_resolutions",
+        method: "sites",
+        reason: RECORDED,
+        typed: Some("let sites = extra::resolutions_sites(table, self.handle)?;\n\
+                     FromApi::from_api(sites, table)"),
     },
     HandArm {
         kind: "lowerer",
@@ -1354,6 +1691,20 @@ pub const HAND_ARMS: &[HandArm] = &[HandArm {
         reason: "`lang` answers a borrow of the expander, which cannot be lent beside it: the language is recorded as the expander's \
                  handle and asked of the expander again on every use",
         typed: Some("Ok(BuiltLang { handle: extra::expander_lang(table, self.handle)? })"),
+    },
+    HandArm {
+        kind: "flm_registry",
+        method: "lang",
+        reason: "`lang` answers a borrow of the registry, which cannot be lent beside it: the language is recorded as the registry's \
+                 handle and asked of the registry again on every use",
+        typed: Some("Ok(BuiltLang { handle: extra::flm_registry_lang(table, self.handle)? })"),
+    },
+    HandArm {
+        kind: "lang",
+        method: "parse_fragment",
+        reason: "takes a built language, which a recorded entry asks of its lowerer, its expander or its context again",
+        typed: Some("let fragment = extra::parse_fragment(table, lang.handle, source, origin, layout)?;\n\
+                     FromApi::from_api(fragment, table)"),
     },
     HandArm {
         kind: "lang/rewrites/userdefs",
@@ -1384,6 +1735,20 @@ pub const HAND_ARMS: &[HandArm] = &[HandArm {
         reason: "its receiver is data, read with the call's table, and its base is of one of two kinds, `placeholder_bindings` or \
                  `value_bindings`",
         typed: None,
+    },
+    HandArm {
+        kind: "stdlib/features/userdefs",
+        method: "DefinitionData::entry_schema",
+        reason: "a JSON Schema has the keys `$ref` and `$defs`, which the generated arm refuses in an answer of data (`check_data`)",
+        typed: Some("Ok(crate::api::stdlib::features::userdefs::DefinitionData::entry_schema())"),
+    },
+    HandArm {
+        kind: "stdlib/features/refs",
+        method: "stage_label",
+        reason: "the point is read back from data by the lowerer, in the frozen trees it reaches",
+        typed: Some("let point = IntoApi::into_api(point, table)?;\n\
+                     let staged = extra::stage_label(table, cx.handle, lw.handle, &point, mention, written)?;\n\
+                     FromApi::from_api(staged, table)"),
 }];
 
 /// Whether the method `method` of the kind `kind` has an arm of
@@ -1400,7 +1765,8 @@ pub struct Hand {
     pub module: &'static str,
     /// The export (`ArgDef`), or the method as `Class.method`
     /// (`FeatureBuilder.stage`; a class's constructor is `Class.constructor`,
-    /// which stands for the Rust `new`).
+    /// which stands for the Rust `new`; a constructor of another name keeps
+    /// it, `PieceDecl.tree`, its text a JavaScript constructor).
     pub item: &'static str,
     /// The TypeScript text.
     pub ts: &'static str,
@@ -1412,12 +1778,14 @@ pub struct Hand {
 /// classes of `flm-core` types (`StyleDef` and `ScriptDef` among them: their row is the class) and the dual `ElementDef`,
 /// `DefinitionBindings`, and the two functions that answer an `ArgDef`
 /// (`arg_def_from_code`, `label_fields_arg`), which read their answer back
-/// as one, and `host::path`, which takes a module's `import.meta` where Rust
-/// takes the module's path.
+/// as one, `host::path`, which takes a module's `import.meta` where Rust
+/// takes the module's path, and `AssemblyDecl.placing_command`, which adds a
+/// command that the declaration does not list yet.
 pub const HAND_WRITTEN: &[Hand] = &[
     Hand { module: "core/registry", item: "FeatureBuilder.feature", ts: "feature(): string;" },
     Hand { module: "core/registry", item: "FeatureBuilder.stage", ts: "stage(stage: Stage): void;" },
     Hand { module: "core/registry", item: "FeatureBuilder.rewrite_stage", ts: "rewrite_stage(stage: RewriteStage): void;" },
+    Hand { module: "core/registry", item: "FeatureBuilder.assembly_stage", ts: "assembly_stage(stage: AssemblyStage): void;" },
     Hand { module: "core/registry", item: "FeatureBuilder.backend", ts: "backend(def: BackendDef): void;" },
     Hand {
         module: "core/registry",
@@ -1526,15 +1894,31 @@ pub const HAND_WRITTEN: &[Hand] = &[
 }",
     },
     Hand { module: "model/element", item: "ElementSpec.with", ts: "with(aspect: Aspect): this;" },
+    Hand { module: "core/assembly", item: "AssemblyDecl.placing_command", ts: "placing_command(command: string): this;" },
     Hand {
         module: "lang/rewrites/userdefs",
         item: "UserDefinition.element_def_with",
         ts: "element_def_with(owner: string, element_name: string, hook: Expand): ElementDef;",
     },
     Hand {
+        module: "lang/rewrites/userdefs",
+        item: "Expander.argument_values",
+        ts: "argument_values(site: Node, variant: ModeVariant): ArgumentValues;",
+    },
+    Hand {
         module: "core/lowering",
         item: "LoweringRule.constructor",
         ts: "constructor(name: string, element: string, decl: LoweringDecl, body: Lower, mark: DefaultMark);",
+    },
+    Hand {
+        module: "core/piece",
+        item: "PieceDecl.tree",
+        ts: "constructor(name: string, element: string, place: PiecePlace, node: BuildPieceNode, docs: string);",
+    },
+    Hand {
+        module: "stdlib/backends/pieces",
+        item: "PieceCommand.constructor",
+        ts: "constructor(element: string, command: string, args: ArgDef[] | string, shows: ShowsPieces);",
     },
     Hand {
         module: "lang/mint",
@@ -1585,6 +1969,7 @@ pub const HAND_WRITTEN: &[Hand] = &[
   docs(text: string): this;
   modes(list: Mode[]): this;
   weak(): this;
+  holds_template_text(): this;
   owner(): string | null;
   names(): string[] | null;
   syntax(): SyntaxDef | null;
@@ -1615,8 +2000,10 @@ pub const HAND_WRITTEN: &[Hand] = &[
   expand(policy: ExpandPolicy): this;
   overriding(): this;
   docs(text: string): this;
-  extra_placeholders: { name: string; substitution: boolean }[];
+  extra_placeholders: ExtraPlaceholder[];
   extra_placeholder(name: string, substitution: boolean): this;
+  /** Mirrors `Definition::extra_placeholder_with_shape`: adds a placeholder name whose values an expansion hook computes, with the shape of these values (`\"unknown\"` where nothing is known of them, which a path below the name and a loop `\\Foreach` over it need). */
+  extra_placeholder_with_shape(name: string, substitution: boolean, shape: Shape): this;
   toJSON(): any;
 }",
     },
@@ -1641,6 +2028,11 @@ pub const HAND_WRITTEN: &[Hand] = &[
     // The protocol for handler objects (aspects, late-init hooks, finalizers)
     // and the classes of the data their modules take.
     Hand { module: "core/registry", item: "FeatureBuilder.attach", ts: "attach(element: string, aspect: Aspect): void;" },
+    Hand {
+        module: "core/registry",
+        item: "FeatureBuilder.placeholder_function",
+        ts: "placeholder_function(name: string, docs: string, f: PlaceholderFunction): void;",
+    },
     Hand { module: "core/registry", item: "FeatureBuilder.late_init", ts: "late_init(hook: LateInit): void;" },
     Hand { module: "core/registry", item: "FeatureBuilder.finalizer", ts: "finalizer(hook: Finalizer): void;" },
     Hand {
@@ -1938,6 +2330,8 @@ export type LatexDefinitionKind = \"macro\" | \"environment\" | \"declaration\";
   constructor();
   /** Mirrors `ValueBindings::with`: gives the extra placeholder `name` the tree `tree`; answers the same instance. */
   with(name: string, tree: Tree): this;
+  /** Mirrors `ValueBindings::with_value`: gives the extra placeholder `name` the value `value`, below which a reference may write a path (`#{author.0.name}`): data (`null` for no value) in which a `Node` or a `Nodes` is content and an array a list; a loop `\\Foreach` of the template writes its body for each item of a list; answers the same instance. */
+  with_value(name: string, value: TemplateValue): this;
 }",
     },
     // `ExtraValues` is a data class whose `over` is answered by the host.
@@ -1951,12 +2345,14 @@ export type LatexDefinitionKind = \"macro\" | \"environment\" | \"declaration\";
   template(name: string, substitution: string | null, template: CompiledTemplate): this;
   /** Mirrors `ExtraValues::tree`: gives the extra placeholder `name`, written with the substitution text `substitution`, the tree `tree`; answers the same instance. */
   tree(name: string, substitution: string | null, tree: Tree): this;
+  /** Mirrors `ExtraValues::value`: gives the extra placeholder `name`, written with the substitution text `substitution`, the value `value`, below which a reference may write a path and which a loop `\\Foreach` reads: data (`null` for no value) in which a `Node` or a `Nodes` is content and an array a list; answers the same instance. */
+  value(name: string, substitution: string | null, value: TemplateValue): this;
   /** Mirrors `ExtraValues::no_value`: gives the extra placeholder `name`, written with the substitution text `substitution`, no value; answers the same instance. */
   no_value(name: string, substitution: string | null): this;
   /** Mirrors `ExtraValues::over`: the bindings that answer an extra placeholder from these values and every other placeholder from `base`. */
   over(base: PlaceholderBindings): PlaceholderBindings;
   /** No flm-core counterpart: the data form that crosses to the host. */
-  toJSON(): { name: string; substitution: string | null; value: { template: CompiledTemplate } | { tree: Tree } | \"no-value\" }[];
+  toJSON(): { name: string; substitution: string | null; value: { template: CompiledTemplate } | { tree: Tree } | { value: any } | \"no-value\" }[];
 }",
     },
 ];
@@ -1988,15 +2384,15 @@ pub fn is_hand_written(owner: &str, method: &str) -> bool {
 ///
 /// Beyond that rule, a type the guest cannot hold as the api's type is its
 /// own too: one that cannot be made from its crossing form outside
-/// `flm-core` (`NodeAddr` and `PointId` hold a node identifier, which only a
-/// tree makes, and `CounterRecord` holds a `NodeAddr`; `CitationRequest` has
+/// `flm-core` (`NodeAddr`, `PointId` and `SiteId` hold a node identifier, which
+/// only a tree makes, and `CounterRecord` holds a `NodeAddr`; `CitationRequest` has
 /// no public constructor), and one whose crossing form leaves out a field
 /// the api type holds (`LineBreak`'s span, which the line's span gives).
 /// `ArgDef` is the guest's own because the guest declares an argument by its
 /// standard kind or reads it from its code, where the api's holds the parser
-/// a kind or a code stands for, which `flm-core` makes from it; `ArgStdKind` and `TackOnField` are
-/// the guest's own with it, since a tack-on argument's fields hold
-/// arguments.
+/// a kind or a code stands for, which `flm-core` makes from it; `ArgStdKind`, `TackOnField` and
+/// `KeyValsKey` are the guest's own with it, since a tack-on argument's fields
+/// hold arguments, and the value of a key-value argument's key is one.
 /// `Box<dyn CompiledTemplate>` (a handle) and `DurableTemplateFacade` (a
 /// durable token) are both the guest's own `CompiledTemplate`, written back
 /// in the form it was read.
@@ -2015,6 +2411,12 @@ pub const GUEST_OWN: &[&str] = &[
     "LineFrame",
     "FrameReader",
     "WrittenPiece",
+    "ValuePiece",
+    "SynthesizedPiece",
+    "CommandPiece",
+    "UnwrittenPiece",
+    "ArgumentPieces",
+    "FieldPiece",
     "TiedNode",
     "TexPart",
     "TextHole",
@@ -2024,9 +2426,13 @@ pub const GUEST_OWN: &[&str] = &[
     "NumberSource",
     "AnchorPolicy",
     "NumberSegment",
+    "RefPointRecord",
+    "Resolution",
+    "PointDisplay",
     "CitationResult",
     "CitationAnswer",
     "HostHandle",
+    "KeyValsArgument",
     // Several items: a sequence the host answered, or one the extension
     // joined (`LISTS`).
     "Vec<Box<dyn Node>>",
@@ -2039,12 +2445,17 @@ pub const GUEST_OWN: &[&str] = &[
     "TemplateLanguage",
     // An argument declared by its kind or read from its code, where the api's
     // holds the parser either stands for, and the kind whose tack-on fields
-    // hold arguments.
+    // and whose keys hold arguments.
     "ArgDef",
     "ArgStdKind",
     "TackOnField",
+    "KeyValsKey",
     // Data that holds one of these.
     "ExtraValues",
+    "TemplateValue",
+    "ArgumentValues",
+    "ArgumentValue",
+    "PlacingCommand",
     "Definition",
     "SyntaxDef",
     "ElementSpec",
@@ -2058,6 +2469,7 @@ pub const GUEST_OWN: &[&str] = &[
     // Types the guest cannot hold as the api's.
     "NodeAddr",
     "PointId",
+    "SiteId",
     "CounterRecord",
     "CitationRequest",
     "LineBreak",
@@ -2072,16 +2484,20 @@ pub const GUEST_HAND: &[&str] = &[
     "FeatureBuilder.feature",
     "FeatureBuilder.stage",
     "FeatureBuilder.rewrite_stage",
+    "FeatureBuilder.assembly_stage",
     "FeatureBuilder.backend",
     "FeatureBuilder.contribute_to",
     "FeatureBuilder.contribute_first_to",
     "FeatureBuilder.peer_slot",
     "FeatureBuilder.attach",
+    "FeatureBuilder.placeholder_function",
     "FeatureBuilder.late_init",
     "FeatureBuilder.finalizer",
     "ElementSpec.with",
     "UserDefinition.element_def_with",
     "LoweringRule.constructor",
+    "PieceDecl.tree",
+    "PieceCommand.constructor",
 ];
 
 /// The types the guest client adds to a module (by its path), written by
@@ -2092,6 +2508,13 @@ pub const GUEST_HAND: &[&str] = &[
 /// settings hold, which mirrors a `flm-core` type that the api does not name
 /// (`ArgListData`, an argument list written as data).
 pub const GUEST_ADDED: &[(&str, &str)] = &[("lang/mint", "ArgListData")];
+
+/// The types of the api that a script is not offered ([`Ts::NotOffered`])
+/// and that the guest client re-exports from their module all the same,
+/// because a type of [`GUEST_OWN`] holds them: `FixedBlockRole`, which the
+/// guest's `Aspect::BlockRoleAspect` holds, where a script's aspect holds the
+/// block role itself.
+pub const GUEST_REEXPORTED: &[&str] = &["FixedBlockRole"];
 
 /// The free functions of the api (by their module's path) that the guest
 /// client does not offer; the dispatcher answers each for the JavaScript

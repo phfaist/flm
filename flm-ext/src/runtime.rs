@@ -131,7 +131,8 @@ pub enum ExtError {
         detail: String,
     },
     /// An `flm-core` error met inside a call, rendered: an `AccessError`, a
-    /// `NamedAccessError`, an `ExtractError`, a `LowerError`, a `BadDefinition`.
+    /// `NamedAccessError`, an `ExtractError`, a `KeyValsError`, a `LowerError`,
+    /// a `BadDefinition`.
     Core {
         /// The kind of the error, a short name (`access`, `expand`, …), or the
         /// identifier of the `flm-core` condition
@@ -142,7 +143,8 @@ pub enum ExtError {
         /// What the `flm-core` condition carries as its data
         /// ([`serializable_data`](flm_core::techy::error::DiagnosticInfo::serializable_data))
         /// where a condition is at hand (`variant_for_use`'s `BadDefinition`),
-        /// or the place of the failure (the node a `NotCharacters` names);
+        /// or the place of the failure (the address of the node a
+        /// `NotCharacters` names);
         /// [`Value::Null`] otherwise.
         data: Value,
     },

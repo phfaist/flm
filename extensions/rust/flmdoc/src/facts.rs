@@ -3,31 +3,28 @@
 //!
 //! Each construct that takes key–values names the keys it reads ([`Key`]), what each accepts
 //! ([`Accepts`]), and how the keys depend on one another ([`Companion`], [`Required`],
-//! [`Exclusive`]). [`read`] reads the construct's bracket against them and reports, as an
-//! Error at the construct, every key it does not read, every value a key does not accept,
-//! and every key given without what it depends on; the facts it returns hold the keys it
-//! read. A key given twice is read once, its last value in effect, as in LaTeX.
+//! [`Exclusive`]). [`argument`] declares the construct's bracket with these keys, so that the
+//! parser reads it as a list of entries and FLM reports every other key. [`read`] reads that
+//! list and reports, as an Error at the construct, every value a key does not accept, and
+//! every key given without what it depends on; the facts it returns hold the keys it read. A
+//! key given twice is read once, its last value in effect, as in LaTeX.
 
 use flm_ext::ExtError;
-use flm_ext::guest::lang::copy::WrittenPiece;
+use flm_ext::guest::lang::mint::{ArgDef, ArgStdKind, KeyValsKey, key_vals_argument};
 use flm_ext::guest::lang::text::chars_text;
 use flm_ext::guest::techy::error::Diagnostic;
-use flm_ext::guest::techy::extract::parse_keyval_drop_annotations;
+use flm_ext::guest::techy::extract::{KeyValsArgument, ParsedKeyValValue};
 use flm_ext::guest::techy::node::{Node, Nodes};
 use flm_ext::guest::core::lowering::Lowerer;
 use flm_ext::guest::stdlib::backends::lowering::is_blank;
 use serde_json::json;
 
-/// The Error reported for a key that a construct does not read.
-pub(crate) const UNKNOWN_KEY: &str = "flmdoc.unknown-key";
 /// The Error reported for a value that a key does not accept, a key given without the value
 /// it needs, and a flag given a value.
 pub(crate) const BAD_VALUE: &str = "flmdoc.key-value";
 /// The Error reported for a key given without a key it depends on, a key missing that
 /// another key's value needs, and two keys that may not be given together.
 pub(crate) const KEY_DEPENDENCY: &str = "flmdoc.key-dependency";
-/// The Error reported for a bracket that cannot be read as key–values.
-pub(crate) const BAD_KEYVALS: &str = "flmdoc.keyvals";
 
 /// What the value of a key may be.
 #[derive(Debug, Clone, Copy)]
@@ -50,11 +47,13 @@ pub(crate) struct Key {
     pub(crate) name: &'static str,
     /// What its value may be.
     pub(crate) accepts: Accepts,
+    /// The documentation text of its declaration, FLM.
+    pub(crate) docs: &'static str,
 }
 
-/// The key `name`, whose value is as `accepts` says.
-pub(crate) const fn key(name: &'static str, accepts: Accepts) -> Key {
-    Key { name, accepts }
+/// The key `name`, whose value is as `accepts` says, documented by `docs`.
+pub(crate) const fn key(name: &'static str, accepts: Accepts, docs: &'static str) -> Key {
+    Key { name, accepts, docs }
 }
 
 /// A key read only together with another: `key` is given with `with`, which has one of the
@@ -103,8 +102,8 @@ pub(crate) struct Vocabulary {
 pub(crate) enum Given {
     /// The key alone.
     Flag,
-    /// Document content, as pieces of the document.
-    Content(Vec<WrittenPiece>),
+    /// Document content, as nodes of the document.
+    Content(Nodes),
     /// A word, or a whole number written as one.
     Word(String),
 }
@@ -122,9 +121,9 @@ impl Facts {
     }
 
     /// The content of the key `key`, when it was read.
-    pub(crate) fn content(&self, key: &str) -> Option<&[WrittenPiece]> {
+    pub(crate) fn content(&self, key: &str) -> Option<&Nodes> {
         self.given.iter().find(|(name, _)| *name == key).and_then(|(_, given)| match given {
-            Given::Content(pieces) => Some(pieces.as_slice()),
+            Given::Content(content) => Some(content),
             _ => None,
         })
     }
@@ -149,45 +148,36 @@ impl Facts {
     }
 }
 
-/// Reads the bracket `argument` of `node`, the construct `vocabulary` describes, as
-/// key–values: no facts when the bracket is not given. Every problem is reported as an Error
-/// at `node`, and the key concerned is not read.
+/// The declaration of the argument `name`, the bracket that holds the key–values of the
+/// construct `vocabulary` describes: a key–value argument with the construct's keys.
+pub(crate) fn argument(name: &str, vocabulary: &Vocabulary) -> ArgDef {
+    let keys = vocabulary.keys.iter().map(|key| KeyValsKey::new(key.name).docs(key.docs)).collect();
+    ArgDef::named(name, ArgStdKind::KeyVals { plain_form: false, keys, additional_keys: false })
+}
+
+/// Reads the bracket `argument` of `node`, the construct `vocabulary` describes, which
+/// [`argument`] declares: no facts when the bracket is not given. Every problem is reported
+/// as an Error at `node`, and the key concerned is not read.
 pub(crate) fn read(node: &Node, argument: &str, vocabulary: &Vocabulary, lw: &mut Lowerer) -> Result<Facts, ExtError> {
     let mut facts = Facts::default();
-    let Some(content) = node.argument_content_nodes_named(argument)? else { return Ok(facts) };
+    let Some(KeyValsArgument::List(list)) = key_vals_argument(node, argument)? else { return Ok(facts) };
     let construct = vocabulary.construct;
-    let list = match parse_keyval_drop_annotations(&content) {
-        Ok(list) => list,
-        Err(ExtError::Core { .. }) => {
-            let message = format!("Invalid keys of ‘{construct}’: each key must be plain text, as in ‘key=value’");
-            report(lw, node, BAD_KEYVALS, message, json!({ "construct": construct }))?;
-            return Ok(facts);
-        }
-        Err(error) => return Err(error),
-    };
     for entry in list.iter()? {
-        let name = entry.key()?;
-        let value = entry.value()?;
-        // An empty entry, as a trailing comma leaves, says nothing.
-        if name.is_empty() && value.as_ref().is_none_or(Nodes::is_empty) {
-            continue;
-        }
-        let data = json!({ "construct": construct, "key": name });
-        let Some(key) = vocabulary.keys.iter().find(|key| key.name == name) else {
-            let accepted = quoted(vocabulary.keys.iter().map(|key| key.name));
-            let message = format!("Unknown key ‘{name}’ of ‘{construct}’ (accepted keys: {accepted})");
-            report(lw, node, UNKNOWN_KEY, message, data)?;
-            continue;
+        let name = match entry.key() {
+            Ok(name) => name,
+            // The key holds a command, and is no key of the construct.
+            Err(ExtError::Core { .. }) => continue,
+            Err(error) => return Err(error),
         };
-        let pieces = match entry.value_pieces()? {
-            Some(pieces) => Some(value_pieces(pieces)?),
+        // FLM reports an entry with a key that the construct does not declare.
+        let Some(key) = vocabulary.keys.iter().find(|key| key.name == name) else { continue };
+        let value = entry.value()?;
+        let data = json!({ "construct": construct, "key": name });
+        let content = match &value {
+            Some(value) => value.content()?.map(|content| trimmed(&content)).transpose()?,
             None => None,
         };
-        let blank = match &pieces {
-            Some(pieces) => is_blank_value(pieces)?,
-            None => false,
-        };
-        let given = match (key.accepts, pieces) {
+        let given = match (key.accepts, content) {
             (Accepts::Nothing, None) => Given::Flag,
             (Accepts::Nothing, Some(_)) => {
                 report(lw, node, BAD_VALUE, format!("Key ‘{name}’ of ‘{construct}’ may not have a value"), data)?;
@@ -197,12 +187,12 @@ pub(crate) fn read(node: &Node, argument: &str, vocabulary: &Vocabulary, lw: &mu
                 report(lw, node, BAD_VALUE, format!("Missing value for key ‘{name}’ of ‘{construct}’"), data)?;
                 continue;
             }
-            (Accepts::Content, Some(_)) if blank => {
+            (Accepts::Content, Some(content)) if content.is_empty() => {
                 report(lw, node, BAD_VALUE, format!("Missing value for key ‘{name}’ of ‘{construct}’"), data)?;
                 continue;
             }
-            (Accepts::Content, Some(pieces)) => Given::Content(pieces),
-            (Accepts::Word(words), Some(pieces)) => match word_of(&pieces)? {
+            (Accepts::Content, Some(content)) => Given::Content(content),
+            (Accepts::Word(words), Some(content)) => match word_of(&content)? {
                 Some(word) if word.is_empty() => {
                     report(lw, node, BAD_VALUE, format!("Missing value for key ‘{name}’ of ‘{construct}’"), data)?;
                     continue;
@@ -211,7 +201,7 @@ pub(crate) fn read(node: &Node, argument: &str, vocabulary: &Vocabulary, lw: &mu
                 word => {
                     let written = match word {
                         Some(word) => word,
-                        None => source_of(&value.unwrap_or_default().to_vec()?),
+                        None => written_value(value.as_ref())?,
                     };
                     let rule = match words.is_empty() {
                         true => String::from(": the value must be one word"),
@@ -221,12 +211,12 @@ pub(crate) fn read(node: &Node, argument: &str, vocabulary: &Vocabulary, lw: &mu
                     continue;
                 }
             },
-            (Accepts::Number(max), Some(pieces)) => match word_of(&pieces)? {
+            (Accepts::Number(max), Some(content)) => match word_of(&content)? {
                 Some(word) if is_number_up_to(&word, max) => Given::Word(word),
                 word => {
                     let written = match word {
                         Some(word) => word,
-                        None => source_of(&value.unwrap_or_default().to_vec()?),
+                        None => written_value(value.as_ref())?,
                     };
                     let rule = match max {
                         Some(max) => format!(": the value must be a whole number from 0 to {max}"),
@@ -290,55 +280,25 @@ fn check_dependencies(facts: &mut Facts, node: &Node, vocabulary: &Vocabulary, l
     Ok(())
 }
 
-/// The pieces `pieces` of an entry's value; a value written as one group, `{…}`, is the
-/// group's content, without the blank nodes at either end.
-fn value_pieces(pieces: Vec<WrittenPiece>) -> Result<Vec<WrittenPiece>, ExtError> {
-    match pieces.as_slice() {
-        [WrittenPiece::Node(group)] if group.is_group()? => {
-            let mut children = group.children()?.to_vec()?;
-            while let Some(last) = children.last() {
-                if !is_blank(last)? {
-                    break;
-                }
-                children.pop();
-            }
-            let mut first = 0;
-            while first < children.len() && is_blank(&children[first])? {
-                first += 1;
-            }
-            Ok(children.split_off(first).into_iter().map(WrittenPiece::Node).collect())
+/// The nodes of `content`, the content of a value, without the blank nodes at either end.
+fn trimmed(content: &Nodes) -> Result<Nodes, ExtError> {
+    let mut nodes = content.to_vec()?;
+    while let Some(last) = nodes.last() {
+        if !is_blank(last)? {
+            break;
         }
-        _ => Ok(pieces),
+        nodes.pop();
     }
+    let mut first = 0;
+    while first < nodes.len() && is_blank(&nodes[first])? {
+        first += 1;
+    }
+    Ok(Nodes::from(nodes.split_off(first)))
 }
 
-/// Whether `pieces` hold nothing but whitespace, as [`is_blank`] tells it of a node.
-fn is_blank_value(pieces: &[WrittenPiece]) -> Result<bool, ExtError> {
-    for piece in pieces {
-        let blank = match piece {
-            WrittenPiece::Text(text) => text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')),
-            WrittenPiece::Node(node) => is_blank(node)?,
-        };
-        if !blank {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The characters of `pieces`, or `None` when a piece is not characters.
-pub(crate) fn word_of(pieces: &[WrittenPiece]) -> Result<Option<String>, ExtError> {
-    let mut word = String::new();
-    for piece in pieces {
-        match piece {
-            WrittenPiece::Text(text) => word.push_str(text),
-            WrittenPiece::Node(node) => match chars_text(&Nodes::from(vec![*node]))? {
-                Some(text) => word.push_str(&text),
-                None => return Ok(None),
-            },
-        }
-    }
-    Ok(Some(word.trim().to_string()))
+/// The characters of `content`, trimmed, or `None` when it holds anything else.
+fn word_of(content: &Nodes) -> Result<Option<String>, ExtError> {
+    Ok(chars_text(content)?.map(|word| word.trim().to_string()))
 }
 
 /// Whether `word` is one word: it holds no whitespace.
@@ -357,13 +317,22 @@ fn is_number_up_to(word: &str, max: Option<u32>) -> bool {
     }
 }
 
-/// The source text of `nodes`, trimmed.
-fn source_of(nodes: &[Node]) -> String {
+/// The source text of `value`, trimmed: what follows the `=`, the braces of a value written
+/// between braces included. Empty for a key with no value.
+fn written_value(value: Option<&ParsedKeyValValue>) -> Result<String, ExtError> {
+    let Some(value) = value else { return Ok(String::new()) };
+    let nodes = value.nodes()?.unwrap_or_default().to_vec()?;
+    // The nodes of a value begin with the `=`, which whitespace and comments may precede.
     let mut text = String::new();
+    let mut after_equals = false;
     for node in nodes {
-        text.push_str(&node.span_content().unwrap_or_default());
+        if after_equals {
+            text.push_str(&node.span_content().unwrap_or_default());
+        } else {
+            after_equals = node.chars()?.as_deref() == Some("=");
+        }
     }
-    text.trim().to_string()
+    Ok(text.trim().to_string())
 }
 
 /// `names` each between ‘…’, separated by commas.

@@ -750,6 +750,11 @@ fn an_element_declared_with_a_data_payload_is_staged_from_data_and_read_back() {
             r#"lw.pres.never refused: argument "pres""#.to_string(),
             r#"lw.pres.note {"kind":"tip","level":2}"#.to_string(),
             r#"tree#0 flm.container rounds Some(2) requires Some([]) same true spans [{"role":"lw.note"}]"#.to_string(),
+            // The trees of the table of contents and of the two lists, which every document
+            // has, lower to nothing here.
+            "tree#1 flm.container rounds Some(1) requires Some([]) same true spans []".to_string(),
+            "tree#2 flm.container rounds Some(1) requires Some([]) same true spans []".to_string(),
+            "tree#3 flm.container rounds Some(1) requires Some([]) same true spans []".to_string(),
             "unknown true None".to_string(),
         ]
     );
@@ -791,7 +796,15 @@ fn positions(log: &Log) -> PackageEntry {
                     });
                     note(&seeing, format!("{:?} {}", &text[start..end], seen.unwrap_or_else(|| "none".to_string())));
                 }
-                for addr in ["tree#0/9999", "tree#9/0", "tree#0/05", "tree#0", "nothing"] {
+                // The last text is the address of a node of the document's tree.
+                for addr in [
+                    "lowered:tree#0/9999",
+                    "lowered:tree#9/0",
+                    "lowered:tree#0/05",
+                    "lowered:tree#0",
+                    "nothing",
+                    "tree#0/1",
+                ] {
                     note(&seeing, format!("{addr} {}", lowered.node_at(addr).is_none()));
                 }
                 Ok(())
@@ -812,21 +825,24 @@ fn the_node_at_a_position_mark_s_address_is_the_node_that_printed_the_slice() {
         log,
         [
             r#""bold" flm.pres.span {"style":"bold"} "bold""#,
-            "tree#0/9999 true",
-            "tree#9/0 true",
-            "tree#0/05 true",
-            "tree#0 true",
+            "lowered:tree#0/9999 true",
+            "lowered:tree#9/0 true",
+            "lowered:tree#0/05 true",
+            "lowered:tree#0 true",
             "nothing true",
+            "tree#0/1 true",
         ]
     );
 }
 
 /// The run of a plan demanding `demands` over the one-tree document `text`.
 fn run_demanding(registry: &Arc<flm_core::core::registry::FlmRegistry>, demands: &[&str], text: &str) -> flm_core::core::run::Run {
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::plan::{Plan, PlanRequest};
     use flm_core::core::run::{Externals, Run, RunOptions};
     use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-    use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+    use flm_core::model::doc::{DocContent, FragmentLayout};
+    use flm_core::model::options::OptionValues;
     let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
     let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
         .expect("the tree parses");
@@ -834,7 +850,7 @@ fn run_demanding(registry: &Arc<flm_core::core::registry::FlmRegistry>, demands:
     content.place(Arc::new(fragment));
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

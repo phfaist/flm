@@ -59,12 +59,302 @@ pub mod core {
         }
     }
 
+    /// The guest's side of `flm:core/assembly`. Mirrors `flm_core::core::assembly`: the assembly stage, which adds trees to a document when the document is made, its declaration, its context, the sites of its placing commands, and its output.
+    pub mod assembly {
+        use crate::guest::generated::prelude::*;
+        use crate::guest::techy::error::Diagnostic;
+        use crate::guest::core::registry::FlmRegistry;
+        use crate::guest::model::doc::Fragment;
+
+        pub use crate::api::core::assembly::{Position, AssemblyDecl};
+        pub use crate::guest::hand::core_assembly::AssemblyStage;
+
+        /// Mirrors `AssemblyCx`: the context of one call of an assembly stage, the registry with which the document is made and the sites of the placing commands that the stage's declaration names.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct AssemblyCx {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for AssemblyCx {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(AssemblyCx { handle: abi::handle_of(value, HandleKind::AssemblyCx)? })
+            }
+        }
+
+        impl AssemblyCx {
+            /// Mirrors `AssemblyCx::sites`: the sites of the placing commands that the stage's declaration names, in the order in which the walk of the author's trees, as parsed, reaches them.
+            pub fn sites(&self) -> Result<Sites, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "sites", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("sites", |table| {
+                        let this = *entry!(table, self.handle, AssemblyCx, AssemblyCx);
+                        let answer = this.sites();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `AssemblyCx::registry`: the registry with which the document is made, through whose language the stage parses a text (`parse_fragment`) and with which it composes a tree from parts (`copy_pieces_into_value`).
+            pub fn registry(&self) -> Result<FlmRegistry, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "registry", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("registry", |table| {
+                        let this = *entry!(table, self.handle, AssemblyCx, AssemblyCx);
+                        let answer = this.registry();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// Mirrors `Site`: one use of a placing command in one of the author's trees.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct Site {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for Site {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(Site { handle: abi::handle_of(value, HandleKind::Site)? })
+            }
+        }
+
+        impl Site {
+            /// Mirrors `Site::command`: the name of the command, as written, without the backslash.
+            pub fn command(&self) -> Result<String, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "command", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("command", |table| {
+                        let this = &**entry!(table, self.handle, Site, Site);
+                        let answer = this.command();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `Site::record`: what the command's element read from the arguments of the use.
+            pub fn record(&self) -> Result<Vec<Option<String>>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "record", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("record", |table| {
+                        let this = &**entry!(table, self.handle, Site, Site);
+                        let answer = this.record();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// No flm-core counterpart: the sites that `AssemblyCx::sites` answers, where `flm-core` answers a slice.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct Sites {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+            /// The number of its items, which crossed with the handle.
+            pub(crate) len: usize,
+        }
+
+        impl JsonForm for Sites {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                let (handle, len) = abi::sequence_of(value, HandleKind::Sites)?;
+                Ok(Sites { handle, len })
+            }
+        }
+
+        impl Sites {
+            /// The number of items, with no crossing.
+            pub fn len(&self) -> usize {
+                self.len
+            }
+
+            /// Whether it has no item, with no crossing.
+            pub fn is_empty(&self) -> bool {
+                self.len == 0
+            }
+
+            /// The items, in order, pulled from the host in groups: an item is a `Result`, since a pull crosses.
+            pub fn iter(&self) -> impl Iterator<Item = Result<Site, ExtError>> {
+                let handle = self.handle;
+                abi::Paged::new(self.len, move |from| {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(handle, "pull", vec![ToArg::arg(&from), ToArg::arg(&abi::PULL_GROUP), ToArg::arg(&abi::PULL_BYTES)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("pull", |table| {
+                            let this = entry!(table, handle, Sites, Sites);
+                            let answer = this.group(from, abi::PULL_GROUP, abi::PULL_BYTES);
+                            FromApi::from_api(Group(answer), table)
+                        })
+                    }
+                })
+            }
+        }
+
+        impl Sites {
+            /// The site at the index `i`, or `None` past the last site.
+            pub fn get(&self, i: usize) -> Result<Option<Site>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "get", vec![ToArg::arg(&i)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("get", |table| {
+                        let a0 = IntoApi::into_api(i, table)?;
+                        let this = entry!(table, self.handle, Sites, Sites);
+                        let answer = this.get(a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// Mirrors `AssemblyOut`: the output of one call of an assembly stage, the trees that the stage adds and the diagnostics that it reports.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct AssemblyOut {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for AssemblyOut {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(AssemblyOut { handle: abi::handle_of(value, HandleKind::AssemblyOut)? })
+            }
+        }
+
+        impl AssemblyOut {
+            /// Mirrors `AssemblyOut::add`: adds a tree for `fragment` to the document, at `position`.
+            pub fn add(&mut self, position: Position, fragment: &Fragment) -> Result<(), ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    abi::call(self.handle, "add", vec![ToArg::arg(&position), ToArg::arg(fragment)])?;
+                    Ok(())
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("add", |table| {
+                        let a0 = IntoApi::into_api(position, table)?;
+                        let a1 = IntoApi::into_api(fragment, table)?;
+                        let this = entry!(table, self.handle, AssemblyOut, AssemblyOut);
+                        this.add(a0, &a1);
+                        Ok(())
+                    })
+                }
+            }
+
+            /// Mirrors `AssemblyOut::place`: adds a tree for `fragment` to the document, placed at `site`, a site that the stage received (`AssemblyCx::sites`).
+            pub fn place(&mut self, site: &Site, fragment: &Fragment) -> Result<(), ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    abi::call(self.handle, "place", vec![ToArg::arg(site), ToArg::arg(fragment)])?;
+                    Ok(())
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("place", |table| {
+                        let a1 = IntoApi::into_api(fragment, table)?;
+                        match table.entries_mut("place", [self.handle, site.handle])? {
+                            [Entry::AssemblyOut(this), Entry::Site(a0)] => this.place(&**a0, &a1),
+                            [Entry::AssemblyOut(_), other] => return Err(mismatch(HandleKind::Site, other.kind())),
+                            [other, _] => return Err(mismatch(HandleKind::AssemblyOut, other.kind())),
+                        };
+                        Ok(())
+                    })
+                }
+            }
+
+            /// Mirrors `AssemblyOut::error_at`: reports an Error at the use of the command of `site`, a site that the stage received; the document keeps it, and every run of the document reports it.
+            pub fn error_at(&mut self, site: &Site, id: &str, message: &str, data: Value) -> Result<(), ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    abi::call(self.handle, "error_at", vec![ToArg::arg(site), ToArg::arg(id), ToArg::arg(message), ToArg::arg(&data)])?;
+                    Ok(())
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("error_at", |table| {
+                        let a1 = IntoApi::into_api(id, table)?;
+                        let a2 = IntoApi::into_api(message, table)?;
+                        let a3 = IntoApi::into_api(data, table)?;
+                        match table.entries_mut("error_at", [self.handle, site.handle])? {
+                            [Entry::AssemblyOut(this), Entry::Site(a0)] => this.error_at(&**a0, a1, a2, a3),
+                            [Entry::AssemblyOut(_), other] => return Err(mismatch(HandleKind::Site, other.kind())),
+                            [other, _] => return Err(mismatch(HandleKind::AssemblyOut, other.kind())),
+                        }?;
+                        Ok(())
+                    })
+                }
+            }
+
+            /// Mirrors `AssemblyOut::report`: reports `diagnostic`; the document keeps it, and every run of the document reports it.
+            pub fn report(&mut self, diagnostic: Diagnostic) -> Result<(), ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    abi::call(self.handle, "report", vec![ToArg::arg(&diagnostic)])?;
+                    Ok(())
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("report", |table| {
+                        let a0 = IntoApi::into_api(&diagnostic, table)?;
+                        let this = entry!(table, self.handle, AssemblyOut, AssemblyOut);
+                        this.report(a0)?;
+                        Ok(())
+                    })
+                }
+            }
+        }
+    }
+
     /// The guest's side of the modules under `flm:core/data`.
     pub mod data {
         /// The guest's side of `flm:core/data/store`. Mirrors `flm_core::core::data::store`: what a stage writes through.
         pub mod store {
             use crate::guest::generated::prelude::*;
             use crate::guest::techy::error::Diagnostic;
+            use crate::guest::techy::node::Tree;
 
             /// Mirrors `StageOut`: what a running stage writes — table pieces and diagnostics.
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +389,25 @@ pub mod core {
                     }
                 }
 
+                /// Mirrors `StageOut::table` for a table of value type `Piece` (`StandardTable::Piece`): writes `content` as the content of the piece whose table is `name`.
+                pub fn piece(&mut self, name: &str, content: &Tree) -> Result<(), ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        abi::call(self.handle, "piece", vec![ToArg::arg(name), ToArg::arg(content)])?;
+                        Ok(())
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("piece", |table| {
+                            let a0 = IntoApi::into_api(name, table)?;
+                            let a1 = IntoApi::into_api(content, table)?;
+                            let this = entry!(table, self.handle, StageOut, StageOut);
+                            this.piece(a0, &*a1)?;
+                            Ok(())
+                        })
+                    }
+                }
+
                 /// Mirrors a push on the field `StageOut::diags`: reports `diagnostic`.
                 pub fn diags(&mut self, diagnostic: Diagnostic) -> Result<(), ExtError> {
                     #[cfg(not(feature = "native"))]
@@ -118,7 +427,7 @@ pub mod core {
                 }
             }
 
-            /// No flm-core counterpart: the piece of an extension's own table a stage writes (the method `push` of the adapter's `ExtTable`, a table type of this crate).
+            /// No flm-core counterpart: the piece of a table a stage writes, one item of data at a time.
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
             pub struct TablePiece {
                 /// The handle the host lent for it.
@@ -457,7 +766,7 @@ pub mod core {
                 }
             }
 
-            /// Mirrors `Lowerer::tree_id`: the tree being lowered.
+            /// Mirrors `Lowerer::tree_id`: the tree being lowered, which is a tree of the document, or a synthesized value (a piece lowered as a tree of its own, or a value that `splice` is lowering).
             pub fn tree_id(&self) -> Result<String, ExtError> {
                 #[cfg(not(feature = "native"))]
                 {
@@ -491,7 +800,7 @@ pub mod core {
                 }
             }
 
-            /// Mirrors `Lowerer::addr_of`.
+            /// Mirrors `Lowerer::addr_of`: the address of `node`, in every round that of a node of a frozen tree (see `addr`).
             pub fn addr_of(&self, node: &Node) -> Result<NodeAddr, ExtError> {
                 #[cfg(not(feature = "native"))]
                 {
@@ -504,6 +813,24 @@ pub mod core {
                         let a0 = IntoApi::into_api(node, table)?;
                         let this = entry!(table, self.handle, Lowerer, Lowerer);
                         let answer = this.addr_of(&*a0)?;
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `Lowerer::tree`: the tree whose nodes the addresses in the tree `id` name.
+            pub fn tree(&self, id: &str) -> Result<Option<Tree>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "tree", vec![ToArg::arg(id)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("tree", |table| {
+                        let a0 = IntoApi::into_api(id, table)?;
+                        let this = entry!(table, self.handle, Lowerer, Lowerer);
+                        let answer = this.tree(a0);
                         FromApi::from_api(answer, table)
                     })
                 }
@@ -875,10 +1202,56 @@ pub mod core {
         }
     }
 
-    /// The guest's side of `flm:core/registry`. Mirrors `flm_core::core::registry`: the builder a feature declares its contributions through.
+    /// The guest's side of `flm:core/piece`. Mirrors `flm_core::core::piece`: the declaration of a piece that is a tree of the document, and the object that builds the piece's node.
+    pub mod piece {
+        use crate::guest::generated::prelude::*;
+
+        pub use crate::api::core::piece::PiecePlace;
+        pub use crate::guest::hand::core_piece::BuildPieceNode;
+
+        /// Mirrors `PieceDecl`: the declaration of a piece that is a tree of the document, its name, its piece element, where a backend places it, whether a render places it by default, the object that builds its node, and its description.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct PieceDecl {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for PieceDecl {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(PieceDecl { handle: abi::handle_of(value, HandleKind::PieceDecl)? })
+            }
+        }
+
+        impl PieceDecl {
+            /// Mirrors `PieceDecl::default_on`: sets whether every render places the piece unless the render options leave it out, and returns the declaration.
+            pub fn default_on(self, on: bool) -> Result<PieceDecl, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "default_on", vec![ToArg::arg(&on)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("default_on", |table| {
+                        let a0 = IntoApi::into_api(on, table)?;
+                        let this = entry!(table, self.handle, PieceDecl, PieceDecl).clone();
+                        let answer = this.default_on(a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+    }
+
+    /// The guest's side of `flm:core/registry`. Mirrors `flm_core::core::registry`: the builder a feature declares its contributions through, and the registry that a running handler reads.
     pub mod registry {
         use crate::guest::generated::prelude::*;
         use crate::guest::core::services::Arity;
+        use crate::guest::lang::BuiltLang;
         use crate::guest::lang::mint::ElementDef;
         use crate::guest::lang::mint::FallbackDef;
         use crate::guest::core::lowering::LoweringRule;
@@ -1419,11 +1792,46 @@ pub mod core {
                 }
             }
         }
+
+        /// Mirrors `FlmRegistry`: the registry, built from the features, with which a document is made and run.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct FlmRegistry {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for FlmRegistry {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(FlmRegistry { handle: abi::handle_of(value, HandleKind::FlmRegistry)? })
+            }
+        }
+
+        impl FlmRegistry {
+            /// Mirrors `FlmRegistry::lang`: the language of the registry, with which a handler parses a text (`parse_fragment`).
+            pub fn lang(&self) -> Result<BuiltLang, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "lang", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("lang", |table| {
+                        Ok(BuiltLang { handle: extra::flm_registry_lang(table, self.handle)? })
+                    })
+                }
+            }
+        }
     }
 
     /// The guest's side of `flm:core/run`. Mirrors `flm_core::core::run`: the context a stage reads through.
     pub mod run {
         use crate::guest::generated::prelude::*;
+        use crate::guest::core::registry::FlmRegistry;
         use crate::guest::host::HostHandle;
         use crate::guest::techy::node::Node;
         use crate::guest::core::lowering::NodeAddr;
@@ -1712,6 +2120,23 @@ pub mod core {
                     abi::typed("progress", |table| {
                         let this = *entry!(table, self.handle, StageCx, StageCx);
                         let answer = this.progress();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `StageCx::registry`: the registry of the run, which a value composed from parts takes (`copy_pieces_into_value`).
+            pub fn registry(&self) -> Result<FlmRegistry, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "registry", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("registry", |table| {
+                        let this = *entry!(table, self.handle, StageCx, StageCx);
+                        let answer = this.registry();
                         FromApi::from_api(answer, table)
                     })
                 }
@@ -2090,12 +2515,17 @@ pub mod host {
     }
 }
 
-/// The guest's side of `flm:lang`. Mirrors `flm_core::lang`: declarations, the text readers, the value of a key-value entry as pieces of the document, the check of movable content, the rewrites, the names of the structural elements, and the built language and its diagnostics, which a late-initialization hook is lent.
+/// The guest's side of `flm:lang`. Mirrors `flm_core::lang`: declarations, the reader of a key-value argument, the text readers, the composition of a value from pieces, the check of movable content, the rewrites, the names of the structural elements, the built language and its diagnostics, which a late-initialization hook is lent, the parse of a text into a fragment, and the origin of the source in which a node is written.
 pub mod lang {
     use crate::guest::generated::prelude::*;
     use crate::guest::techy::error::Diagnostic;
+    use crate::guest::model::doc::Fragment;
+    use crate::guest::model::doc::FragmentLayout;
+    use crate::guest::techy::node::Node;
 
-    /// Mirrors `BuiltLang`: the finished language of a registry, lent to a late-initialization hook (`LateInit`) and answered by `Lowerer::lang` and `Expander::lang`.
+    pub use crate::api::lang::FlmOrigin;
+
+    /// Mirrors `BuiltLang`: the finished language of a registry, lent to a late-initialization hook (`LateInit`) and answered by `Lowerer::lang`, `Expander::lang` and `FlmRegistry::lang`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct BuiltLang {
         /// The handle the host lent for it.
@@ -2149,16 +2579,97 @@ pub mod lang {
         }
     }
 
-    /// The guest's side of `flm:lang/copy`. Mirrors `flm_core::lang::copy`: the value of a key-value entry as pieces of the document it was read from.
+    /// Mirrors `parse_fragment`: parses the text `source` with the built language `lang`, starting from its initial parsing state, and answers the resulting fragment, its top level laid out as `layout` says.
+    pub fn parse_fragment(lang: &BuiltLang, source: &str, origin: &str, layout: FragmentLayout) -> Result<Fragment, ExtError> {
+        #[cfg(not(feature = "native"))]
+        {
+            let reply = abi::call_module("lang", "parse_fragment", vec![ToArg::arg(lang), ToArg::arg(source), ToArg::arg(origin), ToArg::arg(&layout)])?;
+            JsonForm::from_value(&reply)
+        }
+        #[cfg(feature = "native")]
+        {
+            abi::typed("parse_fragment", |table| {
+                let fragment = extra::parse_fragment(table, lang.handle, source, origin, layout)?;
+                FromApi::from_api(fragment, table)
+            })
+        }
+    }
+
+    /// Mirrors `written_origin`: the origin of the source in which `node` is written.
+    pub fn written_origin(node: &Node) -> Result<FlmOrigin, ExtError> {
+        #[cfg(not(feature = "native"))]
+        {
+            let reply = abi::call_module("lang", "written_origin", vec![ToArg::arg(node)])?;
+            JsonForm::from_value(&reply)
+        }
+        #[cfg(feature = "native")]
+        {
+            abi::typed("written_origin", |table| {
+                let a0 = IntoApi::into_api(node, table)?;
+                let answer = crate::api::lang::written_origin(&*a0);
+                FromApi::from_api(answer, table)
+            })
+        }
+    }
+
+    /// The guest's side of `flm:lang/copy`. Mirrors `flm_core::lang::copy`: a value built from pieces.
     pub mod copy {
-        pub use crate::guest::hand::lang_copy::WrittenPiece;
+        use crate::guest::generated::prelude::*;
+        use crate::guest::core::registry::FlmRegistry;
+        use crate::guest::techy::node::Node;
+        use crate::guest::techy::node::Tree;
+
+        pub use crate::api::lang::copy::ValueContent;
+        pub use crate::guest::hand::lang_copy::{WrittenPiece, ValuePiece, SynthesizedPiece, CommandPiece, UnwrittenPiece, ArgumentPieces, FieldPiece};
+
+        /// Mirrors `copy_pieces_into_value`: copies `pieces` into a new value tree and returns it: a list node holding, in order, a copy of each node with its subtree, a new text node for each text, and a new node for each synthesized piece, command piece and unwritten piece, holding the copy of that piece's own pieces.
+        pub fn copy_pieces_into_value(registry: &FlmRegistry, pieces: &[ValuePiece], anchor: &Node, content: ValueContent) -> Result<Tree, ExtError> {
+            #[cfg(not(feature = "native"))]
+            {
+                let reply = abi::call_module("lang/copy", "copy_pieces_into_value", vec![ToArg::arg(registry), ToArg::arg(pieces), ToArg::arg(anchor), ToArg::arg(&content)])?;
+                JsonForm::from_value(&reply)
+            }
+            #[cfg(feature = "native")]
+            {
+                abi::typed("copy_pieces_into_value", |table| {
+                    let a1 = IntoApi::into_api(pieces, table)?;
+                    let a2 = IntoApi::into_api(anchor, table)?;
+                    let a3 = IntoApi::into_api(content, table)?;
+                    let a0 = entry!(table, registry.handle, FlmRegistry, FlmRegistry);
+                    let answer = crate::api::lang::copy::copy_pieces_into_value(&**a0, &a1, &*a2, a3)?;
+                    FromApi::from_api(answer, table)
+                })
+            }
+        }
     }
 
     /// The guest's side of `flm:lang/mint`. Mirrors `flm_core::lang::mint`: the declarations of elements and fallbacks, and the argument and body definitions they carry.
     pub mod mint {
+        use crate::guest::generated::prelude::*;
+        use crate::guest::techy::extract::KeyValsArgument;
+        use crate::guest::techy::node::Node;
+
         pub use crate::api::lang::mint::{ArgLayout, BodyDef, BodyLayout, FallbackKind, Mode, FlmEvent};
-        pub use crate::guest::hand::lang_mint::{ArgDef, ArgStdKind, TackOnField, ElementDef, SyntaxDef, FallbackDef, ScopedPackageDef, ArgListData};
+        pub use crate::guest::hand::lang_mint::{ArgDef, ArgStdKind, KeyValsKey, TackOnField, ElementDef, SyntaxDef, FallbackDef, ScopedPackageDef, ArgListData};
         pub use crate::guest::core::registry::CallableKind;
+
+        /// Mirrors `key_vals_argument`: reads the argument named `name` of `node`, a key-value argument (`ArgStdKind::KeyVals`) or a comma-separated argument (`ArgStdKind::CommaList`), as the list that the parser recorded, whose entries, keys and values are nodes of the tree of `node`; `None` for an argument that was not written.
+        pub fn key_vals_argument(node: &Node, name: &str) -> Result<Option<KeyValsArgument>, ExtError> {
+            #[cfg(not(feature = "native"))]
+            {
+                let reply = abi::call_module("lang/mint", "key_vals_argument", vec![ToArg::arg(node), ToArg::arg(name)])?;
+                JsonForm::from_value(&reply)
+            }
+            #[cfg(feature = "native")]
+            {
+                abi::typed("key_vals_argument", |table| {
+                    let a0 = IntoApi::into_api(node, table)?;
+                    let a1 = IntoApi::into_api(name, table)?;
+                    let answer = crate::api::lang::mint::key_vals_argument(&*a0, a1)?;
+                    FromApi::from_api(answer, table)
+                })
+            }
+        }
     }
 
     /// The guest's side of `flm:lang/movable`. Mirrors `flm_core::lang::movable`: the check of movable content, content shown only away from where it is written, such as the value of a key that an element shows only in a table of contents.
@@ -2222,8 +2733,8 @@ pub mod lang {
             use crate::guest::techy::node::Node;
             use crate::guest::techy::node::Tree;
 
-            pub use crate::api::lang::rewrites::userdefs::{DefinitionKind, DefinitionModes, ExpandPolicy, PlaceholderTarget, PlaceholderVocabulary, PlaceholderRef, TemplateSpec};
-            pub use crate::guest::hand::lang_rewrites_userdefs::{Definition, Expand, Expansion, CompiledTemplate, TemplateLanguage, ExtraValues, StagedNodes};
+            pub use crate::api::lang::rewrites::userdefs::{DefinitionKind, DefinitionModes, ExpandPolicy, PlaceholderTarget, PlaceholderRef, Shape, ExtraPlaceholder, PlaceholderVocabulary, TemplateSpec};
+            pub use crate::guest::hand::lang_rewrites_userdefs::{Definition, Expand, Expansion, CompiledTemplate, TemplateLanguage, TemplateValue, ArgumentValue, ArgumentValues, PlaceholderFunction, ExtraValues, StagedNodes};
 
             /// Mirrors techy's `BuildId`: a node staged during one call of an expansion hook, or of a lowering rule's body (`Lower`).
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2341,6 +2852,27 @@ pub mod lang {
                             let answer = match table.entries_mut("recover", [self.handle, cx.handle])? {
                                 [Entry::Expander(this), Entry::ExpandCx(a0)] => this.recover(&mut **a0, &*a1, a2),
                                 [Entry::Expander(_), other] => return Err(mismatch(HandleKind::ExpandCx, other.kind())),
+                                [other, _] => return Err(mismatch(HandleKind::Expander, other.kind())),
+                            }?;
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `Expander::argument_values`: the value of each argument and of the body at the use site `site` of the definition that `variant` belongs to (`ArgumentValues`).
+                pub fn argument_values(&mut self, site: &Node, variant: &ModeVariant) -> Result<ArgumentValues, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "argument_values", vec![ToArg::arg(site), ToArg::arg(variant)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("argument_values", |table| {
+                            let a0 = IntoApi::into_api(site, table)?;
+                            let answer = match table.entries_mut("argument_values", [self.handle, variant.handle])? {
+                                [Entry::Expander(this), Entry::ModeVariant(a1)] => this.argument_values(&*a0, &**a1),
+                                [Entry::Expander(_), other] => return Err(mismatch(HandleKind::ModeVariant, other.kind())),
                                 [other, _] => return Err(mismatch(HandleKind::Expander, other.kind())),
                             }?;
                             FromApi::from_api(answer, table)
@@ -2623,7 +3155,7 @@ pub mod lang {
                 }
             }
 
-            /// Mirrors `ValueBindings`: placeholder bindings that give each extra placeholder (`#{name}`) of a template the content of a finished tree, by name.
+            /// Mirrors `ValueBindings`: placeholder bindings that give each extra placeholder (`#{name}`) of a template its value, by name: the content of a finished tree, or a value of any type.
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
             pub struct ValueBindings {
                 /// The handle the host lent for it.
@@ -2675,6 +3207,25 @@ pub mod lang {
                         })
                     }
                 }
+
+                /// Mirrors `ValueBindings::with_value`: gives the extra placeholder `name` the value `value`, below which a reference may write a path (`#{author.0.name}`); a loop `\Foreach` of the template writes its body for each item of a list.
+                pub fn with_value(self, name: &str, value: TemplateValue) -> Result<ValueBindings, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "with_value", vec![ToArg::arg(name), ToArg::arg(&value)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("with_value", |table| {
+                            let a0 = IntoApi::into_api(name, table)?;
+                            let a1 = IntoApi::into_api(&value, table)?;
+                            let this = entry!(table, self.handle, ValueBindings, ValueBindings).clone();
+                            let answer = this.with_value(a0, a1)?;
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
             }
 
             /// Mirrors `instantiate`: instantiates `template` under `bindings` as a new tree, attributed to the span of `site`.
@@ -2699,7 +3250,7 @@ pub mod lang {
 
     /// The guest's side of `flm:lang/structural`. Mirrors `flm_core::lang::structural`: the names of the structural elements, the elements of the node shapes no feature declares (text, comments, containers, groups, paragraphs, …).
     pub mod structural {
-        pub use crate::api::lang::structural::{TEXT, COMMENT, CONTAINER, GROUP, MATH, VERBATIM, OPAQUE_WRAPPER, PARAGRAPH, PARBREAK, PLACEHOLDER, FIELD, UNKNOWN_MACRO, UNKNOWN_ENVIRONMENT, NAMES};
+        pub use crate::api::lang::structural::{TEXT, COMMENT, CONTAINER, GROUP, MATH, VERBATIM, OPAQUE_WRAPPER, PARAGRAPH, PARBREAK, PLACEHOLDER, FIELD, KEY_VALS_VALUE, UNKNOWN_MACRO, UNKNOWN_ENVIRONMENT, NAMES};
     }
 
     /// The guest's side of `flm:lang/text`. Mirrors `flm_core::lang::text`: reading the characters of a run of nodes.
@@ -2834,8 +3385,70 @@ pub mod math_passthrough {
 pub mod model {
     /// The guest's side of `flm:model/aspects`. Mirrors `flm_core::model::aspects`: the block role an element plays, and the aspects an extension's handler answers (`Referenceable`, `Sectioning`) with the data they answer.
     pub mod aspects {
-        pub use crate::api::model::aspects::{AcceptedRefTypes, BlockRole, InlineSpacing, Label, Placement, MalformedLabel};
+        pub use crate::api::model::aspects::{AcceptedRefTypes, BlockRole, FixedBlockRole, InlineSpacing, Label, Placement, MalformedLabel};
         pub use crate::guest::hand::model_aspects::{PointId, Referenceable, Sectioning, RefPoint, NumberSource, AnchorPolicy, ContentRef};
+    }
+
+    /// The guest's side of `flm:model/doc`. Mirrors `flm_core::model::doc`: a fragment, a tree that an assembly stage adds to a document, parsed from a text or composed from parts, and the layout of its top level.
+    pub mod doc {
+        use crate::guest::generated::prelude::*;
+        use crate::guest::techy::node::Tree;
+
+        pub use crate::api::model::doc::FragmentLayout;
+
+        /// Mirrors `Fragment`: a tree, the source it came from, the diagnostics of its parse and its layout, which `parse_fragment` answers for a text, `Fragment::new` makes of a tree composed from parts, and an assembly stage adds to a document (`AssemblyOut::add`, `AssemblyOut::place`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct Fragment {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for Fragment {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(Fragment { handle: abi::handle_of(value, HandleKind::Fragment)? })
+            }
+        }
+
+        impl Fragment {
+            /// Mirrors `Fragment::new`: the fragment of the tree `tree`, its top level laid out as `layout` says.
+            pub fn new(tree: &Tree, layout: FragmentLayout) -> Result<Fragment, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("model/doc", "Fragment::new", vec![ToArg::arg(tree), ToArg::arg(&layout)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("Fragment::new", |table| {
+                        let a0 = IntoApi::into_api(tree, table)?;
+                        let a1 = IntoApi::into_api(layout, table)?;
+                        let answer = crate::api::model::doc::Fragment::new(&*a0, a1);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `Fragment::tree`: the tree, exactly as the parse produced it or as it was composed.
+            pub fn tree(&self) -> Result<Tree, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "tree", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("tree", |table| {
+                        let this = entry!(table, self.handle, Fragment, Fragment).clone();
+                        let answer = this.tree();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
     }
 
     /// The guest's side of `flm:model/element`. Mirrors `flm_core::model::element`: an element's specification.
@@ -3092,7 +3705,7 @@ pub mod stdlib {
     pub mod backends {
         /// The guest's side of `flm:stdlib/backends/html`. Mirrors `flm_core::stdlib::backends::html::construct`: the HTML backend's construct, which a rule's body on the `html` backend stages as any presentation element, and declares with `LoweringDecl::produces`.
         pub mod html {
-            pub use crate::api::stdlib::backends::html::TAG;
+            pub use crate::api::stdlib::backends::html::{TAG, EFFECTIVE_SETTINGS};
         }
 
         /// The guest's side of `flm:stdlib/backends/latex`. Mirrors `flm_core::stdlib::backends::latex`: the LaTeX family's construct elements, which a rule on the recomposed LaTeX backend stages, their payloads, and the two service slots of the style file (`preamble`, `packages`).
@@ -3129,7 +3742,7 @@ pub mod stdlib {
             pub mod preamble {
                 use crate::guest::generated::prelude::*;
 
-                pub use crate::api::stdlib::backends::latex::preamble::{SLOT, ID_PREFIX, REFS, HYPERREF, LABEL_DISPLAY_TEXT, ZREF_CLEVER_TYPE, LABELS, HEADING, VERBATIM, MATH_ENVIRONMENT, IF_BLANK, USER_ARGS, TAB_WIDTH, LatexPreambleDef};
+                pub use crate::api::stdlib::backends::latex::preamble::{SLOT, ID_PREFIX, REFS, HYPERREF, LABEL_DISPLAY_TEXT, ZREF_CLEVER_TYPE, LABELS, HEADING, VERBATIM, MATH_ENVIRONMENT, IF_BLANK, IF_TRUE, USER_ARGS, TAB_WIDTH, LatexPreambleDef};
 
                 /// Mirrors `piece_id`: the identifier of the piece `name`, `ID_PREFIX` followed by `name`.
                 pub fn piece_id(name: &str) -> Result<String, ExtError> {
@@ -3251,7 +3864,7 @@ pub mod stdlib {
                     }
                 }
 
-                /// Mirrors `LoweredAddr::resolve`: the node at the address `addr` of a lowered tree, looked up in these trees.
+                /// Mirrors `LoweredAddr::resolve`: the node at the address `addr` of a lowered tree, looked up in these trees; an address such as `lowered:tree#0/13` counts the nodes of the lowered tree, which are numbered separately from the nodes of the document's tree.
                 pub fn node_at(&self, addr: &str) -> Result<Option<Node>, ExtError> {
                     #[cfg(not(feature = "native"))]
                     {
@@ -3345,6 +3958,231 @@ pub mod stdlib {
                             [other, _] => return Err(mismatch(HandleKind::LowerCx, other.kind())),
                         }?;
                         FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// The guest's side of `flm:stdlib/backends/pieces`. Mirrors `flm_core::stdlib::backends::pieces`: the service slot through which a feature declares a piece, a part of the output that a backend places before or after the document's content (`flm_core::core::piece`); the commands with which an author places the pieces that are trees of the document (`piece_command`); and the table that tells which trees hold which pieces (`TREES`).
+        pub mod pieces {
+            use crate::guest::generated::prelude::*;
+            use crate::guest::core::registry::FeatureBuilder;
+            use crate::guest::core::registry::FlmRegistry;
+            use crate::guest::stdlib::backends::lowering::LoweredTrees;
+            use crate::guest::core::run::StageCx;
+            use crate::guest::techy::node::Tree;
+            use crate::guest::core::run::Trees;
+
+            pub use crate::api::stdlib::backends::pieces::{SLOT, TREES, PieceTrees};
+            pub use crate::guest::hand::stdlib_backends_pieces::ShowsPieces;
+
+            /// Mirrors `pieces_of_tree`: the names of the pieces whose nodes the top level of the tree `tree` holds, its root and the root's children, in the order of the nodes; empty for a tree without such a node.
+            pub fn pieces_of_tree(registry: &FlmRegistry, tree: &Tree) -> Result<Vec<String>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/backends/pieces", "pieces_of_tree", vec![ToArg::arg(registry), ToArg::arg(tree)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("pieces_of_tree", |table| {
+                        let a1 = IntoApi::into_api(tree, table)?;
+                        let a0 = entry!(table, registry.handle, FlmRegistry, FlmRegistry);
+                        let answer = crate::api::stdlib::backends::pieces::pieces_of_tree(&**a0, &*a1);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `own_trees`: the own trees of the pieces in the run of `cx`, the trees of `trees` that the document lists in its own right rather than placing them at a use of a command.
+            pub fn own_trees(cx: &StageCx, trees: &PieceTrees) -> Result<Trees, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/backends/pieces", "own_trees", vec![ToArg::arg(cx), ToArg::arg(trees)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("own_trees", |table| {
+                        let a1 = IntoApi::into_api(trees, table)?;
+                        let a0 = entry!(table, cx.handle, StageCx, StageCx);
+                        let answer = crate::api::stdlib::backends::pieces::own_trees(&**a0, a1);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `content_trees`: the trees of the run of `cx` that make the document's content, in the order of `StageCx::trees`: every tree of the run but the own trees of the pieces (`own_trees`).
+            pub fn content_trees(cx: &StageCx, trees: &PieceTrees) -> Result<Trees, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/backends/pieces", "content_trees", vec![ToArg::arg(cx), ToArg::arg(trees)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("content_trees", |table| {
+                        let a1 = IntoApi::into_api(trees, table)?;
+                        let a0 = entry!(table, cx.handle, StageCx, StageCx);
+                        let answer = crate::api::stdlib::backends::pieces::content_trees(&**a0, a1);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `trees_placed_in_pieces`: the trees of the run of `cx` that belong to the output of a piece, the trees that the lowered own trees of the pieces (`own_trees`) place, directly or through other placed trees, read from the backend's lowered trees `lowered`.
+            pub fn trees_placed_in_pieces(cx: &StageCx, trees: &PieceTrees, lowered: &LoweredTrees) -> Result<Trees, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/backends/pieces", "trees_placed_in_pieces", vec![ToArg::arg(cx), ToArg::arg(trees), ToArg::arg(lowered)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("trees_placed_in_pieces", |table| {
+                        let a1 = IntoApi::into_api(trees, table)?;
+                        let answer = match table.entries_mut("trees_placed_in_pieces", [cx.handle, lowered.handle])? {
+                            [Entry::StageCx(a0), Entry::LoweredTrees(a2)] => crate::api::stdlib::backends::pieces::trees_placed_in_pieces(&**a0, a1, &**a2),
+                            [Entry::StageCx(_), other] => return Err(mismatch(HandleKind::LoweredTrees, other.kind())),
+                            [other, _] => return Err(mismatch(HandleKind::StageCx, other.kind())),
+                        };
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `content_trees_outside_pieces`: the trees of the run of `cx` that a backend writes as the document's content, in the order of `StageCx::trees`: the trees of `content_trees` but those that belong to the output of a piece (`trees_placed_in_pieces`), read from the backend's lowered trees `lowered`.
+            pub fn content_trees_outside_pieces(cx: &StageCx, trees: &PieceTrees, lowered: &LoweredTrees) -> Result<Trees, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/backends/pieces", "content_trees_outside_pieces", vec![ToArg::arg(cx), ToArg::arg(trees), ToArg::arg(lowered)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("content_trees_outside_pieces", |table| {
+                        let a1 = IntoApi::into_api(trees, table)?;
+                        let answer = match table.entries_mut("content_trees_outside_pieces", [cx.handle, lowered.handle])? {
+                            [Entry::StageCx(a0), Entry::LoweredTrees(a2)] => crate::api::stdlib::backends::pieces::content_trees_outside_pieces(&**a0, a1, &**a2),
+                            [Entry::StageCx(_), other] => return Err(mismatch(HandleKind::LoweredTrees, other.kind())),
+                            [other, _] => return Err(mismatch(HandleKind::StageCx, other.kind())),
+                        };
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `PieceCommand`: what a feature gives to declare a command that places pieces with `piece_command`, the command's element, its name, its arguments, the object that says which pieces a use shows, and a description.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct PieceCommand {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for PieceCommand {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(PieceCommand { handle: abi::handle_of(value, HandleKind::PieceCommand)? })
+                }
+            }
+
+            impl PieceCommand {
+                /// Mirrors `PieceCommand::docs`: sets the description of the command and of its element, and returns the declaration.
+                pub fn docs(self, docs: impl Into<String>) -> Result<PieceCommand, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "docs", vec![ToArg::arg(&Into::<String>::into(docs))])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        let docs = Into::<String>::into(docs);
+                        abi::typed("docs", |table| {
+                            let a0 = IntoApi::into_api(docs, table)?;
+                            let this = entry!(table, self.handle, PieceCommand, PieceCommand).clone();
+                            let answer = this.docs(a0);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+            }
+
+            /// Mirrors `PieceUse`: one use of a command that places pieces, as the object of the command (`ShowsPieces`) receives it.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct PieceUse {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for PieceUse {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(PieceUse { handle: abi::handle_of(value, HandleKind::PieceUse)? })
+                }
+            }
+
+            impl PieceUse {
+                /// Mirrors `PieceUse::show`: shows the piece `piece` at the use, after the pieces of the earlier calls; `piece` is the name of a piece that is a tree of the document.
+                pub fn show(&mut self, piece: &str, written: Option<String>) -> Result<(), ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        abi::call(self.handle, "show", vec![ToArg::arg(piece), ToArg::arg(&written)])?;
+                        Ok(())
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("show", |table| {
+                            let a0 = IntoApi::into_api(piece, table)?;
+                            let a1 = IntoApi::into_api(written, table)?;
+                            let this = entry!(table, self.handle, PieceUse, PieceUse);
+                            this.show(a0, a1);
+                            Ok(())
+                        })
+                    }
+                }
+
+                /// Mirrors `PieceUse::error`: reports an Error at the use, a fault of its arguments that the command's feature finds.
+                pub fn error(&mut self, id: &str, message: &str, data: Value) -> Result<(), ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        abi::call(self.handle, "error", vec![ToArg::arg(id), ToArg::arg(message), ToArg::arg(&data)])?;
+                        Ok(())
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("error", |table| {
+                            let a0 = IntoApi::into_api(id, table)?;
+                            let a1 = IntoApi::into_api(message, table)?;
+                            let a2 = IntoApi::into_api(data, table)?;
+                            let this = entry!(table, self.handle, PieceUse, PieceUse);
+                            this.error(a0, a1, a2)?;
+                            Ok(())
+                        })
+                    }
+                }
+            }
+
+            /// Mirrors `piece_command`: declares, for the feature that `b` builds, the command of `command`, which places at each use the pieces that the use shows.
+            pub fn piece_command(b: &mut FeatureBuilder, command: PieceCommand) -> Result<(), ExtError> {
+                let Some(b_handle) = b.handle else { return Ok(()) };
+                #[cfg(not(feature = "native"))]
+                {
+                    abi::call_module("stdlib/backends/pieces", "piece_command", vec![handle_to_value(b_handle), ToArg::arg(&command)])?;
+                    Ok(())
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("piece_command", |table| {
+                        let a1 = IntoApi::into_api(command, table)?;
+                        let a0 = entry!(table, b_handle, Builder, FeatureBuilder);
+                        crate::api::stdlib::backends::pieces::piece_command(&mut **a0, a1)?;
+                        Ok(())
                     })
                 }
             }
@@ -3523,6 +4361,54 @@ pub mod stdlib {
                             FromApi::from_api(answer, table)
                         })
                     }
+                }
+            }
+        }
+
+        /// The guest's side of `flm:stdlib/features/headings`. Mirrors `flm_core::stdlib::features::headings`: the heading kinds of the registry, and a heading of a given kind built by a program.
+        pub mod headings {
+            use crate::guest::generated::prelude::*;
+            use crate::guest::core::registry::FlmRegistry;
+            use crate::guest::model::aspects::Label;
+            use crate::guest::lang::copy::UnwrittenPiece;
+            use crate::guest::lang::copy::ValuePiece;
+
+            pub use crate::api::stdlib::features::headings::{FEATURE, HEADING, BACKMATTER, EFFECTIVE_SETTINGS, HeadingKind, HeadingKinds};
+
+            /// Mirrors `heading_kinds`: the heading kinds of the registry `registry`, the kinds that have no heading command included; `None` for a registry without the `headings` feature.
+            pub fn heading_kinds(registry: &FlmRegistry) -> Result<Option<HeadingKinds>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/features/headings", "heading_kinds", vec![ToArg::arg(registry)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("heading_kinds", |table| {
+                        let a0 = entry!(table, registry.handle, FlmRegistry, FlmRegistry);
+                        let answer = crate::api::stdlib::features::headings::heading_kinds(&**a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `heading_node`: the part of a new heading of the heading kind `kind` of the registry `registry`, with the title `title` and the labels `labels`, which an extension places among the parts of a tree it composes (as `ValuePiece::Unwritten`).
+            pub fn heading_node(registry: &FlmRegistry, kind: &str, title: Vec<ValuePiece>, labels: &[Label]) -> Result<UnwrittenPiece, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/features/headings", "heading_node", vec![ToArg::arg(registry), ToArg::arg(kind), ToArg::arg(&title), ToArg::arg(labels)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("heading_node", |table| {
+                        let a1 = IntoApi::into_api(kind, table)?;
+                        let a2 = IntoApi::into_api(title, table)?;
+                        let a3 = IntoApi::into_api(labels, table)?;
+                        let a0 = entry!(table, registry.handle, FlmRegistry, FlmRegistry);
+                        let answer = crate::api::stdlib::features::headings::heading_node(&**a0, a1, a2, a3)?;
+                        FromApi::from_api(answer, table)
+                    })
                 }
             }
         }
@@ -3847,6 +4733,69 @@ pub mod stdlib {
             }
         }
 
+        /// The guest's side of `flm:stdlib/features/metadata`. Mirrors `flm_core::stdlib::features::metadata`: the service slot through which a feature declares a field of the metadata, the table of the parsed texts, from which a stage reads the document's metadata, and the element of a value node, by which a command receives a list or a map of the metadata.
+        pub mod metadata {
+            use crate::guest::generated::prelude::*;
+            use crate::guest::techy::node::Tree;
+
+            pub use crate::api::stdlib::features::metadata::{FIELDS_SLOT, PARSED, VALUE};
+
+            /// Mirrors `ParsedMetadata`: the table of the parsed texts, as a stage's context or a rule's lowerer answers it for `PARSED` (`TableValue::Metadata`).
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct ParsedMetadata {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for ParsedMetadata {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(ParsedMetadata { handle: abi::handle_of(value, HandleKind::ParsedMetadata)? })
+                }
+            }
+
+            impl ParsedMetadata {
+                /// Mirrors `ParsedMetadata::value_at`: the value at `path`, as data, if the metadata holds one there.
+                pub fn value_at(&self, path: &str) -> Result<Option<Value>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "value_at", vec![ToArg::arg(path)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("value_at", |table| {
+                            let a0 = IntoApi::into_api(path, table)?;
+                            let this = &**entry!(table, self.handle, ParsedMetadata, ParsedMetadata);
+                            let answer = this.value_at(a0);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `ParsedMetadata::text`: the parsed tree of the text at `path`; `None` where no declared field marks a text as FLM there, and for a text that could not be parsed or that shows itself.
+                pub fn text(&self, path: &str) -> Result<Option<Tree>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "text", vec![ToArg::arg(path)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("text", |table| {
+                            let a0 = IntoApi::into_api(path, table)?;
+                            let this = &**entry!(table, self.handle, ParsedMetadata, ParsedMetadata);
+                            let answer = this.text(a0);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+            }
+        }
+
         /// The guest's side of `flm:stdlib/features/numbering`. Mirrors `flm_core::stdlib::features::numbering`: the names of the numbering feature, the declarations a feature contributes to it as data, and the `Counters` façade over the table of the points' numbers.
         pub mod numbering {
             use crate::guest::generated::prelude::*;
@@ -3909,7 +4858,172 @@ pub mod stdlib {
             }
         }
 
-        /// The guest's side of `flm:stdlib/features/refs`. Mirrors `flm_core::stdlib::features::refs`: the names of the references feature and the parts a referenceable construct of an extension declares and lowers its labels with.
+        /// The guest's side of `flm:stdlib/features/refpoints`. Mirrors `flm_core::stdlib::features::refpoints`: the table of a document's reference points, `flm.refpoints` (`REFPOINTS`), which a stage and a rule ask by the identifier of a point (`RefPoints`).
+        pub mod refpoints {
+            use crate::guest::generated::prelude::*;
+            use crate::guest::model::aspects::PointId;
+
+            pub use crate::api::stdlib::features::refpoints::REFPOINTS;
+            pub use crate::guest::hand::stdlib_features_refpoints::RefPointRecord;
+
+            /// Mirrors `RefPoints`: the table of the reference points, as a stage's context or a rule's lowerer answers it for `REFPOINTS` (`TableValue::RefPoints`).
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct RefPoints {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for RefPoints {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(RefPoints { handle: abi::handle_of(value, HandleKind::RefPoints)? })
+                }
+            }
+
+            impl RefPoints {
+                /// Mirrors `RefPoints::point`: the record of the reference point `point`, or `None` for an identifier that no reference point has.
+                pub fn point(&self, point: PointId) -> Result<Option<RefPointRecord>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "point", vec![ToArg::arg(&point)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("point", |table| {
+                            let point = IntoApi::into_api(point, table)?;
+                            let record = extra::refpoints_point(table, self.handle, &point)?;
+                            FromApi::from_api(record, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `RefPoints::records`: every record, tree after tree, and within a tree in tree order.
+                pub fn records(&self) -> Result<RefPointRecords, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "records", vec![])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("records", |table| {
+                            let records = extra::refpoints_sequence(table, self.handle, |points| points.records())?;
+                            FromApi::from_api(records, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `RefPoints::in_document_order`: every record in the document order of the run, the order of `StageCx::walk`.
+                pub fn in_document_order(&self) -> Result<RefPointRecords, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "in_document_order", vec![])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("in_document_order", |table| {
+                            let records = extra::refpoints_sequence(table, self.handle, |points| points.in_document_order())?;
+                            FromApi::from_api(records, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `RefPoints::of_tree`: the records of the tree `tree`, in tree order; none where the table holds no point of this tree.
+                pub fn of_tree(&self, tree: &str) -> Result<RefPointRecords, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "of_tree", vec![ToArg::arg(tree)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("of_tree", |table| {
+                            let records = extra::refpoints_sequence(table, self.handle, |points| points.of_tree(tree))?;
+                            FromApi::from_api(records, table)
+                        })
+                    }
+                }
+            }
+
+            /// No flm-core counterpart: several records of the table of the reference points, as the readers of `RefPoints` answer them, where `flm-core` answers a slice, a list or an iterator.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct RefPointRecords {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+                /// The number of its items, which crossed with the handle.
+                pub(crate) len: usize,
+            }
+
+            impl JsonForm for RefPointRecords {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    let (handle, len) = abi::sequence_of(value, HandleKind::RefPointRecords)?;
+                    Ok(RefPointRecords { handle, len })
+                }
+            }
+
+            impl RefPointRecords {
+                /// The number of items, with no crossing.
+                pub fn len(&self) -> usize {
+                    self.len
+                }
+
+                /// Whether it has no item, with no crossing.
+                pub fn is_empty(&self) -> bool {
+                    self.len == 0
+                }
+
+                /// The items, in order, pulled from the host in groups: an item is a `Result`, since a pull crosses.
+                pub fn iter(&self) -> impl Iterator<Item = Result<RefPointRecord, ExtError>> {
+                    let handle = self.handle;
+                    abi::Paged::new(self.len, move |from| {
+                        #[cfg(not(feature = "native"))]
+                        {
+                            let reply = abi::call(handle, "pull", vec![ToArg::arg(&from), ToArg::arg(&abi::PULL_GROUP), ToArg::arg(&abi::PULL_BYTES)])?;
+                            JsonForm::from_value(&reply)
+                        }
+                        #[cfg(feature = "native")]
+                        {
+                            abi::typed("pull", |table| {
+                                let this = entry!(table, handle, RefPointRecords, RefPointRecords);
+                                let answer = this.group(from, abi::PULL_GROUP, abi::PULL_BYTES);
+                                FromApi::from_api(Group(answer), table)
+                            })
+                        }
+                    })
+                }
+            }
+
+            impl RefPointRecords {
+                /// The record at the index `i`, or `None` past the last record.
+                pub fn get(&self, i: usize) -> Result<Option<RefPointRecord>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "get", vec![ToArg::arg(&i)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("get", |table| {
+                            let a0 = IntoApi::into_api(i, table)?;
+                            let this = entry!(table, self.handle, RefPointRecords, RefPointRecords);
+                            let answer = this.get(a0);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+            }
+        }
+
+        /// The guest's side of `flm:stdlib/features/refs`. Mirrors `flm_core::stdlib::features::refs`: the names of the references feature, the parts a referenceable construct of an extension declares and lowers its labels with, the two tables of the feature that a stage and a rule ask by an address: the anchors (`Anchors`) and the resolutions of the references (`RefResolutions`), and what the two stages of a rule for the identities of labels read and write.
         pub mod refs {
             use crate::guest::generated::prelude::*;
             use crate::guest::lang::mint::ArgDef;
@@ -3922,7 +5036,8 @@ pub mod stdlib {
             use crate::guest::core::lowering::Staged;
             use crate::guest::lang::rewrites::userdefs::StagedNodes;
 
-            pub use crate::api::stdlib::features::refs::{ANCHORS, SAFE_LABELS, LABELS, REF_RESOLUTIONS, FIELDS_ARG, LABEL_FIELD, TARGET_ARG, LABEL_PACKAGE, TARGET_ARG_ROLE, DEFINED_LABEL_ARG_ROLE, LabelUse};
+            pub use crate::api::stdlib::features::refs::{LabelIdentity, TargetIdentity, ANCHORS, SAFE_LABELS, LABELS, REF_RESOLUTIONS, LABEL_IDENTITIES, TARGET_IDENTITIES, FIELDS_ARG, LABEL_FIELD, TARGET_ARG, LABEL_PACKAGE, TARGET_ARG_ROLE, DEFINED_LABEL_ARG_ROLE, LabelUse};
+            pub use crate::guest::hand::stdlib_features_refs::{SiteId, Resolution, PointDisplay};
 
             /// Mirrors `label_fields_arg`: the argument that reads the `\label{…}` fields written after a construct, named `FIELDS_ARG`, to place last in the construct's argument list.
             pub fn label_fields_arg() -> Result<ArgDef, ExtError> {
@@ -3974,24 +5089,36 @@ pub mod stdlib {
                 }
             }
 
-            /// Mirrors `stage_label`: stages the `\label{…}` of one label use on the recomposed LaTeX backend, its spelling the one the table `SAFE_LABELS` holds for it.
-            pub fn stage_label(cx: &mut LowerCx, lw: &mut Lowerer, text: &str, label: Option<Label>) -> Result<Staged, ExtError> {
+            /// Mirrors `Referencing::sites`, asked of the element of `node`: the targets of the reference sites of the node, in order; none for a node that refers to nothing.
+            pub fn site_targets(node: &Node) -> Result<Vec<Label>, ExtError> {
                 #[cfg(not(feature = "native"))]
                 {
-                    let reply = abi::call_module("stdlib/features/refs", "stage_label", vec![ToArg::arg(&*cx), ToArg::arg(&*lw), ToArg::arg(text), ToArg::arg(&label)])?;
+                    let reply = abi::call_module("stdlib/features/refs", "site_targets", vec![ToArg::arg(node)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("site_targets", |table| {
+                        let a0 = IntoApi::into_api(node, table)?;
+                        let answer = crate::api::stdlib::features::refs::site_targets(&*a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `stage_label`: stages the `\label{…}` of one label of a reference point on the recomposed LaTeX backend, its spelling the one the table `SAFE_LABELS` records for it.
+            pub fn stage_label(cx: &mut LowerCx, lw: &mut Lowerer, point: PointId, mention: usize, written: &str) -> Result<Staged, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call_module("stdlib/features/refs", "stage_label", vec![ToArg::arg(&*cx), ToArg::arg(&*lw), ToArg::arg(&point), ToArg::arg(&mention), ToArg::arg(written)])?;
                     JsonForm::from_value(&reply)
                 }
                 #[cfg(feature = "native")]
                 {
                     abi::typed("stage_label", |table| {
-                        let a2 = IntoApi::into_api(text, table)?;
-                        let a3 = IntoApi::into_api(label, table)?;
-                        let answer = match table.entries_mut("stage_label", [cx.handle, lw.handle])? {
-                            [Entry::LowerCx(a0), Entry::Lowerer(a1)] => crate::api::stdlib::features::refs::stage_label(&mut **a0, &mut **a1, a2, a3),
-                            [Entry::LowerCx(_), other] => return Err(mismatch(HandleKind::Lowerer, other.kind())),
-                            [other, _] => return Err(mismatch(HandleKind::LowerCx, other.kind())),
-                        }?;
-                        FromApi::from_api(answer, table)
+                        let point = IntoApi::into_api(point, table)?;
+                        let staged = extra::stage_label(table, cx.handle, lw.handle, &point, mention, written)?;
+                        FromApi::from_api(staged, table)
                     })
                 }
             }
@@ -4052,18 +5179,213 @@ pub mod stdlib {
                     }
                 }
             }
+
+            /// Mirrors `RefResolutions`: the table of the references resolved against the document's labels and the external index, as a stage's context or a rule's lowerer answers it for `REF_RESOLUTIONS` (`TableValue::Resolutions`).
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct RefResolutions {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for RefResolutions {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(RefResolutions { handle: abi::handle_of(value, HandleKind::RefResolutions)? })
+                }
+            }
+
+            impl RefResolutions {
+                /// Mirrors `RefResolutions::site`: the resolution of the reference site `site`, or `None` for an address that no reference site has.
+                pub fn site(&self, site: SiteId) -> Result<Option<Resolution>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "site", vec![ToArg::arg(&site)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("site", |table| {
+                            let site = IntoApi::into_api(site, table)?;
+                            let resolution = extra::resolutions_site(table, self.handle, &site)?;
+                            FromApi::from_api(resolution, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `RefResolutions::sites`, the map of the sites: every reference site with its resolution, in the order of the sites' identifiers, the order of the map.
+                pub fn sites(&self) -> Result<SiteResolutions, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "sites", vec![])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("sites", |table| {
+                            let sites = extra::resolutions_sites(table, self.handle)?;
+                            FromApi::from_api(sites, table)
+                        })
+                    }
+                }
+            }
+
+            /// No flm-core counterpart: the reference sites of a document, each with its resolution, as `RefResolutions::sites` answers them, where `flm-core` has a map.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct SiteResolutions {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+                /// The number of its items, which crossed with the handle.
+                pub(crate) len: usize,
+            }
+
+            impl JsonForm for SiteResolutions {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    let (handle, len) = abi::sequence_of(value, HandleKind::SiteResolutions)?;
+                    Ok(SiteResolutions { handle, len })
+                }
+            }
+
+            impl SiteResolutions {
+                /// The number of items, with no crossing.
+                pub fn len(&self) -> usize {
+                    self.len
+                }
+
+                /// Whether it has no item, with no crossing.
+                pub fn is_empty(&self) -> bool {
+                    self.len == 0
+                }
+
+                /// The items, in order, pulled from the host in groups: an item is a `Result`, since a pull crosses.
+                pub fn iter(&self) -> impl Iterator<Item = Result<(SiteId, Resolution), ExtError>> {
+                    let handle = self.handle;
+                    abi::Paged::new(self.len, move |from| {
+                        #[cfg(not(feature = "native"))]
+                        {
+                            let reply = abi::call(handle, "pull", vec![ToArg::arg(&from), ToArg::arg(&abi::PULL_GROUP), ToArg::arg(&abi::PULL_BYTES)])?;
+                            JsonForm::from_value(&reply)
+                        }
+                        #[cfg(feature = "native")]
+                        {
+                            abi::typed("pull", |table| {
+                                let this = entry!(table, handle, SiteResolutions, SiteResolutions);
+                                let answer = this.group(from, abi::PULL_GROUP, abi::PULL_BYTES);
+                                FromApi::from_api(Group(answer), table)
+                            })
+                        }
+                    })
+                }
+            }
+
+            impl SiteResolutions {
+                /// The site at the index `i` with its resolution, or `None` past the last site.
+                pub fn get(&self, i: usize) -> Result<Option<(SiteId, Resolution)>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "get", vec![ToArg::arg(&i)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("get", |table| {
+                            let a0 = IntoApi::into_api(i, table)?;
+                            let this = entry!(table, self.handle, SiteResolutions, SiteResolutions);
+                            let answer = this.get(a0);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+            }
         }
 
-        /// The guest's side of `flm:stdlib/features/userdefs`. Mirrors `flm_core::stdlib::features::userdefs`: the helpers of the user-definitions feature an extension declares definitions with.
+        /// The guest's side of `flm:stdlib/features/userdefs`. Mirrors `flm_core::stdlib::features::userdefs`: the helpers of the user-definitions feature an extension declares definitions with, and the reader of a definition written as data.
         pub mod userdefs {
             use crate::guest::generated::prelude::*;
             use crate::guest::lang::rewrites::userdefs::Definition;
+            use crate::guest::lang::rewrites::userdefs::DefinitionKind;
             use crate::guest::core::lowering::LowerCx;
             use crate::guest::core::lowering::Lowerer;
             use crate::guest::techy::node::Nodes;
             use crate::guest::lang::rewrites::userdefs::StagedNodes;
 
             pub use crate::guest::core::lowering::LoweringRule;
+
+            /// Mirrors `DefinitionData`: a user definition as data gives it, under its name in a map of definitions such as the settings `macros`, `environments` and `specials` of the feature `userdefs`.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct DefinitionData {
+                /// The handle the host lent for it.
+                pub(crate) handle: Handle,
+            }
+
+            impl JsonForm for DefinitionData {
+                fn to_value(&self) -> Value {
+                    handle_to_value(self.handle)
+                }
+
+                fn from_value(value: &Value) -> Result<Self, ExtError> {
+                    Ok(DefinitionData { handle: abi::handle_of(value, HandleKind::DefinitionData)? })
+                }
+            }
+
+            impl DefinitionData {
+                /// Mirrors `DefinitionData::read`: reads the entry `data`.
+                pub fn new(data: Value) -> Result<DefinitionData, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call_module("stdlib/features/userdefs", "DefinitionData::new", vec![ToArg::arg(&data)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("DefinitionData::new", |table| {
+                            let a0 = IntoApi::into_api(data, table)?;
+                            let answer = crate::api::stdlib::features::userdefs::DefinitionData::new(a0)?;
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+
+                /// Mirrors `DefinitionData::entry_schema`: the JSON Schema of an entry as data, with the types it refers to under `$defs` and the marks written on its nodes (`x-flm-marks`).
+                pub fn entry_schema() -> Result<Value, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call_module("stdlib/features/userdefs", "DefinitionData::entry_schema", vec![])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("DefinitionData::entry_schema", |_| {
+                            Ok(crate::api::stdlib::features::userdefs::DefinitionData::entry_schema())
+                        })
+                    }
+                }
+
+                /// Mirrors `DefinitionData::definitions`: the definitions the entry declares, of the kind `kind`, with the name `name`: one, or one per parsing mode for which the key `content` gives a template.
+                pub fn definitions(&self, kind: DefinitionKind, name: &str) -> Result<Vec<Definition>, ExtError> {
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let reply = abi::call(self.handle, "definitions", vec![ToArg::arg(&kind), ToArg::arg(name)])?;
+                        JsonForm::from_value(&reply)
+                    }
+                    #[cfg(feature = "native")]
+                    {
+                        abi::typed("definitions", |table| {
+                            let a0 = IntoApi::into_api(kind, table)?;
+                            let a1 = IntoApi::into_api(name, table)?;
+                            let this = entry!(table, self.handle, DefinitionData, DefinitionData).clone();
+                            let answer = this.definitions(a0, a1);
+                            FromApi::from_api(answer, table)
+                        })
+                    }
+                }
+            }
 
             /// Mirrors `element_name_under`: the element name of `definition` under the prefix `prefix`.
             pub fn element_name_under(prefix: &str, definition: &Definition) -> Result<String, ExtError> {
@@ -4122,6 +5444,38 @@ pub mod stdlib {
                 }
             }
         }
+
+        /// The guest's side of `flm:stdlib/features/xnotes`. Mirrors `flm_core::stdlib::features::xnotes`: the name of the table of the effective settings of the `xnotes` feature.
+        pub mod xnotes {
+            pub use crate::api::stdlib::features::xnotes::EFFECTIVE_SETTINGS;
+        }
+    }
+
+    /// The guest's side of `flm:stdlib/placing`. Mirrors `flm_core::stdlib::placing`: the function through which a feature declares a placing command, a command of the language whose node places a tree of the document.
+    pub mod placing {
+        use crate::guest::generated::prelude::*;
+        use crate::guest::core::registry::FeatureBuilder;
+
+        pub use crate::guest::hand::stdlib_placing::PlacingCommand;
+
+        /// Mirrors `placing_command`: declares, for the feature that `b` builds, the placing command `command`: its element, a block, the command, and the lowering rule of the element on every backend, named `<element>.lower.default`, which writes the tree placed at a use where the command stands.
+        pub fn placing_command(b: &mut FeatureBuilder, command: PlacingCommand) -> Result<(), ExtError> {
+            let Some(b_handle) = b.handle else { return Ok(()) };
+            #[cfg(not(feature = "native"))]
+            {
+                abi::call_module("stdlib/placing", "placing_command", vec![handle_to_value(b_handle), ToArg::arg(&command)])?;
+                Ok(())
+            }
+            #[cfg(feature = "native")]
+            {
+                abi::typed("placing_command", |table| {
+                    let a1 = IntoApi::into_api(&command, table)?;
+                    let a0 = entry!(table, b_handle, Builder, FeatureBuilder);
+                    crate::api::stdlib::placing::placing_command(&mut **a0, a1)?;
+                    Ok(())
+                })
+            }
+        }
     }
 }
 
@@ -4136,10 +5490,327 @@ pub mod techy {
     /// The guest's side of `flm:techy/extract`. Mirrors techy's extraction helpers, reached as `flm_core::techy::extract`: key-value lists.
     pub mod extract {
         use crate::guest::generated::prelude::*;
+        use crate::guest::techy::node::Node;
         use crate::guest::techy::node::Nodes;
-        use crate::guest::lang::copy::WrittenPiece;
 
-        /// Mirrors `parse_keyval_drop_annotations`: reads `nodes` as a key-value list.
+        pub use crate::guest::hand::techy_extract::KeyValsArgument;
+
+        /// Mirrors `keyvals_argument`: the list, or the plain value, of the argument `index` of `node`; `None` for an argument that was not written, and for an empty value without delimiters, as in `[style=]`.
+        pub fn keyvals_argument(node: &Node, index: usize) -> Result<Option<KeyValsArgument>, ExtError> {
+            #[cfg(not(feature = "native"))]
+            {
+                let reply = abi::call_module("techy/extract", "keyvals_argument", vec![ToArg::arg(node), ToArg::arg(&index)])?;
+                JsonForm::from_value(&reply)
+            }
+            #[cfg(feature = "native")]
+            {
+                abi::typed("keyvals_argument", |table| {
+                    let a0 = IntoApi::into_api(node, table)?;
+                    let a1 = IntoApi::into_api(index, table)?;
+                    let answer = crate::api::techy::extract::keyvals_argument(&*a0, a1)?;
+                    FromApi::from_api(answer, table)
+                })
+            }
+        }
+
+        /// Mirrors `ParsedKeyVals`: a key-value list of a parsed tree, whose entries are in the order written, repeated keys included.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct ParsedKeyVals {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for ParsedKeyVals {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(ParsedKeyVals { handle: abi::handle_of(value, HandleKind::ParsedKeyVals)? })
+            }
+        }
+
+        impl ParsedKeyVals {
+            /// Mirrors `ParsedKeyVals::list`: the group node of the list.
+            pub fn list(&self) -> Result<Node, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "list", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("list", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.list();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyVals::len`.
+            pub fn len(&self) -> Result<usize, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "len", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("len", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.len();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyVals::is_empty`.
+            pub fn is_empty(&self) -> Result<bool, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "is_empty", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("is_empty", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.is_empty();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyVals::entry`: the entry at position `i`.
+            pub fn entry(&self, i: usize) -> Result<Option<ParsedKeyValEntry>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "entry", vec![ToArg::arg(&i)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("entry", |table| {
+                        let a0 = IntoApi::into_api(i, table)?;
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.entry(a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyVals::iter`.
+            pub fn iter(&self) -> Result<Vec<ParsedKeyValEntry>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "iter", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("iter", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.iter();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyVals::get`: the last entry of key `key`.
+            pub fn get(&self, key: &str) -> Result<Option<ParsedKeyValEntry>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "get", vec![ToArg::arg(key)])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("get", |table| {
+                        let a0 = IntoApi::into_api(key, table)?;
+                        let this = &**entry!(table, self.handle, ParsedKeyVals, ParsedKeyVals);
+                        let answer = this.get(a0);
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// Mirrors `ParsedKeyValEntry`: one entry of a `ParsedKeyVals`, its key and, when it has one, its value.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct ParsedKeyValEntry {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for ParsedKeyValEntry {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(ParsedKeyValEntry { handle: abi::handle_of(value, HandleKind::ParsedKeyValEntry)? })
+            }
+        }
+
+        impl ParsedKeyValEntry {
+            /// Mirrors `ParsedKeyValEntry::node`: the group node of the entry.
+            pub fn node(&self) -> Result<Node, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "node", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("node", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValEntry, ParsedKeyValEntry);
+                        let answer = this.node();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValEntry::key_node`: the group node of the key.
+            pub fn key_node(&self) -> Result<Node, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "key_node", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("key_node", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValEntry, ParsedKeyValEntry);
+                        let answer = this.key_node();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValEntry::key_nodes`: the nodes of the key, which are the item of a comma-separated argument.
+            pub fn key_nodes(&self) -> Result<Nodes, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "key_nodes", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("key_nodes", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValEntry, ParsedKeyValEntry);
+                        let answer = this.key_nodes();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValEntry::key`: the text of the key.
+            pub fn key(&self) -> Result<String, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "key", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("key", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValEntry, ParsedKeyValEntry);
+                        let answer = this.key()?;
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValEntry::value`: the value, or `None` for a key written without `=`.
+            pub fn value(&self) -> Result<Option<ParsedKeyValValue>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "value", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("value", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValEntry, ParsedKeyValEntry);
+                        let answer = this.value();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// Mirrors `ParsedKeyValValue`: the value of a `ParsedKeyValEntry`, an argument that the parser of the key read.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct ParsedKeyValValue {
+            /// The handle the host lent for it.
+            pub(crate) handle: Handle,
+        }
+
+        impl JsonForm for ParsedKeyValValue {
+            fn to_value(&self) -> Value {
+                handle_to_value(self.handle)
+            }
+
+            fn from_value(value: &Value) -> Result<Self, ExtError> {
+                Ok(ParsedKeyValValue { handle: abi::handle_of(value, HandleKind::ParsedKeyValValue)? })
+            }
+        }
+
+        impl ParsedKeyValValue {
+            /// Mirrors `ParsedKeyValValue::node`: the node of the value, whose argument `0` is the value.
+            pub fn node(&self) -> Result<Node, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "node", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("node", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValValue, ParsedKeyValValue);
+                        let answer = this.node();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValValue::nodes`: all nodes of the value, the `=` and the delimiters included.
+            pub fn nodes(&self) -> Result<Option<Nodes>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "nodes", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("nodes", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValValue, ParsedKeyValValue);
+                        let answer = this.nodes();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+
+            /// Mirrors `ParsedKeyValValue::content`: the content nodes of the value.
+            pub fn content(&self) -> Result<Option<Nodes>, ExtError> {
+                #[cfg(not(feature = "native"))]
+                {
+                    let reply = abi::call(self.handle, "content", vec![])?;
+                    JsonForm::from_value(&reply)
+                }
+                #[cfg(feature = "native")]
+                {
+                    abi::typed("content", |table| {
+                        let this = &**entry!(table, self.handle, ParsedKeyValValue, ParsedKeyValValue);
+                        let answer = this.content();
+                        FromApi::from_api(answer, table)
+                    })
+                }
+            }
+        }
+
+        /// Mirrors `parse_keyval_drop_annotations`: reads `nodes`, content that an extension splits itself, as a key-value list.
         pub fn parse_keyval_drop_annotations(nodes: &Nodes) -> Result<KeyVals, ExtError> {
             #[cfg(not(feature = "native"))]
             {
@@ -4156,7 +5827,7 @@ pub mod techy {
             }
         }
 
-        /// Mirrors `KeyVals`: a key-value list.
+        /// Mirrors `KeyVals`: a key-value list read from content that an extension split itself.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub struct KeyVals {
             /// The handle the host lent for it.
@@ -4262,7 +5933,7 @@ pub mod techy {
             }
         }
 
-        /// Mirrors `KeyValEntry`: one entry of a key-value list.
+        /// Mirrors `KeyValEntry`: one entry of a `KeyVals`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub struct KeyValEntry {
             /// The handle the host lent for it.
@@ -4326,23 +5997,6 @@ pub mod techy {
                     abi::typed("value_content", |table| {
                         let this = &**entry!(table, self.handle, KeyValEntry, KeyValEntry);
                         let answer = this.value_content();
-                        FromApi::from_api(answer, table)
-                    })
-                }
-            }
-
-            /// Mirrors `key_value_pieces` of `flm_core::lang::copy`, called with the bracket the list was read from and this entry's value: the value as pieces of the document, whitespace at either end dropped.
-            pub fn value_pieces(&self) -> Result<Option<Vec<WrittenPiece>>, ExtError> {
-                #[cfg(not(feature = "native"))]
-                {
-                    let reply = abi::call(self.handle, "value_pieces", vec![])?;
-                    JsonForm::from_value(&reply)
-                }
-                #[cfg(feature = "native")]
-                {
-                    abi::typed("value_pieces", |table| {
-                        let this = &**entry!(table, self.handle, KeyValEntry, KeyValEntry);
-                        let answer = this.value_pieces();
                         FromApi::from_api(answer, table)
                     })
                 }
@@ -4825,7 +6479,7 @@ pub mod techy {
                 }
             }
 
-            /// Mirrors the field `FlmNodeExt::payload` through `project_payload`: the payload of a presentation node, as its projection in JSON form (the shapes the presentation elements' module lists, or the value a rule staged for an element declared with a data payload).
+            /// Mirrors the field `FlmNodeExt::payload` through `project_payload`: the payload of a presentation node, as its projection in JSON form (the shapes the presentation elements' module lists, or the value a rule staged for an element declared with a data payload), or the data of a node of a value that a synthesized piece of `copy_pieces_into_value` carried.
             pub fn payload(&self) -> Result<Option<Value>, ExtError> {
                 #[cfg(not(feature = "native"))]
                 {
@@ -5319,8 +6973,14 @@ mod assertions {
     use std::sync::Arc;
 
     use crate::guest::generated::prelude::*;
+    use crate::guest::lang::mint::ArgDef;
     use crate::guest::model::element::Aspect;
+    use crate::guest::core::assembly::AssemblyCx;
+    use crate::guest::core::assembly::AssemblyDecl;
+    use crate::guest::core::assembly::AssemblyOut;
+    use crate::guest::core::assembly::AssemblyStage;
     use crate::guest::core::registry::BackendDef;
+    use crate::guest::core::piece::BuildPieceNode;
     use crate::guest::lang::BuiltLang;
     use crate::guest::stdlib::features::citations::CitationProvider;
     use crate::guest::stdlib::features::citations::CitationRequest;
@@ -5338,6 +6998,8 @@ mod assertions {
     use crate::guest::core::registry::FeatureBuilder;
     use crate::guest::core::registry::Finalizer;
     use crate::guest::lang::FlmDiagnostics;
+    use crate::guest::core::registry::FlmRegistry;
+    use crate::guest::model::doc::Fragment;
     use crate::guest::core::registry::LateInit;
     use crate::guest::core::lowering::Lower;
     use crate::guest::core::lowering::LowerCx;
@@ -5347,6 +7009,11 @@ mod assertions {
     use crate::guest::core::lowering::LoweringRule;
     use crate::guest::core::stage::Needs;
     use crate::guest::techy::node::Node;
+    use crate::guest::stdlib::backends::pieces::PieceCommand;
+    use crate::guest::core::piece::PieceDecl;
+    use crate::guest::core::piece::PiecePlace;
+    use crate::guest::stdlib::backends::pieces::PieceUse;
+    use crate::guest::lang::rewrites::userdefs::PlaceholderFunction;
     use crate::guest::stdlib::features::citations::ProviderCx;
     use crate::guest::model::aspects::RefPoint;
     use crate::guest::model::aspects::Referenceable;
@@ -5356,6 +7023,7 @@ mod assertions {
     use crate::guest::core::stage::RewriteDecl;
     use crate::guest::core::stage::RewriteStage;
     use crate::guest::model::aspects::Sectioning;
+    use crate::guest::stdlib::backends::pieces::ShowsPieces;
     use crate::guest::core::stage::Stage;
     use crate::guest::core::run::StageCx;
     use crate::guest::core::stage::StageDecl;
@@ -5365,6 +7033,7 @@ mod assertions {
     use crate::guest::stdlib::features::compose::TemplateDescription;
     use crate::guest::stdlib::features::compose::TemplateFile;
     use crate::guest::stdlib::features::compose::TemplateModule;
+    use crate::guest::lang::rewrites::userdefs::TemplateValue;
     use crate::guest::lang::rewrites::userdefs::UserDefinition;
 
     /// The record-and-lend items (`GUEST_HAND`).
@@ -5372,21 +7041,36 @@ mod assertions {
         let _: fn(&FeatureBuilder) -> Result<String, ExtError> = FeatureBuilder::feature;
         let _: fn(&mut FeatureBuilder, Arc<dyn Stage>) -> Result<(), ExtError> = FeatureBuilder::stage;
         let _: fn(&mut FeatureBuilder, Arc<dyn RewriteStage>) -> Result<(), ExtError> = FeatureBuilder::rewrite_stage;
+        let _: fn(&mut FeatureBuilder, Arc<dyn AssemblyStage>) -> Result<(), ExtError> = FeatureBuilder::assembly_stage;
         let _: fn(&mut FeatureBuilder, BackendDef) -> Result<(), ExtError> = FeatureBuilder::backend;
         let _: fn(&mut FeatureBuilder, &str, Contributed) -> Result<(), ExtError> = FeatureBuilder::contribute_to;
         let _: fn(&mut FeatureBuilder, &str, Contributed) -> Result<(), ExtError> = FeatureBuilder::contribute_first_to;
         let _: fn(&mut FeatureBuilder, &str, Contributed) -> Result<(), ExtError> = FeatureBuilder::peer_slot;
         let _: fn(&mut FeatureBuilder, &str, Aspect) -> Result<(), ExtError> = FeatureBuilder::attach;
+        let _: fn(&mut FeatureBuilder, &str, &str, Arc<dyn PlaceholderFunction>) -> Result<(), ExtError> = FeatureBuilder::placeholder_function;
         let _: fn(&mut FeatureBuilder, Arc<dyn LateInit>) -> Result<(), ExtError> = FeatureBuilder::late_init;
         let _: fn(&mut FeatureBuilder, Arc<dyn Finalizer>) -> Result<(), ExtError> = FeatureBuilder::finalizer;
         let _: fn(ElementSpec, Aspect) -> Result<ElementSpec, ExtError> = ElementSpec::with;
         let _: fn(&UserDefinition, &str, &str, Arc<dyn Expand>) -> Result<ElementDef, ExtError> = UserDefinition::element_def_with;
         let _: fn(String, String, LoweringDecl, Arc<dyn Lower>, DefaultMark) -> Result<LoweringRule, ExtError> = LoweringRule::new;
+        let _: fn(String, String, PiecePlace, Arc<dyn BuildPieceNode>, String) -> Result<PieceDecl, ExtError> = PieceDecl::tree;
+        let _: fn(String, String, Vec<ArgDef>, Arc<dyn ShowsPieces>) -> Result<PieceCommand, ExtError> = PieceCommand::new;
+    }
+
+    /// The methods of `AssemblyStage`, on any type implementing it.
+    fn assembly_stage_methods<T: AssemblyStage + ?Sized>() {
+        let _: fn(&T) -> AssemblyDecl = T::decl;
+        let _: fn(&T, &AssemblyCx, &mut AssemblyOut) -> Result<(), ExtError> = T::assemble;
     }
 
     /// The methods of `Lower`, on any type implementing it.
     fn lower_methods<T: Lower + ?Sized>() {
         let _: fn(&T, &Node, &mut LowerCx, &mut Lowerer) -> Result<Lowering, ExtError> = T::lower;
+    }
+
+    /// The methods of `BuildPieceNode`, on any type implementing it.
+    fn build_piece_node_methods<T: BuildPieceNode + ?Sized>() {
+        let _: fn(&T, &FlmRegistry) -> Result<Fragment, ExtError> = T::build;
     }
 
     /// The methods of `LateInit`, on any type implementing it.
@@ -5419,6 +7103,11 @@ mod assertions {
         let _: fn(&T, &Node, &mut ExpandCx, &mut Expander) -> Result<Expansion, ExtError> = T::expand;
     }
 
+    /// The methods of `PlaceholderFunction`, on any type implementing it.
+    fn placeholder_function_methods<T: PlaceholderFunction + ?Sized>() {
+        let _: fn(&T, &[TemplateValue]) -> Result<TemplateValue, ExtError> = T::call;
+    }
+
     /// The methods of `Referenceable`, on any type implementing it.
     fn referenceable_methods<T: Referenceable + ?Sized>() {
         let _: fn(&T, &Node) -> Result<Vec<RefPoint>, ExtError> = T::points;
@@ -5429,6 +7118,11 @@ mod assertions {
         let _: fn(&T, &Node) -> Result<u32, ExtError> = T::level;
         let _: fn(&T, &Node) -> Result<bool, ExtError> = T::in_toc;
         let _: fn(&T, &Node) -> Result<Option<ContentRef>, ExtError> = T::toc_title;
+    }
+
+    /// The methods of `ShowsPieces`, on any type implementing it.
+    fn shows_pieces_methods<T: ShowsPieces + ?Sized>() {
+        let _: fn(&T, Vec<Option<String>>, &FlmRegistry, &mut PieceUse) -> Result<(), ExtError> = T::shows;
     }
 
     /// The methods of `CitationProvider`, on any type implementing it.

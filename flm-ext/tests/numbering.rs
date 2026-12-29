@@ -10,10 +10,11 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Overrides, Plan};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::names::{Name, RefKind};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::text;
@@ -203,7 +204,7 @@ fn record_answers_null_for_an_unnumbered_point() {
 }
 
 #[test]
-fn a_point_of_another_tree_or_past_the_end_is_refused() {
+fn a_point_of_no_tree_of_the_document_or_past_the_end_is_refused() {
     let refused = |bad: Value| text(exercises(Value::Null, words(), Vec::new(), Shows::Refused(bad)), "\\exbox{A}");
     let shown = r#"{"kind":"argument","method":"record"}: A"#;
     assert_eq!(refused(json!({ "addr": { "tree": "tree#7", "node": 0 }, "index": 0 })), shown);
@@ -254,7 +255,7 @@ fn the_document_s_initial_value_changes_the_first_number() {
     content.place(Arc::new(fragment));
     let options = OptionValues::new().with(NumberingOptions::new().initial(COUNTER, 4));
     let plan = Arc::new(Plan::for_workflow(&registry, text::WORKFLOW, &Overrides::none()).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::with_options(content, options)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, options, &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     let out = run.table(text::TEXT_OUTPUT).expect("declared").map(|o| o.text.clone()).unwrap_or_default();
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
@@ -287,10 +288,11 @@ impl Lower for ThroughTheFacade {
     }
 }
 
-#[test]
-fn the_rust_facade_reads_the_record_and_formats_the_number() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let body = Arc::new(ThroughTheFacade(Arc::clone(&log)));
+/// The registry of the standard package and the package `ex`, whose
+/// construct `\exbox{…}` (numbered by [`COUNTER`]) is lowered by
+/// [`ThroughTheFacade`], which logs into `log`.
+fn through_the_facade(log: &Arc<Mutex<Vec<String>>>) -> Arc<flm_core::core::registry::FlmRegistry> {
+    let body = Arc::new(ThroughTheFacade(Arc::clone(log)));
     let package = Double::new("ex")
         .feature("boxes", move |b| {
             b.peer_slot(STYLES_SLOT, flm_ext::api::core::registry::Contributed::Data(json!({ "name": STYLE, "delimiters": Delimiters::new("[", "]") })))?;
@@ -309,11 +311,50 @@ fn the_rust_facade_reads_the_record_and_formats_the_number() {
             b.lowering_rule(LoweringRule::new("ex.exbox.lower.default", "ex.exbox", decl, body.clone(), DefaultMark::Everywhere))
         })
         .package();
-    let registry = try_registry_with([package]).expect("the registry builds");
+    try_registry_with([package]).expect("the registry builds")
+}
+
+#[test]
+fn the_rust_facade_reads_the_record_and_formats_the_number() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let registry = through_the_facade(&log);
     let (out, diagnostics) = text_of(&registry, "\\exbox{A} \\exbox{B}");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(out.replace('\n', " ").trim_end(), "[1]: A [2]: B");
     assert_eq!(*log.lock().expect("the log"), ["Some([1])", "Some([2])"]);
+}
+
+/// The identifier of the Error a numbered construct of the package `ex`
+/// inside a value that copies nothing of the document reports.
+const OUTSIDE: &str = "flm.numbering.outside-document";
+
+/// The identifiers of the diagnostics [`common::diagnostics`] writes.
+fn identifiers(diagnostics: &[String]) -> Vec<&str> {
+    diagnostics.iter().map(|d| d.split_once(": ").map_or(d.as_str(), |(id, _)| id)).collect()
+}
+
+/// A list whose own label template, a value the run holds as its own, holds
+/// a numbered `\exbox`.
+const IN_A_LABEL_TEMPLATE: &str = "\\begin{itemize}[label={\\exbox{A}}]\\item y\\end{itemize}";
+
+#[test]
+fn a_numbered_construct_inside_a_value_has_no_number_and_is_reported_once_for_its_point() {
+    // The rule reads the record and the number of its point: both answer
+    // none, and the condition is reported once.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let registry = through_the_facade(&log);
+    let (out, diagnostics) = text_of(&registry, IN_A_LABEL_TEMPLATE);
+    assert_eq!(identifiers(&diagnostics), [OUTSIDE]);
+    assert_eq!(out.replace('\n', " ").trim_end(), ": A y");
+    assert_eq!(*log.lock().expect("the log"), ["None"]);
+    // Through the dispatcher, reading the record and then the number.
+    let registry = registry_with([exercises(Value::Null, words(), Vec::new(), Shows::Record).package()]);
+    let (out, diagnostics) = text_of(&registry, IN_A_LABEL_TEMPLATE);
+    assert_eq!(identifiers(&diagnostics), [OUTSIDE]);
+    assert_eq!(out.replace('\n', " ").trim_end(), "null: A y");
+    let registry = registry_with([exercises(Value::Null, words(), Vec::new(), Shows::Number(json!({}))).package()]);
+    let (_, diagnostics) = text_of(&registry, IN_A_LABEL_TEMPLATE);
+    assert_eq!(identifiers(&diagnostics), [OUTSIDE]);
 }
 
 #[test]
@@ -370,7 +411,7 @@ fn a_stage_reads_the_counters_and_a_point_outside_the_document_is_refused() {
     content.place(Arc::new(fragment));
     let request = flm_core::core::plan::PlanRequest::new().demand("ex.found");
     let plan = Arc::new(Plan::build(&registry, &request).expect("a plan"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), &registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     assert!(common::diagnostics(&run).is_empty(), "{:?}", common::diagnostics(&run));
     let found = found.lock().expect("the log").clone();

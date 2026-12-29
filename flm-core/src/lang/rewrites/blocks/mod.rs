@@ -28,11 +28,14 @@
 //! - **Inline.** No paragraph is built. A block or a paragraph break in such a
 //!   content region is reported as an error ([`BlockInInline`],
 //!   [`ParbreakInInline`]).
-//! - **Opaque.** The content is copied unchanged. Mathematics, verbatim content
-//!   and the content of an opaque wrapper are opaque (see [opaque
+//! - **Opaque.** The content is copied unchanged. Mathematics, verbatim content,
+//!   the content of an opaque wrapper and the entries of a key-value or
+//!   comma-separated argument are opaque (see [opaque
 //!   regions](crate::guide::concepts_overview#opaque-regions)). Inside
 //!   mathematics, an argument or a body that is read in text mode, such as the
 //!   argument of `\text{…}`, is a content region of its own and is laid out.
+//!   Among the entries of a key-value argument, the content of each value is
+//!   one too.
 //!
 //! Nothing about paragraphs and blocks is decided while a document is parsed.
 //! The pass decides the region layout of each content region from the
@@ -77,6 +80,18 @@
 //! node. The check applies whatever the layout of the argument and wherever the
 //! command stands, including inside mathematics. A reported node is laid out
 //! like any other node.
+//!
+//! # Key-value arguments
+//!
+//! Before it lays out the tree, the pass also checks the keys of the key-value
+//! arguments of every command and environment ([the check of the
+//! keys](crate::lang::mint::keyvals#the-check-of-the-keys)). A key that the
+//! argument does not accept is reported as the error
+//! [`UnknownKey`](crate::lang::mint::UnknownKey) at its entry, and the entry stays
+//! in the tree. The uses of a user definition that the [expand
+//! pass](crate::lang::rewrites::userdefs::expand) replaced are not in the tree: that
+//! pass checked them. A plan that keeps the trees as parsed makes this check
+//! without the pass ([`RAW`](crate::stdlib::features::blocks::RAW)).
 //!
 //! # The cut step and the layout step
 //!
@@ -160,6 +175,7 @@ pub mod config;
 mod cut;
 pub mod error;
 pub mod hook;
+mod keys;
 mod movable;
 pub mod pass;
 mod predicates;
@@ -181,4 +197,6 @@ pub use hook::{
 };
 pub use pass::{structure, structure_with_guard};
 pub use predicates::{argument_holds_blocks, run_holds_blocks, slot_holds_blocks, stands_in_blocks};
+pub(crate) use keys::report_unknown_keys;
+pub(crate) use predicates::inline_top_level_faults;
 pub use transparent::{BlockCutter, BlockTransparent, CutItem, CutPart, Cutting};

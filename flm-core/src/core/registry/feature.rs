@@ -168,11 +168,11 @@ pub trait FlmFeature: Send + Sync {
     /// # Errors
     ///
     /// Return a [`BuildError`] (usually the one a builder method returned) to
-    /// refuse registration. The build records a [`BuildError::Feature`]
-    /// unchanged, and wraps any other error in a [`BuildError::Feature`]
-    /// attributed to this feature. The other features still register, and the
-    /// build then fails at the end of the collect phase, the first of its five
-    /// phases (see [`super::build`]).
+    /// refuse registration. The build records a [`BuildError::Feature`] or a
+    /// [`BuildError::Refused`] unchanged, and wraps any other error in a
+    /// [`BuildError::Feature`] attributed to this feature. The other features
+    /// still register, and the build then fails at the end of the collect
+    /// phase, the first of its five phases (see [`super::build`]).
     fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError>;
 
     /// The declaration of the settings the feature takes as data (its

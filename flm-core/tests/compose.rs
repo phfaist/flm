@@ -3,9 +3,11 @@
 //! another feature contributes, the contest a registry holding the composer meets when
 //! no plan request prefers it (why the feature is not among the standard features), a
 //! registry without the feature, which assembles each output as the backend's final
-//! stage does, and a piece declared off by default that a compose template requires,
-//! which the selection of pieces places (`select_pieces`) where the compose template
-//! accepts it, and for which the composer warns where it does not.
+//! stage does, the tables that a compose template reads, and a piece declared off by
+//! default that a compose template requires, which the selection of pieces places
+//! (`select_pieces`) where the compose template accepts it, and for which the composer
+//! warns where it does not, and a required piece that no feature declares, which the
+//! composer reports as an error.
 
 mod common;
 
@@ -18,7 +20,8 @@ use flm_core::core::registry::{
     BuildError, DefContent, FeatureBuilder, FeatureChain, FeatureInfo, FlmFeature, FlmRegistry,
     PackageEntry, RegistryBuilder, RegistryInputs,
 };
-use flm_core::model::names::Name;
+use flm_core::model::aspects::Label;
+use flm_core::model::names::{CapName, Name, RuleName};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html::{self, DefinitionOverride, HtmlRenderOptions};
 use flm_core::stdlib::backends::pieces::{self, PiecesRenderOptions};
@@ -33,12 +36,16 @@ use serde_json::{Map, Value, json};
 use common::html::{assert_golden, page as rendered_page};
 use common::naming::JobNamer;
 use flm_core::core::artifact::{ArtifactData, ArtifactId, ArtifactNamer, RelPath};
-use flm_core::core::run::Run;
+use flm_core::core::run::{Externals, Run};
 use flm_core::stdlib::backends::lowering::NAMER_SLOT;
 use flm_core::stdlib::features::compose::TemplateContext;
+use flm_core::stdlib::features::refs::{EXTERNAL_INDEX, ExternalIndex, ExternalTarget};
+use flm_core::stdlib::features::toc;
 use techy::error::Severity;
 use common::pieces::{Content, TestFeature, TestPiece};
-use common::stdlib::{assert_only_unchecked_output, registry as stdlib_registry, run_workflow};
+use common::stdlib::{
+    assert_only_unchecked_output, projection, registry as stdlib_registry, run_workflow, run_workflow_with,
+};
 
 // --- a compose template read from data ------------------------------------------------------
 
@@ -88,6 +95,8 @@ fn a_template_read_from_data_keeps_every_field() {
         "main": "paper.tex",
         "accepts": ["flm.metadata.title", "flm.metadata.author"],
         "requires": ["flm.metadata.title"],
+        "lowering": ["host.quote.lower", "host.heading.lower"],
+        "reads": ["host.outline"],
         "settings": {
             "type": "object",
             "properties": {
@@ -121,6 +130,8 @@ fn a_template_read_from_data_keeps_every_field() {
             source: Some(String::from("ext+mine:paper.tex")),
             accepts: Accepts::Only(vec![Name::from("flm.metadata.title"), Name::from("flm.metadata.author")]),
             requires: vec![Name::from("flm.metadata.title")],
+            lowering: vec![RuleName::from("host.quote.lower"), RuleName::from("host.heading.lower")],
+            reads: vec![CapName::from("host.outline")],
             config,
             settings: Some(settings),
             delimiters: Some(Delimiters {
@@ -132,7 +143,8 @@ fn a_template_read_from_data_keeps_every_field() {
         }
     );
 
-    // The optional keys left out: nothing required, no settings, the usual delimiters.
+    // The optional keys left out: nothing required, no rule preferred, no table read, no
+    // settings, the usual delimiters.
     let bare = Template::from_data(
         "mine",
         json!({ "name": "bare", "output": "html", "engine": CONTENT_ONLY, "accepts": "all" }),
@@ -144,7 +156,8 @@ fn a_template_read_from_data_keeps_every_field() {
     )
     .unwrap();
     assert_eq!(bare.accepts, Accepts::All);
-    assert!(bare.requires.is_empty() && bare.config.is_empty() && bare.delimiters.is_none());
+    assert!(bare.requires.is_empty() && bare.lowering.is_empty() && bare.reads.is_empty() && bare.config.is_empty());
+    assert!(bare.delimiters.is_none());
     assert_eq!(bare.settings, Some(json!({ "type": "object", "properties": {} })));
     assert_eq!(bare.text, "");
 }
@@ -241,13 +254,13 @@ fn registry_with(features: Vec<Arc<dyn FlmFeature>>) -> Arc<FlmRegistry> {
 
 #[test]
 fn the_composer_applies_a_content_only_template_another_feature_contributes() {
-    let registry = registry_with(vec![Arc::new(ComposeFeature::new()), Arc::new(BareTemplate)]);
+    let registry = registry_with(vec![Arc::new(ComposeFeature::new("std")), Arc::new(BareTemplate)]);
     let engines: Vec<&str> =
         registry.services().services_named::<dyn TemplateEngine>(ENGINES_SLOT).map(|engine| engine.name()).collect();
     assert_eq!(engines, [CONTENT_ONLY]);
     let templates: Vec<&str> =
         registry.services().services_named::<Template>(TEMPLATES_SLOT).map(|t| t.name.as_str()).collect();
-    assert_eq!(templates, ["bare"]);
+    assert_eq!(templates, ["none", "none", "none", "none", "bare"]);
 
     let options = ComposeOptions { template: TemplateChoice::Name(String::from("bare")), ..ComposeOptions::default() };
     let overrides = Overrides {
@@ -314,7 +327,7 @@ fn of_two_engines_of_one_name_the_composer_uses_the_one_of_the_feature_placed_la
     let registry_of = |chains: &[&str]| {
         let mut entry = add_features(PackageEntry::new("std"), StdlibConfig::new());
         entry.features.extend([
-            Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>,
+            Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>,
             marking_feature("test.marking-a", "a", true),
             marking_feature("test.marking-b", "b", false),
         ]);
@@ -349,7 +362,7 @@ fn of_two_engines_of_one_name_the_composer_uses_the_one_of_the_feature_placed_la
 
 #[test]
 fn a_registry_with_the_composer_and_no_preference_is_contested() {
-    let registry = registry_with(vec![Arc::new(ComposeFeature::new()), Arc::new(BareTemplate)]);
+    let registry = registry_with(vec![Arc::new(ComposeFeature::new("std")), Arc::new(BareTemplate)]);
     match Plan::for_workflow(&registry, html::WORKFLOW, &Overrides::none()) {
         Err(PlanError::Contested { candidates, .. }) => {
             let candidates: Vec<String> = candidates.iter().map(ToString::to_string).collect();
@@ -388,6 +401,112 @@ fn a_registry_without_the_compose_feature_assembles_each_output_as_before() {
         &overrides,
     );
     assert_golden("document.page.html", &rendered_page(&run));
+}
+
+// --- the tables a compose template reads ----------------------------------------------------
+
+/// A template engine of the tests' own, `tables`, which writes the tables that the compose
+/// template receives, as JSON.
+struct TablesEngine;
+
+impl TemplateEngine for TablesEngine {
+    fn name(&self) -> &str {
+        "tables"
+    }
+
+    fn render(
+        &self,
+        _template: &Template,
+        context: &TemplateContext,
+        _shipper: &Arc<dyn TemplateShipper>,
+    ) -> Result<String, String> {
+        Ok(Value::Object(context.tables.clone()).to_string())
+    }
+}
+
+/// Renders the document with the sources `texts` through a compose template that lists the
+/// tables `reads`. The page is the value `tables` that the compose template receives, as
+/// JSON.
+fn render_tables(reads: &'static [&'static str], texts: &[&str]) -> Run {
+    render_tables_with(reads, texts, Externals::none())
+}
+
+/// [`render_tables`] with externals installed.
+fn render_tables_with(reads: &'static [&'static str], texts: &[&str], externals: Externals) -> Run {
+    let reading = common::pipeline::feature("test.reading-template", move |b| {
+        b.peer_slot::<dyn TemplateEngine>(ENGINES_SLOT, Arc::new(TablesEngine))?;
+        let description = json!({
+            "name": "reading",
+            "output": "html",
+            "engine": "tables",
+            "accepts": "all",
+            "reads": reads,
+        });
+        let template = Template::from_data("test", description, &no_text, &no_files, &no_folders, &no_place, &as_written)
+            .expect("the description reads");
+        b.peer_slot::<Template>(TEMPLATES_SLOT, Arc::new(template))
+    });
+    let registry = registry_with(vec![Arc::new(ComposeFeature::new("std")), reading]);
+    let options = ComposeOptions { template: TemplateChoice::Name(String::from("reading")), ..ComposeOptions::default() };
+    let overrides = Overrides {
+        prefer: vec![stage_name("html").into()],
+        render_options: OptionValues::new().with(options),
+        ..Overrides::none()
+    };
+    run_workflow_with(&registry, html::WORKFLOW, texts, &overrides, externals)
+}
+
+#[test]
+fn a_compose_template_receives_the_data_form_of_each_table_that_it_lists() {
+    let run = render_tables(
+        &["flm.toc.entries", "test.no-such-table"],
+        &["\\section{One}\n\n\\subsection{Two}\n"],
+    );
+    // The run holds the table because the compose template lists it: the piece of the table
+    // of contents is off by default. The other name is no table of the registry, and has no
+    // key.
+    let tables = flm_core::dump::from_json(&rendered_page(&run)).expect("the tables as JSON");
+    assert_eq!(tables, projection(&run, toc::ENTRIES));
+}
+
+#[test]
+fn a_listed_external_table_has_a_key_where_the_run_has_a_value_for_it() {
+    let render = |externals| render_tables_with(&["flm.refs.external-index"], &["A paragraph.\n"], externals);
+    // No value: the page is composed, with no key for the table.
+    let run = render(Externals::none());
+    assert_only_unchecked_output(&run);
+    assert_eq!(rendered_page(&run), "{}");
+    // An installed value: the table's data form, under the table's name.
+    let display = common::parse(stdlib_registry(StdlibConfig::new()).lang(), "Elsewhere").tree().clone();
+    let target = ExternalTarget { href: String::from("other.html#sec-ext"), display };
+    let index = ExternalIndex::new().with(Label::new("sec", "ext"), target);
+    let run = render(Externals::none().install_unstamped(EXTERNAL_INDEX, index));
+    assert_only_unchecked_output(&run);
+    let tables = flm_core::dump::from_json(&rendered_page(&run)).expect("the tables as JSON");
+    assert_eq!(tables, projection(&run, EXTERNAL_INDEX));
+}
+
+#[test]
+fn two_nodes_at_one_position_of_two_sources_have_two_entries() {
+    // Each heading stands at the start of its source. The keys of the table differ only in the
+    // address of the node; a repeated key would leave one entry in the JSON object.
+    let run = render_tables(&["flm.anchors"], &["\\section{One}\n", "\\section{Two}\n"]);
+    let tables: Value = serde_json::from_str(&rendered_page(&run)).expect("the tables as JSON");
+    let anchors = tables["flm.anchors"].as_object().expect("a map of the anchors");
+    assert_eq!(anchors.values().collect::<Vec<_>>(), ["sec--One", "sec--Two"]);
+}
+
+#[test]
+fn a_listed_table_that_the_composer_writes_is_an_error_of_the_render() {
+    for reads in [&["flm.output.html.document"], &["flm.compose.html.regions"]] {
+        // The plan is built, and the composer reports the table when it runs.
+        let run = render_tables(reads, &["\\section{One}\n"]);
+        let failures = template_failures(&run);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].template.as_deref(), Some("reading"));
+        assert_eq!(failures[0].output, "html");
+        assert!(failures[0].detail.contains(reads[0]), "{failures:?}");
+    }
 }
 
 // --- files a compose template ships ---------------------------------------------------------
@@ -510,7 +629,7 @@ fn shipping_registry(text: &'static str, namer: bool) -> Arc<FlmRegistry> {
 /// description `description`.
 fn shipping_registry_of(text: &'static str, description: fn() -> Value, namer: bool) -> Arc<FlmRegistry> {
     let mut entry = add_features(PackageEntry::new("std"), StdlibConfig::new());
-    entry.features.extend([Arc::new(ComposeFeature::new()) as Arc<dyn FlmFeature>, Arc::new(Shipping { text, description })]);
+    entry.features.extend([Arc::new(ComposeFeature::new("std")) as Arc<dyn FlmFeature>, Arc::new(Shipping { text, description })]);
     let mut builder = RegistryBuilder::new();
     builder.use_package(entry);
     builder.use_package(flm_core::math_passthrough::package());
@@ -759,7 +878,7 @@ impl FlmFeature for RequiringTemplate {
 fn a_piece_off_by_default_that_the_compose_template_requires_is_placed() {
     let piece = TestPiece::before("contents", Content::Source("Contents.")).off();
     let registry = registry_with(vec![
-        Arc::new(ComposeFeature::new()),
+        Arc::new(ComposeFeature::new("std")),
         Arc::new(RequiringTemplate { required: piece.name(), accepts: json!("all") }),
         Arc::new(TestFeature { pieces: vec![piece.clone()] }),
     ]);
@@ -810,7 +929,7 @@ fn a_piece_off_by_default_that_the_compose_template_requires_is_placed() {
 fn a_required_piece_the_compose_template_does_not_accept_is_a_warning() {
     let piece = TestPiece::before("contents", Content::Source("Contents.")).off();
     let registry = registry_with(vec![
-        Arc::new(ComposeFeature::new()),
+        Arc::new(ComposeFeature::new("std")),
         Arc::new(RequiringTemplate { required: piece.name(), accepts: json!([]) }),
         Arc::new(TestFeature { pieces: vec![piece.clone()] }),
     ]);
@@ -845,4 +964,24 @@ fn a_required_piece_the_compose_template_does_not_accept_is_a_warning() {
     );
     // The output is still made.
     assert!(run.diagnostics().iter().all(|d| d.severity() != Severity::Error), "{:?}", run.diagnostics());
+}
+
+#[test]
+fn a_required_piece_that_no_feature_declares_is_an_error_of_the_composer() {
+    let registry = registry_with(vec![
+        Arc::new(ComposeFeature::new("std")),
+        Arc::new(RequiringTemplate { required: String::from("test.no-such-piece"), accepts: json!("all") }),
+    ]);
+    // The caller builds the plan without the check of the compose template's names.
+    let compose = ComposeOptions { template: TemplateChoice::Name(String::from("needs")), ..ComposeOptions::default() };
+    let overrides = Overrides {
+        prefer: vec![stage_name("html").into()],
+        render_options: OptionValues::new().with(compose),
+        ..Overrides::none()
+    };
+    let run = run_workflow(&registry, html::WORKFLOW, &["Body.\n"], &overrides);
+    let failures = template_failures(&run);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!((failures[0].template.as_deref(), failures[0].output.as_str()), (Some("needs"), "html"));
+    assert!(failures[0].detail.contains("test.no-such-piece"), "{failures:?}");
 }

@@ -7,10 +7,10 @@
 //! interrupt that Ctrl+C sends to the terminal's foreground process group (`SIGINT`), the
 //! quit signal that `Ctrl+\` sends to that group (`SIGQUIT`), the hang-up sent when the
 //! terminal closes (`SIGHUP`), and `SIGTERM`, which a program that supervises a command sends
-//! to the group it started the command in. Under `flm watch`, `flm render` and `flm check`,
-//! the program therefore handles these four signals: it stops the programs that the service
-//! is running, with the programs each one started ([`stop_running_programs`]), and then ends
-//! by the signal received, as a program that does not handle it ends. A calling shell thus
+//! to the group it started the command in. Under the commands that build documents, such as
+//! `flm render`, the program therefore handles these four signals: it stops the programs that
+//! the service is running, with the programs each one started ([`stop_running_programs`]), and
+//! then ends by the signal received, as a program that does not handle it ends. A calling shell thus
 //! sees a command that the signal ended: it reports 128 plus the signal's number (130 for
 //! Ctrl+C), and a script stops there. `flm watch` ends on the interrupt with the status 0
 //! instead. A signal that the program's parent left ignored stays ignored: `nohup` ignores
@@ -30,7 +30,7 @@ use flm_host::host_programs::stop_running_programs;
 pub(crate) enum OnInterrupt {
     /// With the exit status 0, as `flm watch` ends.
     ExitDone,
-    /// By the signal, as `flm render` and `flm check` end.
+    /// By the signal, as `flm render` ends.
     EndBySignal,
 }
 

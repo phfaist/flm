@@ -5,18 +5,16 @@
 //! `mathml` mode; and its cache of typeset formulas, kept on disk under the build folder
 //! from one preparation to the next.
 
-#![cfg(feature = "js")]
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flm_core::progress::Scope;
 use flm_host::cache::CacheHost;
 use flm_host::cache::cachette::{DiscardReports, Manager, ManagerSettings, SystemClock};
+use flm_host::extensions::ExtensionFolder;
 use flm_host::files::DiskFiles;
 use flm_host::files::system::from_system;
 use flm_host::output::{MemorySink, Sink};
-use flm_host::packages::ExtensionFolder;
 use flm_host::session::{Input, Request, build, prepare};
 
 /// The workspace's folder of extensions.

@@ -7,8 +7,8 @@
 //! on HTML the stylesheets, the scripts, the title and the language), which
 //! the backend writes once into the table `flm.output.<backend>.regions`
 //! ([`Regions`]). The entry artifact is the artifact that represents the
-//! output as a whole: the HTML page, the printed text, the recomposed LaTeX
-//! document ([`ArtifactSet`]).
+//! output as a whole: the HTML page, the printed text, the rendered or the
+//! recomposed LaTeX document ([`ArtifactSet`]).
 //!
 //! The backend's final stage assembles the entry artifact from those regions,
 //! in a layout of the backend's own, and publishes the result as the output's
@@ -30,13 +30,13 @@
 //!
 //! | Name | What the region holds | Backends |
 //! |---|---|---|
-//! | [`CONTENT`] | the document's content: every tree in document order; a tree placed inside another tree is written where it is placed | every backend (the text backend writes its pieces inside this region too) |
-//! | a piece's name | that piece, as the backend writes it | HTML, recomposed LaTeX |
+//! | [`CONTENT`] | the document's content: every tree of the content ([`content_trees`](crate::stdlib::backends::pieces::content_trees)) in document order; a tree placed inside another tree is written where it is placed | every backend (the text backend writes its pieces inside this region too) |
+//! | a piece's name | that piece, as the backend writes it: a piece that is a value, or the own tree of a piece that is a tree of the document; a piece that an author places with a command is written in [`CONTENT`] instead | HTML, rendered LaTeX, recomposed LaTeX |
 //! | [`STYLES`] | the stylesheets the document requires, one part per HTML element (`<style>` or `<link>`) | HTML |
 //! | [`SCRIPTS`] | the scripts the document requires, one part per `<script>` element | HTML |
 //! | [`TITLE`] | the words of the page's title: the document's title, else the title the HTML render options ([`HtmlRenderOptions`](crate::stdlib::backends::html::HtmlRenderOptions)) give | HTML |
 //! | [`LANG`] | the page's language tag, when the HTML render options give a language; absent otherwise | HTML |
-//! | [`STYLE_PACKAGE`] | the package name of the style file, when the output has a style file | recomposed LaTeX |
+//! | [`STYLE_PACKAGE`] | the package name of the style file, when the output has a style file | rendered LaTeX, recomposed LaTeX |
 //!
 //! # Which outputs are made of regions
 //!

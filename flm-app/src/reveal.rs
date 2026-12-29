@@ -25,6 +25,11 @@ pub struct Ground {
 /// updates window: the values of `--background` in `pages/base.css` (a test compares them).
 pub const OWN_PAGES: Ground = Ground { light: Color(0xf7, 0xf6, 0xf4, 0xff), dark: Color(0x1e, 0x1d, 0x1c, 0xff) };
 
+/// The color of the background of the tools page in the theme of the system, the values of
+/// `--page` in `tools.css` (a test compares them): the ground of a document's window and of
+/// the Preferences window.
+pub const TOOLS_PAGE: Ground = Ground { light: Color(0xff, 0xff, 0xff, 0xff), dark: Color(0x15, 0x18, 0x1b, 0xff) };
+
 /// Returns `builder` with its window hidden until the event `event` of the first load of its
 /// page: the window then takes its color of `ground`, shows, and gets the focus, and `shown`
 /// is called.
@@ -66,5 +71,12 @@ mod tests {
         let values: Vec<_> = include_str!("../pages/base.css").lines().filter_map(|line| line.trim().strip_prefix("--background: ")).collect();
         let expected = [OWN_PAGES.light, OWN_PAGES.dark].map(|Color(red, green, blue, _)| format!("#{red:02x}{green:02x}{blue:02x};"));
         assert_eq!(values, expected);
+    }
+
+    #[test]
+    fn a_window_of_the_tools_page_has_the_colors_of_its_background() {
+        let values = include_str!("../../npm/flm-watchclient/src/tools/tools.css").lines().find_map(|line| line.trim().strip_prefix("--page: "));
+        let [light, dark] = [TOOLS_PAGE.light, TOOLS_PAGE.dark].map(|Color(red, green, blue, _)| format!("#{red:02x}{green:02x}{blue:02x}"));
+        assert_eq!(values, Some(format!("light-dark({light}, {dark});").as_str()));
     }
 }

@@ -11,16 +11,20 @@
 //!    `flm.lowered.text`.
 //! 2. The **pieces stage** `flm.text.pieces`
 //!    ([`PiecesStage`](crate::stdlib::backends::pieces::PiecesStage) for
-//!    `text`) lowers the [pieces](crate::core::piece) the render places
-//!    (document-level values such as a list of notes) into
-//!    `flm.lowered.text.pieces`.
+//!    `text`) writes the [pieces](crate::core::piece) the render places,
+//!    lowered, into `flm.lowered.text.pieces`: it lowers a piece that is a
+//!    value, such as the title, and takes a piece that is a tree of the
+//!    document, such as a list of notes, from the lowered trees.
 //! 3. The **emit stage** `flm.text.emit` ([`TextEmitStage`]) prints the pieces
-//!    placed before the content, every tree of the run in document order and
-//!    the pieces placed after the content, one blank line between any two of
-//!    them, and writes one [`TextOutput`] into `flm.output.text`. A tree placed
+//!    placed before the content, every tree of the content
+//!    ([`content_trees_outside_pieces`]) in document order and the pieces placed after the
+//!    content, one blank line between any two of them, and writes one
+//!    [`TextOutput`] into `flm.output.text`. A tree placed
 //!    inside another tree (at a `flm.pres.subtree` node) is printed at that
 //!    node, so a wrapped line continues across the boundary between the two
-//!    trees. The stage has `Document` scope ([`Scope::Document`]): the runner
+//!    trees. A tree that the own tree of a piece places
+//!    is therefore printed inside that piece, and
+//!    nowhere when the render leaves the piece out. The stage has `Document` scope ([`Scope::Document`]): the runner
 //!    calls it once for the whole run rather than once per tree, because the
 //!    printed text is one document.
 //! 4. The **regions stage** `flm.text.regions` ([`TextRegionsStage`]) writes
@@ -51,7 +55,6 @@ use std::sync::Arc;
 
 use techy::error::Diagnostic;
 
-use crate::model::addr::TreeId;
 use crate::core::artifact::{Artifact, ArtifactId, ArtifactSet};
 use crate::core::region::{CONTENT, Region, Regions};
 use crate::model::names::BackendName;
@@ -62,7 +65,9 @@ use crate::core::data::store::StageOut;
 use crate::core::data::table::TableName;
 use crate::lang::{nowhere, FlmOrigin};
 use crate::stdlib::backends::lowering::lowered_table;
-use crate::stdlib::backends::pieces::{LoweredPieces, lowered_pieces_table};
+use crate::stdlib::backends::pieces::{
+    LoweredPieces, PieceTrees, TREES, content_trees_outside_pieces, lowered_pieces_table,
+};
 use crate::stdlib::backends::pres::{self, I48F16, Length, LengthUnit};
 
 use super::emit::{NOWHERE_LABEL, TEXT_OUTPUT, TextOutput, emit};
@@ -376,8 +381,12 @@ fn stage_failed(out: &mut StageOut<'_>, stage: &str, detail: impl ToString) {
 ///
 /// It reads the lowered-trees table `flm.lowered.text`, the lowered-pieces
 /// table `flm.lowered.text.pieces` (a plan in which no stage wrote it prints
-/// no piece) and the render options [`TextRenderOptions`], and writes
-/// `flm.output.text` ([`TEXT_OUTPUT`]). When the lowered trees are absent,
+/// no piece), the table of the trees of the pieces ([`TREES`]) and the render
+/// options [`TextRenderOptions`], and writes `flm.output.text`
+/// ([`TEXT_OUTPUT`]). It prints the trees of the content
+/// ([`content_trees_outside_pieces`]), and the own tree of a piece only as
+/// its piece, with the trees that it places printed inside it
+/// and not at the top level. When the lowered trees are absent,
 /// the stage writes nothing. When the text cannot be printed at all, the
 /// table is left absent and the reason is reported as a diagnostic.
 #[derive(Debug, Default, Clone, Copy)]
@@ -399,6 +408,7 @@ impl Stage for TextEmitStage {
         Needs::new()
             .reads(lowered_table(&backend))
             .reads(lowered_pieces_table(&backend))
+            .reads(TREES)
             .option::<TextRenderOptions>()
     }
 
@@ -420,7 +430,15 @@ impl Stage for TextEmitStage {
             Ok(options) => options,
             Err(error) => return stage_failed(out, EMIT_STAGE, error),
         };
-        let order: Vec<TreeId> = cx.trees().map(|(id, _)| id).collect();
+        let no_trees = PieceTrees::default();
+        let piece_trees = match cx.get(TREES) {
+            Ok(Some(piece_trees)) => piece_trees,
+            Ok(None) => &no_trees,
+            Err(error) => return stage_failed(out, EMIT_STAGE, error),
+        };
+        // A tree that a piece's own tree places is printed inside that piece,
+        // or nowhere when the render leaves the piece out.
+        let order = content_trees_outside_pieces(cx, piece_trees, trees);
         let emitted = emit(trees, &order, pieces, options);
         for diagnostic in emitted.diags {
             out.diags.push(diagnostic);

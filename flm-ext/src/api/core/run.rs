@@ -4,6 +4,7 @@ use flm_core::model::addr::NodeAddr;
 use serde_json::Value;
 
 use crate::api::core::data::table::TableValue;
+use crate::api::core::registry::FlmRegistry;
 use crate::api::core::stage::Scope;
 use crate::api::host::HostHandle;
 use crate::api::progress::ProgressScope;
@@ -15,7 +16,7 @@ use crate::sealed::{RewriteCxCore, StageCxCore};
 /// reads — its scope, the document's trees, the tables it declared it reads.
 ///
 /// What differs: the methods below, and nothing else (the document, the
-/// registry, the plan and positions have no façade yet); a service slot is
+/// plan and positions have no façade yet); a service slot is
 /// read by its name ([`service`](StageCx::service),
 /// [`services`](StageCx::services)), and [`host`](StageCx::host), which has no
 /// counterpart, lends a host service. A tree id
@@ -59,10 +60,12 @@ pub trait StageCx: StageCxCore {
     /// Mirrors [`StageCx::addr`](flm_core::core::run::StageCx::addr): the
     /// address of `node`, by which computed data about the node is keyed.
     ///
-    /// The address is valid in a document's trees and in a value copy (a
-    /// synthesized tree this stage call has brought up to date, as value
-    /// catch-up runs a stage over a copy); `None` when the node belongs to
-    /// neither. What differs: the name (`addr_of`, as
+    /// The address is valid in a document's trees, as [`tree`](StageCx::tree)
+    /// answers them, and in a value copy (a synthesized tree this stage call has
+    /// brought up to date, as value catch-up runs a stage over a copy); `None`
+    /// when the node belongs to neither, like a node of a tree in a rewrite's
+    /// table ([`TreesTable`](crate::api::core::stage::TreesTable)), even when no
+    /// rewrite changed the content. What differs: the name (`addr_of`, as
     /// [`Lowerer::addr_of`](crate::api::core::lowering::Lowerer::addr_of));
     /// across a binding the address is data (`{"tree", "node"}`), the form
     /// that [`ExtTableRead::items_at`](crate::api::core::data::table::ExtTableRead::items_at)
@@ -77,6 +80,11 @@ pub trait StageCx: StageCxCore {
     /// output's files is answered as [`TableValue::Projection`] holding the
     /// files and the path of each (see the [module documentation of
     /// `api::core::artifact`](crate::api::core::artifact#reading-the-files-of-an-output)).
+    ///
+    /// A table that is asked by the address of a node takes an address of
+    /// [`walk`](StageCx::walk) or of [`addr_of`](StageCx::addr_of): a stage
+    /// that holds a reference node asks for its resolution as
+    /// `cx.get("flm.refs.resolutions").resolutions.site({ addr, index: 0 })`.
     ///
     /// # Errors
     ///
@@ -166,11 +174,19 @@ pub trait StageCx: StageCxCore {
     /// build was asked to stop. The per-tree calls of one stage share it.
     /// What differs: the scope as the façade [`ProgressScope`].
     fn progress(&self) -> Box<dyn ProgressScope>;
+
+    /// Mirrors [`StageCx::registry`](flm_core::core::run::StageCx::registry):
+    /// the registry of the run, which a value composed from parts takes
+    /// ([`copy_pieces_into_value`](crate::api::lang::copy::copy_pieces_into_value)).
+    /// What differs: a façade borrowing the context ([`FlmRegistry`]).
+    fn registry(&self) -> Box<dyn FlmRegistry + '_>;
 }
 
 /// Mirrors an item of [`FrozenWalk`](flm_core::core::run::FrozenWalk): a node
-/// and its address. What differs: a struct rather than a pair; the address is
-/// opaque data a handler may store and compare, and nothing takes it back yet.
+/// and its address. What differs: a struct rather than a pair; across a
+/// binding the address is data (`{"tree", "node"}`), which a handler may store
+/// and compare, and by which it asks the tables that are keyed by the address
+/// of a node ([`TableValue`]).
 /// `'t` is the lifetime of the node's tree.
 pub struct WalkEntry<'t> {
     /// The node's address.
@@ -263,10 +279,20 @@ impl Iterator for Trees {
 /// ([`RewriteStage::restage`](crate::api::core::stage::RewriteStage::restage)).
 ///
 /// What differs: the methods below, and nothing else. Left out:
-/// `registry()`, since the registry has no façade yet; `structural()`, since
-/// the structural elements' names are constants; the typed `option::<T>`,
-/// whose by-name form [`option`](RewriteCx::option) replaces it, as for
-/// [`StageCx::option`].
+/// `structural()`, since the structural elements' names are constants; the
+/// typed `option::<T>`, whose by-name form [`option`](RewriteCx::option)
+/// replaces it, as for [`StageCx::option`]; and `registry()`, since nothing
+/// that the registry serves in this interface serves a rewrite stage. The
+/// handler stages characters and copies of the nodes that it receives, so a
+/// tree composed from parts or a text parsed with the registry's language
+/// ([`copy_pieces_into_value`](crate::api::lang::copy::copy_pieces_into_value),
+/// [`heading_node`](crate::api::stdlib::features::headings::heading_node),
+/// [`parse_fragment`](crate::api::lang::parse_fragment)) has no place in its
+/// output; the heading kinds
+/// ([`heading_kinds`](crate::api::stdlib::features::headings::heading_kinds))
+/// serve a program that composes a heading; and the language's recursion
+/// guard, which `flm-core`'s rewrite stages read from the registry to rewrite
+/// a tree, is the adapter's, which drives the tree.
 ///
 /// The trait is sealed: the adapter alone implements it.
 pub trait RewriteCx: RewriteCxCore {

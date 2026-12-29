@@ -440,6 +440,25 @@ pub(crate) fn ends_with_control_word(text: &str) -> bool {
     backslashes % 2 == 1
 }
 
+/// The beginning of a call as written, before its arguments, for a writer of
+/// mathematics that walks the arguments itself. For a macro: the escape
+/// character, the name, and the whitespace after the name, which belongs to the
+/// call and not to the argument that follows it. For a special character
+/// sequence: the sequence, which is the node's name. The node of a value of a
+/// key-value argument
+/// ([`is_key_vals_value`](crate::lang::mint::is_key_vals_value)) has that form
+/// with an empty name, so nothing is written before the value.
+pub(crate) fn call_as_written(node: &NodeRef<'_, Flm>) -> String {
+    let name = node.name().unwrap_or_default();
+    match node.invocation_syntax() {
+        Some(InvocationSyntaxData::Macro { escape_char, post_space }) => {
+            format!("{escape_char}{name}{}", post_space.resolve(node.span().source()))
+        }
+        Some(InvocationSyntaxData::Specials) => String::from(name),
+        _ => format!("\\{name}"),
+    }
+}
+
 /// The recomposer of [`recompose_source`]: each node's recorded spelling, as
 /// techy's own source recomposer writes it, put together as [`SourceText`].
 struct Spelling;

@@ -4,7 +4,7 @@ The extension `flmdoc` provides the markup of documentation pages, such as the p
 the command `flm info` shows: a code span written between backticks, the constructs that
 lay out the documentation of one item (a command, an environment, a feature, …) with its
 facts, lists of named things and inline lists, the type a JSON Schema describes, and a
-link to another documentation page. The constructs are written for the `text` and `html`
+reference to another documentation page. The constructs are written for the `text` and `html`
 profiles. The extension is written in Rust against the guest client `flm_ext::guest` and
 is compiled into the `flm` program: nothing needs to be installed.
 
@@ -110,11 +110,13 @@ the item `\{` is documented with `\begin{docitem}{macro}|\{|` and `\docsignature
 ## Facts
 
 A fact that the documentation composes from structure is given as a key–value of the
-construct of the thing it describes, and `flmdoc` writes its label and its words. A value
-is document content (a link, code, an inline list, text); a value written as one group,
-`{…}`, is the group's content, so that it may hold a comma. Some keys take one word, with
-no whitespace, and a flag takes no value. A key a construct does not read, and a value a key does not accept,
-are errors at the construct.
+construct of the thing it describes, and `flmdoc` writes its label and its words. A
+value is document content (a link, code, an inline list, text). A value written as one
+group, `{…}`, is the group's content, so that it may hold a comma; only whitespace and
+comments may stand between the group and the next comma, as in
+`[declared-by={A, B}, modes=X]`. Some keys take one word, with no whitespace, and a flag
+takes no value. A key a construct does not declare is the error `flm.key-vals.unknown-key`,
+and a value a key does not accept is an error at the construct.
 
 On `docitem` and `\docentry`, written as labeled facts:
 
@@ -141,32 +143,38 @@ data), `outputs=X` (outputs: X) and `from=X` (X) in parentheses after the name; 
 On `\docparam`, in parentheses after the text: `layout=W` (laid out as `W`), `mode=W`
 (read in `W` mode), `scoped=X` (with the scoped package X available inside), `events=X`
 (read under the state event X), `kept` (content kept as written), `movable` (movable
-content), `field=X` (an argument of the field X), `default=X` (default: X), `reader=X`
-(read as X); then `repeatable` (It may be written more than once.).
+content), `additional-keys` (additional keys accepted), `field=X` (an argument of the
+field X), `default=X` (default: X), `reader=X` (read as X); then `repeatable` (It may be
+written more than once.).
 
-On `\item` of `docinlinelist`: `package` (the package …), `body` (the body of …), `argument=N` (argument N of …) or
-`argument=name` (the argument `name` of …), and `field=X` (… the field X of …), before the
-item; `writer=X` (written by X), `optional` (may be absent) and `missing` (not in the
-registry) in parentheses after it.
+On `\item` of `docinlinelist`: `package` (the package …), `body` (the body of …),
+`argument=N` (argument N of …) or `argument=name` (the argument `name` of …), and
+`field=X` (… the field X of …), before the item; `writer=X` (written by X), `optional`
+(may be absent) and `missing` (not in the registry) in parentheses after it.
 
 ## Links to other pages
 
-`\docref{path}{text}` links to another documentation page, specified by its path
-(`features/headings`, read as raw text). The address the link points at depends on the
-setting `flmdoc.link_style`, which a render request sets (`-O flmdoc.link_style=path`):
+`\docref{path}{text}` refers to another documentation page, specified by its path
+(`features/headings`, read as raw text). The path is taken as written, every space included:
+`\docref{features/literals/macros/ }{…}` refers to the page of the macro `\ `, whose path
+ends with a space. What the reference becomes depends on the setting
+`flmdoc.link_style`, which a render request sets (`-O flmdoc.link_style=path`):
 
-| `link_style` | address of `\docref{features/headings}{…}` | for |
+| `link_style` | what `\docref{features/headings}{headings}` becomes | for |
 |---|---|---|
-| `command` (the default) | `flm info features/headings` | reading the pages at a terminal |
-| `path` | `features/headings.html` | a folder of HTML pages |
+| `none` (the default) | the text and the page's path in brackets, `headings [features/headings]` | reading the pages where they have no address: a terminal, a text file |
+| `path` | a link holding the text, to the address `features/headings.html` | a folder of HTML pages |
+
+With `none`, the reference is not a link, on any backend. A reference whose text is empty shows
+the path alone, `[features/headings]`.
 
 The address `path` writes is the page's path followed by `.html`, counted from the root of
 the page tree. It is not relative to the page holding the link: it reaches the page from a
-page at the root of the tree, and not from a page in a folder below it.
+page at the root of the tree, and not from a page in a folder below it. The `text` profile
+prints it after the text, as it prints the address of every link:
+`headings <features/headings.html>`.
 
-The `text` profile prints a link's text followed by its address, as it prints every link:
-`headings <flm info features/headings>`. Any other value of `link_style` is an error,
-reported at each `\docref`.
+Any other value of `link_style` is an error, reported at each `\docref`.
 
 ## What the output holds
 
@@ -177,8 +185,10 @@ construct: `flmdoc.item`, `flmdoc.item.kind`, `flmdoc.item.name`, `flmdoc.signat
 `flmdoc.param.form`, `flmdoc.param.name`, `flmdoc.param.role`, `flmdoc.entries`,
 `flmdoc.entries.intro`, `flmdoc.entry.name`, `flmdoc.entry.summary`,
 `flmdoc.inline-list`, `flmdoc.inline-item`, `flmdoc.json-type`, `flmdoc.field.key`,
-`flmdoc.field.value`; the words of each fact are in a span of the role
-`flmdoc.fact.<key>`. The title of `docentries` is a heading. The HTML output writes each
+`flmdoc.field.value`, `flmdoc.ref`, `flmdoc.ref.path` (the path of a page and its
+brackets); the words of each fact are in a span of the role `flmdoc.fact.<key>`. Under
+`link_style=path`, a reference to a page is a link of the kind `flmdoc.page`, with no role.
+The title of `docentries` is a heading. The HTML output writes each
 role as a class (`flmdoc-item`, `flmdoc-param-role`, `flmdoc-inline--list`, …) and the
 item's kind as the attribute `data-flm-kind`; the extension ships no stylesheet. The text
 output prints the role of a parameter in parentheses, `{title} title (flm.headings.title):

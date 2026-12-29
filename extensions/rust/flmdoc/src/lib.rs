@@ -2,7 +2,7 @@
 //! `flm info` shows. It gives a document a code span written between backticks, the
 //! constructs that lay out the documentation of one item (a command, an environment, a
 //! feature, …), lists of named things and inline lists, the type a JSON Schema describes, and
-//! a link to another documentation page, each lowered to the presentation elements that the
+//! a reference to another documentation page, each lowered to the presentation elements that the
 //! `text` and `html` backends write.
 //!
 //! The extension is written against the guest client `flm_ext::guest`. The `flm` program
@@ -30,7 +30,7 @@
 //! | `\item[facts]` | `flmdoc.inline-item` | the beginning of an item, in the body of `docinlinelist` |
 //! | `\docjsontype{schema}` | `flmdoc.json-type` | the type a JSON Schema describes, in words |
 //! | `\docfield{key}{value}` | `flmdoc.field` | one labeled fact, as a paragraph |
-//! | `\docref{path}{text}` | `flmdoc.ref` | a link to another documentation page |
+//! | `\docref{path}{text}` | `flmdoc.ref` | a reference to another documentation page |
 //!
 //! A **code span** begins with a run of backticks and ends at the next run of as many
 //! backticks: `` `x` `` holds `x`, and ``` ``a`b`` ``` holds ``a`b``. Its content is raw
@@ -128,6 +128,7 @@
 //! | `events` | content: one event, or an inline list | “read under the state event X”, “events” for several |
 //! | `kept` | flag | “content kept as written” |
 //! | `movable` | flag | “movable content” |
+//! | `additional-keys` | flag | “additional keys accepted” |
 //! | `field` | content | “an argument of the field X” |
 //! | `default` | content | “default: X” |
 //! | `reader` | content | “read as X” |
@@ -150,12 +151,12 @@
 //! part that the list is; `intro` (content), a paragraph under it; `level` (a whole number
 //! from 0 to 255, 1 by default), the heading's level.
 //!
-//! A key that a construct does not read, a value that a key does not accept, a flag given a
-//! value, a key given without a value it needs, a key given without the key it is read with,
-//! a value missing a key it needs and two keys that may not be given together are each an
-//! Error at the construct (`flmdoc.unknown-key`, `flmdoc.key-value`,
-//! `flmdoc.key-dependency`; a bracket whose keys are not plain text, `flmdoc.keyvals`); the
-//! key concerned is not read, and for a value missing a key it needs, nor is that value.
+//! A value that a key does not accept, a flag given a value, a key given without a value it
+//! needs, a key given without the key it is read with, a value missing a key it needs and two
+//! keys that may not be given together are each an Error at the construct
+//! (`flmdoc.key-value`, `flmdoc.key-dependency`); the key concerned is not read, and for a
+//! value missing a key it needs, nor is that value. A key that a construct does not declare is
+//! the Error `flm.key-vals.unknown-key` of FLM.
 //!
 //! # What each command becomes
 //!
@@ -209,8 +210,12 @@
 //!   code as written;
 //! - `\docfield`: a paragraph with the key (a bold span of the role `flmdoc.field.key`),
 //!   `: `, and the value (a span of the role `flmdoc.field.value`);
-//! - `\docref`: a `flm.pres.link` of the kind `flmdoc.page` holding the text, whose address
-//!   is written from the path as the render option `link_style` says (below).
+//! - `\docref`: as the render option `link_style` says (below). The path is the argument's
+//!   text as written, every space included. By default, a span of the
+//!   role `flmdoc.ref` holding the text, a space when the text is not empty, and a span of
+//!   the role `flmdoc.ref.path` holding the path as inline code between brackets:
+//!   `headings [features/headings]`. Under `path`, a `flm.pres.link` of the kind
+//!   `flmdoc.page` holding the text.
 //!
 //! An argument read as raw text whose content is not characters (possible only where a
 //! user definition's template places one of its arguments there) is lowered as the
@@ -226,13 +231,15 @@
 //!
 //! The feature's option type `flmdoc.links`, set on a render request (`-O
 //! flmdoc.link_style=path` on the command line), holds the key `link_style`: how
-//! `\docref{features/headings}{…}` writes its address. `command` (the default) writes the
-//! command that shows the page, `flm info features/headings`; `path` writes the page's path
-//! followed by `.html`, `features/headings.html`. That address is counted from the root of
-//! the page tree, not from the page holding the link (the extension does not know the path
-//! of the page being rendered): it reaches the page from a page at the root of the tree, and
-//! not from a page in a folder below it. Any other value is the Error `flmdoc.link-style`,
-//! reported at each `\docref`, and the address is written as for `command`.
+//! `\docref{features/headings}{…}` refers to its page. `none` (the default) is for pages
+//! read where they have no address, such as a terminal or a text file: the reference is the
+//! text followed by the page's path between brackets, and is not a link. `path` is for a
+//! folder of HTML pages: the reference is a link whose address is the page's path followed by
+//! `.html`, `features/headings.html`. That address is counted from the root of the page tree,
+//! not from the page holding the link (the extension does not know the path of the page being
+//! rendered): it reaches the page from a page at the root of the tree, and not from a page in
+//! a folder below it. Any other value is the Error `flmdoc.link-style`, reported at each
+//! `\docref`, and the reference is written as for `none`.
 
 mod facts;
 mod schema;
@@ -302,11 +309,11 @@ const INLINE_LIST_BODY: &str = "flmdoc.inline-list.body";
 
 /// The option type holding the key `link_style`, set on a render request.
 const LINKS: &str = "flmdoc.links";
-/// The key of [`LINKS`] that says how `\docref` writes its address.
+/// The key of [`LINKS`] that says how `\docref` refers to its page.
 const LINK_STYLE: &str = "link_style";
-/// The value of `link_style` that writes the command showing the page (the default).
-const LINK_STYLE_COMMAND: &str = "command";
-/// The value of `link_style` that writes the path of the page's HTML file.
+/// The value of `link_style` that writes the path in brackets, with no link (the default).
+const LINK_STYLE_NONE: &str = "none";
+/// The value of `link_style` that links to the path of the page's HTML file.
 const LINK_STYLE_PATH: &str = "path";
 /// The Error reported for a value of `link_style` that is neither of the two.
 const BAD_LINK_STYLE: &str = "flmdoc.link-style";
@@ -317,7 +324,7 @@ const BAD_JSON: &str = "flmdoc.json-type";
 /// `\item` that does not stand directly in the body of `docinlinelist`.
 const BAD_INLINE_LIST: &str = "flmdoc.inline-list";
 
-/// The kind of the link `\docref` stages.
+/// The kind of the link `\docref` stages under the link style `path`.
 const PAGE_LINK_KIND: &str = "flmdoc.page";
 
 /// The title of `docparams` when its optional argument is not given.
@@ -400,18 +407,18 @@ fn settings() -> Value {
         "options": {
             LINKS: {
                 "bind": "render",
-                "docs": "How a link to another documentation page is written.",
+                "docs": "How a reference to another documentation page is written.",
                 "schema": {
                     "type": "object",
                     "properties": {
                         LINK_STYLE: {
                             "type": "string",
-                            "enum": [LINK_STYLE_COMMAND, LINK_STYLE_PATH],
-                            "default": LINK_STYLE_COMMAND,
-                            "description": "How `\\docref` writes the address of a page: `command` writes the \
-                                            command that shows the page (`flm info features/headings`), `path` \
-                                            the page's path followed by `.html`, counted from the root of the \
-                                            page tree (`features/headings.html`).",
+                            "enum": [LINK_STYLE_NONE, LINK_STYLE_PATH],
+                            "default": LINK_STYLE_NONE,
+                            "description": "How `\\docref` refers to a page: `none` writes the text followed by \
+                                            the page's path in brackets (`headings [features/headings]`), \
+                                            `path` a link to the page's path followed by `.html`, counted \
+                                            from the root of the page tree (`features/headings.html`).",
                         },
                     },
                 },
@@ -457,7 +464,7 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
             ["docitem"],
             SyntaxDef::Environment {
                 args: vec![
-                    ArgDef::named_from_code(FACTS_ARG, "[")?.docs(
+                    facts::argument(FACTS_ARG, &ITEM_FACTS).docs(
                         "The item's facts, as key–values: `anchor`, the identifier a link to the item points \
                          at, and the facts `flmdoc` writes at the end of the body.",
                     ),
@@ -508,7 +515,7 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
         ["docparam"],
         SyntaxDef::Macro {
             args: vec![
-                ArgDef::named_from_code(FACTS_ARG, "[")?
+                facts::argument(FACTS_ARG, &PARAM_FACTS)
                     .docs("The parameter's facts, as key–values, written after its text."),
                 ArgDef::named_from_code(FORM_ARG, RAW_TEXT_CODE)?
                     .docs("How the parameter is written, such as `{title}`, `[options]` or `*`."),
@@ -563,13 +570,13 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
             ["docref"],
             SyntaxDef::Macro {
                 args: vec![
-                    ArgDef::named_from_code(PATH_ARG, RAW_TEXT_CODE)?.docs("The path of the page, such as `features/headings`."),
-                    ArgDef::named_from_code(TEXT_ARG, "{")?.docs("The text of the link."),
+                    ArgDef::named_from_code(PATH_ARG, RAW_TEXT_CODE)?.docs("The path of the page, such as `features/headings`, taken as written, every space included."),
+                    ArgDef::named_from_code(TEXT_ARG, "{")?.docs("The text of the reference."),
                 ],
             },
-            element(REF, "A link to another documentation page.", BlockRole::DEFAULT)?,
+            element(REF, "A reference to another documentation page.", BlockRole::DEFAULT)?,
         )
-        .docs("Links to another documentation page, specified by its path.")?,
+        .docs("Refers to another documentation page, specified by its path.")?,
     )?;
 
     b.element(
@@ -587,7 +594,7 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
         ["docentry"],
         SyntaxDef::Macro {
             args: vec![
-                ArgDef::named_from_code(FACTS_ARG, "[")?.docs("The entry's facts, as key–values."),
+                facts::argument(FACTS_ARG, &ENTRY_FACTS).docs("The entry's facts, as key–values."),
                 ArgDef::named_from_code(NAME_ARG, "{")?
                     .docs("The name of the listed thing, usually a link to its page; it may be empty."),
                 ArgDef::named_from_code(SUMMARY_ARG, "{")?.docs("The summary of the listed thing; it may be empty."),
@@ -607,7 +614,7 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
             &owner,
             ["docentries"],
             SyntaxDef::Environment {
-                args: vec![ArgDef::named_from_code(OPTIONS_ARG, "[")?.docs(
+                args: vec![facts::argument(OPTIONS_ARG, &ENTRIES_OPTIONS).docs(
                     "The list's options, as key–values: `title`, the heading of the page's part the list is, \
                      `intro`, a paragraph under it, and `level`, the heading's level (1 by default).",
                 )],
@@ -621,7 +628,7 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
     let item = ElementDef::new(
         &owner,
         ["item"],
-        SyntaxDef::Macro { args: vec![ArgDef::named_from_code(FACTS_ARG, "[")?.docs("The item's facts, as key–values.")] },
+        SyntaxDef::Macro { args: vec![facts::argument(FACTS_ARG, &INLINE_ITEM_FACTS).docs("The item's facts, as key–values.")] },
         element(INLINE_ITEM, "The beginning of one item of an inline list.", BlockRole::DEFAULT)?,
     )
     .docs("Begins one item of the inline list: the content up to the next `\\item` or the end of the list.")?;
@@ -714,8 +721,9 @@ fn register(b: &mut FeatureBuilder, _settings: &Value) -> Result<(), ExtError> {
     rule(
         b,
         REF,
-        "Lowers a link to another documentation page, its address written as `link_style` says.",
-        &[pres::LINK],
+        "Lowers a reference to another documentation page to its text and the page's path, or to a link, as \
+         `link_style` says.",
+        &[pres::SPAN, pres::VERBATIM, pres::LINK],
         Some(LINKS),
         Arc::new(RefRule),
     )?;
@@ -1080,28 +1088,29 @@ impl Lower for FieldRule {
     }
 }
 
-/// How `\docref` writes the address of a page, the value of `link_style`.
+/// How `\docref` refers to a page, the value of `link_style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LinkStyle {
-    /// The command that shows the page: `flm info PATH`.
-    Command,
-    /// The page's path followed by `.html`, `PATH.html`: an address counted from the root of
-    /// the page tree, not relative to the page holding the link.
+    /// The page has no address: the reference shows the page's path.
+    Unlinked,
+    /// A link to the page's path followed by `.html`, `PATH.html`: an address counted from
+    /// the root of the page tree, not relative to the page holding the link.
     Path,
 }
 
 impl LinkStyle {
-    /// The address of the page at `path`.
-    fn address(self, path: &str) -> String {
+    /// The address of the page at `path`; `None` when the page has none.
+    fn address(self, path: &str) -> Option<String> {
         match self {
-            LinkStyle::Command => format!("flm info {path}"),
-            LinkStyle::Path => format!("{path}.html"),
+            LinkStyle::Unlinked => None,
+            LinkStyle::Path => Some(format!("{path}.html")),
         }
     }
 }
 
-/// The rule of `\docref`: a link of the kind `flmdoc.page` holding the text, whose address
-/// is written from the path as `link_style` says.
+/// The rule of `\docref`: a link of the kind `flmdoc.page` holding the text where
+/// `link_style` gives the page an address; elsewhere a span of the role `flmdoc.ref` holding
+/// the text and the page's path between brackets.
 struct RefRule;
 
 impl RefRule {
@@ -1110,19 +1119,19 @@ impl RefRule {
     fn link_style(lw: &mut Lowerer) -> Result<LinkStyle, ExtError> {
         let options = lw.option(LINKS)?;
         match options.get(LINK_STYLE) {
-            None | Some(Value::Null) => Ok(LinkStyle::Command),
-            Some(Value::String(style)) if style == LINK_STYLE_COMMAND => Ok(LinkStyle::Command),
+            None | Some(Value::Null) => Ok(LinkStyle::Unlinked),
+            Some(Value::String(style)) if style == LINK_STYLE_NONE => Ok(LinkStyle::Unlinked),
             Some(Value::String(style)) if style == LINK_STYLE_PATH => Ok(LinkStyle::Path),
             Some(other) => {
                 let given = other.as_str().map_or_else(|| other.to_string(), str::to_string);
                 lw.diagnose(Diagnostic::error(
                     BAD_LINK_STYLE,
                     format!(
-                        "the setting `{FEATURE}.{LINK_STYLE}` must be `{LINK_STYLE_COMMAND}` or `{LINK_STYLE_PATH}`, \
-                         not `{given}`"
+                        "Invalid value ‘{given}’ for setting ‘{FEATURE}.{LINK_STYLE}’ (must be ‘{LINK_STYLE_NONE}’ or \
+                         ‘{LINK_STYLE_PATH}’)"
                     ),
                 ))?;
-                Ok(LinkStyle::Command)
+                Ok(LinkStyle::Unlinked)
             }
         }
     }
@@ -1132,20 +1141,33 @@ impl Lower for RefRule {
     fn lower(&self, node: &Node, cx: &mut LowerCx, lw: &mut Lowerer) -> Result<Lowering, ExtError> {
         let path = raw_text(node, PATH_ARG, cx, lw)?;
         let mut content = lowered_argument(node, TEXT_ARG, cx, lw)?;
-        match path {
-            RawText::Chars(path) => {
-                let href = RefRule::link_style(lw)?.address(path.trim());
-                let payload = json!({ "href": href, "kind": PAGE_LINK_KIND });
-                Ok(Lowering::Emit(vec![lw.pres(cx, pres::LINK, &payload, content.into())?].into()))
-            }
-            // A path that is not characters has no address: the text is shown, then the
+        let path = match path {
+            RawText::Chars(path) => path,
+            // A path that is not characters identifies no page: the text is shown, then the
             // path's source text.
             RawText::Lowered(nodes) => {
                 content.extend(text(cx, lw, " ")?);
                 content.extend(nodes);
-                Ok(Lowering::Emit(content.into()))
+                return Ok(Lowering::Emit(content.into()));
             }
-        }
+        };
+        let reference = match RefRule::link_style(lw)?.address(&path) {
+            Some(href) => {
+                let payload = json!({ "href": href, "kind": PAGE_LINK_KIND });
+                lw.pres(cx, pres::LINK, &payload, content.into())?
+            }
+            None => {
+                if !content.is_empty() {
+                    content.extend(text(cx, lw, " ")?);
+                }
+                let mut shown_path = text(cx, lw, "[")?;
+                shown_path.push(code(cx, lw, &path, "inline")?);
+                shown_path.extend(text(cx, lw, "]")?);
+                content.push(span(cx, lw, &format!("{REF}.path"), None, shown_path)?);
+                span(cx, lw, REF, None, content)?
+            }
+        };
+        Ok(Lowering::Emit(vec![reference].into()))
     }
 }
 
@@ -1162,11 +1184,15 @@ const ANY_WORD: &[&str] = &[];
 
 /// The keys of who declared an item, read on `docitem` and `\docentry`.
 const DECLARED_KEYS: [Key; 5] = [
-    key("declared-by", Accepts::Content),
-    key("declarer", Accepts::Word(DECLARERS)),
-    key("within", Accepts::Content),
-    key("switched-off", Accepts::Content),
-    key("page", Accepts::Content),
+    key("declared-by", Accepts::Content, "What declares it, such as a link to a feature."),
+    key(
+        "declarer",
+        Accepts::Word(DECLARERS),
+        "What `declared-by` names: `feature` (the default), `language`, `program`, `package` or `data`.",
+    ),
+    key("within", Accepts::Content, "The scoped package that holds it, with `declared-by`."),
+    key("switched-off", Accepts::Content, "Where its feature is switched off, with `declared-by`."),
+    key("page", Accepts::Content, "A page to see, with `declared-by`."),
 ];
 /// The keys read only with `declared-by`.
 const DECLARED_COMPANIONS: [Companion; 4] = [
@@ -1185,21 +1211,29 @@ const EXTENSION_COMPANION: Companion = Companion { key: "extension", with: "orig
 
 /// The keys of `docitem`.
 const ITEM_KEYS: &[Key] = &[
-    key("anchor", Accepts::Word(ANY_WORD)),
+    key("anchor", Accepts::Word(ANY_WORD), "The identifier a link to the item points at."),
     DECLARED_KEYS[0],
     DECLARED_KEYS[1],
     DECLARED_KEYS[2],
     DECLARED_KEYS[3],
     DECLARED_KEYS[4],
-    key("modes", Accepts::Content),
-    key("places", Accepts::Content),
-    key("origin", Accepts::Word(ORIGINS)),
-    key("extension", Accepts::Content),
-    key("plan", Accepts::Word(PLAN_STATUSES)),
-    key("workflow", Accepts::Content),
-    key("batch", Accepts::Number(None)),
-    key("by", Accepts::Content),
-    key("over", Accepts::Content),
+    key("modes", Accepts::Content, "The mode it is available in, or an inline list of modes."),
+    key("places", Accepts::Content, "An inline list of the places it is available in."),
+    key("origin", Accepts::Word(ORIGINS), "Where the package comes from: `compiled`, `extension` or `bundled`."),
+    key(
+        "extension",
+        Accepts::Content,
+        "The extension that the package comes from, with `origin=extension` or `origin=bundled`.",
+    ),
+    key(
+        "plan",
+        Accepts::Word(PLAN_STATUSES),
+        "The stage's status in a plan: `scheduled`, `ruled-out` or `not-scheduled`.",
+    ),
+    key("workflow", Accepts::Content, "The workflow whose plan it is, with `plan`."),
+    key("batch", Accepts::Number(None), "The number of the batch that holds the stage, with `plan=scheduled`."),
+    key("by", Accepts::Content, "The stage that rules this one out, with `over`."),
+    key("over", Accepts::Content, "What the stage given by the key `by` provides as well."),
 ];
 /// The facts of `docitem`.
 const ITEM_FACTS: Vocabulary = Vocabulary {
@@ -1227,22 +1261,26 @@ const ENTRY_KEYS: &[Key] = &[
     DECLARED_KEYS[2],
     DECLARED_KEYS[3],
     DECLARED_KEYS[4],
-    key("modes", Accepts::Content),
-    key("places", Accepts::Content),
-    key("origin", Accepts::Word(ORIGINS)),
-    key("extension", Accepts::Content),
-    key("owner", Accepts::Content),
-    key("data", Accepts::Nothing),
-    key("outputs", Accepts::Content),
-    key("from", Accepts::Content),
-    key("absent", Accepts::Nothing),
-    key("by", Accepts::Content),
-    key("over", Accepts::Content),
-    key("profile", Accepts::Content),
-    key("rule", Accepts::Content),
-    key("written", Accepts::Content),
-    key("unwritten", Accepts::Nothing),
-    key("aspects", Accepts::Content),
+    key("modes", Accepts::Content, "The mode it is available in, or an inline list of modes."),
+    key("places", Accepts::Content, "An inline list of the places it is available in."),
+    key("origin", Accepts::Word(ORIGINS), "Where the package comes from: `compiled`, `extension` or `bundled`."),
+    key(
+        "extension",
+        Accepts::Content,
+        "The extension that the package comes from, with `origin=extension` or `origin=bundled`.",
+    ),
+    key("owner", Accepts::Content, "The feature that declares it."),
+    key("data", Accepts::Nothing, "It is given as data."),
+    key("outputs", Accepts::Content, "Its outputs."),
+    key("from", Accepts::Content, "Where it was set."),
+    key("absent", Accepts::Nothing, "It does not exist."),
+    key("by", Accepts::Content, "The stage that rules this one out, with `over`."),
+    key("over", Accepts::Content, "What the stage given by the key `by` provides as well."),
+    key("profile", Accepts::Content, "The profile it provides."),
+    key("rule", Accepts::Content, "The lowering rule chosen for it."),
+    key("written", Accepts::Content, "The commands that write this value."),
+    key("unwritten", Accepts::Nothing, "No command writes this value."),
+    key("aspects", Accepts::Content, "Its aspects."),
 ];
 /// The facts of `\docentry`.
 const ENTRY_FACTS: Vocabulary = Vocabulary {
@@ -1265,16 +1303,17 @@ const ENTRY_FACTS: Vocabulary = Vocabulary {
 const PARAM_FACTS: Vocabulary = Vocabulary {
     construct: "\\docparam",
     keys: &[
-        key("layout", Accepts::Word(ANY_WORD)),
-        key("mode", Accepts::Word(ANY_WORD)),
-        key("scoped", Accepts::Content),
-        key("events", Accepts::Content),
-        key("kept", Accepts::Nothing),
-        key("movable", Accepts::Nothing),
-        key("field", Accepts::Content),
-        key("default", Accepts::Content),
-        key("reader", Accepts::Content),
-        key("repeatable", Accepts::Nothing),
+        key("layout", Accepts::Word(ANY_WORD), "How the content is laid out, one word."),
+        key("mode", Accepts::Word(ANY_WORD), "The mode the content is read in, one word."),
+        key("scoped", Accepts::Content, "The scoped package available inside, or an inline list of packages."),
+        key("events", Accepts::Content, "The state event the content is read under, or an inline list of events."),
+        key("kept", Accepts::Nothing, "The content is kept as written."),
+        key("movable", Accepts::Nothing, "The content is movable."),
+        key("additional-keys", Accepts::Nothing, "The parameter accepts other keys than those that it declares."),
+        key("field", Accepts::Content, "The field that the parameter is an argument of."),
+        key("default", Accepts::Content, "The default value."),
+        key("reader", Accepts::Content, "What the content is read as."),
+        key("repeatable", Accepts::Nothing, "The parameter may be written more than once."),
     ],
     companions: &[],
     required: &[],
@@ -1285,13 +1324,17 @@ const PARAM_FACTS: Vocabulary = Vocabulary {
 const INLINE_ITEM_FACTS: Vocabulary = Vocabulary {
     construct: "\\item",
     keys: &[
-        key("package", Accepts::Nothing),
-        key("writer", Accepts::Content),
-        key("optional", Accepts::Nothing),
-        key("missing", Accepts::Nothing),
-        key("body", Accepts::Nothing),
-        key("argument", Accepts::Word(ANY_WORD)),
-        key("field", Accepts::Content),
+        key("package", Accepts::Nothing, "The item is a package."),
+        key("writer", Accepts::Content, "What writes the item."),
+        key("optional", Accepts::Nothing, "The item may be absent."),
+        key("missing", Accepts::Nothing, "The item is not in the registry."),
+        key("body", Accepts::Nothing, "The item is a place: the body of the command it names."),
+        key(
+            "argument",
+            Accepts::Word(ANY_WORD),
+            "The item is a place: this argument of the command it names, by its position or its name.",
+        ),
+        key("field", Accepts::Content, "The field that holds what the item names."),
     ],
     companions: &[],
     required: &[],
@@ -1304,7 +1347,15 @@ const LEVEL_MAX: u32 = 255;
 /// The options of `docentries`.
 const ENTRIES_OPTIONS: Vocabulary = Vocabulary {
     construct: "docentries",
-    keys: &[key("title", Accepts::Content), key("intro", Accepts::Content), key("level", Accepts::Number(Some(LEVEL_MAX)))],
+    keys: &[
+        key("title", Accepts::Content, "The heading of the page's part that the list is."),
+        key("intro", Accepts::Content, "A paragraph under the title."),
+        key(
+            "level",
+            Accepts::Number(Some(LEVEL_MAX)),
+            "The heading's level, a whole number from 0 to 255; 1 by default.",
+        ),
+    ],
     companions: &[],
     required: &[],
     exclusive: &[],
@@ -1443,14 +1494,14 @@ impl Lower for EntriesRule {
         let options = facts::read(node, OPTIONS_ARG, &ENTRIES_OPTIONS, lw)?;
         let mut content = Vec::new();
         if let Some(title) = options.content("title") {
-            let title = words::lower_pieces(cx, lw, title)?;
+            let title = lw.lower_nodes(cx, title)?.to_vec()?;
             // A level that was read is a whole number from 0 to `LEVEL_MAX`.
             let level = options.word("level").and_then(|level| level.parse::<u8>().ok()).unwrap_or(1);
             let payload = json!({ "name": ENTRIES, "level": level, "in_toc": false });
             content.push(lw.pres(cx, pres::BLOCK_HEADING, &payload, title.into())?);
         }
         if let Some(intro) = options.content("intro") {
-            let intro = words::lower_pieces(cx, lw, intro)?;
+            let intro = lw.lower_nodes(cx, intro)?.to_vec()?;
             let intro = span(cx, lw, &format!("{ENTRIES}.intro"), None, intro)?;
             content.push(par(cx, lw, vec![intro])?);
         }
@@ -1494,7 +1545,7 @@ impl Lower for EntryRule {
         let mut rest = Vec::new();
         let mut before = Before::Nothing;
         if let Some(rule) = facts.content("rule") {
-            let rule = words::lower_pieces(cx, lw, rule)?;
+            let rule = lw.lower_nodes(cx, rule)?.to_vec()?;
             rest.push(span(cx, lw, "flmdoc.fact.rule", None, rule)?);
             before = Before::Text { ends_sentence: false };
         }
@@ -1657,7 +1708,7 @@ mod tests {
 
     #[test]
     fn the_address_of_a_page_follows_the_link_style() {
-        assert_eq!(LinkStyle::Command.address("features/headings"), "flm info features/headings");
-        assert_eq!(LinkStyle::Path.address("features/headings"), "features/headings.html");
+        assert_eq!(LinkStyle::Unlinked.address("features/headings"), None);
+        assert_eq!(LinkStyle::Path.address("features/headings").as_deref(), Some("features/headings.html"));
     }
 }

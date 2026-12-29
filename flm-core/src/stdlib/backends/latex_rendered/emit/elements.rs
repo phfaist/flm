@@ -2,12 +2,39 @@
 //! tables of cells, lines, verbatim text, images, links, the three marks,
 //! decorations and placed trees.
 
+use crate::stdlib::features::headings::{TITLE_ROLE, numbers::NUMBER_ROLE};
+
 use super::*;
+
+/// The plain text of a heading's alternate title: its characters, every run of
+/// white space one space, as a piece's words are computed.
+///
+/// Where the span of the number is directly followed by the span of the title,
+/// as the lowering rule
+/// [`PARTS_RULE`](crate::stdlib::features::headings::PARTS_RULE) writes them,
+/// one space stands between the two: the page layout separates them where the
+/// title is typeset, and plain text has no layout.
+fn plain_title(alternate: &[NodeRef<'_, Flm>]) -> String {
+    let has_role = |node: &NodeRef<'_, Flm>, role: &str| {
+        payload_of::<SpanPayload>(node)
+            .and_then(|payload| payload.role.as_ref())
+            .is_some_and(|name| name.as_str() == role)
+    };
+    let mut text = String::new();
+    let mut after_number = false;
+    for node in alternate {
+        if after_number && has_role(node, TITLE_ROLE) {
+            text.push(' ');
+        }
+        text.push_str(&plain_text([*node]));
+        after_number = has_role(node, NUMBER_ROLE);
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 impl Emitter<'_> {
     /// The keys of a heading: kind, level, toc, anchor, number, the plain
-    /// text of the alternate title (its characters, every run of white space
-    /// one space, as a piece's words are computed), and the alternate title,
+    /// text of the alternate title ([`plain_title`]), and the alternate title,
     /// the content of the heading's `alternate` slot, where it has one that is
     /// not empty.
     pub(super) fn heading_values<'t>(node: &NodeRef<'t, Flm>) -> Vec<(&'static str, KeyValue<'t>)> {
@@ -25,8 +52,7 @@ impl Emitter<'_> {
         }
         let alternate: Vec<NodeRef<'t, Flm>> =
             slot_named(node, pres::ALTERNATE_SLOT).map(|slice| slice.iter().collect()).unwrap_or_default();
-        let plain = plain_text(alternate.iter().copied()).split_whitespace().collect::<Vec<_>>().join(" ");
-        values.push(("plain", KeyValue::Text(plain)));
+        values.push(("plain", KeyValue::Text(plain_title(&alternate))));
         if !alternate.is_empty() {
             values.push(("alternate", KeyValue::Content(alternate)));
         }

@@ -32,10 +32,11 @@
 //!   fields and accepts the configuration's
 //!   [`label_types`](super::TheoremsConfig::label_types). It counts in its
 //!   class's counter and is shown in its kind's counter style
-//!   ([`numbers`](super::numbers)). Its anchor is the environment's name and
-//!   its number, `lemma-4` (`lemma-2-3` in a document that numbers theorems
-//!   within sections); where the document did not number it, its anchor is
-//!   formed from its first label ([`AnchorPolicy::FromValue`]).
+//!   ([`numbers`](super::numbers)). Its anchor is formed from its first
+//!   label, `lem-key` for `\label{lem:key}`. The anchor of a theorem without
+//!   a label is the environment's name and its number, `lemma-4` (`lemma-2-3`
+//!   in a document that numbers theorems within sections)
+//!   ([`AnchorPolicy::FromValue`]).
 //! - A theorem of an **unnumbered** kind, such as a proof, is numbered by
 //!   nothing and accepts no label. A `\label` on a proof is reported by the
 //!   references feature as `flm.refs.label-type-not-accepted` (with the
@@ -204,7 +205,7 @@ pub enum TitleReading {
     /// whether it is a back-reference is not known until the
     /// template is called. It declares no reference site, and the theorem's
     /// rules return
-    /// [`LowerError::PlaceholderCharacters`](crate::core::lowering::LowerError::PlaceholderCharacters),
+    /// [`LowerError::NeedsUseSite`](crate::core::lowering::LowerError::NeedsUseSite),
     /// so that each use site of the definition is expanded instead.
     Unknown,
 }
@@ -302,7 +303,8 @@ pub fn has_noproofref(node: &NodeRef<'_, Flm>) -> bool {
 
 /// One reference point per theorem, carrying the theorem's labels. For a
 /// numbered kind, the point is numbered in its class's counter, shown in the
-/// kind's counter style and anchored on its number. For an unnumbered kind,
+/// kind's counter style and anchored on its first label, or on its number
+/// where it has no label. For an unnumbered kind,
 /// the point is numbered by nothing and accepts no label.
 impl Referenceable for TheoremElement {
     fn points(&self, node: &NodeRef<'_, Flm>) -> Vec<RefPoint> {

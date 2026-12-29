@@ -37,11 +37,13 @@ use common::stdlib::{UNCHECKED_OUTPUT, assert_only_unchecked_output, identifiers
 
 /// The user definitions of these tests: `\arxiv{k}` for `\cite{arxiv:#1}`, a
 /// placeholder among the keys; `\seethm{n}` for `\cite[see #1]{knuth_84}`, a
-/// placeholder in the note alone; `\knuth` for `\cite{knuth_84}`, none.
+/// placeholder in the note alone; `\mycite{k}` for `\cite{#1}`, a whole key;
+/// `\knuth` for `\cite{knuth_84}`, none.
 fn userdefs() -> UserdefsConfig {
     UserdefsConfig::new()
         .definition(Definition::macro_("arxiv", vec![ArgDef::mandatory("key")]).content("\\cite{arxiv:#1}"))
         .definition(Definition::macro_("seethm", vec![ArgDef::mandatory("note")]).content("\\cite[see #1]{knuth_84}"))
+        .definition(Definition::macro_("mycite", vec![ArgDef::mandatory("key")]).content("\\cite{#1}"))
         .definition(Definition::macro_("knuth", vec![]).content("\\cite{knuth_84}"))
 }
 
@@ -101,6 +103,14 @@ fn a_key_holding_braces_is_written_as_read() {
         written("text\\cite{manual:{X et al., Journal of Future Results (2034)}}"),
         "text\\flmCitePreSpace\\flmCite{manual:{X et al., Journal of Future Results (2034)}}"
     );
+}
+
+#[test]
+fn a_forwarded_key_that_holds_a_comma_is_written_as_one_key() {
+    assert_eq!(written("text\\mycite{a,b}"), "text\\flmCitePreSpace\\flmCite{{a,b}}");
+    assert_eq!(written("text\\cite{{a,b},c}"), "text\\flmCitePreSpace\\flmCite{{a,b},c}");
+    // An escaped brace opens no group, so it does not protect the comma.
+    assert_eq!(written("text\\mycite{\\{a,b\\}}"), "text\\flmCitePreSpace\\flmCite{{\\{a,b\\}}}");
 }
 
 #[test]
@@ -207,7 +217,7 @@ fn a_definition_citing_fixed_keys_or_with_a_placeholder_in_the_note_is_kept_and_
     let (style, _) = common::latex::style(&run);
     assert!(style.contains("\\providecommand\\flmUDknuth{\\flmCitePreSpace\\flmCite{knuth_84}}"), "{style}");
     assert!(
-        style.contains("\\providecommand\\flmUDseethm[1]{\\flmCitePreSpace\\flmCite[see #1]{knuth_84}}"),
+        style.contains("\\providecommand\\flmUDseethm[1]{\\flmCitePreSpace\\flmCite[{see #1}]{knuth_84}}"),
         "{style}"
     );
     assert!(style.contains(definition_piece().content.as_str()), "{style}");

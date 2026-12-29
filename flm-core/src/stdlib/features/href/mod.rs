@@ -262,12 +262,12 @@ pub(crate) enum Address {
 ///
 /// # Errors
 ///
-/// Returns [`LowerError::PlaceholderCharacters`] when the address contains a
+/// Returns [`LowerError::NeedsUseSite`] when the address contains a
 /// placeholder of a user definition's template. This happens only when the
 /// template is lowered without being expanded, which is the case on the
 /// `latex-recomposed` backend for a definition that is written as a LaTeX
 /// definition. The user-definitions feature then expands every use site of the
-/// definition ([`LowerError::PlaceholderCharacters`]).
+/// definition ([`LowerError::NeedsUseSite`]).
 pub(crate) fn read_address(node: &NodeRef<'_, Flm>) -> Result<Address, LowerError> {
     let Ok(Some(content)) = node.argument_content_nodes_named(ADDRESS_ARG) else {
         return Ok(Address::Read(String::new()));

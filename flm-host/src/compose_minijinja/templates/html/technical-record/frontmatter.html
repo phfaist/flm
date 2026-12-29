@@ -1,0 +1,49 @@
+{# The title block. The page gives the rows of the table (`table.rows`) and the names of the
+   pieces that have a place of their own here (`titleblock.own`). #}
+{% set identifier = metadata[config.record_id_field]|default(none) if config.record_id_field else none %}
+{% set identifier = identifier|string|trim if identifier is not none else "" %}
+{% set masthead = config.collection or identifier %}
+{% if masthead or table.rows or titleblock.own %}
+      <header class="record-header">
+{% if masthead %}
+        <div class="record-masthead">
+{% if config.collection %}
+          <strong>{{ config.collection }}</strong>
+{% endif %}
+{% if identifier %}
+          <span>{{ identifier }}</span>
+{% endif %}
+        </div>
+{% endif %}
+{% if "flm.metadata.title" in titleblock.own %}
+        <div class="record-title" role="heading" aria-level="1">
+{{ pieces["flm.metadata.title"].text }}
+        </div>
+{% endif %}
+{% if "flm.metadata.author" in titleblock.own %}
+{{ pieces["flm.metadata.author"].text }}
+{% endif %}
+{% if table.rows %}
+        <dl class="record-fields">
+{% for row in table.rows %}
+          <div class="record-field">
+            <dt>{{ row.label }}</dt>
+            <dd>{{ pieces[row.piece].text if row.piece is defined else row.value }}</dd>
+          </div>
+{% endfor %}
+        </dl>
+{% endif %}
+{% if "flm.metadata.abstract" in titleblock.own %}
+        <dl class="record-abstract">
+          <dt>Abstract</dt>
+          <dd>{{ pieces["flm.metadata.abstract"].text }}</dd>
+        </dl>
+{% endif %}
+{% if "flm.toc" in titleblock.own %}
+        <dl class="record-contents">
+          <dt>Contents</dt>
+          <dd>{{ pieces["flm.toc"].text }}</dd>
+        </dl>
+{% endif %}
+      </header>
+{% endif %}

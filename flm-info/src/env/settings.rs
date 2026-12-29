@@ -1,7 +1,7 @@
 //! The settings of the features ([`Environment::settings`]) and the parsing configuration
 //! ([`Environment::parsing_settings`]).
 
-use flm_core::core::settings::schema_of;
+use flm_core::core::settings::{Mark, schema_of};
 use flm_core::lang::FlmParsing;
 use flm_core::model::options::Bind;
 use serde::Serialize;
@@ -34,10 +34,11 @@ impl Environment {
                     summary: description.as_deref().map(summary_of).map(str::to_string),
                     description,
                     default: fragment.get("default").cloned(),
-                    marks: decl
-                        .mark_at(&key.name)
-                        .map(|marked| marked.marks.iter().map(|mark| mark.name().to_string()).collect())
-                        .unwrap_or_default(),
+                    marks: Mark::ALL
+                        .into_iter()
+                        .filter(|mark| decl.has_mark(&key.name, *mark))
+                        .map(|mark| mark.name().to_string())
+                        .collect(),
                     bind: key.bind,
                     #[cfg(feature = "flm-host")]
                     in_effect: in_effect.and_then(|feature| feature.keys.get(&key.name)).cloned(),

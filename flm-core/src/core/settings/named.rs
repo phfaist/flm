@@ -5,7 +5,7 @@
 //! their own name, such as the xnote kinds, the float types or the heading
 //! kinds. In data, such a list is written as a map from each entry's name to the
 //! rest of the entry, so that two sources of settings can be combined entry by
-//! entry ([`SettingsDecl::merge_entries`](super::SettingsDecl::merge_entries));
+//! entry ([`SettingsDecl::collection`](super::SettingsDecl::collection));
 //! the list keeps the order in which the map was written.
 //!
 //! - Reading: a field of this kind is read with [`deserialize`], through the
@@ -20,6 +20,20 @@
 //!   the default entries of a key merged entry by entry).
 //! - Schema: [`map_schema`] and [`require_only`] adjust the JSON Schema that
 //!   `schemars` derives for such fields and entry types.
+//!
+//! The data that an entry is read from is the entry as the sources of settings
+//! combine it ([`cascade`](super::cascade)). For a collection of records
+//! ([`Entries::Records`](super::Entries::Records)), it holds each field from
+//! the source of the highest rank that writes the field, over the feature's
+//! default entry of that name: an entry that the feature's default entries
+//! give holds every field of the default entry, and an entry that they do not
+//! give holds the fields that the sources write, alone. The readers above read
+//! that data as it is: [`read_over`] reads it over the entry that the entry
+//! type makes for the name, and an entry type read by its own `Deserialize`
+//! implementation requires of it the fields that it requires of any entry. For
+//! a collection whose entries are replaced whole
+//! ([`Entries::Whole`](super::Entries::Whole)), the data is the entry of the
+//! source of the highest rank that writes it.
 
 use std::fmt;
 use std::marker::PhantomData;

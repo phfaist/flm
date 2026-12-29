@@ -3,22 +3,27 @@
 //!
 //! A *piece* is a part of the output that a backend places before or after the
 //! document's content, such as the document's title or the bibliography
-//! ([`Piece`](crate::core::piece::Piece)). The `pieces` feature registers two
-//! things:
+//! ([`crate::core::piece`]). The `pieces` feature registers these things:
 //!
 //! - the service slot [`SLOT`] (`flm.pieces`), to which each feature that
 //!   offers a piece contributes the declaration of the piece ([`PieceDecl`]);
 //! - the settings `include` and `exclude` ([`PiecesRenderOptions`]), with which
-//!   the pieces to be placed during a render are selected.
+//!   the pieces to be placed during a render are selected;
+//! - for the pieces that are trees of the document, the service slot
+//!   [`COMMANDS_SLOT`] of the commands that place them, the assembly stage
+//!   [`ADD_TREES`](super::ADD_TREES) that adds their trees to every
+//!   document, and the stage [`FIND_TREES`](super::FIND_TREES) with the
+//!   table [`TREES`] that it writes ([`super::trees`]).
 //!
-//! The feature registers no stage and no table. Each backend that places
-//! pieces registers its own pieces stage ([`PiecesStage`](super::PiecesStage))
-//! and the table that this stage writes.
+//! Each backend that places pieces registers its own pieces stage
+//! ([`PiecesStage`](super::PiecesStage)) and the table that this stage writes.
 //!
 //! The declarations of the pieces are values contributed to a service slot
 //! ([`crate::core::services`]), and not a kind of definition in the registry.
-//! A declaration is data that the pieces stages read: a name, a table, a place
-//! and a default. The registry has nothing to check or to schedule for it.
+//! A declaration is data that the stages read: a name, the form of the piece
+//! (a table, or a piece element with the function that builds its node), a
+//! place and a default. The registry checks one thing about them: that two
+//! pieces never name one piece element ([`BuildError::PieceElementTwice`]).
 //!
 //! A registry that contains a backend with a pieces stage must also contain the
 //! `pieces` feature. Otherwise, building a plan for this backend fails with an
@@ -33,6 +38,8 @@ use crate::core::registry::{BuildError, FeatureBuilder, FeatureInfo, FlmFeature,
 use crate::core::services::Arity;
 use crate::model::names::{BackendName, Name};
 use crate::model::options::Bind;
+
+use super::trees::{COMMANDS_SLOT, FindPieceTrees, PieceCommandEntry, RegisterAddTrees, TREES};
 
 /// The name of the `pieces` feature, `pieces`.
 ///
@@ -88,10 +95,14 @@ pub const SLOT: &str = "flm.pieces";
 /// The function [`selected_pieces`] applies these rules.
 ///
 /// The option is set on the render request ([`Bind::Render`]). A piece that is
-/// not placed during a render is not built: the stage that builds the content
-/// of the piece is not scheduled in the plan. A name in `include` or `exclude`
-/// that is not the name of a piece defined in any feature is ignored, and
-/// reported as `flm.pieces.unknown-piece`
+/// a value and is not placed during a render is not built: the stage that
+/// builds the content of the piece is not scheduled in the plan. A piece that
+/// is a tree of the document and is not placed is written nowhere, but its
+/// tree remains a tree of the document. The selection does not apply to a
+/// piece that an author places with a command
+/// ([`piece_command`](super::piece_command)). A name in `include` or
+/// `exclude` that is not the name of a piece defined in any feature is
+/// ignored, and reported as `flm.pieces.unknown-piece`
 /// ([`UnknownPiece`](super::UnknownPiece)).
 ///
 /// # Examples
@@ -118,8 +129,8 @@ pub struct PiecesRenderOptions {
     /// A host sets this field from the pieces that its compose template
     /// accepts
     /// ([`select_pieces`](crate::stdlib::features::compose::select_pieces)),
-    /// so that a piece for which the template has no place is never built. This
-    /// field cannot be set as a setting.
+    /// so that a piece for which the template has no place is not placed, and
+    /// one that is a value is not built. This field cannot be set as a setting.
     #[serde(skip)]
     #[schemars(skip)]
     pub backends: BTreeMap<BackendName, BTreeSet<Name>>,
@@ -164,8 +175,8 @@ pub fn declared_pieces(registry: &FlmRegistry) -> impl Iterator<Item = &PieceDec
 /// The pieces stage of a backend calls this function with its own flag
 /// ([`PiecesStage::places_only_named`](super::PiecesStage::places_only_named)),
 /// first when the plan is built, then when the stage runs. When the plan is
-/// built, the stages that build the returned pieces are scheduled. When the
-/// stage runs, it lowers the returned pieces.
+/// built, the stages that build the returned pieces that are values are
+/// scheduled. When the stage runs, it lowers the returned pieces.
 ///
 /// In a registry without the `pieces` feature, no piece is declared, and the
 /// result is empty.
@@ -200,9 +211,9 @@ pub fn unknown_pieces(registry: &FlmRegistry, options: &PiecesRenderOptions) -> 
     named.into_iter().filter(|name| !declared.contains(name)).cloned().collect()
 }
 
-/// The `pieces` feature, which registers the service slot [`SLOT`] and the
-/// settings [`PiecesRenderOptions`] (see the [module
-/// documentation](mod@super::feature)).
+/// The `pieces` feature, which registers the service slot [`SLOT`], the
+/// settings [`PiecesRenderOptions`], and what the pieces that are trees of the
+/// document need (see the [module documentation](mod@super::feature)).
 ///
 /// Use [`feature()`] to obtain the feature as a shared value.
 #[derive(Debug, Default)]
@@ -215,7 +226,9 @@ impl FlmFeature for PiecesFeature {
              contribute the declarations of their pieces. A piece is a part of the output that a \
              backend places before or after the document's content, such as the title or the \
              bibliography. The pieces to be rendered are selected with the `include` and \
-             `exclude` settings of this feature.",
+             `exclude` settings of this feature. A piece may also be a tree of the document, \
+             which this feature adds to every document, before or after the author's text or \
+             at a command that shows it.",
         )
     }
 
@@ -231,6 +244,18 @@ impl FlmFeature for PiecesFeature {
              places before or after the document's content. A backend places two pieces with \
              the same place in the order of their declarations.",
         )?;
+        b.service_slot::<PieceCommandEntry>(
+            COMMANDS_SLOT,
+            Arity::OrderedMany,
+            "The commands that place pieces at their uses: for each, the function that says \
+             which pieces a use shows.",
+        )?;
+        b.table(
+            TREES,
+            "For each tree whose top level holds the nodes of pieces, the pieces of those nodes.",
+        )?;
+        b.stage(Arc::new(FindPieceTrees))?;
+        b.finalizer(Arc::new(RegisterAddTrees))?;
         Ok(())
     }
 }

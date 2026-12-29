@@ -23,7 +23,6 @@ use flm_core::model::options::OptionValues;
 use flm_core::stdlib::StdlibConfig;
 use flm_core::stdlib::backends::text::{self, TEXT_OUTPUT, TextOutput, TextStyle};
 use flm_core::stdlib::features::headings::{HeadingNumbering, HeadingsConfig};
-use flm_core::stdlib::features::metadata::{DocMeta, MetaText};
 
 use common::pipeline;
 
@@ -47,7 +46,7 @@ fn run_in_registry() -> Arc<FlmRegistry> {
 /// `title` when given.
 fn run(registry: &Arc<FlmRegistry>, text: &str, title: Option<&str>) -> Run {
     let options = match title {
-        Some(title) => OptionValues::new().with(DocMeta::default().title(MetaText::new(title))),
+        Some(title) => OptionValues::new().with(common::metadata::read(serde_json::json!({"title": title}))),
         None => OptionValues::new(),
     };
     let doc = pipeline::doc_with_options(registry, &[text], options);
@@ -197,7 +196,7 @@ fn a_superscript_span_gets_no_mark() {
     // there is a superscript span too.
     assert_eq!(
         styles(output),
-        [(link("#fn-1"), "¹"), (heading(1), "Footnotes"), (rule(1), "---------")]
+        [(link("#fn-1"), "¹"), (heading(0), "Footnotes"), (rule(0), "=========")]
     );
 }
 

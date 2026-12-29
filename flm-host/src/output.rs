@@ -30,7 +30,7 @@
 //! implement its own sink: for instance, the `flm` program has a sink that prints one file
 //! on standard output.
 //!
-//! The `write` feature ([`crate::stdpkg::write`]) calls [`place`] for each output of the
+//! The `write` feature ([`crate::write`]) calls [`place`] for each output of the
 //! build, and passes the files to the sink of the request
 //! ([`Request::sink`](crate::session::Request::sink)). When the files of an output cannot
 //! be placed, the `write` feature passes no file to the sink, and no output of the build
@@ -88,7 +88,7 @@ use crate::files::system::to_system;
 ///
 /// Set the naming scheme of a build in
 /// [`Request::naming`](crate::session::Request::naming). The `write` feature
-/// ([`crate::stdpkg::write`]) contributes it to the [service
+/// ([`crate::write`]) contributes it to the [service
 /// slot](flm_core::core::services) `flm.artifacts.namer`, from which the stages obtain the
 /// paths of the artifacts.
 /// [`disk_destination`] returns the naming scheme for a path given by the user.
@@ -317,7 +317,7 @@ impl ArtifactNamer for Naming {
 
 /// An `EntryNames` is a naming scheme that gives the entry artifacts of selected outputs
 /// the paths listed in a map, and computes the path of every other artifact with another
-/// naming scheme. The `write` feature ([`crate::stdpkg::write`]) uses it to apply the
+/// naming scheme. The `write` feature ([`crate::write`]) uses it to apply the
 /// setting `write.output_names`.
 ///
 /// The map `names` maps the name of an output to the path of the entry artifact of this
@@ -567,7 +567,7 @@ fn media_type_by_extension(path: &str) -> &'static str {
 /// to print a file on standard output, as the `flm` program does.
 ///
 /// Set the sink of a build in [`Request::sink`](crate::session::Request::sink). The `write`
-/// feature ([`crate::stdpkg::write`]) places the files of all outputs of the build with
+/// feature ([`crate::write`]) places the files of all outputs of the build with
 /// [`place`], and then passes them to the sink in one call to [`receive`](Sink::receive).
 /// The files of one call are a *delivery*.
 ///

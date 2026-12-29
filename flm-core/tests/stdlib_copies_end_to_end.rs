@@ -289,12 +289,12 @@ fn every_report_is_made_and_one_inside_a_copy_names_where_the_copy_is_shown() {
 
 #[test]
 fn the_inspector_is_asked_about_the_title_s_image_once_per_tree_holding_it() {
-    // Where the image is written, then in the heading's alternate title and
-    // in each copy of the title a reference shows, on text and HTML; once on
-    // the recomposed LaTeX, which lowers no copy; never by `check`, whose
-    // plan schedules no inspection.
+    // Where the image is written, then in the heading's alternate title, in
+    // its entry in the table of contents and in each copy of the title a
+    // reference shows, on text and HTML; once on the recomposed LaTeX, which
+    // lowers no copy; never by `check`, whose plan schedules no inspection.
     for (workflow, times) in
-        [(CHECK_WORKFLOW, 0), (text::WORKFLOW, 4), (html::WORKFLOW, 4), (latex_recomposed::WORKFLOW, 1)]
+        [(CHECK_WORKFLOW, 0), (text::WORKFLOW, 5), (html::WORKFLOW, 5), (latex_recomposed::WORKFLOW, 1)]
     {
         let asked = Arc::new(AtomicUsize::new(0));
         let _run = run(&registry(&asked), workflow, &RunOptions::sequential());

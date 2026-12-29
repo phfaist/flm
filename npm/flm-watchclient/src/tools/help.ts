@@ -6,10 +6,13 @@
 import { signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import type { HelpIndex } from '../shared/help';
+import type { HistoryStep } from '../shared/history';
 import type { Answer } from './requests';
 import { helpIndex } from './requests';
-import type { History } from './state/help';
-import { NO_HISTORY, currentSearch, visit } from './state/help';
+import type { Visit } from './state/help';
+import { currentSearch, sameVisit } from './state/help';
+import type { History } from './state/history';
+import { NO_HISTORY, canStep, stepped, visit } from './state/history';
 import { panel, preview } from './state/store';
 
 /** The index read, and the environment it was read for; `null` before the first reading. */
@@ -45,7 +48,7 @@ export function useHelpIndex(): Answer<HelpIndex> | null {
 
 /** What the help shows: the history of the pages and searches shown, the search's text, and whether it lists the internal names. */
 export interface HelpView {
-  history: History;
+  history: History<Visit>;
   query: string;
   internal: boolean;
 }
@@ -60,7 +63,7 @@ function openHelpTab(): void {
 /** Shows the help page at `path`, after the place shown in the history. */
 export function showPage(path: string): void {
   const view = helpView.value;
-  helpView.value = { ...view, history: visit(view.history, { page: path }), query: '' };
+  helpView.value = { ...view, history: visit(view.history, { page: path }, sameVisit), query: '' };
 }
 
 /**
@@ -69,13 +72,19 @@ export function showPage(path: string): void {
  */
 export function showResult(path: string): void {
   const view = helpView.value;
-  const history = visit(visit(view.history, { search: view.query }), { page: path });
+  const history = visit(visit(view.history, { search: view.query }, sameVisit), { page: path }, sameVisit);
   helpView.value = { ...view, history, query: '' };
 }
 
 /** Shows the place of the history `history` (after Back or Forward): a page, or a search and its results. */
-export function showVisit(history: History): void {
+function showVisit(history: History<Visit>): void {
   helpView.value = { ...helpView.value, history, query: currentSearch(history) };
+}
+
+/** Takes the step `step`, Back or Forward, along the help's history; nothing when there is no place to go to. */
+export function stepHelp(step: HistoryStep): void {
+  const { history } = helpView.value;
+  if (canStep(history, step)) showVisit(stepped(history, step));
 }
 
 /**
@@ -84,7 +93,7 @@ export function showVisit(history: History): void {
  */
 export function showFirst(path: string): void {
   const view = helpView.value;
-  if (view.history.visits.length === 0) helpView.value = { ...view, history: visit(view.history, { page: path }) };
+  if (view.history.visits.length === 0) helpView.value = { ...view, history: visit(view.history, { page: path }, sameVisit) };
 }
 
 /** Opens the Help tab on the page at `path`. */

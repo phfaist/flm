@@ -1,5 +1,6 @@
 //! The node reader: `NodeFacade` over fragments parsed with the standard
-//! package, the key-value façades and the text readers.
+//! package, the key-value lists (of a declared argument, and of content that an
+//! extension splits itself) and the text readers.
 
 mod common;
 
@@ -10,11 +11,11 @@ use flm_core::model::doc::FragmentLayout;
 use flm_core::techy::core::node::NodeTree;
 use flm_ext::adapter::node::NodeFacade;
 use flm_ext::api::core::lowering::{chars_at_lowering, spelling_at_lowering};
-use flm_ext::api::lang::copy::WrittenPiece;
-use flm_ext::api::lang::mint::Mode;
+use flm_ext::api::lang::mint::{key_vals_argument, Mode};
 use flm_ext::api::lang::rewrites::blocks::argument_holds_blocks;
+use flm_ext::api::lang::structural::KEY_VALS_VALUE;
 use flm_ext::api::lang::text::{chars_text, read_chars, CharsContent};
-use flm_ext::api::techy::extract::parse_keyval_drop_annotations;
+use flm_ext::api::techy::extract::{keyvals_argument, parse_keyval_drop_annotations, KeyValsArgument, ParsedKeyVals};
 use flm_ext::api::techy::node::{Node, NodeKindName, Span};
 use flm_ext::ExtError;
 
@@ -149,14 +150,14 @@ fn a_star_argument_reports_whether_it_was_written() {
 }
 
 #[test]
-fn key_values_are_read_from_an_optional_argument() {
-    let root = root_of("\\section[numbered=false, toc={a,b}, toc=c, bare]{Title}");
-    let section = named(&*root, "section");
-    let options = section.argument_content_nodes_named("options").expect("declared").expect("written");
+fn content_that_an_extension_splits_itself_is_read_as_key_values() {
+    let root = root_of("\\emph{numbered=false, toc={a,b}, toc=c, bare}");
+    let emph = named(&*root, "emph");
+    let options = emph.argument_content_nodes_named("content").expect("declared").expect("written");
     let list = parse_keyval_drop_annotations(&options).expect("a key-value list");
     // The list and its nodes outlive the nodes it was read from.
     drop(options);
-    drop(section);
+    drop(emph);
     drop(root);
     assert_eq!(list.len(), 4);
     assert!(!list.is_empty());
@@ -177,20 +178,97 @@ fn key_values_are_read_from_an_optional_argument() {
     assert!(list.keyval(4).is_none());
 }
 
+/// The list of the argument `argument` of `node`, a list written as such.
+fn list_of(node: &BoxNode, argument: &str) -> Box<dyn ParsedKeyVals<'static>> {
+    match key_vals_argument(&**node, argument) {
+        Ok(Some(KeyValsArgument::List(list))) => list,
+        Ok(Some(KeyValsArgument::Plain(_))) => panic!("the argument is a list, not a plain value"),
+        Ok(None) => panic!("the argument is written"),
+        Err(error) => panic!("the argument is read: {error}"),
+    }
+}
+
 #[test]
-fn the_value_of_a_key_value_entry_is_answered_as_nodes_of_the_bracket_and_text() {
-    let root = root_of("\\section[alt= Short \\emph{x} , numbered=false]{Title}");
+fn a_key_value_argument_is_read_as_nodes_of_the_document() {
+    let root = root_of("\\section[numbered=false, alt={Short, \\emph{x}}, toc=a, toc=, bare]{Title}");
     let section = named(&*root, "section");
-    let options = section.argument_content_nodes_named("options").expect("declared").expect("written");
-    let list = parse_keyval_drop_annotations(&options).expect("a key-value list");
-    let pieces = list.get("alt").expect("an entry").value_pieces().expect("a value");
-    // The characters split off the text node that holds the key, then the command, which is
-    // the node of the document: whitespace at either end dropped.
-    assert_eq!(pieces.len(), 2);
-    assert!(matches!(&pieces[0], WrittenPiece::Text(text) if text == "Short "));
-    let WrittenPiece::Node(emph) = &pieces[1] else { panic!("the command is a node") };
-    assert_eq!(emph.name().as_deref(), Some("emph"));
+    let list = list_of(&section, "options");
+    assert_eq!(list.len(), 5);
+    assert!(!list.is_empty());
+    let keys: Vec<String> = list.iter().iter().map(|entry| entry.key().expect("plain characters")).collect();
+    assert_eq!(keys, ["numbered", "alt", "toc", "toc", "bare"]);
+    let alt = list.get("alt").expect("an entry").value().expect("a value");
+    assert_eq!(alt.node().element_name(), KEY_VALS_VALUE);
+    let content = alt.content().expect("a provided value");
+    assert_eq!(chars_of(&content), [Some("Short, ".to_string()), None]);
+    // The command is the node of the document: its parents lead to the heading and to the root.
+    let emph = content.last().expect("the command");
     assert_eq!(emph.span(), named(&*root, "emph").span());
+    let parents: Vec<BoxNode> = std::iter::successors(emph.parent(), |node| node.parent()).collect();
+    assert!(parents.iter().any(|node| node.name().as_deref() == Some("section") && node.span() == section.span()));
+    assert_eq!(parents.last().map(|node| node.span()), Some(root.span()));
+    // All nodes of the value: the `=`, then the group that holds the content.
+    let all = alt.nodes().expect("a provided value");
+    assert_eq!(all.last().map(|node| node.kind()), Some(NodeKindName::Group));
+    assert_eq!(all.first().map(|node| node.span_content()).as_deref(), Some("="));
+    // `get` answers the last entry of a key, here one with an empty value.
+    let toc = list.get("toc").expect("an entry");
+    assert_eq!(toc.value().expect("a value").content().map(|content| content.len()), Some(0));
+    assert_eq!(chars_text(&list.entry(2).expect("the third entry").value().expect("a value").content().expect("written")).as_deref(), Some("a"));
+    let bare = list.entry(4).expect("the last entry");
+    assert!(bare.value().is_none());
+    assert_eq!(chars_text(&bare.key_nodes()).as_deref(), Some("bare"));
+    assert_eq!(bare.key_node().parent().map(|node| node.span()), Some(bare.node().span()));
+    assert_eq!(bare.node().parent().map(|node| node.span()), Some(list.list().span()));
+    assert!(list.get("nothing").is_none());
+    assert!(list.entry(5).is_none());
+    // The entry outlives the list, the heading and the root it was read from.
+    drop((list, section, root));
+    assert_eq!(bare.key().as_deref(), Ok("bare"));
+}
+
+#[test]
+fn a_plain_value_and_an_argument_that_is_not_written_are_told_apart_from_a_list() {
+    let root = root_of("\\begin{itemize}\\item[My \\emph{tag}] x\\item y\\end{itemize}");
+    let items: Vec<BoxNode> = root.descendants().filter(|node| node.name().as_deref() == Some("item")).collect();
+    let Ok(Some(KeyValsArgument::Plain(tag))) = key_vals_argument(&*items[0], "options") else { panic!("a plain value") };
+    assert_eq!(chars_of(&tag), [Some("My ".to_string()), None]);
+    assert_eq!(tag[1].span(), named(&*root, "emph").span());
+    assert!(matches!(key_vals_argument(&*items[1], "options"), Ok(None)));
+}
+
+#[test]
+fn the_items_of_a_comma_separated_argument_are_the_keys_of_its_entries() {
+    let root = root_of("\\ref{sec:a, sec:b}");
+    let reference = named(&*root, "ref");
+    let list = list_of(&reference, "target");
+    let items: Vec<Option<String>> = list.iter().iter().map(|entry| chars_text(&entry.key_nodes())).collect();
+    assert_eq!(items, [Some("sec:a".to_string()), Some("sec:b".to_string())]);
+    // The same list, by the position of the argument.
+    let positions = (0..4).filter(|index| {
+        reference.argument_nodes(*index).map(|nodes| nodes[0].span()) == reference.argument_nodes_named("target").expect("declared").map(|nodes| nodes[0].span())
+    });
+    let index = positions.last().expect("the argument has a position");
+    let Ok(Some(KeyValsArgument::List(by_index))) = keyvals_argument(&*reference, index) else { panic!("a list") };
+    assert_eq!(by_index.list().span(), list.list().span());
+}
+
+#[test]
+fn an_argument_that_cannot_be_read_as_a_list_is_an_error_of_its_kind() {
+    let root = root_of("\\section[\\emph{x}=1]{Title}");
+    let section = named(&*root, "section");
+    let kind = |result: Result<_, ExtError>| match result {
+        Err(ExtError::Core { kind, .. }) => kind,
+        Err(error) => panic!("an error of `flm-core`: {error}"),
+        Ok(()) => panic!("an error"),
+    };
+    assert_eq!(kind(key_vals_argument(&*section, "nothing").map(|_| ())), "access");
+    assert_eq!(kind(key_vals_argument(&*section, "title").map(|_| ())), "not-a-list");
+    assert_eq!(kind(keyvals_argument(&*section, 99).map(|_| ())), "extract");
+    // A key holding a command has no text; its nodes are read all the same.
+    let entry = list_of(&section, "options").entry(0).expect("an entry");
+    assert_eq!(kind(entry.key().map(|_| ())), "extract");
+    assert_eq!(entry.key_nodes().first().and_then(|node| node.name()).as_deref(), Some("emph"));
 }
 
 #[test]
@@ -323,22 +401,21 @@ fn a_lowered_list_node_answers_its_slots_and_a_heading_its_payload() {
         b.stage(common::double::stage(decl, Needs::new().reads("flm.lowered.text"), move |cx, _| {
             let Some(TableValue::Lowered(lowered)) = cx.get("flm.lowered.text")? else { return Ok(()) };
             let mut lines = Vec::new();
-            for (_, tree) in lowered.trees() {
-                for node in tree.root().descendants() {
-                    let element = node.element_name();
-                    if element == pres::BLOCK_HEADING {
-                        let payload = node.payload()?.unwrap_or_default();
-                        lines.push(format!("heading {} {}", payload["level"], payload["name"]));
-                    }
-                    if element == pres::LIST {
-                        let slots: Vec<String> = (0..node.slot_count())
-                            .map(|i| {
-                                let content = node.slot_content_nodes(i).unwrap_or_default();
-                                format!("{}={}", node.slot_name(i).unwrap_or_default(), text_under(&content).trim())
-                            })
-                            .collect();
-                        lines.push(format!("list {}", slots.join(" ")));
-                    }
+            let tree = lowered.tree("tree#0").expect("the author's first tree");
+            for node in tree.root().descendants() {
+                let element = node.element_name();
+                if element == pres::BLOCK_HEADING {
+                    let payload = node.payload()?.unwrap_or_default();
+                    lines.push(format!("heading {} {}", payload["level"], payload["name"]));
+                }
+                if element == pres::LIST {
+                    let slots: Vec<String> = (0..node.slot_count())
+                        .map(|i| {
+                            let content = node.slot_content_nodes(i).unwrap_or_default();
+                            format!("{}={}", node.slot_name(i).unwrap_or_default(), text_under(&content).trim())
+                        })
+                        .collect();
+                    lines.push(format!("list {}", slots.join(" ")));
                 }
             }
             seen.lock().expect("the log").extend(lines);
@@ -369,9 +446,11 @@ fn run_demanding(
     demands: &[&str],
     text: &str,
 ) -> flm_core::core::run::Run {
+    use flm_core::core::assembly::make_doc;
     use flm_core::core::plan::{Plan, PlanRequest};
     use flm_core::core::run::{Externals, Run, RunOptions};
-    use flm_core::model::doc::{Doc, DocContent};
+    use flm_core::model::doc::DocContent;
+    use flm_core::model::options::OptionValues;
     let source = Arc::new(FlmSource::new(text).with_origin(FlmOrigin::none()));
     let fragment = parse_fragment(registry.lang(), source, FragmentLayout::default(), &ParseOptions::default())
         .expect("the tree parses");
@@ -379,7 +458,7 @@ fn run_demanding(
     content.place(Arc::new(fragment));
     let request = demands.iter().fold(PlanRequest::new(), |request, demand| request.demand(*demand));
     let plan = Arc::new(Plan::build(registry, &request).expect("the plan builds"));
-    let mut run = Run::new(Arc::new(Doc::new(content)), plan, Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run
 }

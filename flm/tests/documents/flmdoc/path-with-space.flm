@@ -1,0 +1,6 @@
+---
+flm:
+  math: false
+  use: [flmdoc]
+---
+See \docref{features/literals/macros/ }{the macro}.

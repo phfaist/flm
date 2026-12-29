@@ -18,13 +18,15 @@
 //! where the float has one, is a block of role `flm.floats.float.caption`,
 //! written as a `<figcaption>` and placed last in the `<figure>` regardless of
 //! the order in the source; its one paragraph holds the number in a span of
-//! role `flm.floats.float.number`:
+//! role `flm.floats.float.number` and the caption's text in a span of role
+//! `flm.floats.float.text`. A figure written with `\label{figure:plot}`
+//! gives:
 //!
 //! ```html
-//! <figure class="flm-pres-block flm-floats-float" id="figure-1" data-flm-kind="figure numbered">
+//! <figure class="flm-pres-block flm-floats-float" id="figure-plot" data-flm-kind="figure numbered">
 //!   <div class="flm-pres-block flm-floats-float-content"><img class="flm-pres-block flm-pres-image" src="plot.png"></div>
 //!   <figcaption class="flm-pres-block flm-floats-float-caption" data-flm-kind="figure numbered">
-//!     <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;1</span>: A photo</p>
+//!     <p class="flm-pres-par"><span class="flm-pres-span flm-floats-float-number">Figure&#xA0;1</span>: <span class="flm-pres-span flm-floats-float-text">A photo</span></p>
 //!   </figcaption>
 //! </figure>
 //! ```

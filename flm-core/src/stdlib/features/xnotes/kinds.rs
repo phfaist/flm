@@ -8,11 +8,12 @@ use crate::core::registry::{BuildError, FeatureBuilder};
 use crate::lang::mint::{ElementDef, SyntaxDef};
 use crate::model::aspects::{BlockRole, BlockRoleAspect, FixedBlockRole};
 use crate::model::element::ElementSpec;
+use crate::stdlib::features::headings::ListHeading;
 use crate::stdlib::features::numbering::{
     CounterDecl, CounterStyleDecl, JoinDecl, PrefixWords, COUNTERS_SLOT, STYLES_SLOT,
 };
 
-use super::config::XnoteKind;
+use super::config::{XnoteKind, XnotePlacement};
 use super::{counter_name, list_element_name, mark_style_name, style_name, XnotesListElement, KINDS_SLOT};
 
 /// Makes every declaration that the xnote kind `kind` needs, on behalf of the
@@ -57,17 +58,34 @@ use super::{counter_name, list_element_name, mark_style_name, style_name, Xnotes
 ///   no document can write, with its element type's text (so the calling
 ///   feature gives that type no text of its own);
 /// - the table `flm.xnotes.list.<kind>` ([`piece_table`](super::piece_table))
-///   holding the list as a piece (a document-level [synthesized
-///   value](crate::guide::concepts_overview#synthesized-values) that a
-///   backend places beside the content;
-///   [`Piece`](crate::core::piece::Piece)), the stage that writes it,
-///   `flm.xnotes.build-list.<kind>` ([`ListBuilder`](super::ListBuilder)), and
-///   the piece's declaration, contributed as a peer to the `pieces` feature's
-///   service slot: placed after the content, on by default;
+///   holding the list (a document-level [synthesized
+///   value](crate::guide::concepts_overview#synthesized-values);
+///   [`Piece`](crate::core::piece::Piece)), and the stage that writes it,
+///   `flm.xnotes.build-list.<kind>` ([`ListBuilder`](super::ListBuilder));
+/// - for a kind that has a list ([`XnotePlacement::List`]): the synthesized
+///   list marker `flm.xnotes.<kind>.list-marker`
+///   ([`marker_element_name`](super::marker_element_name)), a block, with its
+///   element type's text; the declaration of the piece
+///   `flm.xnotes.list.<kind>`, contributed as a peer to the `pieces` feature's
+///   service slot: a tree of the document whose piece element is the marker,
+///   placed after the content, on by default, with the function that builds
+///   the marker for each document, using the calling feature's builder of the
+///   list; the marker's general lowering rule
+///   `flm.xnotes.<kind>.list-marker.lower.default`
+///   ([`marker_rule_name`](super::marker_rule_name)), which writes the list from the
+///   table where the marker stands, after the content or at a use of
+///   `\printxnotes`; and the marker's rule on the `latex-recomposed` backend,
+///   which writes nothing ([`MarkerLatexRule`](super::latex::MarkerLatexRule));
+/// - for a kind shown in place, which has no list, the declaration of the
+///   piece `flm.xnotes.list.<kind>` as a value read from the table, which the
+///   builder leaves empty;
+/// - the heading of the list, from the kind's four settings of a heading
+///   ([`ListHeading::declare`], which checks them when the registry is built,
+///   and compiles the title as FLM text: a title that is not valid FLM fails
+///   the build), whose document heading the list marker holds
+///   ([`document_heading`](XnoteKind::document_heading));
 /// - the list's general lowering rule `flm.xnotes.<kind>.list.lower.default`
-///   ([`ListRule`](super::ListRule)), and the kind's title, compiled as FLM
-///   text when the registry is built (a title that is not valid FLM fails the
-///   build);
+///   ([`ListRule`](super::ListRule)), which stages the title of the list;
 /// - the list's rule on the `html` backend,
 ///   `flm.xnotes.<kind>.list.lower.html`
 ///   ([`ListHtmlRule`](super::html::ListHtmlRule)), which writes the list as
@@ -113,7 +131,9 @@ use super::{counter_name, list_element_name, mark_style_name, style_name, Xnotes
 ///
 /// # Errors
 ///
-/// [`BuildError::Feature`] when the kind fails [`XnoteKind::validate`]; the
+/// [`BuildError::Feature`] when the kind fails [`XnoteKind::validate`];
+/// [`BuildError::Refused`] for a fault in the settings of the heading of the
+/// list ([`ListHeading::declare`]); the
 /// [`BuildError`] of the registry builder when a declaration is made in a
 /// [registration round](crate::core::registry::builder#the-two-registration-rounds)
 /// that does not accept it (from a finalizer, for instance).
@@ -126,9 +146,20 @@ pub fn contribute_kind(b: &mut FeatureBuilder<'_>, kind: Arc<XnoteKind>) -> Resu
         b.peer_slot::<CounterStyleDecl>(STYLES_SLOT, Arc::new(mark_style(&kind)))?;
         b.peer_slot::<CounterDecl>(COUNTERS_SLOT, Arc::new(counter(&kind)))?;
     }
-    let list = super::list::declare_list(b, &kind)?;
+    let heading = ListHeading::declare(b, kind.heading_settings())?;
+    let list = super::list::declare_list(b, &kind, &heading)?;
     super::html::declare_kind(b, &kind, list)?;
     super::latex::declare_kind(b, &kind)?;
+    // The piece of a kind that has a list is a tree of the document, which
+    // holds the kind's list marker; a kind shown in place has no list, and its
+    // piece stays a value, which its builder leaves empty.
+    match kind.placement {
+        XnotePlacement::List => {
+            super::marker::declare_marker(b, &kind, heading)?;
+            super::latex::declare_marker(b, &kind)?;
+        }
+        XnotePlacement::InPlace => super::list::declare_in_place_piece(b, &kind)?,
+    }
     let name = kind.name.clone();
     b.element(
         ElementDef::new(owner, Vec::<&str>::new(), SyntaxDef::Synthesized, list_element(kind))

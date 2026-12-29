@@ -9,6 +9,7 @@ mod common;
 
 use std::sync::Arc;
 
+use flm_core::core::assembly::make_doc;
 use flm_core::core::plan::{Plan, PlanRequest};
 use flm_core::core::registry::{BuildError, FlmRegistry};
 use flm_core::core::run::{Externals, Run, RunOptions};
@@ -17,8 +18,9 @@ use flm_core::model::aspects::{
     AcceptedRefTypes as CoreAccepted, AnchorPolicy as CoreAnchor, ContentRef as CoreContent, Label as CoreLabel,
     NumberSource as CoreNumberSource, RefPoint as CoreRefPoint,
 };
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::names::{Name, RefKind};
+use flm_core::model::options::OptionValues;
 use flm_core::stdlib::features::toc;
 use flm_core::techy::core::node::NodeTree;
 use flm_core::stdlib::backends::latex_recomposed;
@@ -30,7 +32,7 @@ use flm_ext::adapter::values::{handle_from_value, handle_to_value};
 use flm_ext::api::core::lowering::{DefaultMark, Lower, LowerCx, Lowerer, Lowering, LoweringDecl, LoweringRule};
 use flm_ext::api::lang::mint::{ArgDef, ElementDef, SyntaxDef};
 use flm_ext::api::model::aspects::{
-    AcceptedRefTypes, AnchorPolicy, ContentRef, RefPoint, Referenceable, Sectioning,
+    AcceptedRefTypes, AnchorPolicy, ContentRef, PointId, RefPoint, Referenceable, Sectioning,
 };
 use flm_ext::api::model::element::{Aspect, ElementSpec};
 use flm_ext::api::stdlib::features::refs;
@@ -192,7 +194,7 @@ fn entries(registry: &Arc<FlmRegistry>, text: &str) -> Vec<(u32, Option<CoreCont
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let plan = Plan::build(registry, &PlanRequest::new().demand(toc::ENTRIES.name())).expect("a plan");
-    let mut run = Run::new(Arc::new(Doc::new(content)), Arc::new(plan), Externals::none()).expect("a run");
+    let mut run = Run::new(Arc::new(make_doc(content, OptionValues::new(), registry)), Arc::new(plan), Externals::none()).expect("a run");
     run.execute(&RunOptions::new()).expect("the run executes");
     run.table(toc::ENTRIES)
         .expect("declared")
@@ -280,8 +282,9 @@ impl Lower for WithLabels {
     fn lower<'c>(&self, node: &'c dyn Node<'c>, cx: &'c mut dyn LowerCx, lw: &'c mut dyn Lowerer) -> Result<Lowering, ExtError> {
         let mut out = lw.lower_arg(cx, node, 0)?;
         let mut labels = Vec::new();
-        for use_ in refs::label_uses(node) {
-            labels.push(refs::stage_label(cx, lw, &use_.text, use_.label.clone())?);
+        let point = PointId { addr: lw.addr(), index: 0 };
+        for (mention, use_) in refs::label_uses(node).iter().enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &use_.text)?);
         }
         out.extend(refs::stage_label_group(cx, lw, labels, false)?);
         Ok(Lowering::Emit(out))
@@ -296,8 +299,9 @@ impl Lower for LabelsTwice {
     fn lower<'c>(&self, node: &'c dyn Node<'c>, cx: &'c mut dyn LowerCx, lw: &'c mut dyn Lowerer) -> Result<Lowering, ExtError> {
         let mut out = lw.lower_arg(cx, node, 0)?;
         let mut labels = Vec::new();
-        for use_ in refs::label_uses(node) {
-            labels.push(refs::stage_label(cx, lw, &use_.text, use_.label.clone())?);
+        let point = PointId { addr: lw.addr(), index: 0 };
+        for (mention, use_) in refs::label_uses(node).iter().enumerate() {
+            labels.push(refs::stage_label(cx, lw, point, mention, &use_.text)?);
         }
         out.extend(refs::stage_label_group(cx, lw, labels.clone(), false)?);
         let refused = refs::stage_label_group(cx, lw, labels, false).err();
@@ -556,8 +560,9 @@ fn stage_label_and_stage_label_group_through_the_dispatcher() {
             let mut emit: Vec<Value> = vec![js.call(lw, "lower_arg", json!([cx, node, 0]))?];
             let uses = js.call(&refs_module, "label_uses", json!([node]))?;
             let mut staged = Vec::new();
-            for use_ in uses.as_array().cloned().unwrap_or_default() {
-                staged.push(js.call(&refs_module, "stage_label", json!([cx, lw, use_["text"], use_["label"]]))?);
+            let point = json!({ "addr": js.call(lw, "addr", json!([]))?, "index": 0 });
+            for (mention, use_) in uses.as_array().into_iter().flatten().enumerate() {
+                staged.push(js.call(&refs_module, "stage_label", json!([cx, lw, point, mention, use_["text"]]))?);
             }
             let group = js.call(&refs_module, "stage_label_group", json!([cx, lw, staged, false]))?;
             emit.push(group);

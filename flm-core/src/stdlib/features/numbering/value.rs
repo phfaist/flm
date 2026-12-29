@@ -144,7 +144,7 @@ impl CounterValue {
 /// sub-numbers contributes each of them: `(1, 2, 3)` with no ancestor gives
 /// `1-2-3`. The text holds no counter name and no word; a caller that builds
 /// an identifier from it adds its own prefix. The refs feature builds the
-/// anchor of a point whose anchor is derived from its number in this way
+/// anchor of an unlabeled theorem, float or numbered xnote in this way
 /// ([`ANCHORS`](crate::stdlib::features::refs::ANCHORS)).
 ///
 /// The text is not the number a reader sees: it is written in decimal

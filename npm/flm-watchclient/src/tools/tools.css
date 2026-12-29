@@ -2,7 +2,9 @@
    above the status bar. The colors are custom properties, each with its light and its dark
    value. The theme of the viewer settings, the attribute `data-theme` of the root element,
    chooses the set: `light`, `dark`, or `system`, the system's. The document's frame is
-   never themed. */
+   never themed. The size of the controls of the viewer settings, the attribute
+   `data-controls-size` of the root element, scales the controls (see "the size of the
+   controls" below). */
 
 :root {
   color-scheme: light dark;
@@ -88,6 +90,38 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* --- the size of the controls ------------------------------------------------------------ */
+
+/* The factor of the size of the controls: 0.9, 1 or 1.2. CSS `zoom` applies it to each part
+   of the controls, laid out again at that size: the status bar, the panel's tab row and its
+   content, the lines above an output, the line shown in place of an output, the content of
+   the Inspect card, the help browser alone and the Preferences page. Never to the body, the
+   panel or the output views: the panel's sizes and its resize stay in the page's pixels,
+   and the output keeps its own zoom. */
+:root {
+  --controls-zoom: 1;
+}
+
+:root[data-controls-size='small'] {
+  --controls-zoom: 0.9;
+}
+
+:root[data-controls-size='large'] {
+  --controls-zoom: 1.2;
+}
+
+.flm-status,
+.flm-tab-row,
+.flm-panel-content,
+.flm-pdf-head,
+.flm-text-head,
+.flm-output-line,
+.flm-inspect-content,
+.flm-help[data-alone],
+.flm-preferences {
+  zoom: var(--controls-zoom);
 }
 
 /* An icon takes the color of the text around it. */
@@ -277,8 +311,9 @@ button:disabled {
 .flm-text .ansi-bright-cyan-bg { background: var(--ansi-bright-cyan); }
 .flm-text .ansi-bright-white-bg { background: var(--ansi-bright-white); }
 
-/* The PDF view: a line with the page read, the number of pages and the zoom, above the
-   pages, which scroll; each page is a canvas with the text layer of pdf.js above it. */
+/* The PDF view: a line with Back and Forward, the page read, the number of pages and the
+   zoom, above the pages, which scroll; each page is a canvas with the text layer of pdf.js
+   above it, and the layer of its links above that. */
 .flm-pdf-output {
   display: flex;
   flex-direction: column;
@@ -303,12 +338,14 @@ button:disabled {
   flex: 1 1 0;
 }
 
+.flm-pdf-history,
 .flm-pdf-zoom {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
+.flm-pdf-history button,
 .flm-pdf-zoom button {
   display: flex;
   padding: 4px;
@@ -318,6 +355,7 @@ button:disabled {
   cursor: pointer;
 }
 
+.flm-pdf-history button:disabled,
 .flm-pdf-zoom button:disabled {
   color: var(--pdf-head-disabled);
 }
@@ -367,6 +405,19 @@ button:disabled {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* The links of a page, above its text layer: each placed by the view in percent of the
+   page's size, drawing nothing; the text around them stays selectable. */
+.flm-pdf-page .flm-pdf-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.flm-pdf-page .flm-pdf-links a {
+  position: absolute;
+  pointer-events: auto;
 }
 
 /* The text layer, as pdf.js places it: its text is transparent, over the drawn text, and
@@ -2172,6 +2223,20 @@ button:disabled {
   font-family: var(--mono);
 }
 
+/* --- the Preferences page: the rows of the Viewer tab alone ----------------------------- */
+
+.flm-preferences {
+  height: 100%;
+  overflow: auto;
+  background: var(--panel);
+}
+
+/* The rows in a column of the width of a wide panel. */
+.flm-preferences > .flm-viewer {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
 /* --- the status bar --------------------------------------------------------------------- */
 
 .flm-status {
@@ -2199,8 +2264,8 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
-/* Edit, Export, Inspect, the problems, the shorthands of the tabs and the panel button, at
-   the right end. */
+/* The level of the zoom, Edit, Export, Inspect, the problems, the shorthands of the tabs
+   and the panel button, at the right end. */
 .flm-status-end {
   flex: none;
   margin-left: auto;
@@ -2352,9 +2417,27 @@ button:disabled {
   color: var(--disabled);
 }
 
-/* The status bar's Edit, the first of the right part, greyed out while the program does not
-   answer; then Export; then Inspect, a toggle, an icon alone, greyed out for an output that
-   is not an HTML page. */
+/* The level of the zoom of the view shown, the first of the right part: a button as
+   discreet as the build state, in the text's color under the pointer and with the
+   keyboard's focus, and with the padding and the radius of Edit. */
+.flm-zoom-level {
+  flex: none;
+  padding: 4px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.flm-zoom-level:hover,
+.flm-zoom-level:focus-visible {
+  color: var(--text);
+}
+
+/* The status bar's Edit, greyed out while the program does not answer; then Export; then
+   Inspect, a toggle, an icon alone, greyed out for an output that is not an HTML page. */
 .flm-edit,
 .flm-export-button,
 .flm-inspect {
@@ -2388,24 +2471,29 @@ button:disabled {
 
 /* --- the Inspect card ------------------------------------------------------------------ */
 
+/* The card is placed in the output view's pixels; its content takes the size of the
+   controls, and its width follows. */
 .flm-inspect-card {
   position: absolute;
   z-index: 2;
   left: 8px;
   top: 8px;
-  width: min(420px, calc(100% - 16px));
+  width: min(calc(420px * var(--controls-zoom)), calc(100% - 16px));
   max-height: calc(100% - 16px);
   overflow: auto;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
   color: var(--text);
   background: var(--page);
   border: 1px solid var(--field-border);
   border-radius: 8px;
   box-shadow: 0 6px 24px rgba(20, 24, 31, 0.16);
+}
+
+.flm-inspect-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
 }
 
 /* The card takes the focus when it opens, for Escape and the Tab key; its border shows it. */
@@ -2548,5 +2636,49 @@ button:disabled {
   .flm-dock,
   .flm-shorthands {
     display: none;
+  }
+}
+
+/* --- print ------------------------------------------------------------------------------ */
+
+/* The tools page printed: by the print key, for a text and for the line shown without an
+   output (`print.ts`), or by the browser's own command to print. The output alone shows,
+   in the light colors: no status bar, panel, resize bar, Inspect card, or line above a
+   PDF's pages. A text runs over as many pages as it takes, at its own size, as the page in
+   the frame prints at its own; the frame and the PDF view take one page each, which shows
+   what they show on the screen. */
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+  .flm-status,
+  .flm-panel,
+  .flm-resize,
+  .flm-inspect-card,
+  .flm-pdf-head {
+    display: none;
+  }
+  html,
+  body,
+  #flm-tools {
+    height: auto;
+    overflow: visible;
+  }
+  .flm-tools,
+  .flm-body,
+  .flm-text-output {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .flm-output-frame,
+  .flm-pdf-output {
+    height: 100vh;
+  }
+  /* The level of the zoom is in the element's own style, which this rule outweighs. */
+  .flm-text {
+    overflow: visible;
+    zoom: 1 !important;
   }
 }

@@ -35,7 +35,7 @@ use cachette::{Expiry, Fields, JsonlStore, NewValue, PutOptions, Record, StdFs, 
 ///   go to the manager's reporter.
 ///
 /// The key of an item in the central cache is `KIND:KEY`, the kind of its record source
-/// (`arxiv`, `doi`) and the key in the record source's spelling, so that the documents that
+/// (`arxiv`, `doi`, `hexagon`, `github`) and the key in the record source's spelling, so that the documents that
 /// register a record source under different prefixes share its items. The crate gives the
 /// store each item under its id `PREFIX:KEY`.
 pub(super) struct CitationStore {

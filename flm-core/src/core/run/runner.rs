@@ -32,11 +32,15 @@
 //!    rewrite stage of the plan, in the plan's order, each one's output feeding
 //!    the next; the trees are rewritten independently of each other. Each
 //!    rewrite stage's output for every tree is published as that rewrite
-//!    stage's own table, and the last output is the tree's frozen tree. A
-//!    rewrite stage that fails on a tree records its one Error diagnostic, and
-//!    that tree has no frozen tree: no later stage reads it, the tables of the
-//!    rewrite stages that ran before keep their version of it, and the
-//!    document's other trees are unaffected.
+//!    stage's own table. The tree's frozen tree holds the nodes of the last
+//!    output, or of the parsed tree when the plan has no rewrite stage, in a
+//!    tree object that the run makes for the tree's identifier alone: the
+//!    address of a node follows from this object
+//!    ([`StageCx::addr`](crate::core::run::StageCx::addr)). A rewrite stage
+//!    that fails on a tree records its one Error diagnostic, and that tree has
+//!    no frozen tree: no later stage reads it, the tables of the rewrite stages
+//!    that ran before keep their version of it, and the document's other trees
+//!    are unaffected.
 //!
 //!    When the rewrite stages are over, the run computes its document order
 //!    ([`crate::core::run::order`]): the document's walk applied to the frozen
@@ -115,7 +119,9 @@
 //! [`Run::diagnostics`] returns a [`DiagnosticsView`]: each fragment's parse
 //! diagnostics first, in the order in which the document's walk reaches the
 //! fragments and once per fragment however many times that fragment is placed,
-//! then the diagnostics that the run produced. [`Run::pipeline_diagnostics`]
+//! then the diagnostics of the document's assembly
+//! ([`Doc::assembly_diags`](crate::model::doc::Doc::assembly_diags)), then the
+//! diagnostics that the run produced. [`Run::pipeline_diagnostics`]
 //! returns the second part alone. The run produces its diagnostics in this
 //! order: the warnings about the preferences of the plan request that the plan
 //! could not follow ([`Plan::warnings`](crate::core::plan::Plan::warnings)), the diagnostics of
@@ -124,7 +130,7 @@
 //!
 //! [`PlacedTwice`]: crate::core::run::PlacedTwice
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -390,7 +396,9 @@ enum Phase {
 ///
 /// ```
 /// use std::sync::Arc;
-/// use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+/// use flm_core::model::doc::{DocContent, FragmentLayout};
+/// use flm_core::model::options::OptionValues;
+/// use flm_core::core::assembly::make_doc;
 /// use flm_core::core::plan::{Overrides, Plan};
 /// use flm_core::core::registry::{PackageEntry, RegistryBuilder, RegistryInputs};
 /// use flm_core::core::run::{Externals, Run, RunOptions, RunOutcome};
@@ -411,7 +419,7 @@ enum Phase {
 /// )?;
 /// let mut content = DocContent::new();
 /// content.place(Arc::new(fragment));
-/// let doc = Arc::new(Doc::new(content));
+/// let doc = Arc::new(make_doc(content, OptionValues::new(), &registry));
 ///
 /// let plan = Arc::new(Plan::for_workflow(&registry, "text", &Overrides::none())?);
 /// let mut run = Run::new(doc, plan, Externals::none())?;
@@ -659,6 +667,11 @@ impl Run {
     /// Returns the frozen tree of one of the document's trees: what the tree
     /// became after the last rewrite stage.
     ///
+    /// The frozen tree holds the nodes of the last rewrite stage's output, or of
+    /// the parsed tree when the plan has no rewrite stage, in a tree object that
+    /// the run makes for `id` alone. It is therefore another object than the
+    /// fragment's tree and than the entry of the last rewrite stage's table.
+    ///
     /// `None` before the rewrite stages have run, for a tree whose rewrite
     /// failed, for a tree that the run's walk does not reach
     /// ([`Run::tree_order`]), and for an identifier that the document does not
@@ -708,16 +721,18 @@ impl Run {
     }
 
     /// Returns only the diagnostics that the run produced, without the parse
-    /// diagnostics.
+    /// diagnostics and the diagnostics of the document's assembly.
     ///
     /// [`Run::diagnostics`] is usually what a caller wants: it returns both.
     pub fn pipeline_diagnostics(&self) -> &FlmDiagnostics {
         &self.diagnostics
     }
 
-    /// Returns every diagnostic of the run: each fragment's parse diagnostics,
-    /// in the order in which the document's walk reaches the fragments and
-    /// once per fragment, then the diagnostics that the run produced.
+    /// Returns every diagnostic of the run: those that the document holds
+    /// ([`Doc::held_diagnostics`]), each fragment's parse diagnostics, in the
+    /// order in which the document's walk reaches the fragments and once per
+    /// fragment, then the diagnostics of the document's assembly
+    /// ([`Doc::assembly_diags`]); then the diagnostics that the run produced.
     pub fn diagnostics(&self) -> DiagnosticsView<'_> {
         DiagnosticsView { doc: &self.doc, pipeline: &self.diagnostics }
     }
@@ -1002,6 +1017,12 @@ impl Run {
             }
             if !failed {
                 if let Some(tree) = last {
+                    // The tree object of a node determines the node's address,
+                    // so each identifier names a tree object made for it alone.
+                    // The parsed tree, and a tree that a rewrite returned, can
+                    // be in use elsewhere, for instance under another
+                    // identifier. The clone shares the nodes.
+                    let tree = Arc::new(NodeTree::clone(&tree));
                     self.tree_index.insert(Arc::as_ptr(&tree) as usize, *id);
                     self.frozen.insert(*id, tree);
                 }
@@ -1233,7 +1254,8 @@ fn pool() -> Result<&'static rayon::ThreadPool, RunError> {
 
 /// Every diagnostic of a run, as one sequence: each fragment's parse
 /// diagnostics first, in the order in which the document's walk reaches the
-/// fragments, then the diagnostics that the run produced.
+/// fragments, then the diagnostics of the document's assembly
+/// ([`Doc::assembly_diags`]), then the diagnostics that the run produced.
 ///
 /// Created by [`Run::diagnostics`]. A fragment placed in the document more
 /// than once contributes its parse diagnostics once, at the first place the
@@ -1247,29 +1269,10 @@ pub struct DiagnosticsView<'a> {
 }
 
 impl<'a> DiagnosticsView<'a> {
-    /// The document's fragments in the order the document's walk reaches
-    /// them, each appearing once however many times it is placed.
-    fn fragments(&self) -> Vec<&'a crate::model::doc::Fragment> {
-        let content = self.doc.content();
-        let mut seen: BTreeSet<usize> = BTreeSet::new();
-        let mut fragments = Vec::new();
-        for id in content.walk_trees() {
-            if let Some(fragment) = content.fragment(id) {
-                if seen.insert(Arc::as_ptr(fragment) as usize) {
-                    fragments.push(&**fragment);
-                }
-            }
-        }
-        fragments
-    }
-
     /// Returns every kept diagnostic, in order.
     pub fn iter(&self) -> impl Iterator<Item = &'a FlmDiagnostic> + 'a {
         let pipeline = self.pipeline;
-        self.fragments()
-            .into_iter()
-            .flat_map(|fragment| fragment.diags().iter())
-            .chain(pipeline.iter())
+        self.doc.held_diagnostics().flat_map(|diags| diags.iter()).chain(pipeline.iter())
     }
 
     /// The number of kept diagnostics.
@@ -1284,22 +1287,19 @@ impl<'a> DiagnosticsView<'a> {
 
     /// Whether any diagnostic was reported, kept or not.
     pub fn any_recorded(&self) -> bool {
-        self.fragments().iter().any(|fragment| !fragment.diags().is_empty())
-            || !self.pipeline.is_empty()
+        self.doc.held_diagnostics().any(|diags| !diags.is_empty()) || !self.pipeline.is_empty()
     }
 
     /// Whether any diagnostic of Error severity was reported, kept or not. The
     /// run's error gate checks this.
     pub fn has_errors(&self) -> bool {
-        self.fragments().iter().any(|fragment| fragment.diags().has_errors())
-            || self.pipeline.has_errors()
+        self.doc.held_diagnostics().any(|diags| diags.has_errors()) || self.pipeline.has_errors()
     }
 
     /// The number of diagnostics of Error severity that were reported, kept or
     /// not.
     pub fn error_count(&self) -> usize {
-        self.fragments().iter().map(|fragment| fragment.diags().error_count()).sum::<usize>()
-            + self.pipeline.error_count()
+        self.doc.held_diagnostics().map(|diags| diags.error_count()).sum::<usize>() + self.pipeline.error_count()
     }
 
     /// Renders every kept diagnostic as text, joined by line breaks; the

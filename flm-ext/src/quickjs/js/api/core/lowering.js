@@ -4,8 +4,11 @@
 // Mirrors `flm_core::core::lowering`: lowering rules, what they declare, the interface a rule body
 // works through, and the text readers of lowering rules. A rule body reads a table it declared with
 // `get`, answered as a `TableValue`, which a script receives as `{ ext }`, `{ trees }`, `{
-// projection }`, `{ counters }` (the numbering feature's table, a `Counters` façade) or `{ anchors
-// }` (the references feature's anchors, an `Anchors` façade).
+// projection }`, `{ counters }` (the numbering feature's table, a `Counters` façade), `{ refpoints
+// }` (the reference points, a `RefPoints` façade), `{ anchors }` (the references feature's
+// anchors, an `Anchors` façade), `{ resolutions }` (the references feature's resolved references,
+// a `RefResolutions` façade) or `{ metadata }` (the metadata feature's parsed texts, a
+// `ParsedMetadata` façade).
 import { Handle, Traversal, Sequence, call, module, register_class, record_stage, registering_feature, lend_stage, lend_expand, record_lower, lend_lower } from "flm:_runtime";
 export { Staged } from "flm:lang/rewrites/userdefs";
 
@@ -89,12 +92,16 @@ export class Lowerer extends Handle {
   backend() { return call(this, "backend", []); }
   // Mirrors `Lowerer::comment_start`.
   comment_start() { return call(this, "comment_start", []); }
-  // Mirrors `Lowerer::tree_id`: the tree being lowered.
+  // Mirrors `Lowerer::tree_id`: the tree being lowered, which is a tree of the document, or a
+  // synthesized value (a piece lowered as a tree of its own, or a value that `splice` is lowering).
   tree_id() { return call(this, "tree_id", []); }
   // Mirrors `Lowerer::addr`: the address of the node being lowered.
   addr() { return call(this, "addr", []); }
-  // Mirrors `Lowerer::addr_of`.
+  // Mirrors `Lowerer::addr_of`: the address of `node`, in every round that of a node of a frozen
+  // tree (see `addr`).
   addr_of(node) { return call(this, "addr_of", [node]); }
+  // Mirrors `Lowerer::tree`: the tree whose nodes the addresses in the tree `id` name.
+  tree(id) { return call(this, "tree", [id]); }
   // Mirrors `Lowerer::placement`.
   placement() { return call(this, "placement", []); }
   // Mirrors `get`, defined on `dyn Lowerer` over `Lowerer::get_erased`: the table named `name`,

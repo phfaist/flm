@@ -52,7 +52,7 @@
 //!   the start of the run, one for each backend and feature whose selected
 //!   lowering rules write output that nothing checks;
 //! - `flm.run.placed-twice` ([`PlacedTwice`]), at Error severity, when a
-//!   rewrite copied a node that places a tree of the document;
+//!   rewrite copied a placing node;
 //! - `flm.synth.nesting-too-deep` ([`SynthNestingTooDeep`]), the diagnostic
 //!   of [`CatchUpError::NestingTooDeep`], returned when value catch-up fails
 //!   because a synthesized value nests too deeply;

@@ -11,7 +11,10 @@
 // or a structured syntax, a standard kind written as data (`{ syntax:
 // "delimited-group", delimiters: ["(", ")"] }`, a tack-on argument with its
 // fields: `{ syntax: "tack-on", fields: [{ name: "label", args:
-// [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }`); Rust's
+// [new ArgDef({ syntax: "chars-group" })], repeatable: true }] }`, a key-value
+// argument with its keys: `{ syntax: "key-vals", keys: [{ name: "alt", value:
+// new ArgDef({ syntax: "key-value" }).movable() }] }`, with `additional_keys:
+// true` where a use may write other keys too); Rust's
 // `ArgDef::new` takes the standard kind itself, or a parser of a feature's
 // own, which data cannot carry. Written as the map `{ code, name, layout,
 // opaque_wrapper, movable, docs, mode, scoped, events, role }`, with the keys
@@ -63,11 +66,15 @@ export class ArgDef {
   }
   // The argument the map `data` declares, as Rust writes an argument it
   // answers (`arg_def_from_code`, `refs.label_fields_arg`); the arguments
-  // of a tack-on argument's fields are read the same way.
+  // of a tack-on argument's fields and the values of a key-value argument's
+  // keys are read the same way.
   static read_(data) {
     const { code, name, layout, opaque_wrapper, movable, docs, mode, scoped, events, role, ...syntax } = data;
     if (syntax.syntax === "tack-on") {
       syntax.fields = syntax.fields.map((field) => ({ ...field, args: field.args.map(ArgDef.read_) }));
+    }
+    if (syntax.syntax === "key-vals" && syntax.keys) {
+      syntax.keys = syntax.keys.map((key) => (key.value ? { ...key, value: ArgDef.read_(key.value) } : key));
     }
     const arg = new ArgDef(code ?? syntax).layout(layout ?? ArgLayout.Inline).docs(docs ?? "");
     arg.name = name ?? null;
@@ -106,7 +113,7 @@ export class BodyDef {
 // An element declaration: `new ElementDef(owner, names, syntax, element)`
 // and the builder methods. A declaration a user definition's helper made
 // (`ud.element_def(…)`) holds a token instead of fields: its accessors answer
-// `null`, and `docs`/`modes`/`weak` are asked of Rust.
+// `null`, and `docs`/`modes`/`weak`/`holds_template_text` are asked of Rust.
 export class ElementDef extends Handle {
   constructor(owner, names, syntax, element) {
     super(null);
@@ -117,6 +124,7 @@ export class ElementDef extends Handle {
     this.docs_ = "";
     this.modes_ = null;
     this.weak_ = false;
+    this.holds_template_text_ = false;
   }
   docs(text) {
     if (this._token !== null) { this._token = call(this, "docs", [text])._token; return this; }
@@ -133,13 +141,18 @@ export class ElementDef extends Handle {
     this.weak_ = true;
     return this;
   }
+  holds_template_text() {
+    if (this._token !== null) { this._token = call(this, "holds_template_text", [])._token; return this; }
+    this.holds_template_text_ = true;
+    return this;
+  }
   owner() { return this._token === null ? this.owner_ : null; }
   names() { return this._token === null ? this.names_ : null; }
   syntax() { return this._token === null ? this.syntax_ : null; }
   element() { return this._token === null ? this.element_ : null; }
   toJSON() {
     if (this._token !== null) return super.toJSON();
-    return { owner: this.owner_, names: this.names_, syntax: this.syntax_, element: this.element_, docs: this.docs_, modes: this.modes_, weak: this.weak_ };
+    return { owner: this.owner_, names: this.names_, syntax: this.syntax_, element: this.element_, docs: this.docs_, modes: this.modes_, weak: this.weak_, holds_template_text: this.holds_template_text_ };
   }
 }
 register_class("element_def", ElementDef);

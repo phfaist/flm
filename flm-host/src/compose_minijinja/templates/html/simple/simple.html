@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+{% if "lang" in regions %}
+<html lang="{{ regions.lang }}">
+{% else %}
+<html>
+{% endif %}
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ regions.title }}</title>
+{% if regions.styles %}
+{{ regions.styles }}
+{% endif %}
+{# The width of the text, in rem (the page's font size), of each name of the setting
+   text_width; another value is a CSS length. In the condition of the column of notes, the
+   width is written as a multiple of the font size, because a rem in a media condition is
+   the browser's font size, not the page's. #}
+{% set widths = {"narrow": 34, "medium": 40, "wide": 48, "xwide": 58} %}
+{% if config.text_width in widths %}
+{% set text_width = widths[config.text_width] ~ "rem" %}
+{% set condition_width = widths[config.text_width] ~ " * " ~ config.font_size %}
+{% else %}
+{% set text_width = config.text_width %}
+{% set condition_width = config.text_width %}
+{% endif %}
+{% set sans = config.sansfont or "sans-serif" %}
+    <style>
+      /* The header and the table of contents are inside the element
+         .flm-content, so they take the width, the side padding and the room
+         for the margin-note column that the text has: the line under the
+         header is exactly as wide as the text, and on a narrow screen the
+         header keeps the same space from the edge as the text. */
+      @layer flm {
+        /* The text's font size, whatever the browser's text size, its line
+           spacing, and its width; the space on each side of the content is
+           narrower than flm.html.style.page's, and the space above and below
+           the content keeps that stylesheet's value. */
+        :root {
+          --flm-page-size: {{ config.font_size | escape_for("html-style") }};
+          --flm-page-line-height: {{ config.line_spacing | escape_for("html-style") }};
+          --flm-page-padding: .75rem;
+          --flm-page-padding-vertical: 1.5rem;
+          --flm-page-measure: calc({{ text_width | escape_for("html-style") }} + 2 * var(--flm-page-padding));
+{% if config.default_sans_font %}
+          --flm-page-family: {{ sans | escape_for("html-style") }};
+{% elif config.mainfont %}
+          --flm-page-family: {{ config.mainfont | escape_for("html-style") }};
+{% endif %}
+{% if config.sansfont %}
+          --flm-annotation-family: {{ config.sansfont | escape_for("html-style") }};
+{% endif %}
+{% if config.monofont %}
+          --flm-verbatim-family: {{ config.monofont | escape_for("html-style") }};
+{% endif %}
+        }
+{% if config.monofont %}
+        .flm-pres-span[data-flm-style="monospace"] {
+          font-family: {{ config.monofont | escape_for("html-style") }};
+        }
+{% endif %}
+{% if config.headings_use_sans_font %}
+        .flm-content > header,
+        .flm-pres-block--heading,
+        .flm-quote > .flm-quote-attributed,
+        .flm-floats-float > .flm-floats-float-caption {
+          font-family: {{ sans | escape_for("html-style") }};
+        }
+{% endif %}
+        /* The header holding the title, the authors and the date, with a line
+           above it and a line under it as the settings ask. */
+        .flm-content > header {
+          margin-bottom: 2em;
+{% if config.titleblock_top_rule %}
+          padding-top: 1em;
+          border-top: 1px solid currentColor;
+{% endif %}
+{% if config.titleblock_bottom_rule %}
+          padding-bottom: 1em;
+          border-bottom: 1px solid currentColor;
+{% endif %}
+        }
+{% if "flm.metadata.abstract" in pieces %}
+        /* The abstract, under the header: a little smaller than the text and
+           indented on both sides, under its title. */
+        .simple-abstract {
+          margin: 0 2rem 2rem;
+          font-size: 0.95em;
+        }
+        .simple-abstract-title {
+          margin: 0 0 0.5em;
+          font-weight: bold;
+{% if config.headings_use_sans_font %}
+          font-family: {{ sans | escape_for("html-style") }};
+{% endif %}
+        }
+{% endif %}
+        /* The column of notes beside the text, in place of
+           flm.html.style.page's, whose condition holds for its own width of
+           the text only: the notes stay at their marks, and stand in the
+           column once the window is as wide as the text, the side padding,
+           the column (8rem), the gap before it (1rem) and 1rem more. */
+        .flm-content {
+          --flm-margin-note-column: initial;
+          max-width: var(--flm-page-measure);
+          padding-right: var(--flm-page-padding);
+        }
+        @media (min-width: calc({{ condition_width | escape_for("html-style") }} + 11.5 * {{ config.font_size | escape_for("html-style") }})) {
+          .flm-content {
+            --flm-margin-note-column: ;
+            max-width: calc(var(--flm-page-measure) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+            padding-right: calc(var(--flm-page-padding) + var(--flm-margin-note-width) + var(--flm-margin-note-gap));
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="flm-content" id="flm-content">
+{% set metadata_names = ["flm.metadata.title", "flm.metadata.author", "flm.metadata.date"] %}
+{% for name, piece in pieces|items if name in metadata_names and piece.place == "before-content" %}
+{% if loop.first %}
+    <header>
+{% endif %}
+{{ piece.text }}
+{% if loop.last %}
+    </header>
+{% endif %}
+{% endfor %}
+{% if "flm.metadata.abstract" in pieces and pieces["flm.metadata.abstract"].place == "before-content" and pieces["flm.metadata.abstract"].text|trim %}
+    <section class="simple-abstract" role="doc-abstract">
+{% if config.abstract_title %}
+      <p class="simple-abstract-title">{{ config.abstract_title }}</p>
+{% endif %}
+{{ pieces["flm.metadata.abstract"].text }}
+    </section>
+{% endif %}
+{% for name, piece in pieces|items if name not in metadata_names and name not in ["flm.metadata.abstract", "flm.toc"] and piece.place == "before-content" %}
+{{ piece.text }}
+{% endfor %}
+{% if "flm.toc" in pieces %}
+{{ pieces["flm.toc"].text }}
+{% endif %}
+{{ regions.content }}
+{% for name, piece in pieces|items if piece.place == "after-content" %}
+{{ piece.text }}
+{% endfor %}
+    </main>
+{% if regions.scripts %}
+{{ regions.scripts }}
+{% endif %}
+  </body>
+</html>

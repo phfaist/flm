@@ -51,6 +51,8 @@
 //! - [`input`] — the command `\input`: what the library asks of the embedding
 //!   program to read another file ([`InputResolver`]), and the parser of the
 //!   command.
+//! - [`placing`] — the placing form of a command: the parser of a command whose
+//!   node places a tree of the document, and the mark of every placing node.
 //! - [`guard`] — the recursion guard and the worker threads every recursive
 //!   operation runs on.
 //! - [`copy`] — building a [synthesized
@@ -102,6 +104,7 @@ pub mod movable;
 pub mod origin;
 pub mod owned;
 pub mod parse;
+pub mod placing;
 pub mod rewrites;
 pub mod rules;
 pub mod serialize;
@@ -118,7 +121,7 @@ pub use ext::{
 pub use flm::{Flm, FlmCallableType, FlmEvent, FlmGroupType, FlmNodeExts};
 pub use guard::{GuardPolicy, NestingTooDeep};
 pub use input::{IncludedFile, IncludedFileProblem, InputError, InputHeading, InputResolver};
-pub use origin::{FlmDiagnostic, FlmDiagnostics, FlmOrigin, FlmSource, FlmSpan};
+pub use origin::{FlmDiagnostic, FlmDiagnostics, FlmOrigin, FlmSource, FlmSpan, written_origin};
 pub use owned::LangOwned;
 pub use parse::{parse_fragment, parse_fragment_with_state, FragmentError, ParseOptions};
 pub use rules::FlmParsing;

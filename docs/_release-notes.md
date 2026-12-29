@@ -1,5 +1,25 @@
 # FLM Release Notes
 
+## flm 0.9.0
+
+This is FLM, the [Flexible Latex-like Markup language](https://github.com/phfaist/flm).
+You can install FLM as a command-line utility and as a Rust library. (FLM
+existed earlier as a [python project](https://github.com/phfaist/flm/tree/main-py).)
+Select a binary for your system below. (Binaries are not signed. On macOS,
+you need to manually authorize the app in *System Settings > Privacy & Security >
+Open Anyway*, or run `xattr -dr com.apple.quarantine /Applications/FLM.app`.
+Or compile your own version, following the instructions in the README file in
+this repository.)
+
+- Improved handling of metadata; support for custom metadata fields (e.g. `abstract`)
+- Better handling of footnotes and references headings (they can now be numbered)
+- New template style `technical-record` for html and latex/pdf outputs
+- Desktop app improvements
+- Overall fixes (including in flm info, in templates, handling of key-val arguments)
+- Better handling of placeholders in definition templates as content or data
+- Simpler way of defining macros, environments, and placeholder functions in JS
+- see [flm 0.8.0 release notes](https://github.com/phfaist/flm/releases/tag/v0.8.0)
+
 ## flm 0.8.0
 
 This is FLM, the [Flexible Latex-like Markup language](https://github.com/phfaist/flm).
@@ -22,8 +42,7 @@ this repository.)
 - FLM's watch mode `flm watch` can now write output files to disk and
   continuously update them, while simultaneously serving them as a live preview
 - Various bug fixes (including output formatting fixes)
-- see [flm 0.7.1 release
-  notes](https://github.com/phfaist/flm/releases/tag/v0.7.1)
+- see [flm 0.7.1 release notes](https://github.com/phfaist/flm/releases/tag/v0.7.1)
 
 ## flm 0.7.1
 

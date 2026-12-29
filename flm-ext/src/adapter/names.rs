@@ -16,11 +16,15 @@
 //! A backend's name and an output's name, which users write (`-f typst`), may
 //! also be a namespace itself ([`check_backend`]); the table the library's
 //! lowering stage writes for such a backend, `flm.lowered.<backend>`, is
-//! accepted as a table's name ([`check_table`]).
+//! accepted as a table's name ([`check_table`]). A stage of an extension may
+//! also write the two tables of the identities of labels, which the `refs`
+//! feature declares: `flm.refs.label-identities` and
+//! `flm.refs.target-identities` ([`check_written_table`]).
 
 use std::sync::Arc;
 
 use crate::adapter::durable::DurableTable;
+use crate::api::stdlib::features::refs::{LABEL_IDENTITIES, TARGET_IDENTITIES};
 use crate::runtime::ExtError;
 
 /// The beginning of the stem of a profile's extension, `profile-`: an
@@ -111,6 +115,22 @@ pub fn check_table(name: &str, stem: &str, package: &str) -> Result<(), ExtError
     }
 }
 
+/// Checks the name of a table that a stage of the package writes: [`check`],
+/// or one of the two tables that hold the identities of labels
+/// ([`LABEL_IDENTITIES`], [`TARGET_IDENTITIES`]), which the stages of a rule of
+/// an extension write in place of the standard ones.
+///
+/// # Errors
+///
+/// As [`check`], for any other name.
+pub fn check_written_table(name: &str, stem: &str, package: &str) -> Result<(), ExtError> {
+    if name == LABEL_IDENTITIES || name == TARGET_IDENTITIES {
+        Ok(())
+    } else {
+        check("table", name, stem, package)
+    }
+}
+
 /// The beginning of the name of a backend's lowered-trees table
 /// (`flm.lowered.<backend>`, as `lowered_table_name` writes it).
 const LOWERED_PREFIX: &str = "flm.lowered.";
@@ -160,6 +180,11 @@ impl Owner {
     /// [`check_table`] for this owner.
     pub(crate) fn check_table(&self, name: &str) -> Result<(), ExtError> {
         check_table(name, &self.stem, &self.package)
+    }
+
+    /// [`check_written_table`] for this owner.
+    pub(crate) fn check_written_table(&self, name: &str) -> Result<(), ExtError> {
+        check_written_table(name, &self.stem, &self.package)
     }
 }
 

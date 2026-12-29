@@ -76,7 +76,7 @@ copied as the package ships them, after that header, in their minified form, whi
 half the room of the other (about 0.5 MB compressed in all).
 
 The crate `flm-host` includes the page script and its stylesheet in the program (the
-constants `SCRIPT_TEXT` and `STYLE_TEXT` of `flm_host::stdpkg::preview`), each after a first
+constants `SCRIPT_TEXT` and `STYLE_TEXT` of `flm_host::preview`), each after a first
 line that holds its identifier: `/* flm.preview.script */` and `/* flm.preview.style */`.
 Every build of `flm watch` writes both into the page, and the server's waiting page (the
 page it serves before a build has given an output) carries them too. The files of

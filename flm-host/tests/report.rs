@@ -1,6 +1,7 @@
 //! The printer: each kind of place a problem is reported at, as text for a person, and the
 //! last line's counts; then the same diagnostics and problems as records, the data a program
-//! reads, with their byte offsets counted from the top of each file; then the text of the
+//! reads, with their byte offsets counted from the top of each file; then what the live preview
+//! receives of them, with the bytes and the excerpt of the source; then the text of the
 //! progress line and the kinds of the table of expected durations shipped with the crate.
 //! The documents are read from `MemoryFiles`; no test touches the disk.
 
@@ -11,8 +12,9 @@ use flm_core::lang::FlmDiagnostic;
 use flm_core::progress::{Count, LogLevel, RowId, RowSnapshot, RowState, Scope, Snapshot, Unit};
 use flm_core::techy::error::Severity;
 use flm_host::files::MemoryFiles;
+use flm_host::place::ContentOffsets;
 use flm_host::report::{
-    ContentOffsets, ProgressRow, Record, RecordSeverity, counts, diagnostic, problem, progress_line,
+    ProgressRow, Record, RecordSeverity, Reported, counts, diagnostic, problem, progress_line,
     report,
 };
 use flm_host::session::{Built, Input, Request, build, prepare};
@@ -393,6 +395,84 @@ fn the_progress_line_shows_the_deepest_running_row_that_has_a_title() {
     assert_eq!(shown.count, fetch);
 }
 
+/// Every diagnostic of `built` as the preview's stream carries it, as JSON.
+fn reported(built: &Built) -> Vec<Value> {
+    built
+        .diagnostics
+        .iter()
+        .map(|entry| serde_json::to_value(Reported::of_diagnostic(entry, &built.content_offsets)).expect("JSON"))
+        .collect()
+}
+
+#[test]
+fn a_diagnostic_with_frames_is_its_record_with_its_bytes_and_its_excerpt() {
+    let text = "---\ntitle: T\n---\n\\section*{See \\ref{nowhere}}\\label{sec:e}\n\nSee \\ref{sec:e}.\n";
+    let built = built(MemoryFiles::new().with("doc/paper.flm", text));
+    let found = reported(&built);
+    // The report raised inside the copy of the title that the reference
+    // shows, whose frame names that reference.
+    let (diagnostic, entry) = built
+        .diagnostics
+        .iter()
+        .zip(&found)
+        .find(|(_, entry)| entry["frames"][0]["place"]["line"] == 6)
+        .unwrap_or_else(|| panic!("a report framed by the reference: {found:?}"));
+    let record = serde_json::to_value(Record::of_diagnostic(diagnostic, &built.content_offsets)).unwrap();
+    // The record's own keys, as `--json-messages` writes them.
+    for key in ["kind", "severity", "id", "data", "message", "place", "frames"] {
+        assert_eq!(entry[key], record[key], "{key}: {entry}");
+    }
+    assert_eq!(entry["kind"], "diagnostic");
+    assert_eq!(entry["place"]["line"], 4);
+    assert_eq!(entry["place"]["column"], 15);
+    assert_eq!(entry["frames"][0]["place"]["line"], 6);
+    assert_eq!(entry["frames"][0]["place"]["column"], 5);
+    assert!(entry["frames"][0]["title"].is_string(), "{entry}");
+    // The bytes are counted in the content below the front matter, the offset from the
+    // top of the file.
+    let content = &text[text.find("\\section").unwrap()..];
+    let start = entry["bytes"]["start"].as_u64().unwrap() as usize;
+    let end = entry["bytes"]["end"].as_u64().unwrap() as usize;
+    assert!(content[start..end].starts_with("\\ref{nowhere}"), "{entry}");
+    assert_eq!(entry["place"]["offset"].as_u64().unwrap() as usize, start + text.find("\\section").unwrap());
+    assert_eq!(entry["excerpt"]["line"], 4);
+    assert_eq!(entry["excerpt"]["before"], "\\section*{See ");
+    assert!(entry["excerpt"]["covered"].as_str().unwrap().starts_with("\\ref{nowhere}"), "{entry}");
+    assert_eq!(
+        format!("{}{}{}", entry["excerpt"]["before"].as_str().unwrap(), entry["excerpt"]["covered"].as_str().unwrap(), entry["excerpt"]["after"].as_str().unwrap()),
+        "\\section*{See \\ref{nowhere}}\\label{sec:e}"
+    );
+}
+
+#[test]
+fn a_problem_of_a_stopped_build_is_its_record_alone() {
+    let files = MemoryFiles::new().with("doc/paper.flm", "---\ntitle: A title\nauthor: {affiliation: A}\n---\nText.\n");
+    let error = prepare(paper(), Arc::new(files), &[], &Scope::none()).expect_err("a problem of the front matter");
+    let entry = serde_json::to_value(Reported::of_problem(&error.problems[0])).expect("JSON");
+    assert_eq!(
+        entry,
+        json!({
+            "kind": "problem",
+            "severity": "error",
+            "message": error.problems[0].detail,
+            "place": {"file": "doc/paper.flm", "line": 3, "column": 9}
+        })
+    );
+}
+
+#[test]
+fn the_excerpt_of_a_problem_on_part_of_a_line_cuts_the_line_around_it() {
+    let found = reported(&built(MemoryFiles::new().with("doc/paper.flm", "---\ntitle: T\n---\nHello.\n\nA \\nosuchmacro here.\n")));
+    let error = found.iter().find(|entry| entry["severity"] == "error").expect("an error");
+    assert_eq!(error["excerpt"]["line"], 6, "{error}");
+    assert_eq!(error["excerpt"]["before"], "A ", "{error}");
+    assert_eq!(error["excerpt"]["covered"].as_str().unwrap().trim_end(), "\\nosuchmacro", "{error}");
+    assert_eq!(
+        format!("{}{}", error["excerpt"]["covered"].as_str().unwrap(), error["excerpt"]["after"].as_str().unwrap()),
+        "\\nosuchmacro here."
+    );
+}
+
 /// The names of the stages that a preparation of `text`, a document in an HTML render,
 /// registers, with the math processor `math`, the request offering the extensions shipped
 /// with FLM.
@@ -411,7 +491,7 @@ fn stage_names(text: &str, math: &str) -> Vec<String> {
     prepared.registry().stages().iter().map(|stage| stage.name.to_string()).collect()
 }
 
-#[cfg(all(feature = "js", feature = "citations", feature = "fs"))]
+#[cfg(all(feature = "js", feature = "citations", feature = "host-programs"))]
 #[test]
 fn every_kind_of_the_default_table_is_a_kind_constant_or_a_stage() {
     let table = flm_host::report::expected_durations();

@@ -43,7 +43,7 @@ impl FileInspector {
     /// Returns the inspector that reads an SVG drawing with `svg_pixels_per_inch` SVG pixels
     /// in an inch: the size of the unit `px`, of a number written with no unit and of the
     /// numbers of a `viewBox`
-    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::stdpkg::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
+    /// ([`GraphicsFilesConfig::svg_pixels_per_inch`](crate::graphics::graphics_files::GraphicsFilesConfig::svg_pixels_per_inch)).
     pub fn new(svg_pixels_per_inch: NonZeroU32) -> FileInspector {
         FileInspector { svg_pixels_per_inch }
     }

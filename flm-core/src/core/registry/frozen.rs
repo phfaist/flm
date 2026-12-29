@@ -69,6 +69,7 @@ use crate::core::registry::entities::{
 };
 use crate::core::registry::feature::FeatureInfo;
 use crate::core::services::{PeerContribution, Services};
+use crate::core::assembly::{AssemblyDecl, AssemblyStage};
 use crate::core::stage::{RewriteDecl, StageDecl};
 use crate::core::data::table::{TableDef, TableId, TableType};
 use crate::lang::{BuiltLang, FlmDiagnostics};
@@ -339,6 +340,31 @@ impl fmt::Debug for StageEntry {
             .field("name", &self.name)
             .field("rewrite", &self.is_rewrite())
             .field("provides", &self.provides)
+            .finish()
+    }
+}
+
+/// One assembly stage as the registry holds it: the stage, its declaration
+/// and the feature that registered it.
+///
+/// An assembly stage adds trees to a document when the document is made
+/// ([`AssemblyStage`]); no plan schedules it.
+/// [`FlmRegistry::assembly_stages`] lists the entries in the order in which
+/// [`make_doc`](crate::core::assembly::make_doc) runs them.
+pub struct AssemblyStageEntry {
+    /// The stage itself.
+    pub stage: Arc<dyn AssemblyStage>,
+    /// The declaration read from the stage when it was registered.
+    pub decl: AssemblyDecl,
+    /// The feature that registered it.
+    pub owner: FeatureName,
+}
+
+impl fmt::Debug for AssemblyStageEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AssemblyStageEntry")
+            .field("name", &self.decl.name)
+            .field("owner", &self.owner)
             .finish()
     }
 }
@@ -662,7 +688,8 @@ pub struct WorkflowEntry {
 /// - **Stages and orderings.** [`stages`](FlmRegistry::stages),
 ///   [`stage_idx`](FlmRegistry::stage_idx), [`stage`](FlmRegistry::stage),
 ///   [`stage_named`](FlmRegistry::stage_named),
-///   [`orderings`](FlmRegistry::orderings).
+///   [`orderings`](FlmRegistry::orderings),
+///   [`assembly_stages`](FlmRegistry::assembly_stages).
 /// - **Lowering and presentation.** [`rules`](FlmRegistry::rules),
 ///   [`rule_idx`](FlmRegistry::rule_idx), [`rule`](FlmRegistry::rule),
 ///   [`rules_for`](FlmRegistry::rules_for),
@@ -730,6 +757,7 @@ pub struct FlmRegistry {
     stages: Vec<StageEntry>,
     stage_ids: BTreeMap<StageName, StageIdx>,
     orderings: Vec<OrderingDef>,
+    assembly_stages: Vec<AssemblyStageEntry>,
     rules: Vec<RuleEntry>,
     rule_ids: BTreeMap<RuleName, RuleIdx>,
     rules_by_element: BTreeMap<ElementName, Vec<RuleIdx>>,
@@ -1005,6 +1033,11 @@ impl FlmRegistry {
         }
         let orderings: Vec<OrderingDef> =
             roster.orderings.into_iter().map(|(_, def)| def).collect();
+        // A finalizer registers its stages after every feature has registered
+        // its own: the stable sort puts each stage back with its feature, so
+        // the stages follow the order of the features.
+        let mut assembly_stages = roster.assembly_stages;
+        assembly_stages.sort_by_key(|entry| position(&entry.owner));
 
         // --- rules, presentation, backends, outputs, workflows ------------------------
         let mut rules: Vec<RuleEntry> = Vec::new();
@@ -1181,6 +1214,7 @@ impl FlmRegistry {
             stages,
             stage_ids,
             orderings,
+            assembly_stages,
             rules,
             rule_ids,
             rules_by_element,
@@ -1585,6 +1619,15 @@ impl FlmRegistry {
     /// the stages' own declarations imply.
     pub fn orderings(&self) -> &[OrderingDef] {
         &self.orderings
+    }
+
+    /// Every assembly stage, in the order in which
+    /// [`make_doc`](crate::core::assembly::make_doc) runs them: the order of
+    /// the features, and the stages of one feature in the order in which it
+    /// registered them. No plan schedules these stages, and
+    /// [`stages`](FlmRegistry::stages) does not list them.
+    pub fn assembly_stages(&self) -> &[AssemblyStageEntry] {
+        &self.assembly_stages
     }
 
     // --- rules and presentation ---------------------------------------------------------

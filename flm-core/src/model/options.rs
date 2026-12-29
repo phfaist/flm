@@ -48,7 +48,7 @@
 //!
 //! A caller sets option values in an [`OptionValues`] collection, in one of two
 //! places: on the document, with
-//! [`Doc::with_options`](crate::model::doc::Doc::with_options), or on the render
+//! [`make_doc`](crate::core::assembly::make_doc), or on the render
 //! request, with
 //! [`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options()).
 //! The option type's [`Bind`] says which of the two places may set it.
@@ -155,7 +155,7 @@ pub enum Bind {
     /// ([`FlmRegistry::options`](crate::core::registry::FlmRegistry::options))
     /// and in the settings schema.
     Registry,
-    /// Set on the document ([`Doc::with_options`](crate::model::doc::Doc::with_options)).
+    /// Set on the document ([`make_doc`](crate::core::assembly::make_doc)).
     Document,
     /// Set on the render request
     /// ([`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options())).
@@ -176,7 +176,7 @@ pub enum Bind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BindSite {
     /// The document, through
-    /// [`Doc::with_options`](crate::model::doc::Doc::with_options).
+    /// [`make_doc`](crate::core::assembly::make_doc).
     Document,
     /// The render request, through
     /// [`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options()).
@@ -655,7 +655,7 @@ struct OptionValue {
 /// The option values set in one place: at most one value per option type.
 ///
 /// A caller fills one in to set option values on a document
-/// ([`Doc::with_options`](crate::model::doc::Doc::with_options)) or on a
+/// ([`make_doc`](crate::core::assembly::make_doc)) or on a
 /// render request
 /// ([`PlanRequest::render_options`](crate::core::plan::PlanRequest::render_options())).
 /// Values are stored under the Rust type of the option struct, so setting a

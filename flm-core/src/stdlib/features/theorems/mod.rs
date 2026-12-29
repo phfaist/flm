@@ -71,8 +71,9 @@
 //! `Lemma~1`; in a document that numbers theorems within sections it reads
 //! `Lemma~2.3` on every output except the recomposed LaTeX, where LaTeX
 //! numbers the theorems (see [the
-//! limitation](latex#limitation-theorems-numbered-within-sections)). Its anchor is the
-//! environment's name and its number, `lemma-1`. A theorem of an unnumbered
+//! limitation](latex#limitation-theorems-numbered-within-sections)). Its anchor is formed
+//! from its first label, `lem-key`; the anchor of a theorem without a label is
+//! the environment's name and its number, `lemma-1`. A theorem of an unnumbered
 //! kind accepts no label and has no anchor.
 //!
 //! A back-reference is a [reference site](crate::model::aspects::RefSite),
@@ -220,7 +221,7 @@ pub mod rules;
 
 use std::sync::Arc;
 
-use crate::core::settings::SettingsDecl;
+use crate::core::settings::{Entries, SettingsDecl};
 use crate::core::registry::{BuildError, CapabilityDef, FeatureBuilder, FeatureInfo, FlmFeature};
 use crate::lang::mint::{BodyDef, ElementDef, SyntaxDef};
 use crate::stdlib::features::numbering::{COUNTERS, Counters};
@@ -265,10 +266,8 @@ fn settings() -> SettingsDecl {
             kind accepts. Fixed when the registry is built: it cannot vary per document or \
             per render.",
         )
-        .merge_entries("classes", || serde_json::to_value(&TheoremsConfig::default().classes).map_err(|error| error.to_string()))
-        .remove_false("classes")
-        .merge_entries("kinds", || serde_json::to_value(&TheoremsConfig::default().kinds).map_err(|error| error.to_string()))
-        .remove_false("kinds")
+        .collection("classes", Entries::Records, || serde_json::to_value(&TheoremsConfig::default().classes).map_err(|error| error.to_string()))
+        .collection("kinds", Entries::Records, || serde_json::to_value(&TheoremsConfig::default().kinds).map_err(|error| error.to_string()))
         .markup("kinds.*.words")
         .markup("classes.*.heading")
         .markup("classes.*.closing_mark")

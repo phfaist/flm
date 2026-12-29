@@ -1,28 +1,30 @@
 //! The document's metadata through the library alone: the `metadata` feature's
-//! option value set on the document, the authors piece its stage builds, its
-//! three pieces placed before the content by the text and HTML backends (the title
+//! option value set on the document, the nodes of the authors that its authors piece shows,
+//! its default pieces placed before the content by the text and HTML backends (the title
 //! block of the text output), and a problem in a text of the metadata reported at
 //! its place.
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use flm_core::core::artifact::ArtifactSet;
-use flm_core::core::data::table::{TableHandle, TableName};
-use flm_core::core::piece::Piece;
-use flm_core::core::plan::{Overrides, Plan};
-use flm_core::core::registry::{FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
+use flm_core::core::assembly::make_doc;
+use flm_core::core::data::table::TableName;
+use flm_core::core::lowering::{DefaultMark, Lower, LowerCx, LowerError, Lowerer, Lowering, LoweringDecl, LoweringRule};
+use flm_core::core::plan::{LoweringSelection, Overrides, Plan};
+use flm_core::core::registry::{
+    BuildError, FeatureBuilder, FeatureInfo, FlmFeature, FlmRegistry, PackageEntry, RegistryBuilder, RegistryInputs};
 use flm_core::core::run::{Externals, Run, RunOptions};
 use flm_core::lang::{parse_fragment, Flm, FlmOrigin, FlmSource, ParseOptions};
-use flm_core::model::doc::{Doc, DocContent, FragmentLayout};
+use flm_core::model::doc::{DocContent, FragmentLayout};
 use flm_core::model::options::OptionValues;
 use flm_core::stdlib::backends::html::DOCUMENT;
 use flm_core::stdlib::backends::pieces::PiecesRenderOptions;
 use flm_core::stdlib::backends::text::TEXT_DOCUMENT;
 use flm_core::stdlib::features::metadata::{
-    AffiliationPayload, DocMeta, MetaAuthor, MetaPlace, MetaText, AUTHOR, AUTHOR_AFFILIATION, AUTHOR_EMAIL,
-    AUTHOR_ENTRY, AUTHOR_NAME, AUTHOR_NOTE,
+    AffiliationPayload, DocMeta, MetaPlace, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_ENTRY, AUTHOR_NAME,
+    AUTHOR_NOTE,
 };
 use flm_core::stdlib::features::toc;
 use flm_core::stdlib::{StdlibConfig, add_features, CHECK_WORKFLOW};
@@ -55,7 +57,7 @@ fn run_with(
     let mut content = DocContent::new();
     content.place(Arc::new(fragment));
     let options = meta.map_or_else(OptionValues::new, |meta| OptionValues::new().with(meta));
-    let doc = Arc::new(Doc::with_options(content, options));
+    let doc = Arc::new(make_doc(content, options, registry));
     let plan = Arc::new(Plan::for_workflow(registry, workflow, overrides).expect("a plan"));
     let mut run = Run::new(doc, plan, Externals::none()).expect("a run");
     run.execute(&RunOptions::sequential()).expect("the run executes");
@@ -71,39 +73,71 @@ fn entry(run: &Run, table: TableName<ArtifactSet>) -> String {
 }
 
 fn meta() -> DocMeta {
-    DocMeta::default()
-        .title(MetaText::new(r"On \emph{flexible} markup and \(x^2\)"))
-        .author(MetaAuthor::new(MetaText::new("Ada Lovelace")))
-        .author(MetaAuthor::new(MetaText::new(r"Grace \textbf{Hopper}")))
-        .date(MetaText::new("September 2026"))
+    common::metadata::read(serde_json::json!({
+        "title": r"On \emph{flexible} markup and \(x^2\)",
+        "author": ["Ada Lovelace", r"Grace \textbf{Hopper}"],
+        "date": "September 2026",
+    }))
+}
+
+/// For each author lowered: the element of each part, and the number of each affiliation.
+type Entries = Vec<(Vec<String>, Vec<usize>)>;
+
+/// The name of the rule [`RecordEntry`].
+const RECORD_RULE: &str = "t.record.author-entry";
+
+/// A lowering rule of an author's node that records its parts, and writes nothing.
+struct RecordEntry(Arc<Mutex<Entries>>);
+
+impl Lower for RecordEntry {
+    fn lower(&self, node: NodeRef<'_, Flm>, _cx: &mut LowerCx<'_>, _lw: &mut dyn Lowerer) -> Result<Lowering, LowerError> {
+        let parts = node.children().iter().map(|part| part.ext().element.name.as_str().to_string()).collect();
+        let numbers = node.children().iter();
+        let numbers = numbers.filter_map(|part| AffiliationPayload::of(&part).map(|payload| payload.number)).collect();
+        self.0.lock().unwrap().push((parts, numbers));
+        Ok(Lowering::Emit(Vec::new()))
+    }
+}
+
+/// The feature that registers [`RecordEntry`], which a render selects by its name.
+struct Record(Arc<Mutex<Entries>>);
+
+impl FlmFeature for Record {
+    fn info(&self) -> FeatureInfo {
+        FeatureInfo::new("t-record", "Records the authors lowered")
+    }
+
+    fn register(&self, b: &mut FeatureBuilder<'_>) -> Result<(), BuildError> {
+        let rule = Arc::new(RecordEntry(Arc::clone(&self.0)));
+        b.lowering_rule(LoweringRule::new(RECORD_RULE, AUTHOR_ENTRY, LoweringDecl::new(), rule, DefaultMark::Never))
+    }
 }
 
 #[test]
 fn an_author_s_node_holds_its_parts_in_order_and_one_affiliation_has_one_number() {
-    let registry = registry();
-    let ada = MetaAuthor::new(MetaText::new("Ada"))
-        .affiliation(MetaText::new("University of X"))
-        .affiliation(MetaText::new("Institute of Y"))
-        .email(MetaText::new("ada@example.com"))
-        .note(MetaText::new("Corresponding author"));
-    let grace = MetaAuthor::new(MetaText::new("Grace")).affiliation(MetaText::new(" Institute of Y "));
-    let run = run(&registry, "text", "The content.", Some(DocMeta::default().author(ada).author(grace)));
+    let entries = Arc::new(Mutex::new(Entries::new()));
+    let mut builder = RegistryBuilder::new();
+    builder.use_package(add_features(PackageEntry::new("std"), StdlibConfig::new()));
+    builder.use_package(flm_core::math_passthrough::package());
+    builder.feature(Arc::new(Record(Arc::clone(&entries))));
+    let registry = builder.build(&RegistryInputs::new()).expect("the registry builds");
+    let meta = common::metadata::read(serde_json::json!({"author": [
+        {"name": "Ada", "affiliation": ["University of X", "Institute of Y"], "email": "ada@example.com",
+         "note": "Corresponding author"},
+        {"name": "Grace", "affiliation": " Institute of Y "},
+    ]}));
+    let mut overrides = Overrides::none();
+    overrides.lowering.insert("text".into(), LoweringSelection::new().prefer(RECORD_RULE));
+    let run = run_with(&registry, "text", "The content.", Some(meta), &overrides);
     assert!(!run.diagnostics().any_recorded(), "{}", run.diagnostics().render_all());
-    let piece = run.table(&TableHandle::<Piece>::new(AUTHOR)).expect("declared").expect("written");
-    let tree = piece.content.as_ref().expect("the authors");
-    let entries: Vec<NodeRef<'_, Flm>> =
-        tree.root().descendants().filter(|node| node.ext().element.name.as_str() == AUTHOR_ENTRY).collect();
+    let entries = entries.lock().unwrap();
     assert_eq!(entries.len(), 2);
-    let parts = |entry: &NodeRef<'_, Flm>| -> Vec<String> {
-        entry.children().iter().map(|part| part.ext().element.name.as_str().to_string()).collect()
-    };
-    assert_eq!(parts(&entries[0]), [AUTHOR_NAME, AUTHOR_AFFILIATION, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_NOTE]);
-    assert_eq!(parts(&entries[1]), [AUTHOR_NAME, AUTHOR_AFFILIATION]);
-    let numbers = |entry: &NodeRef<'_, Flm>| -> Vec<usize> {
-        entry.children().iter().filter_map(|part| AffiliationPayload::of(&part).map(|payload| payload.number)).collect()
-    };
-    assert_eq!(numbers(&entries[0]), [1, 2]);
-    assert_eq!(numbers(&entries[1]), [2]);
+    let (parts, numbers) = &entries[0];
+    assert_eq!(*parts, [AUTHOR_NAME, AUTHOR_AFFILIATION, AUTHOR_AFFILIATION, AUTHOR_EMAIL, AUTHOR_NOTE]);
+    assert_eq!(*numbers, [1, 2]);
+    let (parts, numbers) = &entries[1];
+    assert_eq!(*parts, [AUTHOR_NAME, AUTHOR_AFFILIATION]);
+    assert_eq!(*numbers, [2]);
 }
 
 #[test]
@@ -123,12 +157,17 @@ fn the_text_output_shows_the_title_the_authors_and_the_date_before_the_content()
 /// first with an affiliation and an email address, the second with an affiliation,
 /// and a date unless `dated` is false.
 fn title_block_meta(dated: bool) -> DocMeta {
-    let first = MetaAuthor::new(MetaText::new("First Author"))
-        .affiliation(MetaText::new("University of X and Z, Somewhere"))
-        .email(MetaText::new("first@example.com"));
-    let second = MetaAuthor::new(MetaText::new("Second Author")).affiliation(MetaText::new("Institute of Things"));
-    let meta = DocMeta::default().title(MetaText::new("Bounds on approximate codes")).author(first).author(second);
-    if dated { meta.date(MetaText::new("2026-11-30")) } else { meta }
+    let mut data = serde_json::json!({
+        "title": "Bounds on approximate codes",
+        "author": [
+            {"name": "First Author", "affiliation": "University of X and Z, Somewhere", "email": "first@example.com"},
+            {"name": "Second Author", "affiliation": "Institute of Things"},
+        ],
+    });
+    if dated {
+        data["date"] = serde_json::json!("2026-11-30");
+    }
+    common::metadata::read(data)
 }
 
 /// The text output of the document `text` carrying `meta`, under `overrides`.
@@ -165,7 +204,7 @@ fn the_table_of_contents_follows_the_title_block() {
         ..Overrides::none()
     };
     let text = text_output("\\section{Introduction}", title_block_meta(true), &overrides);
-    let expected = format!("{TITLE_BLOCK}{AUTHORS}2026-11-30\n\nIntroduction\n\nIntroduction\n============\n");
+    let expected = format!("{TITLE_BLOCK}{AUTHORS}2026-11-30\n\nContents\n========\n\nIntroduction\n\nIntroduction\n============\n");
     assert_eq!(text, expected);
 }
 
@@ -196,8 +235,9 @@ fn a_document_with_no_metadata_places_nothing_and_reports_nothing() {
 #[test]
 fn a_problem_in_the_title_is_reported_at_its_line_in_the_file_even_when_only_checking() {
     let registry = registry();
-    let meta = DocMeta::default()
-        .title(MetaText::new(r"A \nosuchcommand title").at(MetaPlace::new("paper.flm", 2, 8)));
+    let meta = common::metadata::read_at(serde_json::json!({"title": r"A \nosuchcommand title"}), |_| {
+        Some(MetaPlace::new("paper.flm", 2, 8))
+    });
     for workflow in ["text", CHECK_WORKFLOW] {
         let run = run(&registry, workflow, "The content.", Some(meta.clone()));
         let error = run

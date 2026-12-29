@@ -3,7 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { IndexEntry } from '../src/shared/help';
-import { NO_HISTORY, back, canGoBack, canGoForward, currentPage, currentSearch, forward, search, visit } from '../src/tools/state/help';
+import type { Visit } from '../src/tools/state/help';
+import { currentPage, currentSearch, sameVisit, search } from '../src/tools/state/help';
+import type { History } from '../src/tools/state/history';
+import { NO_HISTORY, canGoBack, canGoForward, stepped, visit as visitPlace } from '../src/tools/state/history';
+
+/** The history once the help shows `next`. */
+function visit(history: History<Visit>, next: Visit): History<Visit> {
+  return visitPlace(history, next, sameVisit);
+}
 
 function page(path: string, kind: string, title: string, names: string[], summary = ''): IndexEntry {
   return { path, kind, title, summary, names };
@@ -50,23 +58,23 @@ test('the history goes back and forward, and a page visited after going back dro
   history = visit(visit(history, page('b')), page('c'));
   // Showing the page shown adds nothing.
   assert.deepEqual(visit(history, page('c')), history);
-  history = back(back(history));
+  history = stepped(stepped(history, 'back'), 'back');
   assert.equal(currentPage(history), 'a');
   assert.equal(canGoBack(history), false);
-  assert.deepEqual(back(history), history);
-  history = forward(history);
+  assert.deepEqual(stepped(history, 'back'), history);
+  history = stepped(history, 'forward');
   assert.equal(currentPage(history), 'b');
   assert.equal(canGoForward(history), true);
   history = visit(history, page('d'));
   assert.deepEqual(history.visits, [page('a'), page('b'), page('d')]);
   assert.equal(canGoForward(history), false);
-  assert.deepEqual(forward(history), history);
-  assert.equal(currentPage(back(history)), 'b');
+  assert.deepEqual(stepped(history, 'forward'), history);
+  assert.equal(currentPage(stepped(history, 'back')), 'b');
 });
 
 test('a search in the history comes back with its text, and shows no page', () => {
   const history = visit(visit(visit(NO_HISTORY, { page: 'a' }), { search: 'ref' }), { page: 'b' });
-  const results = back(history);
+  const results = stepped(history, 'back');
   assert.equal(currentSearch(results), 'ref');
   assert.equal(currentPage(results), null);
   assert.equal(currentSearch(history), '');

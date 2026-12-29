@@ -1533,12 +1533,12 @@
             (name) => _highlight(name, code, false)
           );
           results.unshift(plaintext);
-          const sorted = results.sort((a5, b3) => {
-            if (a5.relevance !== b3.relevance) return b3.relevance - a5.relevance;
-            if (a5.language && b3.language) {
-              if (getLanguage(a5.language).supersetOf === b3.language) {
+          const sorted = results.sort((a5, b4) => {
+            if (a5.relevance !== b4.relevance) return b4.relevance - a5.relevance;
+            if (a5.language && b4.language) {
+              if (getLanguage(a5.language).supersetOf === b4.language) {
                 return 1;
-              } else if (getLanguage(b3.language).supersetOf === a5.language) {
+              } else if (getLanguage(b4.language).supersetOf === a5.language) {
                 return -1;
               }
             }
@@ -1895,13 +1895,13 @@
     };
   }
   function z(t4, r4, u4, i4, f5, o5, e4, l4, c4, a5) {
-    var s4, p5, v4, d5, k4, b3, m5, M2, C3, j3, L2, H2, q2, A4, O2, P2, T4, N2, V2 = r4.type;
+    var s4, p5, v4, d5, k4, b4, m5, M2, C3, j3, L2, H2, q2, A4, O2, P2, T4, N2, V2 = r4.type;
     if (r4.constructor !== h) return null;
     128 & u4.__u && (c4 = 32 & u4.__u, s4 = u4.__c.__z) && (r4.__u |= c4, p5 = o5 = [], 8 == s4.nodeType ? l4 = B(s4, o5) : o5.push(s4), l4 = o5[0] || l4), (s4 = n.__b) && s4(r4);
     n: if ("function" == typeof V2) {
       v4 = e4.length;
       try {
-        if (M2 = r4.props, C3 = (s4 = V2.prototype) && s4.render, j3 = (s4 = V2.contextType) && i4[s4.__c], L2 = s4 ? j3 ? j3.props.value : s4.__ : i4, (d5 = u4.__c) ? (r4.__c = d5, 2 & d5.__g && (d5.__g |= 1)) : (C3 ? r4.__c = d5 = new V2(M2, L2) : (r4.__c = d5 = new x(M2, L2), d5.constructor = V2, d5.render = K), j3 && j3.sub(d5), d5.state || (d5.state = {}), d5.__n = i4, d5.__g |= 8, d5.__h = [], d5.__k = []), C3 && (d5.__s || (d5.__s = d5.state), V2.getDerivedStateFromProps && (d5.__s == d5.state && (d5.__s = _({}, d5.__s)), _(d5.__s, V2.getDerivedStateFromProps(M2, d5.__s)))), k4 = d5.props, b3 = d5.state, d5.__v = r4, u4.__c) {
+        if (M2 = r4.props, C3 = (s4 = V2.prototype) && s4.render, j3 = (s4 = V2.contextType) && i4[s4.__c], L2 = s4 ? j3 ? j3.props.value : s4.__ : i4, (d5 = u4.__c) ? (r4.__c = d5, 2 & d5.__g && (d5.__g |= 1)) : (C3 ? r4.__c = d5 = new V2(M2, L2) : (r4.__c = d5 = new x(M2, L2), d5.constructor = V2, d5.render = K), j3 && j3.sub(d5), d5.state || (d5.state = {}), d5.__n = i4, d5.__g |= 8, d5.__h = [], d5.__k = []), C3 && (d5.__s || (d5.__s = d5.state), V2.getDerivedStateFromProps && (d5.__s == d5.state && (d5.__s = _({}, d5.__s)), _(d5.__s, V2.getDerivedStateFromProps(M2, d5.__s)))), k4 = d5.props, b4 = d5.state, d5.__v = r4, u4.__c) {
           if (M2 !== k4 && C3 && !V2.getDerivedStateFromProps && d5.componentWillReceiveProps && d5.componentWillReceiveProps(M2, L2), r4.__v == u4.__v && !(8 & d5.__g) || !(4 & d5.__g) && d5.shouldComponentUpdate && false === d5.shouldComponentUpdate(M2, d5.__s, L2)) {
             r4.__v != u4.__v && (d5.props = M2, d5.state = d5.__s, d5.__g &= -9), r4.__e = u4.__e, r4.__k = u4.__k, r4.__k.some(function(n3) {
               n3 && (n3.__ = r4);
@@ -1909,14 +1909,14 @@
             break n;
           }
           d5.componentWillUpdate && d5.componentWillUpdate(M2, d5.__s, L2), C3 && d5.componentDidUpdate && d5.__h.push(function() {
-            d5.componentDidUpdate(k4, b3, m5);
+            d5.componentDidUpdate(k4, b4, m5);
           });
         } else C3 && !V2.getDerivedStateFromProps && d5.componentWillMount && d5.componentWillMount(), C3 && d5.componentDidMount && d5.__h.push(d5.componentDidMount);
         d5.context = L2, d5.props = M2, d5.__P = t4, d5.__g &= -5, H2 = n.__r, q2 = C3 ? 25 : 0;
         do {
           d5.__g &= -9, H2 && H2(r4), s4 = d5.render(d5.props, d5.state = d5.__s, d5.context);
         } while (8 & d5.__g && ++q2 < 25);
-        C3 && (y.push.apply(d5.__h, d5.__k), d5.__k = []), d5.state = d5.__s, d5.getChildContext && (i4 = _({}, i4, d5.getChildContext())), C3 && u4.__c && d5.getSnapshotBeforeUpdate && (m5 = d5.getSnapshotBeforeUpdate(k4, b3)), A4 = s4 && s4.type === $ && null == s4.key ? s4.props.children : s4, M2.__P && (s4 = l4, f5 = (t4 = M2.__P).namespaceURI, c4 = o5 = null, u4.props && u4.props.__P != t4 && (u4.__k.some(function(n3) {
+        C3 && (y.push.apply(d5.__h, d5.__k), d5.__k = []), d5.state = d5.__s, d5.getChildContext && (i4 = _({}, i4, d5.getChildContext())), C3 && u4.__c && d5.getSnapshotBeforeUpdate && (m5 = d5.getSnapshotBeforeUpdate(k4, b4)), A4 = s4 && s4.type === $ && null == s4.key ? s4.props.children : s4, M2.__P && (s4 = l4, f5 = (t4 = M2.__P).namespaceURI, c4 = o5 = null, u4.props && u4.props.__P != t4 && (u4.__k.some(function(n3) {
           n3 && J(n3, n3);
         }), u4.__k = null), l4 = u4.__k ? S(u4, 0) : null), l4 = I(t4, w(A4) ? A4 : [A4], r4, u4, i4, f5, o5, e4, l4, c4, a5), M2.__P && (r4.__e = null, l4 = s4), r4.__u &= -161, p5 && p5.some(g), d5.__h.length && e4.push(d5), 1 & d5.__g && (d5.__g &= -4);
       } catch (t5) {
@@ -1967,7 +1967,7 @@
     });
   }
   function F(t4, r4, u4, i4, f5, o5, e4, l4, c4, a5) {
-    var s4, h5, y5, _4, k4, b3, m5, M2, $2 = u4.props || p, x3 = r4.props, C3 = r4.type;
+    var s4, h5, y5, _4, k4, b4, m5, M2, $2 = u4.props || p, x3 = r4.props, C3 = r4.type;
     if ("svg" == C3 ? f5 = "http://www.w3.org/2000/svg" : "math" == C3 ? f5 = "http://www.w3.org/1998/Math/MathML" : f5 || (f5 = "http://www.w3.org/1999/xhtml"), o5) {
       for (s4 = 0; s4 < o5.length; s4++) if ((k4 = o5[s4]) && (C3 ? k4.localName == C3 : 3 == k4.nodeType)) {
         t4 = k4, o5[s4] = null;
@@ -1981,8 +1981,8 @@
     if (C3) {
       if (a5 = "template" == C3 && t4.content || t4, o5 = "textarea" == C3 && null != x3.defaultValue ? null : o5 && d.call(a5.childNodes), !l4 && o5) for ($2 = {}, s4 = 0; s4 < t4.attributes.length; s4++) $2[(k4 = t4.attributes[s4]).name] = k4.value;
       for (s4 in $2) k4 = $2[s4], "dangerouslySetInnerHTML" == s4 ? y5 = k4 : "children" == s4 || s4 in x3 || "value" == s4 && "defaultValue" in x3 || "checked" == s4 && "defaultChecked" in x3 || N(t4, s4, null, k4, f5);
-      for (s4 in x3) k4 = x3[s4], "children" == s4 ? _4 = k4 : "dangerouslySetInnerHTML" == s4 ? h5 = k4 : "value" == s4 ? b3 = k4 : "checked" == s4 ? m5 = k4 : l4 && "function" != typeof k4 || $2[s4] === k4 || N(t4, s4, k4, $2[s4], f5);
-      h5 ? (l4 || y5 && (h5.__html == y5.__html || h5.__html == t4.innerHTML) || (t4.innerHTML = h5.__html), r4.__k = []) : (y5 && (t4.textContent = ""), ("foreignObject" == C3 || "http://www.w3.org/1998/Math/MathML" == f5 && v.test(C3)) && (f5 = "http://www.w3.org/1999/xhtml"), I(a5, w(_4) ? _4 : [_4], r4, u4, i4, f5, o5, e4, o5 ? o5[0] : u4.__k && S(u4, 0), l4, c4), o5 && o5.some(g)), l4 && "textarea" != C3 || (s4 = "value", "progress" == C3 && null == b3 ? t4.removeAttribute(s4) : null == b3 || b3 === t4[s4] && ("progress" != C3 || b3) || N(t4, s4, b3, $2[s4], f5), s4 = "checked", null != m5 && m5 != t4[s4] && N(t4, s4, m5, $2[s4], f5));
+      for (s4 in x3) k4 = x3[s4], "children" == s4 ? _4 = k4 : "dangerouslySetInnerHTML" == s4 ? h5 = k4 : "value" == s4 ? b4 = k4 : "checked" == s4 ? m5 = k4 : l4 && "function" != typeof k4 || $2[s4] === k4 || N(t4, s4, k4, $2[s4], f5);
+      h5 ? (l4 || y5 && (h5.__html == y5.__html || h5.__html == t4.innerHTML) || (t4.innerHTML = h5.__html), r4.__k = []) : (y5 && (t4.textContent = ""), ("foreignObject" == C3 || "http://www.w3.org/1998/Math/MathML" == f5 && v.test(C3)) && (f5 = "http://www.w3.org/1999/xhtml"), I(a5, w(_4) ? _4 : [_4], r4, u4, i4, f5, o5, e4, o5 ? o5[0] : u4.__k && S(u4, 0), l4, c4), o5 && o5.some(g)), l4 && "textarea" != C3 || (s4 = "value", "progress" == C3 && null == b4 ? t4.removeAttribute(s4) : null == b4 || b4 === t4[s4] && ("progress" != C3 || b4) || N(t4, s4, b4, $2[s4], f5), s4 = "checked", null != m5 && m5 != t4[s4] && N(t4, s4, m5, $2[s4], f5));
     } else $2 === x3 || l4 && t4.data == x3 || (t4.data = x3);
     return t4;
   }
@@ -2097,6 +2097,11 @@
   function w2(n3, r4) {
     var u4 = y2(t2++, 7);
     return E2(u4.__H, r4) && (u4.__ = n3(), u4.__H = r4), u4.__;
+  }
+  function b(n3, t4) {
+    return f2 = 8, w2(function() {
+      return n3;
+    }, t4);
   }
   function g2() {
     var n3;
@@ -2386,7 +2391,7 @@
     for (var t4 = i4.s; void 0 !== t4; t4 = t4.n) if (t4.S.i !== t4.i || !t4.S.h() || t4.S.i !== t4.i) return true;
     return false;
   }
-  function b(i4) {
+  function b2(i4) {
     for (var t4 = i4.s; void 0 !== t4; t4 = t4.n) {
       var r4 = t4.S.n;
       if (void 0 !== r4) t4.r = r4;
@@ -2435,7 +2440,7 @@
     }
     var i4 = o3;
     try {
-      b(this);
+      b2(this);
       o3 = this;
       var t4 = this.x();
       if (16 & this.f || this.v !== t4 || 0 === this.i) {
@@ -2548,7 +2553,7 @@
     this.f |= 1;
     this.f &= -9;
     p3(this);
-    b(this);
+    b2(this);
     v3++;
     var i4 = o3;
     o3 = this;
@@ -2590,7 +2595,7 @@
   x2(function() {
     h4 = this.N;
   })();
-  function b2(i4, n3) {
+  function b3(i4, n3) {
     n[i4] = n3.bind(null, n[i4] || function() {
     });
   }
@@ -2639,7 +2644,7 @@
       return i4.value;
     } } };
   } }, __b: { configurable: true, value: 1 } });
-  b2("__b", function(i4, n3) {
+  b3("__b", function(i4, n3) {
     y4();
     d4 = void 0;
     if ("string" == typeof n3.type) {
@@ -2655,7 +2660,7 @@
     }
     i4(n3);
   });
-  b2("__r", function(i4, r4) {
+  b3("__r", function(i4, r4) {
     i4(r4);
     if (r4.type !== $) {
       y4();
@@ -2682,12 +2687,12 @@
       y4(t4);
     }
   });
-  b2("__e", function(i4, n3, r4, t4) {
+  b3("__e", function(i4, n3, r4, t4) {
     y4();
     d4 = void 0;
     i4(n3, r4, t4);
   });
-  b2("diffed", function(i4, n3) {
+  b3("diffed", function(i4, n3) {
     y4();
     d4 = void 0;
     var r4;
@@ -2732,7 +2737,7 @@
       }
     }) };
   }
-  b2("unmount", function(i4, n3) {
+  b3("unmount", function(i4, n3) {
     if ("string" == typeof n3.type) {
       var r4 = n3.__e;
       if (r4) {
@@ -2764,7 +2769,7 @@
     }
     i4(n3);
   });
-  b2("__h", function(i4, n3, r4, t4) {
+  b3("__h", function(i4, n3, r4, t4) {
     if (t4 < 3) n3.__$f |= 2;
     i4(n3, r4, t4);
   });
@@ -3039,6 +3044,63 @@
     return { path: value.path, page, nearest };
   }
 
+  // src/shared/viewer.ts
+  var VIEWER = "/.flm-preview/viewer";
+  var PREFERENCES = "/.flm-preview/preferences";
+  var THEMES = ["system", "light", "dark"];
+  var PANEL_SIDES = ["right", "bottom"];
+  var CONTROLS_SIZES = ["small", "normal", "large"];
+  var ZOOM_PERCENTS = { least: 25, greatest: 500 };
+  var DEFAULT_VIEWER = {
+    editor: null,
+    theme: "system",
+    scrollToChanges: true,
+    openProblemsOnErrors: false,
+    wrapLines: true,
+    panelSide: "right",
+    panelWidth: null,
+    panelHeight: null,
+    htmlZoom: 1,
+    pdfZoom: null,
+    controlsSize: "normal",
+    unreadable: null
+  };
+  function flag(value, otherwise) {
+    return typeof value === "boolean" ? value : otherwise;
+  }
+  function size(value) {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  }
+  function zoom(value) {
+    if (typeof value !== "number" || !Number.isInteger(value)) return null;
+    return value >= ZOOM_PERCENTS.least && value <= ZOOM_PERCENTS.greatest ? value / 100 : null;
+  }
+  function zoomPercent(zoom2) {
+    return Math.round(zoom2 * 100);
+  }
+  function readViewer(value) {
+    if (!isObject(value)) return null;
+    const defaults = DEFAULT_VIEWER;
+    return {
+      editor: typeof value.editor === "string" ? value.editor : null,
+      theme: THEMES.find((theme) => theme === value.theme) ?? defaults.theme,
+      scrollToChanges: flag(value.scroll_to_changes, defaults.scrollToChanges),
+      openProblemsOnErrors: flag(value.open_problems_on_errors, defaults.openProblemsOnErrors),
+      wrapLines: flag(value.wrap_lines, defaults.wrapLines),
+      panelSide: PANEL_SIDES.find((side) => side === value.panel_side) ?? defaults.panelSide,
+      panelWidth: size(value.panel_width),
+      panelHeight: size(value.panel_height),
+      htmlZoom: zoom(value.html_zoom) ?? defaults.htmlZoom,
+      pdfZoom: zoom(value.pdf_zoom),
+      controlsSize: CONTROLS_SIZES.find((size2) => size2 === value.controls_size) ?? defaults.controlsSize,
+      unreadable: typeof value.unreadable === "string" ? value.unreadable : null
+    };
+  }
+  function readEditors(value) {
+    if (!Array.isArray(value)) return [];
+    return value.filter(isObject).flatMap((each) => typeof each.name === "string" && typeof each.label === "string" && typeof each.available === "boolean" ? [{ name: each.name, label: each.label, available: each.available }] : []);
+  }
+
   // ../node_modules/lucide-static/icons/check.svg
   var check_default = '<svg class="lucide lucide-check" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20 6 9 17l-5-5" /></svg>';
 
@@ -3217,6 +3279,40 @@
     );
   }
 
+  // src/shared/export.ts
+  var EXPORT = "/.flm-preview/export";
+  var EXPORT_OPEN = "/.flm-preview/export/open";
+  function textOrNull2(value) {
+    return typeof value === "string" ? value : null;
+  }
+  function readExportName(value) {
+    if (!isObject(value) || typeof value.profile !== "string" || typeof value.name !== "string") return null;
+    return {
+      profile: value.profile,
+      name: value.name,
+      command: textOrNull2(value.command),
+      commandContinuing: textOrNull2(value.command_continuing)
+    };
+  }
+  function readSaved(value) {
+    if (!isObject(value) || typeof value.name !== "string" || typeof value.folder !== "string") return null;
+    return { name: value.name, folder: value.folder };
+  }
+  function downloadName(disposition) {
+    const encoded = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+    if (encoded === void 0) return null;
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {
+      return null;
+    }
+  }
+  function refusalOf(text2) {
+    const [reason = "", blank, ...rest] = text2.replace(/\r\n/g, "\n").split("\n");
+    const log = blank === "" ? rest.join("\n").trim() : "";
+    return { reason: reason.trim(), log: log !== "" ? log : null };
+  }
+
   // src/shared/settings.ts
   var SETTINGS = "/.flm-preview/settings";
   var SETTINGS_YAML = "/.flm-preview/settings/yaml";
@@ -3226,7 +3322,7 @@
   var FEATURES_PATH = [FLM_KEY, "features"];
   var SWITCH_KEY = "enabled";
   var SOURCES = ["defaults", "package", "front_matter", "workflow", "command_line"];
-  function textOrNull2(value) {
+  function textOrNull3(value) {
     return typeof value === "string" ? value : null;
   }
   function readOrigin(value) {
@@ -3236,9 +3332,9 @@
     return {
       source,
       text: value.text,
-      package: textOrNull2(value.package),
-      extension: textOrNull2(value.extension),
-      workflow: textOrNull2(value.workflow)
+      package: textOrNull3(value.package),
+      extension: textOrNull3(value.extension),
+      workflow: textOrNull3(value.workflow)
     };
   }
   function readEntries(value) {
@@ -3274,8 +3370,8 @@
   }
   function readSettings(value) {
     if (!isObject(value)) return null;
-    const revision = textOrNull2(value.revision);
-    const unreadable = textOrNull2(value.unreadable);
+    const revision = textOrNull3(value.revision);
+    const unreadable = textOrNull3(value.unreadable);
     if (revision === null && unreadable === null) return null;
     const inEffect = isObject(value.in_effect) ? value.in_effect : {};
     return {
@@ -3286,7 +3382,7 @@
       features: readFeatures(inEffect.features),
       flm: isObject(inEffect.flm) ? inEffect.flm : {},
       choices: isObject(value.choices) ? value.choices : null,
-      preparationFailed: textOrNull2(value.preparation_failed),
+      preparationFailed: textOrNull3(value.preparation_failed),
       schemaCurrent: value.schema_current !== false
     };
   }
@@ -3308,153 +3404,6 @@
     }
     return { sources };
   }
-
-  // src/tools/state/description.ts
-  var SHOWN_OUTPUT = { shownOutput: true };
-  function feature(name, ...keys) {
-    return [...FEATURES_PATH, name, ...keys];
-  }
-  var TEMPLATE_PATH = feature("compose", "template");
-  var MATH_PROCESSOR_PATH = [FLM_KEY, "math"];
-  var MATH_PACKAGE_PREFIX = "math-";
-  var PROFILE_PACKAGE_PREFIX = "profile-";
-  var AUTOMATIC_PREFIXES = [MATH_PACKAGE_PREFIX, PROFILE_PACKAGE_PREFIX];
-  function loadedAutomatically(name) {
-    return AUTOMATIC_PREFIXES.some((prefix) => name.startsWith(prefix));
-  }
-  var TERM_LABEL_TYPE = "defterm";
-  function referenceCode(label) {
-    const colon = label.indexOf(":");
-    if (colon >= 0 && label.slice(0, colon) === TERM_LABEL_TYPE) return `\\term{${label.slice(colon + 1)}}`;
-    return `\\ref{${label}}`;
-  }
-  var TOPICS = [
-    { title: "Template", rows: [{ kind: "templates", path: TEMPLATE_PATH }] },
-    {
-      title: "Build",
-      rows: [{ kind: "choice", label: "Default build type", path: [FLM_KEY, "default_profile"], options: [], environment: "profiles" }]
-    },
-    {
-      title: "Mathematics",
-      rows: [
-        {
-          kind: "choice",
-          label: "Processor",
-          path: MATH_PROCESSOR_PATH,
-          options: [{ label: "none", value: false }],
-          environment: "math_processors",
-          // The processor `NAME` is the package `math-NAME`, whose feature has its name.
-          settingsOf: MATH_PACKAGE_PREFIX
-        },
-        { kind: "switch", label: "Allow `$…$` and `$$…$$` for mathematics", path: [FLM_KEY, "parsing", "dollar_math"] }
-      ]
-    },
-    {
-      title: "Headings",
-      rows: [
-        {
-          kind: "choice",
-          label: "Numbered",
-          path: feature("headings", "numbering"),
-          options: [
-            { label: "None", value: "nothing-numbered" },
-            { label: "All", value: "all-numbered" },
-            { label: "Sections only", value: { "up-to-depth": 1 } },
-            { label: "Sections and subsections", value: { "up-to-depth": 2 } }
-          ]
-        },
-        { kind: "number", label: "Contents depth", path: feature("toc", "depth") }
-      ]
-    },
-    {
-      title: "Typography",
-      rows: [
-        {
-          // Each family of the typographic substitutions of the feature `blocks`, shown as what
-          // the source spells (in the monospace stack) and what it becomes (in the note).
-          kind: "checkboxes",
-          label: "Substitutions",
-          path: feature("blocks"),
-          boxes: [
-            { entry: "auto_unicode_quotes", label: '"a"', note: "→ “a”" },
-            { entry: "ligature_unicode_quotes", label: "``a''", note: "→ “a”" },
-            { entry: "ligature_unicode_dashes", label: "-- ---", note: "→ – —" },
-            { entry: "ligature_unicode_ellipses", label: "...", note: "→ …" }
-          ]
-        }
-      ]
-    },
-    {
-      title: "Bibliography",
-      rows: [
-        {
-          kind: "checkboxes",
-          label: "Citation keys",
-          path: feature("citations-standard", "sources"),
-          boxes: [
-            { entry: "bib", label: "bib:", note: "local files" },
-            { entry: "arxiv", label: "arxiv:ID" },
-            { entry: "doi", label: "doi:DOI" },
-            { entry: "manual", label: "manual:{citation}" }
-          ]
-        },
-        {
-          kind: "texts",
-          label: "Files",
-          path: feature("citations-standard", "bibliography"),
-          unless: feature("citations-standard", "sources", "bib")
-        },
-        {
-          kind: "choice",
-          label: "Citation marks",
-          path: feature("citations", "mark"),
-          options: [
-            { label: "[1]", value: "bracketed" },
-            { label: "¹", value: "superscript" }
-          ],
-          custom: feature("citations", "style")
-        },
-        { kind: "links", label: "Advanced:", features: ["citations", "citations-standard"] }
-      ]
-    },
-    {
-      title: "Current template settings",
-      rows: [{ kind: "template-settings", path: feature("compose", "template_config"), template: TEMPLATE_PATH }]
-    },
-    { title: "Packages", rows: [{ kind: "packages", path: [FLM_KEY, "use"] }] }
-  ];
-  var METADATA = [
-    { kind: "text", label: "Title", key: "title" },
-    { kind: "texts", label: "Authors", key: "author", add: "Add author" },
-    { kind: "text", label: "Date", key: "date", placeholder: "Not set" }
-  ];
-  var CURATED = {
-    floats: [
-      {
-        kind: "choice",
-        path: feature("floats", "types", "figure", "numbering"),
-        options: [
-          { label: "auto-numbered", value: "auto-numbered" },
-          { label: "numbered", value: "numbered" },
-          { label: "unnumbered", value: "unnumbered" }
-        ]
-      },
-      {
-        kind: "choice",
-        path: feature("floats", "types", "figure", "number_format"),
-        options: [
-          { label: "1, 2, 3", value: { formats: "#{arabic}" } },
-          { label: "a, b, c", value: { formats: "#{alph}" } },
-          { label: "i, ii, iii", value: { formats: "#{roman}" } }
-        ],
-        custom: feature("floats", "types", "figure", "number_format")
-      }
-    ],
-    graphics: [
-      { kind: "number", path: feature("graphics", "magnification", SHOWN_OUTPUT, "raster") },
-      { kind: "number", path: feature("graphics", "magnification", SHOWN_OUTPUT, "vector") }
-    ]
-  };
 
   // src/tools/state/build.ts
   var SLOW_BUILD_MS = 300;
@@ -3641,6 +3590,157 @@
     return state.document === null ? "FLM preview" : `${state.document} – FLM preview`;
   }
 
+  // src/tools/state/description.ts
+  var SHOWN_OUTPUT = { shownOutput: true };
+  function feature(name, ...keys) {
+    return [...FEATURES_PATH, name, ...keys];
+  }
+  var TEMPLATE_PATH = feature("compose", "template");
+  var MATH_PROCESSOR_PATH = [FLM_KEY, "math"];
+  var MATH_PACKAGE_PREFIX = "math-";
+  var PROFILE_PACKAGE_PREFIX = "profile-";
+  var AUTOMATIC_PREFIXES = [MATH_PACKAGE_PREFIX, PROFILE_PACKAGE_PREFIX];
+  function loadedAutomatically(name) {
+    return AUTOMATIC_PREFIXES.some((prefix) => name.startsWith(prefix));
+  }
+  var TERM_LABEL_TYPE = "defterm";
+  function referenceCode(label) {
+    const colon = label.indexOf(":");
+    if (colon >= 0 && label.slice(0, colon) === TERM_LABEL_TYPE) return `\\term{${label.slice(colon + 1)}}`;
+    return `\\ref{${label}}`;
+  }
+  var TOPICS = [
+    { title: "Template", rows: [{ kind: "templates", path: TEMPLATE_PATH }] },
+    {
+      title: "Build",
+      rows: [{ kind: "choice", label: "Default build type", path: [FLM_KEY, "default_profile"], options: [], environment: "profiles" }]
+    },
+    {
+      title: "Mathematics",
+      rows: [
+        {
+          kind: "choice",
+          label: "Processor",
+          path: MATH_PROCESSOR_PATH,
+          options: [{ label: "none", value: false }],
+          environment: "math_processors",
+          // The processor `NAME` is the package `math-NAME`, whose feature has its name.
+          settingsOf: MATH_PACKAGE_PREFIX
+        },
+        { kind: "switch", label: "Allow `$…$` and `$$…$$` for mathematics", path: [FLM_KEY, "parsing", "dollar_math"] }
+      ]
+    },
+    {
+      title: "Headings",
+      rows: [
+        {
+          kind: "choice",
+          label: "Numbered",
+          path: feature("headings", "numbering"),
+          options: [
+            { label: "None", value: "nothing-numbered" },
+            { label: "All", value: "all-numbered" },
+            { label: "Sections only", value: { "up-to-depth": 1 } },
+            { label: "Sections and subsections", value: { "up-to-depth": 2 } }
+          ]
+        },
+        // The table of contents is a piece that a render places only when it is listed.
+        { kind: "member", label: "Include table of contents", path: feature("pieces", "include"), entry: "flm.toc" },
+        { kind: "number", label: "Contents depth", path: feature("toc", "depth") }
+      ]
+    },
+    {
+      title: "Typography",
+      rows: [
+        {
+          // Each family of the typographic substitutions of the feature `blocks`, shown as what
+          // the source spells (in the monospace stack) and what it becomes (in the note).
+          kind: "checkboxes",
+          label: "Substitutions",
+          path: feature("blocks"),
+          boxes: [
+            { entry: "auto_unicode_quotes", label: '"a"', note: "→ “a”" },
+            { entry: "ligature_unicode_quotes", label: "``a''", note: "→ “a”" },
+            { entry: "ligature_unicode_dashes", label: "-- ---", note: "→ – —" },
+            { entry: "ligature_unicode_ellipses", label: "...", note: "→ …" }
+          ]
+        }
+      ]
+    },
+    {
+      title: "Bibliography",
+      rows: [
+        {
+          kind: "checkboxes",
+          label: "Citation keys",
+          path: feature("citations-standard", "sources"),
+          boxes: [
+            { entry: "bib", label: "bib:", note: "local files" },
+            { entry: "arxiv", label: "arxiv:ID" },
+            { entry: "doi", label: "doi:DOI" },
+            { entry: "hexagon", label: "hexagon:ID" },
+            { entry: "github", label: "github:owner/repo" },
+            { entry: "manual", label: "manual:{citation}" }
+          ]
+        },
+        {
+          kind: "texts",
+          label: "Files",
+          path: feature("citations-standard", "bibliography"),
+          unless: feature("citations-standard", "sources", "bib")
+        },
+        {
+          kind: "choice",
+          label: "Citation marks",
+          path: feature("citations", "mark"),
+          options: [
+            { label: "[1]", value: "bracketed" },
+            { label: "¹", value: "superscript" }
+          ],
+          custom: feature("citations", "style")
+        },
+        { kind: "links", label: "Advanced:", features: ["citations", "citations-standard"] }
+      ]
+    },
+    {
+      title: "Current template settings",
+      rows: [{ kind: "template-settings", path: feature("compose", "template_config"), template: TEMPLATE_PATH }]
+    },
+    { title: "Packages", rows: [{ kind: "packages", path: [FLM_KEY, "use"] }] }
+  ];
+  var METADATA = [
+    { kind: "text", label: "Title", key: "title" },
+    { kind: "texts", label: "Authors", key: "author", add: "Add author" },
+    { kind: "text", label: "Date", key: "date", placeholder: "Not set" }
+  ];
+  var CURATED = {
+    floats: [
+      {
+        kind: "choice",
+        path: feature("floats", "types", "figure", "numbering"),
+        options: [
+          { label: "auto-numbered", value: "auto-numbered" },
+          { label: "numbered", value: "numbered" },
+          { label: "unnumbered", value: "unnumbered" }
+        ]
+      },
+      {
+        kind: "choice",
+        path: feature("floats", "types", "figure", "number_format"),
+        options: [
+          { label: "1, 2, 3", value: { formats: "#{arabic}" } },
+          { label: "a, b, c", value: { formats: "#{alph}" } },
+          { label: "i, ii, iii", value: { formats: "#{roman}" } }
+        ],
+        custom: feature("floats", "types", "figure", "number_format")
+      }
+    ],
+    graphics: [
+      { kind: "number", path: feature("graphics", "magnification", SHOWN_OUTPUT, "raster") },
+      { kind: "number", path: feature("graphics", "magnification", SHOWN_OUTPUT, "vector") }
+    ]
+  };
+
   // src/tools/state/settings.ts
   var DEFS = "#/$defs/";
   function resolved(root2, schema) {
@@ -3650,13 +3750,20 @@
       const ref = current3.$ref;
       if (typeof ref !== "string") return current3;
       if (!ref.startsWith(DEFS) || root2 === null || !isObject(root2.$defs)) return null;
-      const name = ref.slice(DEFS.length).replace(/~1/g, "/").replace(/~0/g, "~");
-      const target = root2.$defs[name];
+      const name = uriDecoded(ref.slice(DEFS.length))?.replace(/~1/g, "/").replace(/~0/g, "~");
+      const target = name === void 0 ? void 0 : root2.$defs[name];
       if (!isObject(target)) return null;
       const { $ref: _4, ...rest } = current3;
       current3 = { ...target, ...rest };
     }
     return null;
+  }
+  function uriDecoded(text2) {
+    try {
+      return decodeURIComponent(text2);
+    } catch {
+      return void 0;
+    }
   }
   function canonical(value) {
     if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -3781,7 +3888,7 @@
   }
   var MARKS_KEYWORD = "x-flm-marks";
   var OWN_MARK_WORDS = {
-    "merge-object-key-values": "Its keys are combined across sources, key by key.",
+    "merge-object-key-values": "Where it is an object, its keys are combined across sources, key by key.",
     "remove-key-when-value-is-false": "A key of it set to ‘false’ is removed.",
     "sort-object-keys": "Its keys are taken in the order of their names, source by source.",
     "set-to-default-with-null": "‘null’ gives its default.",
@@ -4118,18 +4225,18 @@
     if (typeof choice === "string") return choice;
     return isObject(choice) ? choice[output] : void 0;
   }
+  function templateInEffect(state, path, output) {
+    const choice = inEffectAt(state, path);
+    return typeof choice?.value === "string" ? choice : inEffectAt(state, [...path, output]);
+  }
   function templateValue(state, path, output) {
     const written2 = templateIn(valueAt(state.frontMatter, path), output);
     if (isWritten(written2)) return written2;
-    const inEffect = inEffectAt(state, path);
-    const given = inEffect === null ? void 0 : templateIn(inEffect.value, output);
-    return isWritten(given) ? given : templateIn(defaultAt(state.schema, path), output);
+    return templateInEffect(state, path, output)?.value ?? state.choices?.default_template;
   }
   function templateSource(state, path, output) {
     const written2 = isWritten(templateIn(valueAt(state.frontMatter, path), output));
-    const inEffect = inEffectAt(state, path);
-    const given = inEffect !== null && isWritten(templateIn(inEffect.value, output));
-    return sourceOf(written2, given ? inEffect.origin : null, !preparationFailed(state));
+    return sourceOf(written2, templateInEffect(state, path, output)?.origin ?? null, !preparationFailed(state));
   }
   function templateEdit(path, output, chosen) {
     return changed([...path, output], chosen);
@@ -4181,6 +4288,20 @@
   function boxEditOutdated(state, path, entry2) {
     const entryAt2 = [...path, entry2];
     return !state.schemaCurrent && valueAt(state.frontMatter, entryAt2) !== false && boxEdit(state, path, entry2, true) !== null;
+  }
+  function entriesOf(value) {
+    if (Array.isArray(value)) return value;
+    return isWritten(value) ? [value] : [];
+  }
+  function shownEntries(state, path) {
+    return entriesOf(shownValue(state, path, nullableAt(state, path)));
+  }
+  function memberOn(state, path, entry2) {
+    return shownEntries(state, path).includes(entry2);
+  }
+  function memberEdit(state, path, entry2, on2) {
+    const others = shownEntries(state, path).filter((each) => each !== entry2);
+    return changed(path, on2 ? [...others, entry2] : others);
   }
   function declaredFeatures(state) {
     const features = schemaAt(state.schema, FEATURES_PATH);
@@ -4336,47 +4457,6 @@
     return side === "right" ? "bottom" : "right";
   }
 
-  // src/shared/viewer.ts
-  var VIEWER = "/.flm-preview/viewer";
-  var THEMES = ["system", "light", "dark"];
-  var PANEL_SIDES = ["right", "bottom"];
-  var DEFAULT_VIEWER = {
-    editor: null,
-    theme: "system",
-    scrollToChanges: true,
-    openProblemsOnErrors: false,
-    wrapLines: true,
-    panelSide: "right",
-    panelWidth: null,
-    panelHeight: null,
-    unreadable: null
-  };
-  function flag(value, otherwise) {
-    return typeof value === "boolean" ? value : otherwise;
-  }
-  function size(value) {
-    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-  }
-  function readViewer(value) {
-    if (!isObject(value)) return null;
-    const defaults = DEFAULT_VIEWER;
-    return {
-      editor: typeof value.editor === "string" ? value.editor : null,
-      theme: THEMES.find((theme) => theme === value.theme) ?? defaults.theme,
-      scrollToChanges: flag(value.scroll_to_changes, defaults.scrollToChanges),
-      openProblemsOnErrors: flag(value.open_problems_on_errors, defaults.openProblemsOnErrors),
-      wrapLines: flag(value.wrap_lines, defaults.wrapLines),
-      panelSide: PANEL_SIDES.find((side) => side === value.panel_side) ?? defaults.panelSide,
-      panelWidth: size(value.panel_width),
-      panelHeight: size(value.panel_height),
-      unreadable: typeof value.unreadable === "string" ? value.unreadable : null
-    };
-  }
-  function readEditors(value) {
-    if (!Array.isArray(value)) return [];
-    return value.filter(isObject).flatMap((each) => typeof each.name === "string" && typeof each.label === "string" && typeof each.available === "boolean" ? [{ name: each.name, label: each.label, available: each.available }] : []);
-  }
-
   // src/tools/state/viewer.ts
   function layoutOf(settings2) {
     return {
@@ -4435,84 +4515,6 @@
   }
   var exporting = y3({ profile: null, confirmed: false, running: null, last: null });
 
-  // src/tools/controls/copy-ref.tsx
-  var COPIED_MS = 1500;
-  function useCopy(text2) {
-    const [copied, setCopied] = d2(false);
-    const timer = T2(null);
-    A2(() => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-    }, []);
-    const copy = async () => {
-      try {
-        await navigator.clipboard.writeText(text2);
-      } catch {
-        dispatch({ type: "failed", text: `Failed to copy ‘${text2}’ to the clipboard` });
-        return;
-      }
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      setCopied(true);
-      timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
-    };
-    return [copied, () => void copy()];
-  }
-  function CopyRef({ label, className }) {
-    const code = referenceCode(label);
-    const [copied, copy] = useCopy(code);
-    return /* @__PURE__ */ a4("button", { type: "button", class: className, "aria-label": `Copy ‘${code}’`, onClick: copy, children: copied ? "Copied" : `Copy ${code}` });
-  }
-  function CopyCode({ code }) {
-    const [copied, copy] = useCopy(code);
-    return /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button flm-copy-code", "aria-label": `Copy ‘${code}’`, title: `Copy ${code}`, onClick: copy, children: /* @__PURE__ */ a4(Icon, { name: copied ? "check" : "copy", size: 14 }) });
-  }
-
-  // src/tools/controls/profiles.tsx
-  var DEFAULT_MARK = "★";
-  function ProfileOptions({ profile, marked = null }) {
-    const groups = profileGroups(preview2.value, profile).filter((group) => group.length > 0);
-    return /* @__PURE__ */ a4($, { children: [
-      profile === null && /* @__PURE__ */ a4("option", { value: "", disabled: true }),
-      groups.map((group, index2) => [
-        index2 > 0 && /* @__PURE__ */ a4("hr", {}, `before-${group[0]}`),
-        ...group.map((name) => /* @__PURE__ */ a4("option", { value: name, children: name === marked ? `${name} ${DEFAULT_MARK}` : name }, name))
-      ])
-    ] });
-  }
-
-  // src/shared/export.ts
-  var EXPORT = "/.flm-preview/export";
-  var EXPORT_OPEN = "/.flm-preview/export/open";
-  function textOrNull3(value) {
-    return typeof value === "string" ? value : null;
-  }
-  function readExportName(value) {
-    if (!isObject(value) || typeof value.profile !== "string" || typeof value.name !== "string") return null;
-    return {
-      profile: value.profile,
-      name: value.name,
-      command: textOrNull3(value.command),
-      commandContinuing: textOrNull3(value.command_continuing)
-    };
-  }
-  function readSaved(value) {
-    if (!isObject(value) || typeof value.name !== "string" || typeof value.folder !== "string") return null;
-    return { name: value.name, folder: value.folder };
-  }
-  function downloadName(disposition) {
-    const encoded = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-    if (encoded === void 0) return null;
-    try {
-      return decodeURIComponent(encoded.trim());
-    } catch {
-      return null;
-    }
-  }
-  function refusalOf(text2) {
-    const [reason = "", blank, ...rest] = text2.replace(/\r\n/g, "\n").split("\n");
-    const log = blank === "" ? rest.join("\n").trim() : "";
-    return { reason: reason.trim(), log: log !== "" ? log : null };
-  }
-
   // src/tools/requests.ts
   async function post(path, action, body) {
     const init = body === void 0 ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -4554,6 +4556,10 @@
   }
   function changeViewer(change) {
     return post(VIEWER, "change the viewer settings", change);
+  }
+  function storeViewer(change) {
+    if (viewer.value.settings.unreadable !== null || preview2.value.connection === "disconnected") return Promise.resolve(false);
+    return changeViewer(change);
   }
   async function entry(read, action) {
     try {
@@ -4671,6 +4677,1204 @@
   }
   function openExported() {
     void post(EXPORT_OPEN, "open the exported file");
+  }
+
+  // src/tools/state/history.ts
+  var NO_HISTORY = { visits: [], at: -1 };
+  function current(history) {
+    return history.visits[history.at] ?? null;
+  }
+  function visit(history, next, same) {
+    const shown2 = current(history);
+    if (shown2 !== null && same(shown2, next)) return history;
+    const visits = [...history.visits.slice(0, history.at + 1), next];
+    return { visits, at: visits.length - 1 };
+  }
+  function canGoBack(history) {
+    return history.at > 0;
+  }
+  function canGoForward(history) {
+    return history.at < history.visits.length - 1;
+  }
+  function replaceShown(history, place) {
+    if (history.at < 0) return { visits: [place], at: 0 };
+    const visits = [...history.visits];
+    visits[history.at] = place;
+    return { visits, at: history.at };
+  }
+  function jump(history, from, to) {
+    return visit(replaceShown(history, from), to, () => false);
+  }
+  function canStep(history, step2) {
+    return step2 === "back" ? canGoBack(history) : canGoForward(history);
+  }
+  function stepped(history, step2) {
+    if (!canStep(history, step2)) return history;
+    return { ...history, at: history.at + (step2 === "back" ? -1 : 1) };
+  }
+  function readHistory(text2, isPlace2) {
+    if (text2 === null) return null;
+    let value;
+    try {
+      value = JSON.parse(text2);
+    } catch {
+      return null;
+    }
+    if (typeof value !== "object" || value === null) return null;
+    const { visits, at } = value;
+    if (!Array.isArray(visits) || !visits.every(isPlace2) || typeof at !== "number" || !Number.isInteger(at)) return null;
+    const fits = visits.length === 0 ? at === -1 : at >= 0 && at < visits.length;
+    return fits ? { visits, at } : null;
+  }
+
+  // src/tools/state/help.ts
+  var INTERNAL_KINDS = ["namespace-index", "namespace", "entity"];
+  var FIRST_KINDS = ["command", "settings"];
+  function isInternal(entry2) {
+    return INTERNAL_KINDS.includes(entry2.kind);
+  }
+  function standing(entry2, wanted) {
+    const names2 = entry2.names.map((name) => name.toLowerCase());
+    if (names2.includes(wanted)) return 0;
+    if (names2.some((name) => name.startsWith(wanted))) return 1;
+    if (entry2.title.toLowerCase().includes(wanted)) return 2;
+    if (entry2.summary.toLowerCase().includes(wanted)) return 3;
+    return null;
+  }
+  function search(pages, query, internal) {
+    const wanted = query.trim().toLowerCase();
+    if (wanted === "") return [];
+    const found = [];
+    pages.forEach((entry2, at) => {
+      if (!internal && isInternal(entry2)) return;
+      const rank = standing(entry2, wanted);
+      if (rank !== null) found.push({ entry: entry2, rank, first: FIRST_KINDS.includes(entry2.kind) ? 0 : 1, at });
+    });
+    found.sort((a5, b4) => a5.rank - b4.rank || a5.first - b4.first || a5.at - b4.at);
+    return found.map((each) => each.entry);
+  }
+  function currentPage(history) {
+    const shown2 = current(history);
+    return shown2 !== null && "page" in shown2 ? shown2.page : null;
+  }
+  function currentSearch(history) {
+    const shown2 = current(history);
+    return shown2 !== null && "search" in shown2 ? shown2.search : "";
+  }
+  function sameVisit(a5, b4) {
+    return "page" in a5 ? "page" in b4 && a5.page === b4.page : "search" in b4 && a5.search === b4.search;
+  }
+  var LINK_SUFFIX = ".html";
+  function pathOfLink(href) {
+    return href.endsWith(LINK_SUFFIX) ? href.slice(0, -LINK_SUFFIX.length) : href;
+  }
+  function homePage(pages) {
+    return pages[0]?.path ?? null;
+  }
+  function entryAt(pages, path) {
+    return pages.find((entry2) => entry2.path === path);
+  }
+  function featurePage(pages, name) {
+    return pages.find((entry2) => entry2.kind === "feature" && entry2.names.includes(name));
+  }
+  function fragmentOf(path) {
+    return encodeURI(path).replace(/#/g, "%23");
+  }
+  function pathOfFragment(fragment) {
+    const text2 = fragment.startsWith("#") ? fragment.slice(1) : fragment;
+    if (text2 === "") return null;
+    try {
+      return decodeURIComponent(text2);
+    } catch {
+      return text2;
+    }
+  }
+  function written(construct) {
+    return construct.kind === "macro" ? `\\${construct.name}` : construct.name;
+  }
+  function relatedOf(constructs, pages) {
+    const construct = constructs.find((each) => each.kind === "macro" || each.kind === "environment");
+    if (construct === void 0) return [];
+    const { help, feature: feature2 } = construct;
+    if (help === null) {
+      const name = written(construct);
+      return [{ text: `Search the help for ‘${name}’`, search: name }];
+    }
+    const links = [{ text: entryAt(pages, help)?.title ?? written(construct), page: help }];
+    const ofFeature = feature2 === null ? void 0 : featurePage(pages, feature2);
+    if (ofFeature !== void 0 && ofFeature.path !== help) links.push({ text: ofFeature.title, page: ofFeature.path });
+    return links;
+  }
+
+  // src/tools/help.ts
+  var index = y3(null);
+  var reading;
+  var readings = 0;
+  function useHelpIndex() {
+    const { environment } = preview2.value;
+    A2(() => {
+      if (index.value?.environment === environment || reading === environment) return;
+      reading = environment;
+      readings += 1;
+      const number = readings;
+      void helpIndex().then((answer) => {
+        if (number !== readings) return;
+        reading = void 0;
+        index.value = { environment, answer };
+      });
+    }, [environment]);
+    return index.value?.answer ?? null;
+  }
+  var helpView = y3({ history: NO_HISTORY, query: "", internal: false });
+  function openHelpTab() {
+    panel.value = { ...panel.value, open: true, tab: "help" };
+  }
+  function showPage(path) {
+    const view2 = helpView.value;
+    helpView.value = { ...view2, history: visit(view2.history, { page: path }, sameVisit), query: "" };
+  }
+  function showResult(path) {
+    const view2 = helpView.value;
+    const history = visit(visit(view2.history, { search: view2.query }, sameVisit), { page: path }, sameVisit);
+    helpView.value = { ...view2, history, query: "" };
+  }
+  function showVisit(history) {
+    helpView.value = { ...helpView.value, history, query: currentSearch(history) };
+  }
+  function stepHelp(step2) {
+    const { history } = helpView.value;
+    if (canStep(history, step2)) showVisit(stepped(history, step2));
+  }
+  function showFirst(path) {
+    const view2 = helpView.value;
+    if (view2.history.visits.length === 0) helpView.value = { ...view2, history: visit(view2.history, { page: path }, sameVisit) };
+  }
+  function showHelp(path) {
+    showPage(path);
+    openHelpTab();
+  }
+  function searchHelp(text2) {
+    helpView.value = { ...helpView.value, query: text2 };
+    openHelpTab();
+  }
+
+  // src/tools/state/host.ts
+  var COMMAND_EVENT = "flm-preview-command";
+  function marksApp(search2) {
+    return new URLSearchParams(search2).has("app");
+  }
+  function runCommand(detail, targets) {
+    switch (detail) {
+      case "zoom-in":
+        targets.zoom("in");
+        break;
+      case "zoom-out":
+        targets.zoom("out");
+        break;
+      case "zoom-reset":
+        targets.zoom("reset");
+        break;
+      case "back":
+        targets.history("back");
+        break;
+      case "forward":
+        targets.history("forward");
+        break;
+      case "show-export":
+        targets.showExport();
+        break;
+    }
+  }
+
+  // src/shared/history.ts
+  function historyKey(event) {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+    switch (event.key) {
+      case "ArrowLeft":
+        return "back";
+      case "ArrowRight":
+        return "forward";
+      default:
+        return null;
+    }
+  }
+  function historyButton(button) {
+    switch (button) {
+      case 3:
+        return "back";
+      case 4:
+        return "forward";
+      default:
+        return null;
+    }
+  }
+  function takesText(target) {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
+    return target instanceof HTMLInputElement && target.selectionStart !== null;
+  }
+
+  // src/shared/page-links.ts
+  function isPagePlace(value) {
+    if (!isObject(value)) return false;
+    const { id, fraction } = value;
+    return (id === null || typeof id === "string" && id !== "") && typeof fraction === "number" && fraction >= 0 && fraction <= 1;
+  }
+  function readPagePlace(value) {
+    return isPagePlace(value) ? { id: value.id, fraction: value.fraction } : null;
+  }
+
+  // src/tools/views/pdf-links.ts
+  function isPlace(value) {
+    if (typeof value !== "object" || value === null) return false;
+    const { index: index2, fraction } = value;
+    return typeof index2 === "number" && Number.isInteger(index2) && index2 >= 0 && typeof fraction === "number" && fraction >= 0 && fraction <= 1;
+  }
+  var PROTOCOLS = ["http:", "https:", "mailto:"];
+  function linkAddress(url) {
+    if (typeof url !== "string") return null;
+    let address2;
+    try {
+      address2 = new URL(url);
+    } catch {
+      return null;
+    }
+    return PROTOCOLS.includes(address2.protocol) ? address2.href : null;
+  }
+  function percentBox(rect, page) {
+    const [x1, y1, x22, y22] = rect;
+    const [ax, ay] = page.convertToViewportPoint(x1, y1);
+    const [bx, by] = page.convertToViewportPoint(x22, y22);
+    return {
+      left: 100 * Math.min(ax, bx) / page.width,
+      top: 100 * Math.min(ay, by) / page.height,
+      width: 100 * Math.abs(bx - ax) / page.width,
+      height: 100 * Math.abs(by - ay) / page.height
+    };
+  }
+  function coordinate(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+  function destinationFraction(destination, page) {
+    const type = destination[1];
+    const name = typeof type === "object" && type !== null ? type.name : void 0;
+    const [a5, b4, c4, d5] = [2, 3, 4, 5].map((at) => coordinate(destination[at]));
+    let corners;
+    switch (name) {
+      case "XYZ":
+        corners = [[a5, b4]];
+        break;
+      case "FitH":
+      case "FitBH":
+        corners = [[null, a5]];
+        break;
+      case "FitV":
+      case "FitBV":
+        corners = [[a5, null]];
+        break;
+      case "FitR":
+        corners = [[a5, b4], [c4, d5]];
+        break;
+      default:
+        return 0;
+    }
+    const down = page.rotation % 180 === 0 ? 1 : 0;
+    let top = Infinity;
+    for (const corner of corners) {
+      if (corner[down] === null) return 0;
+      const [, y5] = page.convertToViewportPoint(corner[0] ?? 0, corner[1] ?? 0);
+      top = Math.min(top, y5);
+    }
+    return page.height > 0 ? Math.min(1, Math.max(0, top / page.height)) : 0;
+  }
+  var NAMED_ACTIONS = ["NextPage", "PrevPage", "FirstPage", "LastPage"];
+  function isNamedAction(action) {
+    return NAMED_ACTIONS.includes(action);
+  }
+  function namedPage(action, index2, count2) {
+    switch (action) {
+      case "NextPage":
+        return index2 + 1 < count2 ? index2 + 1 : null;
+      case "PrevPage":
+        return index2 > 0 ? index2 - 1 : null;
+      case "FirstPage":
+        return count2 > 0 ? 0 : null;
+      case "LastPage":
+        return count2 > 0 ? count2 - 1 : null;
+    }
+  }
+  function linkOf(annotation) {
+    if (annotation.url != null) {
+      const address2 = linkAddress(annotation.url);
+      return address2 === null ? null : { address: address2 };
+    }
+    if (annotation.action != null) return isNamedAction(annotation.action) ? { action: annotation.action } : null;
+    const destination = annotation.dest;
+    if (typeof destination === "string" || Array.isArray(destination)) return { destination };
+    return null;
+  }
+  function linkLayer(annotations, linkType, page, follow) {
+    const layer = document.createElement("div");
+    layer.className = "flm-pdf-links";
+    for (const annotation of annotations) {
+      if (annotation.annotationType !== linkType) continue;
+      const link = linkOf(annotation);
+      if (link === null) continue;
+      const element = document.createElement("a");
+      const box = percentBox(annotation.rect, page);
+      element.style.left = `${box.left}%`;
+      element.style.top = `${box.top}%`;
+      element.style.width = `${box.width}%`;
+      element.style.height = `${box.height}%`;
+      if ("address" in link) {
+        element.href = link.address;
+        element.target = "_blank";
+        element.rel = "noopener";
+        element.title = link.address;
+      } else {
+        element.href = "#";
+        element.setAttribute("aria-label", "Go to a place in the document");
+        element.addEventListener("click", (event) => {
+          event.preventDefault();
+          follow(link);
+        });
+        element.addEventListener("auxclick", (event) => event.preventDefault());
+      }
+      layer.append(element);
+    }
+    return layer;
+  }
+  async function destinationOf(file, destination) {
+    const explicit = typeof destination === "string" ? await file.getDestination(destination) : destination;
+    if (explicit === null || explicit.length === 0) return null;
+    const reference = explicit[0];
+    let index2;
+    if (typeof reference === "number") index2 = reference;
+    else if (typeof reference === "object" && reference !== null) index2 = await file.getPageIndex(reference);
+    else return null;
+    return Number.isInteger(index2) && index2 >= 0 && index2 < file.numPages ? { index: index2, destination: explicit } : null;
+  }
+
+  // src/tools/view-history.ts
+  var IS_PLACE = { pdf: isPlace, html: isPagePlace };
+  function storedKey(kind, path) {
+    return `flm-preview-${kind}-history:${path}`;
+  }
+  var ViewHistories = class {
+    storage;
+    histories = /* @__PURE__ */ new Map();
+    /** `storage` gives the storage, at each use. */
+    constructor(storage) {
+      this.storage = storage;
+    }
+    /** The history of the view `kind` of the document at `path`, as a signal. */
+    signalOf(kind, path) {
+      const key = storedKey(kind, path);
+      let history = this.histories.get(key);
+      if (history === void 0) {
+        let stored = null;
+        try {
+          stored = this.storage().getItem(key);
+        } catch {
+        }
+        history = y3(readHistory(stored, IS_PLACE[kind]) ?? NO_HISTORY);
+        this.histories.set(key, history);
+      }
+      return history;
+    }
+    /** Makes `history` the history of the view `kind` of the document at `path`, and stores it. */
+    set(kind, path, history) {
+      this.signalOf(kind, path).value = history;
+      try {
+        this.storage().setItem(storedKey(kind, path), JSON.stringify(history));
+      } catch {
+      }
+    }
+    /** The history of the view `kind` of the document at `path`; a component that reads it follows its changes. */
+    of(kind, path) {
+      return this.signalOf(kind, path).value;
+    }
+    /** Records, in the history of the view `kind` of the document at `path`, a jump by a link from the place `from`, the reading position, to the place `to`. */
+    jump(kind, path, from, to) {
+      this.set(kind, path, jump(this.signalOf(kind, path).peek(), from, to));
+    }
+    /** Takes the step `step` in the history of the view `kind` of the document at `path`: the place to go to, or `null` when there is none. */
+    step(kind, path, step2) {
+      const history = this.signalOf(kind, path).peek();
+      if (!canStep(history, step2)) return null;
+      const after = stepped(history, step2);
+      this.set(kind, path, after);
+      return current(after);
+    }
+  };
+  var histories = new ViewHistories(() => window.sessionStorage);
+  function documentPath() {
+    return preview2.peek().document ?? "";
+  }
+  function viewHistory(kind) {
+    return histories.of(kind, preview2.value.document ?? "");
+  }
+  function recordJump(kind, from, to) {
+    histories.jump(kind, documentPath(), from, to);
+  }
+  function stepViewHistory(kind, step2) {
+    return histories.step(kind, documentPath(), step2);
+  }
+  var shownHistory = y3(null);
+  function useViewHistory(run2) {
+    F2(() => {
+      shownHistory.value = run2;
+      return () => {
+        if (shownHistory.peek() === run2) shownHistory.value = null;
+      };
+    }, [run2]);
+  }
+  function historyShown(step2) {
+    shownHistory.peek()?.(step2);
+  }
+  function takeHistoryKeys() {
+    window.addEventListener("keydown", (event) => {
+      const step2 = historyKey(event);
+      const run2 = shownHistory.peek();
+      if (step2 === null || run2 === null || takesText(event.target)) return;
+      event.preventDefault();
+      run2(step2);
+    }, true);
+  }
+  function takeHistoryButtons() {
+    const pressed = (event) => {
+      const step2 = historyButton(event.button);
+      const run2 = shownHistory.peek();
+      if (step2 === null || run2 === null) return;
+      event.preventDefault();
+      if (event.type === "mouseup") run2(step2);
+    };
+    window.addEventListener("mousedown", pressed, true);
+    window.addEventListener("mouseup", pressed, true);
+  }
+
+  // src/shared/zoom.ts
+  function zoomKey(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+    switch (event.key) {
+      case "=":
+      case "+":
+        return "in";
+      case "-":
+      case "_":
+        return "out";
+      case "0":
+        return "reset";
+      default:
+        return null;
+    }
+  }
+  function placeIn(box, scroll, point) {
+    return {
+      x: box.width > 0 ? (scroll.x + point.x - box.left) / box.width : 0,
+      y: box.height > 0 ? (scroll.y + point.y - box.top) / box.height : 0
+    };
+  }
+  function scrollKeeping(box, place, point) {
+    return { x: box.left + place.x * box.width - point.x, y: box.top + place.y * box.height - point.y };
+  }
+
+  // src/tools/controls/copy-ref.tsx
+  var COPIED_MS = 1500;
+  function useCopy(text2) {
+    const [copied, setCopied] = d2(false);
+    const timer = T2(null);
+    A2(() => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    }, []);
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(text2);
+      } catch {
+        dispatch({ type: "failed", text: `Failed to copy ‘${text2}’ to the clipboard` });
+        return;
+      }
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      setCopied(true);
+      timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+    };
+    return [copied, () => void copy()];
+  }
+  function CopyRef({ label, className }) {
+    const code = referenceCode(label);
+    const [copied, copy] = useCopy(code);
+    return /* @__PURE__ */ a4("button", { type: "button", class: className, "aria-label": `Copy ‘${code}’`, onClick: copy, children: copied ? "Copied" : `Copy ${code}` });
+  }
+  function CopyCode({ code }) {
+    const [copied, copy] = useCopy(code);
+    return /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button flm-copy-code", "aria-label": `Copy ‘${code}’`, title: `Copy ${code}`, onClick: copy, children: /* @__PURE__ */ a4(Icon, { name: copied ? "check" : "copy", size: 14 }) });
+  }
+
+  // src/tools/state/problems.ts
+  function likeness(problem) {
+    if (problem.kind !== "diagnostic" || problem.id === null) return null;
+    const { place, bytes } = problem;
+    return JSON.stringify([
+      problem.id,
+      problem.data,
+      place?.file ?? null,
+      place?.label ?? null,
+      place?.line ?? null,
+      place?.column ?? null,
+      bytes?.start ?? null,
+      bytes?.end ?? null
+    ]);
+  }
+  function byPlace(a5, b4) {
+    return (a5?.line ?? 0) - (b4?.line ?? 0) || (a5?.column ?? 0) - (b4?.column ?? 0);
+  }
+  function rowsOf(problems) {
+    const files = /* @__PURE__ */ new Map([[null, []]]);
+    const rows = /* @__PURE__ */ new Map();
+    problems.forEach((problem, index2) => {
+      const like = likeness(problem);
+      const row = like === null ? void 0 : rows.get(like);
+      if (row !== void 0) {
+        row.problems.push(problem);
+        return;
+      }
+      const added = { key: like ?? `#${index2}:${problem.message}`, problems: [problem] };
+      if (like !== null) rows.set(like, added);
+      const file = problem.place?.file ?? null;
+      const list = files.get(file) ?? [];
+      list.push(added);
+      files.set(file, list);
+    });
+    return Array.from(files, ([file, list]) => ({
+      file,
+      rows: list.slice().sort((a5, b4) => byPlace(a5.problems[0].place, b4.problems[0].place))
+    })).filter((group) => group.rows.length > 0);
+  }
+  function placeText(place, file) {
+    if (place === null) return "";
+    const at = place.line !== null ? place.column !== null ? `line ${place.line}, column ${place.column}` : `line ${place.line}` : "";
+    const where = place.file ?? place.label;
+    if (where === null || where === file) return at;
+    return at === "" ? where : `${where}, ${at}`;
+  }
+
+  // src/shared/messages.ts
+  var CHANNEL = "flm-preview";
+  function envelope(message) {
+    return { channel: CHANNEL, ...message };
+  }
+  function isFrom(event, from, origin) {
+    return from !== null && event.source === from && event.origin === origin;
+  }
+  function isNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  function isZoomAction(value) {
+    return value === "in" || value === "out" || value === "reset";
+  }
+  function isHistoryStep(value) {
+    return value === "back" || value === "forward";
+  }
+  function readPart(value) {
+    if (!isObject(value) || typeof value.file !== "string" || !isNumber(value.start) || !isNumber(value.end)) return null;
+    return { file: value.file, start: value.start, end: value.end };
+  }
+  function readRect(value) {
+    if (!isObject(value) || !isNumber(value.x) || !isNumber(value.y) || !isNumber(value.width) || !isNumber(value.height)) {
+      return null;
+    }
+    return { x: value.x, y: value.y, width: value.width, height: value.height };
+  }
+  function readToTools(data) {
+    if (!isObject(data) || data.channel !== CHANNEL) return null;
+    switch (data.type) {
+      case "loaded":
+        return typeof data.waiting === "boolean" ? { type: "loaded", waiting: data.waiting } : null;
+      case "scrolled":
+        return isNumber(data.x) && isNumber(data.y) ? { type: "scrolled", x: data.x, y: data.y } : null;
+      case "inspected": {
+        const place = data.place === null ? null : readPart(data.place);
+        const rect = data.rect === null ? null : readRect(data.rect);
+        const label = data.label === null || typeof data.label === "string" ? data.label : void 0;
+        if (place === null !== (data.place === null) || rect === null !== (data.rect === null) || label === void 0) {
+          return null;
+        }
+        return { type: "inspected", place, rect, label };
+      }
+      case "open-failed":
+        return typeof data.text === "string" ? { type: "open-failed", text: data.text } : null;
+      case "unopened":
+        return typeof data.place === "string" && typeof data.reason === "string" && typeof data.copied === "boolean" ? { type: "unopened", place: data.place, reason: data.reason, copied: data.copied } : null;
+      case "zoom-asked":
+        return isZoomAction(data.action) ? { type: "zoom-asked", action: data.action } : null;
+      case "link-followed": {
+        const from = readPagePlace(data.from);
+        const to = readPagePlace(data.to);
+        return from === null || to === null ? null : { type: "link-followed", from, to };
+      }
+      case "history-asked":
+        return isHistoryStep(data.step) ? { type: "history-asked", step: data.step } : null;
+      default:
+        return null;
+    }
+  }
+
+  // src/tools/views/channel.ts
+  var current2 = null;
+  function toPage(message) {
+    current2?.send(message);
+  }
+  function printPage() {
+    current2?.print();
+  }
+  function connect(frame, attachment, handle) {
+    const origin = window.location.origin;
+    const send = (message) => {
+      frame.contentWindow?.postMessage(envelope(message), origin);
+    };
+    const attach = () => send({ type: "attach", ...attachment() });
+    const receive = (event) => {
+      if (!isFrom(event, frame.contentWindow, origin)) return;
+      const message = readToTools(event.data);
+      if (message !== null) handle(message);
+    };
+    frame.addEventListener("load", attach);
+    window.addEventListener("message", receive);
+    const channel = {
+      send,
+      print() {
+        try {
+          frame.contentWindow?.print();
+        } catch {
+        }
+      },
+      close() {
+        frame.removeEventListener("load", attach);
+        window.removeEventListener("message", receive);
+        if (current2 === channel) current2 = null;
+      }
+    };
+    current2 = channel;
+    return channel;
+  }
+
+  // src/tools/panels/problems.tsx
+  var SEVERITY_ICONS = {
+    error: { icon: "circle-x", label: "Error" },
+    warning: { icon: "triangle-alert", label: "Warning" },
+    note: { icon: "info", label: "Note" }
+  };
+  function problemCount() {
+    const count2 = preview2.value.problems.length;
+    return count2 > 0 ? String(count2) : null;
+  }
+  function open(problem) {
+    const target = openTargetOf(problem);
+    if (target !== null) void openPlace(target);
+  }
+  function pick(row) {
+    if (selectedProblem.value === row.key) {
+      selectedProblem.value = null;
+      return;
+    }
+    selectedProblem.value = row.key;
+    const part = partOf(row.problems[0]);
+    if (part !== null) toPage({ type: "show-place", place: part });
+  }
+  function Excerpt({ problem }) {
+    const { excerpt } = problem;
+    if (excerpt === null) return null;
+    return /* @__PURE__ */ a4("div", { class: "flm-excerpt", children: [
+      /* @__PURE__ */ a4("span", { class: "flm-excerpt-line", children: [
+        excerpt.line,
+        "  "
+      ] }),
+      excerpt.before,
+      /* @__PURE__ */ a4("span", { class: "flm-excerpt-covered", "data-severity": problem.severity, children: excerpt.covered }),
+      excerpt.after
+    ] });
+  }
+  function Inside({ frames, file }) {
+    return /* @__PURE__ */ a4("ol", { class: "flm-inside", children: frames.map((frame, index2) => /* @__PURE__ */ a4("li", { children: [
+      /* @__PURE__ */ a4("span", { class: "flm-inside-word", children: "inside" }),
+      " ",
+      frame.title,
+      " ",
+      /* @__PURE__ */ a4("span", { class: "flm-place", children: placeText(frame.place, file) })
+    ] }, index2)) });
+  }
+  function ProblemRow({ row, file, disconnected }) {
+    const problem = row.problems[0];
+    const selected = selectedProblem.value === row.key;
+    const { icon, label } = SEVERITY_ICONS[problem.severity];
+    const count2 = row.problems.length;
+    const openable = openTargetOf(problem) !== null;
+    const chains = row.problems.filter((each) => each.frames.length > 0);
+    return /* @__PURE__ */ a4("li", { class: "flm-problem", "data-selected": selected, children: [
+      /* @__PURE__ */ a4("div", { class: "flm-problem-head", children: [
+        /* @__PURE__ */ a4(
+          "button",
+          {
+            type: "button",
+            class: "flm-problem-row",
+            "aria-expanded": selected,
+            onClick: () => pick(row),
+            onKeyDown: (event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (openable && !disconnected) open(problem);
+            },
+            children: [
+              /* @__PURE__ */ a4("span", { class: `flm-severity flm-tone-${problem.severity}`, children: /* @__PURE__ */ a4(Icon, { name: icon, size: 16, label }) }),
+              /* @__PURE__ */ a4("span", { class: "flm-problem-text", children: [
+                /* @__PURE__ */ a4("span", { class: "flm-problem-message", children: [
+                  problem.message,
+                  count2 > 1 && /* @__PURE__ */ a4("span", { class: "flm-problem-times", "aria-label": `${count2} times`, children: [
+                    "×",
+                    count2
+                  ] })
+                ] }),
+                /* @__PURE__ */ a4("span", { class: "flm-place", children: placeText(problem.place, file) })
+              ] })
+            ]
+          }
+        ),
+        /* @__PURE__ */ a4(
+          "button",
+          {
+            type: "button",
+            class: "flm-icon-button flm-open",
+            "aria-label": "Open in editor",
+            title: "Open in editor",
+            disabled: !openable || disconnected,
+            onClick: () => open(problem),
+            children: /* @__PURE__ */ a4(Icon, { name: "square-arrow-out-up-right", size: 15 })
+          }
+        )
+      ] }),
+      selected && /* @__PURE__ */ a4("div", { class: "flm-problem-details", children: [
+        /* @__PURE__ */ a4(Excerpt, { problem }),
+        chains.map((each, index2) => /* @__PURE__ */ a4(Inside, { frames: each.frames, file }, index2)),
+        preview2.value.help && /* @__PURE__ */ a4(Related, { problem })
+      ] })
+    ] });
+  }
+  function Related({ problem }) {
+    const part = partOf(problem);
+    const index2 = useHelpIndex();
+    const build = preview2.value.build;
+    const [constructs, setConstructs] = d2(null);
+    A2(() => {
+      if (part === null) return void 0;
+      let wanted = true;
+      void constructsAt(part.file, part.start).then((answer) => {
+        if (wanted) setConstructs("value" in answer ? answer.value.constructs : null);
+      });
+      return () => {
+        wanted = false;
+      };
+    }, [part?.file, part?.start, build]);
+    const pages = index2 !== null && "value" in index2 ? index2.value.pages : [];
+    const links = constructs === null ? [] : relatedOf(constructs, pages);
+    if (links.length === 0) return null;
+    return /* @__PURE__ */ a4("div", { class: "flm-related", children: [
+      /* @__PURE__ */ a4("span", { class: "flm-related-word", children: "Related:" }),
+      links.map((link) => /* @__PURE__ */ a4(
+        "button",
+        {
+          type: "button",
+          class: "flm-link",
+          onClick: () => "page" in link ? showHelp(link.page) : searchHelp(link.search),
+          children: link.text
+        },
+        link.text
+      ))
+    ] });
+  }
+  function ProblemsTab() {
+    const state = preview2.value;
+    if (state.durationMs === null) return null;
+    if (state.problems.length === 0) return /* @__PURE__ */ a4("p", { class: "flm-panel-line", children: "No problems" });
+    const disconnected = state.connection === "disconnected";
+    return /* @__PURE__ */ a4("div", { class: "flm-problems", children: rowsOf(state.problems).map((group) => /* @__PURE__ */ a4("section", { "aria-label": group.file ?? "Problems", children: [
+      group.file !== null && /* @__PURE__ */ a4("h2", { class: "flm-heading", children: group.file }),
+      /* @__PURE__ */ a4("ul", { class: "flm-problem-list", children: group.rows.map((row) => /* @__PURE__ */ a4(ProblemRow, { row, file: group.file, disconnected }, row.key)) })
+    ] }, group.file ?? "")) });
+  }
+
+  // src/tools/state/inspect.ts
+  function asWritten(construct) {
+    switch (construct.kind) {
+      case "macro":
+        return `\\${construct.name}`;
+      case "environment":
+        return `\\begin{${construct.name}}`;
+      default:
+        return construct.name;
+    }
+  }
+  var KIND_WORDS = {
+    macro: "command",
+    environment: "environment",
+    specials: "special character sequence"
+  };
+  function whatItIs(construct) {
+    const kind = KIND_WORDS[construct.kind] ?? construct.kind;
+    return construct.feature === null ? `${kind} that no feature declares` : `${kind} of the feature ${construct.feature}`;
+  }
+  function constructsOf(constructs, place) {
+    return constructs.filter((construct) => construct.file === place.file && construct.start <= place.start && place.end <= construct.end);
+  }
+  function endOf(part) {
+    return Math.max(part.end, part.start + 1);
+  }
+  function problemsOn(problems, place) {
+    return problems.filter((problem) => {
+      const part = partOf(problem);
+      return part !== null && part.file === place.file && part.start < endOf(place) && place.start < endOf(part);
+    });
+  }
+  var CARD_GAP = 8;
+  function cardPosition(rect, card2, room) {
+    const within = (value, size2, limit) => Math.max(CARD_GAP, Math.min(value, limit - size2 - CARD_GAP));
+    const left = within(rect.x, card2.width, room.width);
+    const below = rect.y + rect.height + CARD_GAP;
+    const above = rect.y - CARD_GAP - card2.height;
+    if (below + card2.height <= room.height - CARD_GAP) return { left, top: Math.max(CARD_GAP, below) };
+    if (above >= CARD_GAP) return { left, top: above };
+    return rect.y > room.height - (rect.y + rect.height) ? { left, top: CARD_GAP } : { left, top: within(below, card2.height, room.height) };
+  }
+
+  // src/tools/inspect.tsx
+  var card = y3(null);
+  var selections = 0;
+  function closeCard() {
+    if (card.value === null) return;
+    card.value = null;
+    toPage({ type: "inspect", on: inspecting.value });
+  }
+  function setInspecting(on2) {
+    inspecting.value = on2;
+    card.value = null;
+    toPage({ type: "inspect", on: on2 });
+  }
+  function open2(place, rect, label) {
+    const id = ++selections;
+    const at = rect ?? card.value?.rect ?? { x: 0, y: 0, width: 0, height: 0 };
+    card.value = { id, place, rect: at, label, answer: null };
+    void constructsAt(place.file, place.start).then((answer) => {
+      if (card.value?.id === id) card.value = { ...card.value, answer };
+    });
+  }
+  function inspectLoaded() {
+    card.value = null;
+    if (inspecting.value) toPage({ type: "inspect", on: true });
+  }
+  function inspectScrolled() {
+    closeCard();
+  }
+  function inspectZoomed() {
+    closeCard();
+  }
+  function inspectSelected(message) {
+    if (message.place === null) card.value = null;
+    else open2(message.place, message.rect, message.label);
+  }
+  function frameClosed() {
+    inspecting.value = false;
+    card.value = null;
+  }
+  function InspectButton() {
+    const html = view(preview2.value).kind === "frame";
+    const pressed = html && inspecting.value;
+    return /* @__PURE__ */ a4(
+      "button",
+      {
+        type: "button",
+        class: "flm-inspect",
+        "aria-label": "Inspect",
+        "aria-pressed": pressed,
+        "aria-disabled": !html,
+        title: html ? "Inspect: click an element of the page to see its source" : "Inspect works on an HTML page",
+        onClick: () => {
+          if (html) setInspecting(!inspecting.value);
+        },
+        children: /* @__PURE__ */ a4(Icon, { name: "mouse-pointer-2", size: 14 })
+      }
+    );
+  }
+  function CardContent({ selection, answer }) {
+    const { place, label } = selection;
+    const [inner, ...outer] = constructsOf(answer.constructs, place);
+    const disconnected = preview2.value.connection === "disconnected";
+    const help = inner !== void 0 && preview2.value.help ? inner.help : null;
+    const problems = rowsOf(problemsOn(preview2.value.problems, place)).flatMap((group) => group.rows.map((row) => ({ key: row.key, problem: row.problems[0] })));
+    return /* @__PURE__ */ a4($, { children: [
+      inner !== void 0 && /* @__PURE__ */ a4("div", { class: "flm-inspect-head", children: [
+        /* @__PURE__ */ a4("code", { class: "flm-inspect-name", children: asWritten(inner) }),
+        /* @__PURE__ */ a4("span", { class: "flm-inspect-what", children: whatItIs(inner) })
+      ] }),
+      /* @__PURE__ */ a4("div", { class: "flm-inspect-around", children: [
+        outer.length > 0 && /* @__PURE__ */ a4("span", { children: "Inside:" }),
+        outer.map((construct) => /* @__PURE__ */ a4(
+          "button",
+          {
+            type: "button",
+            class: "flm-link flm-inspect-outer",
+            onClick: () => toPage({ type: "inspect-place", place: { file: construct.file, start: construct.start, end: construct.end } }),
+            children: asWritten(construct)
+          },
+          `${construct.start}-${construct.end}-${construct.name}`
+        )),
+        /* @__PURE__ */ a4("span", { class: "flm-inspect-place", children: `${place.file}:${answer.line}:${answer.column}` })
+      ] }),
+      /* @__PURE__ */ a4("div", { class: "flm-inspect-actions", children: [
+        /* @__PURE__ */ a4("button", { type: "button", class: "flm-button flm-button-primary", disabled: disconnected, onClick: () => void openPlace({ file: place.file, start: place.start }), children: "Open in editor" }),
+        help !== null && /* @__PURE__ */ a4("button", { type: "button", class: "flm-button", onClick: () => showHelp(help), children: "Help" }),
+        label !== null && /* @__PURE__ */ a4(CopyRef, { label, className: "flm-button flm-inspect-copy" })
+      ] }),
+      problems.length > 0 && /* @__PURE__ */ a4("ul", { class: "flm-inspect-problems", children: problems.map(({ key, problem }) => /* @__PURE__ */ a4("li", { class: `flm-tone-${problem.severity}`, children: [
+        /* @__PURE__ */ a4(Icon, { name: SEVERITY_ICONS[problem.severity].icon, size: 16, label: SEVERITY_ICONS[problem.severity].label }),
+        /* @__PURE__ */ a4("span", { children: problem.message })
+      ] }, key)) })
+    ] });
+  }
+  function InspectCard({ room }) {
+    const element = T2(null);
+    const current3 = card.value;
+    const build = preview2.value.build;
+    const opened = T2(null);
+    const built = T2(build);
+    A2(() => {
+      if (built.current !== build) closeCard();
+      built.current = build;
+    }, [build]);
+    F2(() => {
+      const box = element.current;
+      const output = room();
+      if (current3 === null || box === null || output === null) return;
+      const { left, top } = cardPosition(
+        current3.rect,
+        { width: box.offsetWidth, height: box.offsetHeight },
+        { width: output.clientWidth, height: output.clientHeight }
+      );
+      box.style.left = `${left}px`;
+      box.style.top = `${top}px`;
+      if (opened.current !== current3.id) {
+        opened.current = current3.id;
+        box.focus({ preventScroll: true });
+      }
+    });
+    const open3 = current3 !== null;
+    A2(() => {
+      if (!open3) return void 0;
+      const output = room();
+      const onKey = (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeCard();
+        document.querySelector(".flm-inspect")?.focus();
+      };
+      const onPointer = (event) => {
+        if (!(event.target instanceof Node && element.current?.contains(event.target))) closeCard();
+      };
+      const size2 = output === null ? null : { width: output.clientWidth, height: output.clientHeight };
+      const observer = new ResizeObserver(() => {
+        if (output !== null && size2 !== null && (output.clientWidth !== size2.width || output.clientHeight !== size2.height)) closeCard();
+      });
+      if (output !== null) observer.observe(output);
+      document.addEventListener("keydown", onKey);
+      document.addEventListener("pointerdown", onPointer, true);
+      return () => {
+        observer.disconnect();
+        document.removeEventListener("keydown", onKey);
+        document.removeEventListener("pointerdown", onPointer, true);
+      };
+    }, [open3]);
+    if (current3 === null) return null;
+    const answer = current3.answer;
+    return /* @__PURE__ */ a4("div", { ref: element, class: "flm-inspect-card", role: "dialog", "aria-label": "Inspect", tabIndex: -1, children: /* @__PURE__ */ a4("div", { class: "flm-inspect-content", children: answer === null ? null : "value" in answer ? /* @__PURE__ */ a4(CardContent, { selection: current3, answer: answer.value }) : /* @__PURE__ */ a4("p", { class: "flm-inspect-failure", children: answer.failure }) }) });
+  }
+
+  // src/tools/state/zoom.ts
+  var ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+  function steppedZoom(zoom2, direction) {
+    const next = direction > 0 ? ZOOMS.find((step2) => step2 > zoom2 + 1e-9) : [...ZOOMS].reverse().find((step2) => step2 < zoom2 - 1e-9);
+    return next ?? zoom2;
+  }
+  function boundedZoom(zoom2) {
+    return Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], zoom2));
+  }
+  function zoomAfter(zoom2, action, reset) {
+    switch (action) {
+      case "in":
+        return steppedZoom(zoom2, 1);
+      case "out":
+        return steppedZoom(zoom2, -1);
+      case "reset":
+        return reset;
+    }
+  }
+  function percent(zoom2) {
+    return `${zoomPercent(zoom2)}%`;
+  }
+  var WHEEL_LINE_PIXELS = 16;
+  function wheelPixels(delta, mode, pageHeight) {
+    if (mode === 1) return delta * WHEEL_LINE_PIXELS;
+    if (mode === 2) return delta * pageHeight;
+    return delta;
+  }
+  var WHEEL_STEP_PIXELS = 40;
+  function wheelSteps(rest, wheel, pageHeight) {
+    const total = rest + wheelPixels(wheel.deltaY, wheel.deltaMode, pageHeight);
+    if (Math.abs(total) < WHEEL_STEP_PIXELS) return { step: 0, rest: total };
+    return { step: total < 0 ? 1 : -1, rest: 0 };
+  }
+  var STORE_DELAY_MS = 300;
+  var DelayedStore = class {
+    send;
+    delay;
+    /** The value changed and not yet sent, if any. */
+    waiting = null;
+    /** The timer that sends the value waiting; `null` when none runs. */
+    timer = null;
+    /** Whether a request is under way. */
+    sending = false;
+    constructor(send, delay = STORE_DELAY_MS) {
+      this.send = send;
+      this.delay = delay;
+    }
+    /**
+     * Whether a value changed waits to be sent, or a request is under way: meanwhile, the level
+     * that a `viewer` message gives does not replace the level shown, which is newer.
+     */
+    get busy() {
+      return this.waiting !== null || this.sending;
+    }
+    /** Takes `value` as the value to store, `delay` milliseconds after this change unless another follows. */
+    change(value) {
+      this.waiting = { value };
+      if (this.timer !== null) clearTimeout(this.timer);
+      this.timer = setTimeout(this.due, this.delay);
+    }
+    due = () => {
+      this.timer = null;
+      this.flush();
+    };
+    /** Sends the value waiting, once its time has come and no request is under way. */
+    flush() {
+      if (this.waiting === null || this.timer !== null || this.sending) return;
+      const { value } = this.waiting;
+      this.waiting = null;
+      this.sending = true;
+      const settled = () => {
+        this.sending = false;
+        this.flush();
+      };
+      this.send(value).then(settled, settled);
+    }
+  };
+
+  // src/tools/zoom.tsx
+  var htmlZoom = y3(1);
+  var htmlStore = new DelayedStore((zoom2) => storeViewer({ html_zoom: zoomPercent(zoom2) }));
+  function showHtmlZoom(zoom2) {
+    if (zoom2 === htmlZoom.peek()) return;
+    htmlZoom.value = zoom2;
+    inspectZoomed();
+    toPage({ type: "zoom", zoom: zoom2 });
+  }
+  function setHtmlZoom(zoom2) {
+    if (zoom2 === htmlZoom.peek()) return;
+    showHtmlZoom(zoom2);
+    htmlStore.change(zoom2);
+  }
+  function zoomHtml(action) {
+    setHtmlZoom(zoomAfter(htmlZoom.peek(), action, 1));
+  }
+  var pdfZoom = y3(null);
+  var pdfStore = new DelayedStore((zoom2) => storeViewer({ pdf_zoom: zoom2 === null ? null : zoomPercent(zoom2) }));
+  function setPdfZoom(zoom2) {
+    if (zoom2 === pdfZoom.peek()) return;
+    pdfZoom.value = zoom2;
+    pdfStore.change(zoom2);
+  }
+  function followViewer(settings2) {
+    if (!htmlStore.busy) showHtmlZoom(settings2.htmlZoom);
+    if (!pdfStore.busy) pdfZoom.value = settings2.pdfZoom;
+  }
+  var shownZoom = y3(null);
+  function useViewZoom(level, run2) {
+    F2(() => {
+      if (level === null) return void 0;
+      const zoom2 = { level, run: run2 };
+      shownZoom.value = zoom2;
+      return () => {
+        if (shownZoom.peek() === zoom2) shownZoom.value = null;
+      };
+    }, [level, run2]);
+  }
+  function zoomShown(action) {
+    shownZoom.peek()?.run(action);
+  }
+  function takeZoomKeys() {
+    window.addEventListener("keydown", (event) => {
+      const action = zoomKey(event);
+      if (action === null) return;
+      event.preventDefault();
+      zoomShown(action);
+    }, true);
+  }
+  function ZoomLevel() {
+    const zoom2 = shownZoom.value;
+    const button = T2(null);
+    const rest = T2(0);
+    const shown2 = zoom2 !== null;
+    A2(() => {
+      const element = button.current;
+      if (element === null) return void 0;
+      const wheeled = (event) => {
+        event.preventDefault();
+        const counted2 = wheelSteps(rest.current, event, window.innerHeight);
+        rest.current = counted2.rest;
+        if (counted2.step !== 0) zoomShown(counted2.step > 0 ? "in" : "out");
+      };
+      element.addEventListener("wheel", wheeled, { passive: false });
+      return () => element.removeEventListener("wheel", wheeled);
+    }, [shown2]);
+    if (zoom2 === null) return null;
+    const text2 = percent(zoom2.level);
+    const title2 = `Zoom: ${text2} (click to reset, scroll to zoom)`;
+    return /* @__PURE__ */ a4("button", { ref: button, type: "button", class: "flm-zoom-level", title: title2, "aria-label": title2, onClick: () => zoomShown("reset"), children: text2 });
+  }
+
+  // src/tools/host.ts
+  var IN_APP = marksApp(window.location.search);
+  function takeCommandsOn(targets) {
+    window.addEventListener(COMMAND_EVENT, (event) => {
+      runCommand(event.detail, targets);
+    });
+  }
+  function takeCommands() {
+    takeCommandsOn({ zoom: zoomShown, history: historyShown, showExport: () => focusTab("export") });
+  }
+  function takeHelpCommands() {
+    takeCommandsOn({ zoom: () => {
+    }, history: stepHelp, showExport: () => {
+    } });
+  }
+
+  // src/tools/controls/profiles.tsx
+  var DEFAULT_MARK = "★";
+  function ProfileOptions({ profile, marked = null }) {
+    const groups = profileGroups(preview2.value, profile).filter((group) => group.length > 0);
+    return /* @__PURE__ */ a4($, { children: [
+      profile === null && /* @__PURE__ */ a4("option", { value: "", disabled: true }),
+      groups.map((group, index2) => [
+        index2 > 0 && /* @__PURE__ */ a4("hr", {}, `before-${group[0]}`),
+        ...group.map((name) => /* @__PURE__ */ a4("option", { value: name, children: name === marked ? `${name} ${DEFAULT_MARK}` : name }, name))
+      ])
+    ] });
   }
 
   // src/tools/state/export.ts
@@ -4853,155 +6057,6 @@
     ] });
   }
 
-  // src/tools/state/help.ts
-  var INTERNAL_KINDS = ["namespace-index", "namespace", "entity"];
-  var FIRST_KINDS = ["command", "settings"];
-  function isInternal(entry2) {
-    return INTERNAL_KINDS.includes(entry2.kind);
-  }
-  function standing(entry2, wanted) {
-    const names2 = entry2.names.map((name) => name.toLowerCase());
-    if (names2.includes(wanted)) return 0;
-    if (names2.some((name) => name.startsWith(wanted))) return 1;
-    if (entry2.title.toLowerCase().includes(wanted)) return 2;
-    if (entry2.summary.toLowerCase().includes(wanted)) return 3;
-    return null;
-  }
-  function search(pages, query, internal) {
-    const wanted = query.trim().toLowerCase();
-    if (wanted === "") return [];
-    const found = [];
-    pages.forEach((entry2, at) => {
-      if (!internal && isInternal(entry2)) return;
-      const rank = standing(entry2, wanted);
-      if (rank !== null) found.push({ entry: entry2, rank, first: FIRST_KINDS.includes(entry2.kind) ? 0 : 1, at });
-    });
-    found.sort((a5, b3) => a5.rank - b3.rank || a5.first - b3.first || a5.at - b3.at);
-    return found.map((each) => each.entry);
-  }
-  var NO_HISTORY = { visits: [], at: -1 };
-  function current(history) {
-    return history.visits[history.at] ?? null;
-  }
-  function currentPage(history) {
-    const shown2 = current(history);
-    return shown2 !== null && "page" in shown2 ? shown2.page : null;
-  }
-  function currentSearch(history) {
-    const shown2 = current(history);
-    return shown2 !== null && "search" in shown2 ? shown2.search : "";
-  }
-  function same(a5, b3) {
-    if (a5 === null) return false;
-    return "page" in a5 ? "page" in b3 && a5.page === b3.page : "search" in b3 && a5.search === b3.search;
-  }
-  function visit(history, next) {
-    if (same(current(history), next)) return history;
-    const visits = [...history.visits.slice(0, history.at + 1), next];
-    return { visits, at: visits.length - 1 };
-  }
-  function canGoBack(history) {
-    return history.at > 0;
-  }
-  function canGoForward(history) {
-    return history.at < history.visits.length - 1;
-  }
-  function back(history) {
-    return canGoBack(history) ? { ...history, at: history.at - 1 } : history;
-  }
-  function forward(history) {
-    return canGoForward(history) ? { ...history, at: history.at + 1 } : history;
-  }
-  var LINK_SUFFIX = ".html";
-  function pathOfLink(href) {
-    return href.endsWith(LINK_SUFFIX) ? href.slice(0, -LINK_SUFFIX.length) : href;
-  }
-  function homePage(pages) {
-    return pages[0]?.path ?? null;
-  }
-  function entryAt(pages, path) {
-    return pages.find((entry2) => entry2.path === path);
-  }
-  function featurePage(pages, name) {
-    return pages.find((entry2) => entry2.kind === "feature" && entry2.names.includes(name));
-  }
-  function fragmentOf(path) {
-    return encodeURI(path).replace(/#/g, "%23");
-  }
-  function pathOfFragment(fragment) {
-    const text2 = fragment.startsWith("#") ? fragment.slice(1) : fragment;
-    if (text2 === "") return null;
-    try {
-      return decodeURIComponent(text2);
-    } catch {
-      return text2;
-    }
-  }
-  function written(construct) {
-    return construct.kind === "macro" ? `\\${construct.name}` : construct.name;
-  }
-  function relatedOf(constructs, pages) {
-    const construct = constructs.find((each) => each.kind === "macro" || each.kind === "environment");
-    if (construct === void 0) return [];
-    const { help, feature: feature2 } = construct;
-    if (help === null) {
-      const name = written(construct);
-      return [{ text: `Search the help for ‘${name}’`, search: name }];
-    }
-    const links = [{ text: entryAt(pages, help)?.title ?? written(construct), page: help }];
-    const ofFeature = feature2 === null ? void 0 : featurePage(pages, feature2);
-    if (ofFeature !== void 0 && ofFeature.path !== help) links.push({ text: ofFeature.title, page: ofFeature.path });
-    return links;
-  }
-
-  // src/tools/help.ts
-  var index = y3(null);
-  var reading;
-  var readings = 0;
-  function useHelpIndex() {
-    const { environment } = preview2.value;
-    A2(() => {
-      if (index.value?.environment === environment || reading === environment) return;
-      reading = environment;
-      readings += 1;
-      const number = readings;
-      void helpIndex().then((answer) => {
-        if (number !== readings) return;
-        reading = void 0;
-        index.value = { environment, answer };
-      });
-    }, [environment]);
-    return index.value?.answer ?? null;
-  }
-  var helpView = y3({ history: NO_HISTORY, query: "", internal: false });
-  function openHelpTab() {
-    panel.value = { ...panel.value, open: true, tab: "help" };
-  }
-  function showPage(path) {
-    const view2 = helpView.value;
-    helpView.value = { ...view2, history: visit(view2.history, { page: path }), query: "" };
-  }
-  function showResult(path) {
-    const view2 = helpView.value;
-    const history = visit(visit(view2.history, { search: view2.query }), { page: path });
-    helpView.value = { ...view2, history, query: "" };
-  }
-  function showVisit(history) {
-    helpView.value = { ...helpView.value, history, query: currentSearch(history) };
-  }
-  function showFirst(path) {
-    const view2 = helpView.value;
-    if (view2.history.visits.length === 0) helpView.value = { ...view2, history: visit(view2.history, { page: path }) };
-  }
-  function showHelp(path) {
-    showPage(path);
-    openHelpTab();
-  }
-  function searchHelp(text2) {
-    helpView.value = { ...helpView.value, query: text2 };
-    openHelpTab();
-  }
-
   // src/tools/panels/help.tsx
   var MOST_RESULTS = 100;
   function kindText(kind) {
@@ -5119,8 +6174,8 @@
     const { history, query } = helpView.value;
     const path = currentPage(history);
     return /* @__PURE__ */ a4("div", { class: "flm-help-tools", children: [
-      /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": "Back", title: "Back", disabled: !canGoBack(history), onClick: () => showVisit(back(history)), children: /* @__PURE__ */ a4(Icon, { name: "chevron-left", size: 16 }) }),
-      /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": "Forward", title: "Forward", disabled: !canGoForward(history), onClick: () => showVisit(forward(history)), children: /* @__PURE__ */ a4(Icon, { name: "chevron-right", size: 16 }) }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": "Back", title: "Back", disabled: !canGoBack(history), onClick: () => stepHelp("back"), children: /* @__PURE__ */ a4(Icon, { name: "chevron-left", size: 16 }) }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": "Forward", title: "Forward", disabled: !canGoForward(history), onClick: () => stepHelp("forward"), children: /* @__PURE__ */ a4(Icon, { name: "chevron-right", size: 16 }) }),
       /* @__PURE__ */ a4("button", { type: "button", class: "flm-icon-button", "aria-label": "Home", title: "Home: all the help pages", disabled: home === null, onClick: () => home !== null && showPage(home), children: /* @__PURE__ */ a4(Icon, { name: "house", size: 15 }) }),
       /* @__PURE__ */ a4("label", { class: "flm-search", children: [
         /* @__PURE__ */ a4(Icon, { name: "search", size: 14 }),
@@ -5706,82 +6761,6 @@
     ] });
   }
 
-  // src/shared/messages.ts
-  var CHANNEL = "flm-preview";
-  function envelope(message) {
-    return { channel: CHANNEL, ...message };
-  }
-  function isFrom(event, from, origin) {
-    return from !== null && event.source === from && event.origin === origin;
-  }
-  function isNumber(value) {
-    return typeof value === "number" && Number.isFinite(value);
-  }
-  function readPart(value) {
-    if (!isObject(value) || typeof value.file !== "string" || !isNumber(value.start) || !isNumber(value.end)) return null;
-    return { file: value.file, start: value.start, end: value.end };
-  }
-  function readRect(value) {
-    if (!isObject(value) || !isNumber(value.x) || !isNumber(value.y) || !isNumber(value.width) || !isNumber(value.height)) {
-      return null;
-    }
-    return { x: value.x, y: value.y, width: value.width, height: value.height };
-  }
-  function readToTools(data) {
-    if (!isObject(data) || data.channel !== CHANNEL) return null;
-    switch (data.type) {
-      case "loaded":
-        return typeof data.waiting === "boolean" ? { type: "loaded", waiting: data.waiting } : null;
-      case "scrolled":
-        return isNumber(data.x) && isNumber(data.y) ? { type: "scrolled", x: data.x, y: data.y } : null;
-      case "inspected": {
-        const place = data.place === null ? null : readPart(data.place);
-        const rect = data.rect === null ? null : readRect(data.rect);
-        const label = data.label === null || typeof data.label === "string" ? data.label : void 0;
-        if (place === null !== (data.place === null) || rect === null !== (data.rect === null) || label === void 0) {
-          return null;
-        }
-        return { type: "inspected", place, rect, label };
-      }
-      case "open-failed":
-        return typeof data.text === "string" ? { type: "open-failed", text: data.text } : null;
-      case "unopened":
-        return typeof data.place === "string" && typeof data.reason === "string" && typeof data.copied === "boolean" ? { type: "unopened", place: data.place, reason: data.reason, copied: data.copied } : null;
-      default:
-        return null;
-    }
-  }
-
-  // src/tools/views/channel.ts
-  var current2 = null;
-  function toPage(message) {
-    current2?.send(message);
-  }
-  function connect(frame, handle) {
-    const origin = window.location.origin;
-    const send = (message) => {
-      frame.contentWindow?.postMessage(envelope(message), origin);
-    };
-    const attach = () => send({ type: "attach" });
-    const receive = (event) => {
-      if (!isFrom(event, frame.contentWindow, origin)) return;
-      const message = readToTools(event.data);
-      if (message !== null) handle(message);
-    };
-    frame.addEventListener("load", attach);
-    window.addEventListener("message", receive);
-    const channel = {
-      send,
-      close() {
-        frame.removeEventListener("load", attach);
-        window.removeEventListener("message", receive);
-        if (current2 === channel) current2 = null;
-      }
-    };
-    current2 = channel;
-    return channel;
-  }
-
   // src/tools/panels/outline.tsx
   var INDENT = 14;
   function indentOf(level, outer) {
@@ -5898,198 +6877,6 @@
         (row) => row.kind === "heading" ? /* @__PURE__ */ a4(HeadingRow, { heading: row.heading, outer }, `h${row.at}`) : /* @__PURE__ */ a4(LabelRow, { entry: row.entry, code: row.code, indent: indentUnder(row) }, `l${row.entry.label}`)
       ) }) })
     ] });
-  }
-
-  // src/tools/state/problems.ts
-  function likeness(problem) {
-    if (problem.kind !== "diagnostic" || problem.id === null) return null;
-    const { place, bytes } = problem;
-    return JSON.stringify([
-      problem.id,
-      problem.data,
-      place?.file ?? null,
-      place?.label ?? null,
-      place?.line ?? null,
-      place?.column ?? null,
-      bytes?.start ?? null,
-      bytes?.end ?? null
-    ]);
-  }
-  function byPlace(a5, b3) {
-    return (a5?.line ?? 0) - (b3?.line ?? 0) || (a5?.column ?? 0) - (b3?.column ?? 0);
-  }
-  function rowsOf(problems) {
-    const files = /* @__PURE__ */ new Map([[null, []]]);
-    const rows = /* @__PURE__ */ new Map();
-    problems.forEach((problem, index2) => {
-      const like = likeness(problem);
-      const row = like === null ? void 0 : rows.get(like);
-      if (row !== void 0) {
-        row.problems.push(problem);
-        return;
-      }
-      const added = { key: like ?? `#${index2}:${problem.message}`, problems: [problem] };
-      if (like !== null) rows.set(like, added);
-      const file = problem.place?.file ?? null;
-      const list = files.get(file) ?? [];
-      list.push(added);
-      files.set(file, list);
-    });
-    return Array.from(files, ([file, list]) => ({
-      file,
-      rows: list.slice().sort((a5, b3) => byPlace(a5.problems[0].place, b3.problems[0].place))
-    })).filter((group) => group.rows.length > 0);
-  }
-  function placeText(place, file) {
-    if (place === null) return "";
-    const at = place.line !== null ? place.column !== null ? `line ${place.line}, column ${place.column}` : `line ${place.line}` : "";
-    const where = place.file ?? place.label;
-    if (where === null || where === file) return at;
-    return at === "" ? where : `${where}, ${at}`;
-  }
-
-  // src/tools/panels/problems.tsx
-  var SEVERITY_ICONS = {
-    error: { icon: "circle-x", label: "Error" },
-    warning: { icon: "triangle-alert", label: "Warning" },
-    note: { icon: "info", label: "Note" }
-  };
-  function problemCount() {
-    const count2 = preview2.value.problems.length;
-    return count2 > 0 ? String(count2) : null;
-  }
-  function open(problem) {
-    const target = openTargetOf(problem);
-    if (target !== null) void openPlace(target);
-  }
-  function pick(row) {
-    if (selectedProblem.value === row.key) {
-      selectedProblem.value = null;
-      return;
-    }
-    selectedProblem.value = row.key;
-    const part = partOf(row.problems[0]);
-    if (part !== null) toPage({ type: "show-place", place: part });
-  }
-  function Excerpt({ problem }) {
-    const { excerpt } = problem;
-    if (excerpt === null) return null;
-    return /* @__PURE__ */ a4("div", { class: "flm-excerpt", children: [
-      /* @__PURE__ */ a4("span", { class: "flm-excerpt-line", children: [
-        excerpt.line,
-        "  "
-      ] }),
-      excerpt.before,
-      /* @__PURE__ */ a4("span", { class: "flm-excerpt-covered", "data-severity": problem.severity, children: excerpt.covered }),
-      excerpt.after
-    ] });
-  }
-  function Inside({ frames, file }) {
-    return /* @__PURE__ */ a4("ol", { class: "flm-inside", children: frames.map((frame, index2) => /* @__PURE__ */ a4("li", { children: [
-      /* @__PURE__ */ a4("span", { class: "flm-inside-word", children: "inside" }),
-      " ",
-      frame.title,
-      " ",
-      /* @__PURE__ */ a4("span", { class: "flm-place", children: placeText(frame.place, file) })
-    ] }, index2)) });
-  }
-  function ProblemRow({ row, file, disconnected }) {
-    const problem = row.problems[0];
-    const selected = selectedProblem.value === row.key;
-    const { icon, label } = SEVERITY_ICONS[problem.severity];
-    const count2 = row.problems.length;
-    const openable = openTargetOf(problem) !== null;
-    const chains = row.problems.filter((each) => each.frames.length > 0);
-    return /* @__PURE__ */ a4("li", { class: "flm-problem", "data-selected": selected, children: [
-      /* @__PURE__ */ a4("div", { class: "flm-problem-head", children: [
-        /* @__PURE__ */ a4(
-          "button",
-          {
-            type: "button",
-            class: "flm-problem-row",
-            "aria-expanded": selected,
-            onClick: () => pick(row),
-            onKeyDown: (event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              if (openable && !disconnected) open(problem);
-            },
-            children: [
-              /* @__PURE__ */ a4("span", { class: `flm-severity flm-tone-${problem.severity}`, children: /* @__PURE__ */ a4(Icon, { name: icon, size: 16, label }) }),
-              /* @__PURE__ */ a4("span", { class: "flm-problem-text", children: [
-                /* @__PURE__ */ a4("span", { class: "flm-problem-message", children: [
-                  problem.message,
-                  count2 > 1 && /* @__PURE__ */ a4("span", { class: "flm-problem-times", "aria-label": `${count2} times`, children: [
-                    "×",
-                    count2
-                  ] })
-                ] }),
-                /* @__PURE__ */ a4("span", { class: "flm-place", children: placeText(problem.place, file) })
-              ] })
-            ]
-          }
-        ),
-        /* @__PURE__ */ a4(
-          "button",
-          {
-            type: "button",
-            class: "flm-icon-button flm-open",
-            "aria-label": "Open in editor",
-            title: "Open in editor",
-            disabled: !openable || disconnected,
-            onClick: () => open(problem),
-            children: /* @__PURE__ */ a4(Icon, { name: "square-arrow-out-up-right", size: 15 })
-          }
-        )
-      ] }),
-      selected && /* @__PURE__ */ a4("div", { class: "flm-problem-details", children: [
-        /* @__PURE__ */ a4(Excerpt, { problem }),
-        chains.map((each, index2) => /* @__PURE__ */ a4(Inside, { frames: each.frames, file }, index2)),
-        preview2.value.help && /* @__PURE__ */ a4(Related, { problem })
-      ] })
-    ] });
-  }
-  function Related({ problem }) {
-    const part = partOf(problem);
-    const index2 = useHelpIndex();
-    const build = preview2.value.build;
-    const [constructs, setConstructs] = d2(null);
-    A2(() => {
-      if (part === null) return void 0;
-      let wanted = true;
-      void constructsAt(part.file, part.start).then((answer) => {
-        if (wanted) setConstructs("value" in answer ? answer.value.constructs : null);
-      });
-      return () => {
-        wanted = false;
-      };
-    }, [part?.file, part?.start, build]);
-    const pages = index2 !== null && "value" in index2 ? index2.value.pages : [];
-    const links = constructs === null ? [] : relatedOf(constructs, pages);
-    if (links.length === 0) return null;
-    return /* @__PURE__ */ a4("div", { class: "flm-related", children: [
-      /* @__PURE__ */ a4("span", { class: "flm-related-word", children: "Related:" }),
-      links.map((link) => /* @__PURE__ */ a4(
-        "button",
-        {
-          type: "button",
-          class: "flm-link",
-          onClick: () => "page" in link ? showHelp(link.page) : searchHelp(link.search),
-          children: link.text
-        },
-        link.text
-      ))
-    ] });
-  }
-  function ProblemsTab() {
-    const state = preview2.value;
-    if (state.durationMs === null) return null;
-    if (state.problems.length === 0) return /* @__PURE__ */ a4("p", { class: "flm-panel-line", children: "No problems" });
-    const disconnected = state.connection === "disconnected";
-    return /* @__PURE__ */ a4("div", { class: "flm-problems", children: rowsOf(state.problems).map((group) => /* @__PURE__ */ a4("section", { "aria-label": group.file ?? "Problems", children: [
-      group.file !== null && /* @__PURE__ */ a4("h2", { class: "flm-heading", children: group.file }),
-      /* @__PURE__ */ a4("ul", { class: "flm-problem-list", children: group.rows.map((row) => /* @__PURE__ */ a4(ProblemRow, { row, file: group.file, disconnected }, row.key)) })
-    ] }, group.file ?? "")) });
   }
 
   // src/tools/controls/entries.tsx
@@ -6287,6 +7074,17 @@
       case "switch":
         field = /* @__PURE__ */ a4(Switch, { checked: value === true, name, disabled: locked, onChange: (checked) => void send(changed(path, checked)) });
         break;
+      case "member":
+        field = /* @__PURE__ */ a4(
+          Switch,
+          {
+            checked: memberOn(state, path, control.entry),
+            name,
+            disabled: locked || outdated,
+            onChange: (on2) => void send(memberEdit(state, path, control.entry, on2))
+          }
+        );
+        break;
       case "choice": {
         const customShown = custom !== void 0 && (editing || otherWritten || value !== void 0 && value !== null && !control.options.some((option) => sameValue(option.value, value)));
         field = /* @__PURE__ */ a4(
@@ -6358,7 +7156,7 @@
         ] }) : field,
         after,
         saved,
-        switchFirst: control.kind === "switch",
+        switchFirst: control.kind === "switch" || control.kind === "member",
         named: !nullable && control.kind !== "texts" && control.kind !== "yaml",
         disabled,
         outdated,
@@ -6412,6 +7210,8 @@
       }
       case "switch":
         return { kind: "switch" };
+      case "member":
+        return { kind: "member", entry: row.entry };
       case "number": {
         const own = controlOf(state.schema, schemaAt(state.schema, path));
         return { kind: "number", integer: own.kind === "number" && own.integer };
@@ -6441,6 +7241,8 @@
         return matches(query, row.label, ...described.features);
       case "packages":
         return matches(query, labelOf(described), keyOf(path), ...textsOf(valueAt(state.frontMatter, path)));
+      case "member":
+        return matches(query, labelOf(described).replace(/`/g, ""), keyOf(path), row.entry);
       default:
         return matches(query, labelOf(described).replace(/`/g, ""), keyOf(path));
     }
@@ -6900,6 +7702,11 @@
     { label: "Light", value: "light" },
     { label: "Dark", value: "dark" }
   ];
+  var CONTROLS_SIZE_OPTIONS = [
+    { label: "Small", value: "small" },
+    { label: "Normal", value: "normal" },
+    { label: "Large", value: "large" }
+  ];
   function useWrite() {
     const [saved, run2] = useSaved();
     return [saved, (change) => void run2(changeViewer(change))];
@@ -6914,13 +7721,13 @@
     const control = /* @__PURE__ */ a4(Switch, { checked, disabled, onChange: (on2) => write2({ [setting]: on2 }) });
     return /* @__PURE__ */ a4(Row, { label, control, saved, labels: "metadata", switchFirst: true, disabled });
   }
-  function ViewerTab() {
+  function ViewerTab({ alone = false }) {
     const { editors, settings: settings2 } = viewer.value;
     const disabled = preview2.value.connection === "disconnected" || settings2.unreadable !== null;
     const editorOptions = editors.map((editor) => ({ label: editor.label, value: editor.name, disabled: !editor.available }));
     if (settings2.editor === null) editorOptions.unshift({ label: "None found", value: null, disabled: true });
     return /* @__PURE__ */ a4("div", { class: "flm-rows flm-viewer", children: [
-      /* @__PURE__ */ a4("h3", { class: "flm-section-heading", children: "Viewer settings" }),
+      !alone && /* @__PURE__ */ a4("h3", { class: "flm-section-heading", children: "Viewer settings" }),
       settings2.unreadable !== null && /* @__PURE__ */ a4("p", { class: "flm-viewer-unreadable", children: settings2.unreadable }),
       /* @__PURE__ */ a4(
         ChoiceRow,
@@ -6930,6 +7737,16 @@
           options: THEME_OPTIONS,
           disabled,
           change: (theme) => ({ theme })
+        }
+      ),
+      /* @__PURE__ */ a4(
+        ChoiceRow,
+        {
+          label: "Size of controls",
+          value: settings2.controlsSize,
+          options: CONTROLS_SIZE_OPTIONS,
+          disabled,
+          change: (size2) => ({ controls_size: size2 })
         }
       ),
       /* @__PURE__ */ a4(SwitchRow, { label: "Scroll to changes after each build", setting: "scroll_to_changes", checked: settings2.scrollToChanges, disabled }),
@@ -6957,31 +7774,39 @@
     ] });
   }
 
-  // src/tools/panel.tsx
+  // src/tools/tabs.tsx
   var TABS = [
     { id: "problems", name: "Problems", icon: "circle-alert", count: problemCount, content: () => /* @__PURE__ */ a4(ProblemsTab, {}) },
     { id: "outline", name: "Outline", icon: "list", content: () => /* @__PURE__ */ a4(OutlineTab, {}) },
-    // Help, when the program that runs the preview gives the help pages.
-    { id: "help", name: "Help", icon: "circle-help", content: () => /* @__PURE__ */ a4(HelpTab, {}), offered: () => preview2.value.help },
+    { id: "help", name: "Help", icon: "circle-help", content: () => /* @__PURE__ */ a4(HelpTab, {}), offered: (host) => host.help },
     { id: "metadata", name: "Metadata", icon: "tag", content: () => /* @__PURE__ */ a4(MetadataTab, {}) },
     { id: "settings", name: "Settings", icon: "sliders-horizontal", content: () => /* @__PURE__ */ a4(SettingsTab, {}) },
     { id: "export", name: "Export", icon: "download", content: () => /* @__PURE__ */ a4(ExportTab, {}) },
-    { id: "viewer", name: "Viewer", title: "Viewer settings", icon: "settings", content: () => /* @__PURE__ */ a4(ViewerTab, {}), end: true }
+    // In a program's window, the viewer settings are in its Preferences window.
+    {
+      id: "viewer",
+      name: "Viewer",
+      title: "Viewer settings",
+      icon: "settings",
+      content: () => /* @__PURE__ */ a4(ViewerTab, {}),
+      offered: (host) => !host.inApp,
+      end: true
+    }
   ];
+  function tabsOffered(host) {
+    return TABS.filter((each) => each.offered?.(host) ?? true);
+  }
+
+  // src/tools/panel.tsx
   function offeredTabs() {
-    return TABS.filter((each) => each.offered?.() ?? true);
+    return tabsOffered({ help: preview2.value.help, inApp: IN_APP });
   }
   function setSize(side, size2) {
     panel.value = { ...panel.value, sizes: { ...panel.value.sizes, [side]: size2 } };
   }
-  function storeLayout(change) {
-    if (viewer.value.settings.unreadable === null && preview2.value.connection !== "disconnected") {
-      void changeViewer(change);
-    }
-  }
   function storeSize(side) {
     const size2 = panel.value.sizes[side];
-    storeLayout(side === "right" ? { panel_width: size2 } : { panel_height: size2 });
+    void storeViewer(side === "right" ? { panel_width: size2 } : { panel_height: size2 });
   }
   function ResizeBar({ room, body }) {
     const { side, sizes } = panel.value;
@@ -7067,7 +7892,7 @@
           title: dock,
           onClick: () => {
             panel.value = { ...panel.value, side: to };
-            storeLayout({ panel_side: to });
+            void storeViewer({ panel_side: to });
           },
           children: /* @__PURE__ */ a4(Icon, { name: to === "bottom" ? "panel-bottom" : "panel-right", size: 16 })
         }
@@ -7112,6 +7937,16 @@
 
   // src/tools/edit.tsx
   var NO_EDITOR = "Missing editor: choose one under ‘Editor’ in the ‘Viewer’ tab";
+  var NO_EDITOR_IN_APP = "Missing editor: choose one under ‘Editor’ in ‘Preferences’ (‘Settings’ on macOS)";
+  function chooseEditor() {
+    if (IN_APP) {
+      window.open(PREFERENCES);
+      dispatch({ type: "noted", text: NO_EDITOR_IN_APP });
+    } else {
+      focusTab("viewer");
+      dispatch({ type: "noted", text: NO_EDITOR });
+    }
+  }
   function EditButton() {
     const document2 = preview2.value.document;
     if (document2 === null) return null;
@@ -7121,8 +7956,7 @@
       if (action.kind === "open") {
         void openPlace(action.target);
       } else {
-        focusTab("viewer");
-        dispatch({ type: "noted", text: NO_EDITOR });
+        chooseEditor();
       }
     };
     return /* @__PURE__ */ a4(
@@ -7139,197 +7973,6 @@
         ]
       }
     );
-  }
-
-  // src/tools/state/inspect.ts
-  function asWritten(construct) {
-    switch (construct.kind) {
-      case "macro":
-        return `\\${construct.name}`;
-      case "environment":
-        return `\\begin{${construct.name}}`;
-      default:
-        return construct.name;
-    }
-  }
-  var KIND_WORDS = {
-    macro: "command",
-    environment: "environment",
-    specials: "special character sequence"
-  };
-  function whatItIs(construct) {
-    const kind = KIND_WORDS[construct.kind] ?? construct.kind;
-    return construct.feature === null ? `${kind} that no feature declares` : `${kind} of the feature ${construct.feature}`;
-  }
-  function constructsOf(constructs, place) {
-    return constructs.filter((construct) => construct.file === place.file && construct.start <= place.start && place.end <= construct.end);
-  }
-  function endOf(part) {
-    return Math.max(part.end, part.start + 1);
-  }
-  function problemsOn(problems, place) {
-    return problems.filter((problem) => {
-      const part = partOf(problem);
-      return part !== null && part.file === place.file && part.start < endOf(place) && place.start < endOf(part);
-    });
-  }
-  var CARD_GAP = 8;
-  function cardPosition(rect, card2, room) {
-    const within = (value, size2, limit) => Math.max(CARD_GAP, Math.min(value, limit - size2 - CARD_GAP));
-    const left = within(rect.x, card2.width, room.width);
-    const below = rect.y + rect.height + CARD_GAP;
-    const above = rect.y - CARD_GAP - card2.height;
-    if (below + card2.height <= room.height - CARD_GAP) return { left, top: Math.max(CARD_GAP, below) };
-    if (above >= CARD_GAP) return { left, top: above };
-    return rect.y > room.height - (rect.y + rect.height) ? { left, top: CARD_GAP } : { left, top: within(below, card2.height, room.height) };
-  }
-
-  // src/tools/inspect.tsx
-  var card = y3(null);
-  var selections = 0;
-  function closeCard() {
-    if (card.value === null) return;
-    card.value = null;
-    toPage({ type: "inspect", on: inspecting.value });
-  }
-  function setInspecting(on2) {
-    inspecting.value = on2;
-    card.value = null;
-    toPage({ type: "inspect", on: on2 });
-  }
-  function open2(place, rect, label) {
-    const id = ++selections;
-    const at = rect ?? card.value?.rect ?? { x: 0, y: 0, width: 0, height: 0 };
-    card.value = { id, place, rect: at, label, answer: null };
-    void constructsAt(place.file, place.start).then((answer) => {
-      if (card.value?.id === id) card.value = { ...card.value, answer };
-    });
-  }
-  function inspectLoaded() {
-    card.value = null;
-    if (inspecting.value) toPage({ type: "inspect", on: true });
-  }
-  function inspectScrolled() {
-    closeCard();
-  }
-  function inspectSelected(message) {
-    if (message.place === null) card.value = null;
-    else open2(message.place, message.rect, message.label);
-  }
-  function frameClosed() {
-    inspecting.value = false;
-    card.value = null;
-  }
-  function InspectButton() {
-    const html = view(preview2.value).kind === "frame";
-    const pressed = html && inspecting.value;
-    return /* @__PURE__ */ a4(
-      "button",
-      {
-        type: "button",
-        class: "flm-inspect",
-        "aria-label": "Inspect",
-        "aria-pressed": pressed,
-        "aria-disabled": !html,
-        title: html ? "Inspect: click an element of the page to see its source" : "Inspect works on an HTML page",
-        onClick: () => {
-          if (html) setInspecting(!inspecting.value);
-        },
-        children: /* @__PURE__ */ a4(Icon, { name: "mouse-pointer-2", size: 14 })
-      }
-    );
-  }
-  function CardContent({ selection, answer }) {
-    const { place, label } = selection;
-    const [inner, ...outer] = constructsOf(answer.constructs, place);
-    const disconnected = preview2.value.connection === "disconnected";
-    const help = inner !== void 0 && preview2.value.help ? inner.help : null;
-    const problems = rowsOf(problemsOn(preview2.value.problems, place)).flatMap((group) => group.rows.map((row) => ({ key: row.key, problem: row.problems[0] })));
-    return /* @__PURE__ */ a4($, { children: [
-      inner !== void 0 && /* @__PURE__ */ a4("div", { class: "flm-inspect-head", children: [
-        /* @__PURE__ */ a4("code", { class: "flm-inspect-name", children: asWritten(inner) }),
-        /* @__PURE__ */ a4("span", { class: "flm-inspect-what", children: whatItIs(inner) })
-      ] }),
-      /* @__PURE__ */ a4("div", { class: "flm-inspect-around", children: [
-        outer.length > 0 && /* @__PURE__ */ a4("span", { children: "Inside:" }),
-        outer.map((construct) => /* @__PURE__ */ a4(
-          "button",
-          {
-            type: "button",
-            class: "flm-link flm-inspect-outer",
-            onClick: () => toPage({ type: "inspect-place", place: { file: construct.file, start: construct.start, end: construct.end } }),
-            children: asWritten(construct)
-          },
-          `${construct.start}-${construct.end}-${construct.name}`
-        )),
-        /* @__PURE__ */ a4("span", { class: "flm-inspect-place", children: `${place.file}:${answer.line}:${answer.column}` })
-      ] }),
-      /* @__PURE__ */ a4("div", { class: "flm-inspect-actions", children: [
-        /* @__PURE__ */ a4("button", { type: "button", class: "flm-button flm-button-primary", disabled: disconnected, onClick: () => void openPlace({ file: place.file, start: place.start }), children: "Open in editor" }),
-        help !== null && /* @__PURE__ */ a4("button", { type: "button", class: "flm-button", onClick: () => showHelp(help), children: "Help" }),
-        label !== null && /* @__PURE__ */ a4(CopyRef, { label, className: "flm-button flm-inspect-copy" })
-      ] }),
-      problems.length > 0 && /* @__PURE__ */ a4("ul", { class: "flm-inspect-problems", children: problems.map(({ key, problem }) => /* @__PURE__ */ a4("li", { class: `flm-tone-${problem.severity}`, children: [
-        /* @__PURE__ */ a4(Icon, { name: SEVERITY_ICONS[problem.severity].icon, size: 16, label: SEVERITY_ICONS[problem.severity].label }),
-        /* @__PURE__ */ a4("span", { children: problem.message })
-      ] }, key)) })
-    ] });
-  }
-  function InspectCard({ room }) {
-    const element = T2(null);
-    const current3 = card.value;
-    const build = preview2.value.build;
-    const opened = T2(null);
-    const built = T2(build);
-    A2(() => {
-      if (built.current !== build) closeCard();
-      built.current = build;
-    }, [build]);
-    F2(() => {
-      const box = element.current;
-      const output = room();
-      if (current3 === null || box === null || output === null) return;
-      const { left, top } = cardPosition(
-        current3.rect,
-        { width: box.offsetWidth, height: box.offsetHeight },
-        { width: output.clientWidth, height: output.clientHeight }
-      );
-      box.style.left = `${left}px`;
-      box.style.top = `${top}px`;
-      if (opened.current !== current3.id) {
-        opened.current = current3.id;
-        box.focus({ preventScroll: true });
-      }
-    });
-    const open3 = current3 !== null;
-    A2(() => {
-      if (!open3) return void 0;
-      const output = room();
-      const onKey = (event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        closeCard();
-        document.querySelector(".flm-inspect")?.focus();
-      };
-      const onPointer = (event) => {
-        if (!(event.target instanceof Node && element.current?.contains(event.target))) closeCard();
-      };
-      const size2 = output === null ? null : { width: output.clientWidth, height: output.clientHeight };
-      const observer = new ResizeObserver(() => {
-        if (output !== null && size2 !== null && (output.clientWidth !== size2.width || output.clientHeight !== size2.height)) closeCard();
-      });
-      if (output !== null) observer.observe(output);
-      document.addEventListener("keydown", onKey);
-      document.addEventListener("pointerdown", onPointer, true);
-      return () => {
-        observer.disconnect();
-        document.removeEventListener("keydown", onKey);
-        document.removeEventListener("pointerdown", onPointer, true);
-      };
-    }, [open3]);
-    if (current3 === null) return null;
-    const answer = current3.answer;
-    return /* @__PURE__ */ a4("div", { ref: element, class: "flm-inspect-card", role: "dialog", "aria-label": "Inspect", tabIndex: -1, children: answer === null ? null : "value" in answer ? /* @__PURE__ */ a4(CardContent, { selection: current3, answer: answer.value }) : /* @__PURE__ */ a4("p", { class: "flm-inspect-failure", children: answer.failure }) });
   }
 
   // src/tools/status-bar.tsx
@@ -7445,6 +8088,7 @@
       ),
       /* @__PURE__ */ a4("span", { class: "flm-build-state", "data-tone": line?.tone, role: "status", title: line?.text, children: line?.text ?? "" }),
       /* @__PURE__ */ a4("div", { class: "flm-status-end", children: [
+        /* @__PURE__ */ a4(ZoomLevel, {}),
         /* @__PURE__ */ a4(EditButton, {}),
         /* @__PURE__ */ a4(ExportButton, {}),
         /* @__PURE__ */ a4(InspectButton, {}),
@@ -7468,26 +8112,18 @@
 
   // src/tools/views/pdf-pages.ts
   var CSS_UNITS = 96 / 72;
-  var ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-  var LEAST_ZOOM = 0.25;
   var MARGIN = 24;
   var WHEEL_PIXELS_PER_E = 300;
   var PINCH_PIXELS_PER_E = 100;
-  var WHEEL_LINE_PIXELS = 16;
   var REST_MS = 200;
-  function steppedZoom(zoom, direction) {
-    const next = direction > 0 ? ZOOMS.find((step2) => step2 > zoom + 1e-9) : [...ZOOMS].reverse().find((step2) => step2 < zoom - 1e-9);
-    return next ?? zoom;
-  }
-  function boundedZoom(zoom, from) {
-    const least = Math.min(ZOOMS[0], from);
-    const most = Math.max(ZOOMS[ZOOMS.length - 1], from);
-    return Math.min(most, Math.max(least, zoom));
-  }
-  function wheelPixels(delta, mode, pageHeight) {
-    if (mode === 1) return delta * WHEEL_LINE_PIXELS;
-    if (mode === 2) return delta * pageHeight;
-    return delta;
+  var MAX_CANVAS_PIXELS = 2 ** 25;
+  var MAX_CANVAS_SIDE = 32767;
+  function canvasRatio(width, height, ratio) {
+    const area = width * height;
+    const side = Math.max(width, height);
+    const byArea = area > 0 ? Math.sqrt(MAX_CANVAS_PIXELS / area) : Infinity;
+    const bySide = side > 0 ? MAX_CANVAS_SIDE / side : Infinity;
+    return Math.min(ratio, byArea, bySide);
   }
   function isPinch(wheel, ctrlHeld) {
     return wheel.ctrlKey && !wheel.metaKey && !ctrlHeld && wheel.deltaMode === 0 && wheel.deltaX === 0;
@@ -7497,15 +8133,6 @@
     if (context.pinching && wheel.ctrlKey) return 1;
     if (isPinch(wheel, context.ctrlHeld)) return Math.exp(-wheel.deltaY / PINCH_PIXELS_PER_E);
     return Math.exp(-wheelPixels(wheel.deltaY, wheel.deltaMode, pageHeight) / WHEEL_PIXELS_PER_E);
-  }
-  function placeIn(box, scroll, point) {
-    return {
-      x: box.width > 0 ? (scroll.x + point.x - box.left) / box.width : 0,
-      y: box.height > 0 ? (scroll.y + point.y - box.top) / box.height : 0
-    };
-  }
-  function scrollKeeping(box, place, point) {
-    return { x: box.left + place.x * box.width - point.x, y: box.top + place.y * box.height - point.y };
   }
   function finite(value) {
     return typeof value === "number" && Number.isFinite(value);
@@ -7528,11 +8155,18 @@
     scroller;
     report;
     failed;
+    zoomed;
+    jumping;
     observer;
     library = null;
     sheet = null;
     /** The zoom the pages are sized for; `null` until the first file is shown, which sets it. */
     zoom = null;
+    /**
+     * The level of the viewer settings (`follow`), at which the first file shows; `null` for
+     * the zoom that fits the first page to the view's width (`fitted`).
+     */
+    setting = null;
     /** The change of the zoom that the next animation frame applies, and that frame; `null` when none is wanted. */
     wanted = null;
     frame = null;
@@ -7552,19 +8186,24 @@
     /** The pointer's last place over the view, in client coordinates; `null` when it is outside. */
     pointer = null;
     /**
-     * The pages drawn into `scroller`, which tells `report` what it shows, and `failed` of a
-     * page that pdf.js could not draw.
+     * The pages drawn into `scroller`, which tells `report` what it shows, `failed` of a page
+     * that pdf.js could not draw (`'show'`) and of a link it could not follow (`'follow'`),
+     * `zoomed` of each change of the zoom by a command, the wheel or a pinch (the zoom chosen,
+     * or `null` for the reset to the zoom that fits), and `jumping` of each jump by a link,
+     * before it scrolls: from the reading position to the place of the link.
      */
-    constructor(scroller, report, failed2) {
+    constructor(scroller, report, failed2, zoomed, jumping) {
       this.scroller = scroller;
       this.report = report;
       this.failed = failed2;
+      this.zoomed = zoomed;
+      this.jumping = jumping;
       this.observer = new IntersectionObserver((entries) => {
         for (const entry2 of entries) {
           const page = this.sheet?.pages.find((candidate) => candidate.element === entry2.target);
           if (page === void 0) continue;
           if (!entry2.isIntersecting) release(page);
-          else if (this.resting === null && this.pinch === null) this.draw(page).catch(this.failed);
+          else if (this.resting === null && this.pinch === null) this.draw(page).catch((error) => this.failed(error, "show"));
         }
       }, { root: scroller, rootMargin: "100% 0px" });
       scroller.addEventListener("scroll", this.scrolled, { passive: true });
@@ -7605,7 +8244,7 @@
       element.className = "flm-pdf-pages";
       const pages = proxies.map((proxy) => {
         const { width, height } = proxy.getViewport({ scale: 1 });
-        const page = { proxy, element: document.createElement("div"), width, height, drawn: null, drawing: null };
+        const page = { proxy, element: document.createElement("div"), width, height, drawn: null, drawing: null, links: null };
         page.element.className = "flm-pdf-page";
         page.element.dataset.page = String(proxy.pageNumber);
         page.element.style.setProperty("--page-width", `${width}px`);
@@ -7613,15 +8252,15 @@
         element.append(page.element);
         return page;
       });
-      const zoom = this.zoom ?? this.fitted(pages[0]);
+      const zoom2 = this.zoom ?? this.setting ?? this.fitted(pages[0]);
       const before = this.position();
       const at = before === null ? 0 : Math.min(before.index, pages.length - 1);
-      await Promise.all(pages.slice(Math.max(0, at - 1), at + 2).map((page) => this.drawAt(library, page, zoom)));
+      await Promise.all(pages.slice(Math.max(0, at - 1), at + 2).map((page) => this.drawAt(library, page, zoom2)));
       if (given !== this.given || this.closed) {
         void file.loadingTask.destroy();
         return;
       }
-      const chosen = this.zoom ?? zoom;
+      const chosen = this.zoom ?? this.setting ?? this.fitted(pages[0]);
       if (this.zoom === null) this.scale(chosen);
       const position = this.position();
       const shown2 = this.sheet;
@@ -7642,8 +8281,34 @@
       this.scrolled();
     }
     /** Changes the zoom and draws the pages at it; the page read stays at the top of the visible part. */
-    setZoom(zoom) {
-      this.zoomTo(zoom, null);
+    setZoom(zoom2) {
+      this.zoomTo(zoom2, null);
+    }
+    /**
+     * Runs the zoom command `action` once a file is shown: one step of the levels in or out
+     * from the zoom of the last change wanted, so that each of several commands within one
+     * animation frame makes its step, or back to the zoom that fits the file's first page to
+     * the view's width (`fitted`).
+     */
+    command(action) {
+      const zoom2 = this.wantedZoom();
+      if (this.sheet === null || zoom2 === null) return;
+      const after = zoomAfter(zoom2, action, this.fitted(this.sheet.pages[0]));
+      this.setZoom(after);
+      this.zoomed(action === "reset" ? null : after);
+    }
+    /**
+     * Takes `zoom`, the level of the viewer settings, `null` for the zoom that fits the first
+     * page to the view's width: the first file shows at it, and once a file is shown, the zoom
+     * changes to it as `setZoom` changes it, unless the zoom wanted rounds to the same whole
+     * percent.
+     */
+    follow(zoom2) {
+      this.setting = zoom2;
+      const wanted = this.wantedZoom();
+      if (this.sheet === null || wanted === null) return;
+      const level = zoom2 ?? this.fitted(this.sheet.pages[0]);
+      if (zoomPercent(level) !== zoomPercent(wanted)) this.setZoom(level);
     }
     /**
      * Changes the zoom, the one way the buttons, the wheel and a pinch change it: the next
@@ -7653,10 +8318,16 @@
      * stays at the top of the visible part, and the pages are drawn at once. A change to the
      * zoom wanted changes nothing.
      */
-    zoomTo(zoom, point) {
-      if (this.sheet === null || this.zoom === null || zoom === this.wantedZoom()) return;
-      this.wanted = { zoom, point };
+    zoomTo(zoom2, point) {
+      if (this.sheet === null || this.zoom === null || zoom2 === this.wantedZoom()) return;
+      this.wanted = { zoom: zoom2, point };
       this.frame ??= requestAnimationFrame(this.apply);
+    }
+    /** Changes the zoom by the wheel or a pinch (`zoomTo`), and tells `zoomed` of it. */
+    choose(zoom2, point) {
+      if (this.sheet === null || this.zoom === null) return;
+      this.zoomTo(zoom2, point);
+      this.zoomed(zoom2);
     }
     /** The zoom of the last change wanted, or the zoom when none is; `null` before the first file. */
     wantedZoom() {
@@ -7671,11 +8342,11 @@
       const wanted = this.wanted;
       this.wanted = null;
       if (wanted === null || this.sheet === null || this.zoom === null || wanted.zoom === this.zoom) return;
-      const { zoom, point } = wanted;
+      const { zoom: zoom2, point } = wanted;
       const position = point === null ? this.position() : null;
       const held = point === null ? null : this.placeAt(point);
-      this.zoom = zoom;
-      this.scale(zoom);
+      this.zoom = zoom2;
+      this.scale(zoom2);
       if (position !== null) this.restore(position);
       if (held !== null) {
         const scroll = scrollKeeping(boxOf(held.page), held.place, held.point);
@@ -7698,8 +8369,8 @@
      * Sizes the pages for `zoom`: the style sheet derives each page's size, and the text layer
      * of pdf.js its sizes, from the scale this sets on the scrolling element.
      */
-    scale(zoom) {
-      this.scroller.style.setProperty("--total-scale-factor", String(zoom * CSS_UNITS));
+    scale(zoom2) {
+      this.scroller.style.setProperty("--total-scale-factor", String(zoom2 * CSS_UNITS));
     }
     /** Draws the pages near the visible part at the zoom: observed again, they are reported. */
     redraw() {
@@ -7745,9 +8416,9 @@
       const factor = wheelFactor(event, context, this.scroller.clientHeight);
       if (factor === null) return;
       event.preventDefault();
-      const zoom = this.wantedZoom();
-      if (zoom === null) return;
-      this.zoomTo(boundedZoom(zoom * factor, zoom), this.pointKept(event.clientX, event.clientY));
+      const zoom2 = this.wantedZoom();
+      if (zoom2 === null) return;
+      this.choose(boundedZoom(zoom2 * factor), this.pointKept(event.clientX, event.clientY));
     };
     /**
      * A pinch reported as gesture events begins: no page is drawn until it ends. It keeps the
@@ -7766,7 +8437,7 @@
       const from = this.pinch?.from ?? null;
       const gesture = event;
       if (from === null || !finite(gesture.scale) || gesture.scale <= 0) return;
-      this.zoomTo(boundedZoom(from * gesture.scale, from), this.pointKept(gesture.clientX, gesture.clientY));
+      this.choose(boundedZoom(from * gesture.scale), this.pointKept(gesture.clientX, gesture.clientY));
     };
     /** A pinch ends: the zoom stays as it left it, and the pages are drawn at it. */
     pinchEnded = (event) => {
@@ -7831,26 +8502,26 @@
       if (this.sheet !== null) void this.sheet.file.loadingTask.destroy();
       this.sheet = null;
     }
-    /** The zoom at which `page` fits the width of the view, or 1 when it fits at 1. */
+    /** The zoom at which `page` fits the width of the view, or 1 when it fits at 1; never below the least level. */
     fitted(page) {
       if (page === void 0) return 1;
       const room = this.scroller.clientWidth - 2 * MARGIN;
       const width = page.width * CSS_UNITS;
       if (room <= 0 || width <= room) return 1;
-      return Math.max(LEAST_ZOOM, Math.floor(room / width * 100) / 100);
+      return Math.max(ZOOMS[0], Math.floor(room / width * 100) / 100);
     }
     /** Draws `page` at the zoom of the view, unless it shows that zoom or is being drawn at it. */
     draw(page) {
       if (this.zoom === null || this.library === null) return Promise.resolve();
       return this.drawAt(this.library, page, this.zoom);
     }
-    async drawAt(library, page, zoom) {
-      if (page.drawn === zoom || page.drawing?.zoom === zoom) return;
+    async drawAt(library, page, zoom2) {
+      if (page.drawn === zoom2 || page.drawing?.zoom === zoom2) return;
       giveUp(page);
-      const drawing = { zoom, task: null, text: null };
+      const drawing = { zoom: zoom2, task: null, text: null };
       page.drawing = drawing;
-      const viewport = page.proxy.getViewport({ scale: zoom * CSS_UNITS });
-      const ratio = window.devicePixelRatio || 1;
+      const viewport = page.proxy.getViewport({ scale: zoom2 * CSS_UNITS });
+      const ratio = canvasRatio(viewport.width, viewport.height, window.devicePixelRatio || 1);
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(viewport.width * ratio);
       canvas.height = Math.floor(viewport.height * ratio);
@@ -7862,14 +8533,20 @@
         if (page.drawing !== drawing) return;
         drawing.text = new library.TextLayer({ textContentSource: page.proxy.streamTextContent(), container: text2, viewport });
         await drawing.text.render();
+        if (page.links === null) {
+          const annotations = await page.proxy.getAnnotations({ intent: "display" });
+          if (page.drawing !== drawing) return;
+          const follow = (link) => void this.followLink(page, link).catch((error) => this.failed(error, "follow"));
+          page.links = linkLayer(annotations, library.AnnotationType.LINK, page.proxy.getViewport({ scale: 1 }), follow);
+        }
       } catch (error) {
         if (page.drawing !== drawing || this.closed) return;
         throw error;
       }
       if (page.drawing !== drawing) return;
       page.drawing = null;
-      page.drawn = zoom;
-      page.element.replaceChildren(canvas, text2);
+      page.drawn = zoom2;
+      page.element.replaceChildren(canvas, text2, ...linksOf(page));
     }
     /** The place at the top of the visible part; `null` when no page is shown. */
     position() {
@@ -7881,6 +8558,51 @@
       const { offsetTop, offsetHeight } = pages[index2].element;
       const fraction = offsetHeight > 0 ? Math.max(0, (top - offsetTop) / offsetHeight) : 0;
       return { index: index2, fraction, left: this.scroller.scrollLeft };
+    }
+    /** The reading position: the page at the top of the visible part, and how far down it; `null` when no page is shown. */
+    place() {
+      const position = this.position();
+      return position === null ? null : { index: position.index, fraction: position.fraction };
+    }
+    /**
+     * Scrolls the place `place` to the top of the visible part, sideways as it is: on the last
+     * page when the file has fewer pages, as the reading position after a build.
+     */
+    goTo(place) {
+      this.restore({ ...place, left: this.scroller.scrollLeft });
+    }
+    /**
+     * Follows the link `link` of the page `page`: resolves the place it goes to, tells
+     * `jumping` of the jump, and scrolls there. A link to a destination that the file does not
+     * hold does nothing; so does a link of a file replaced before the link is resolved, whose
+     * failure to resolve is then not reported.
+     */
+    async followLink(page, link) {
+      const sheet = this.sheet;
+      const from = sheet?.pages.indexOf(page) ?? -1;
+      if (sheet === null || from < 0) return;
+      let to;
+      try {
+        to = await this.placeOf(sheet, from, link);
+      } catch (error) {
+        if (this.sheet !== sheet) return;
+        throw error;
+      }
+      const now = this.place();
+      if (to === null || now === null || this.sheet !== sheet) return;
+      this.jumping(now, to);
+      this.goTo(to);
+    }
+    /** The place that the link `link` of the page `from` of `sheet` goes to; `null` for none. */
+    async placeOf(sheet, from, link) {
+      if ("action" in link) {
+        const index2 = namedPage(link.action, from, sheet.pages.length);
+        return index2 === null ? null : { index: index2, fraction: 0 };
+      }
+      const target = await destinationOf(sheet.file, link.destination);
+      const page = target === null ? void 0 : sheet.pages[target.index];
+      if (target === null || page === void 0) return null;
+      return { index: target.index, fraction: destinationFraction(target.destination, page.proxy.getViewport({ scale: 1 })) };
     }
     restore(position) {
       const pages = this.sheet?.pages ?? [];
@@ -7911,20 +8633,24 @@
     page.drawing?.text?.cancel();
     page.drawing = null;
   }
+  function linksOf(page) {
+    return page.links === null ? [] : [page.links];
+  }
   function release(page) {
     giveUp(page);
     if (page.drawn === null) return;
     page.drawn = null;
-    page.element.replaceChildren();
+    page.element.replaceChildren(...linksOf(page));
   }
 
   // src/tools/views/pdf.tsx
-  function failureText(error) {
+  var FAILED = { show: "show the PDF output", follow: "follow the link" };
+  function failureText(error, failure2) {
     const detail = error instanceof Error ? error.message : String(error);
-    return `Failed to show the PDF output: ${detail}`;
+    return `Failed to ${FAILED[failure2]}: ${detail}`;
   }
-  function failed(error) {
-    dispatch({ type: "failed", text: failureText(error) });
+  function failed(error, failure2) {
+    dispatch({ type: "failed", text: failureText(error, failure2) });
   }
   function PdfView() {
     const revision = preview2.value.revision;
@@ -7933,13 +8659,15 @@
     const [reading2, setReading] = d2(null);
     A2(() => {
       if (scroller.current === null) return void 0;
-      const drawn = new PdfPages(scroller.current, setReading, failed);
+      const drawn = new PdfPages(scroller.current, setReading, failed, setPdfZoom, (from, to) => recordJump("pdf", from, to));
       pages.current = drawn;
       return () => {
         drawn.close();
         pages.current = null;
       };
     }, []);
+    const level = pdfZoom.value;
+    A2(() => pages.current?.follow(level), [level]);
     const reads = T2(0);
     A2(() => {
       const read = ++reads.current;
@@ -7947,13 +8675,34 @@
         const [library, data] = await Promise.all([loadPdfJs(), entryBytes("read the PDF output")]);
         if (data === null || read !== reads.current || pages.current === null) return;
         await pages.current.show(library, data);
-      })().catch(failed);
+      })().catch((error) => failed(error, "show"));
     }, [revision]);
-    const zoom = (direction) => {
-      if (reading2 !== null) pages.current?.setZoom(steppedZoom(reading2.zoom, direction));
-    };
+    const zoom2 = b((action) => pages.current?.command(action), []);
+    useViewZoom(reading2?.zoom ?? null, zoom2);
+    const step2 = b((which) => {
+      const drawn = pages.current;
+      if (drawn === null || drawn.place() === null) return;
+      const to = stepViewHistory("pdf", which);
+      if (to !== null) drawn.goTo(to);
+    }, []);
+    useViewHistory(step2);
+    const history = viewHistory("pdf");
     return /* @__PURE__ */ a4("main", { class: "flm-output flm-pdf-output", children: [
       /* @__PURE__ */ a4("div", { class: "flm-pdf-head", children: [
+        /* @__PURE__ */ a4("span", { class: "flm-pdf-history", children: [
+          /* @__PURE__ */ a4("button", { type: "button", "aria-label": "Back", title: "Back", disabled: reading2 === null || !canGoBack(history), onClick: () => step2("back"), children: /* @__PURE__ */ a4(Icon, { name: "chevron-left", size: 14 }) }),
+          /* @__PURE__ */ a4(
+            "button",
+            {
+              type: "button",
+              "aria-label": "Forward",
+              title: "Forward",
+              disabled: reading2 === null || !canGoForward(history),
+              onClick: () => step2("forward"),
+              children: /* @__PURE__ */ a4(Icon, { name: "chevron-right", size: 14 })
+            }
+          )
+        ] }),
         /* @__PURE__ */ a4("span", { children: "application/pdf" }),
         /* @__PURE__ */ a4("span", { class: "flm-pdf-spacer" }),
         reading2 !== null && /* @__PURE__ */ a4($, { children: [
@@ -7971,14 +8720,11 @@
                 "aria-label": "Zoom out",
                 title: "Zoom out",
                 disabled: steppedZoom(reading2.zoom, -1) === reading2.zoom,
-                onClick: () => zoom(-1),
+                onClick: () => zoom2("out"),
                 children: /* @__PURE__ */ a4(Icon, { name: "zoom-out", size: 14 })
               }
             ),
-            /* @__PURE__ */ a4("span", { class: "flm-pdf-zoom-value", children: [
-              Math.round(reading2.zoom * 100),
-              "%"
-            ] }),
+            /* @__PURE__ */ a4("span", { class: "flm-pdf-zoom-value", children: percent(reading2.zoom) }),
             /* @__PURE__ */ a4(
               "button",
               {
@@ -7986,7 +8732,7 @@
                 "aria-label": "Zoom in",
                 title: "Zoom in",
                 disabled: steppedZoom(reading2.zoom, 1) === reading2.zoom,
-                onClick: () => zoom(1),
+                onClick: () => zoom2("in"),
                 children: /* @__PURE__ */ a4(Icon, { name: "zoom-in", size: 14 })
               }
             )
@@ -8108,8 +8854,8 @@
       let levels = [0, 95, 135, 175, 215, 255];
       for (let r4 = 0; r4 < 6; ++r4) {
         for (let g5 = 0; g5 < 6; ++g5) {
-          for (let b3 = 0; b3 < 6; ++b3) {
-            let col = { rgb: [levels[r4], levels[g5], levels[b3]], class_name: "truecolor" };
+          for (let b4 = 0; b4 < 6; ++b4) {
+            let col = { rgb: [levels[r4], levels[g5], levels[b4]], class_name: "truecolor" };
             this.palette_256.push(col);
           }
         }
@@ -8339,9 +9085,9 @@
             if (mode_cmd === "2" && sgr_cmds.length > 2) {
               let r4 = parseInt(sgr_cmds.shift(), 10);
               let g5 = parseInt(sgr_cmds.shift(), 10);
-              let b3 = parseInt(sgr_cmds.shift(), 10);
-              if (r4 >= 0 && r4 <= 255 && (g5 >= 0 && g5 <= 255) && (b3 >= 0 && b3 <= 255)) {
-                let c4 = { rgb: [r4, g5, b3], class_name: "truecolor" };
+              let b4 = parseInt(sgr_cmds.shift(), 10);
+              if (r4 >= 0 && r4 <= 255 && (g5 >= 0 && g5 <= 255) && (b4 >= 0 && b4 <= 255)) {
+                let c4 = { rgb: [r4, g5, b4], class_name: "truecolor" };
                 if (is_foreground)
                   this.fg = c4;
                 else
@@ -8722,6 +9468,8 @@
       });
     }, [revision]);
     const html = w2(() => typeof text2 === "string" ? htmlOf(text2, mediaType) : "", [text2, mediaType]);
+    const zoom2 = htmlZoom.value;
+    useViewZoom(typeof text2 === "string" ? zoom2 : null, zoomHtml);
     if (text2 === null) return /* @__PURE__ */ a4($, { children: none });
     return /* @__PURE__ */ a4("main", { class: "flm-output flm-text-output", children: [
       /* @__PURE__ */ a4("div", { class: "flm-text-head", children: /* @__PURE__ */ a4("span", { children: mediaType }) }),
@@ -8730,6 +9478,7 @@
         {
           class: "flm-text",
           "data-wrap": viewer.value.settings.wrapLines,
+          style: { zoom: String(zoom2) },
           tabIndex: 0,
           role: "region",
           "aria-label": "Text output",
@@ -8742,9 +9491,17 @@
   // src/tools/views/output.tsx
   function Frame() {
     const frame = T2(null);
+    useViewZoom(htmlZoom.value, zoomHtml);
+    const step2 = b((which) => {
+      if (!shown.peek()) return;
+      const to = stepViewHistory("html", which);
+      if (to !== null) toPage({ type: "scroll-to", place: to });
+    }, []);
+    useViewHistory(step2);
     F2(() => {
       if (frame.current === null) return void 0;
-      const channel = connect(frame.current, (message) => {
+      const attachment = () => ({ zoom: htmlZoom.peek(), app: IN_APP });
+      const channel = connect(frame.current, attachment, (message) => {
         switch (message.type) {
           case "loaded":
             shown.value = true;
@@ -8761,6 +9518,15 @@
             break;
           case "unopened":
             reportUnopened({ place: message.place, reason: message.reason }, message.copied);
+            break;
+          case "zoom-asked":
+            zoomShown(message.action);
+            break;
+          case "link-followed":
+            recordJump("html", message.from, message.to);
+            break;
+          case "history-asked":
+            historyShown(message.step);
             break;
         }
       });
@@ -8863,8 +9629,8 @@
     document.head.append(link);
     return link;
   }
-  function showHelpIcon() {
-    iconLink().href = address("circle-help", "#1f5fd1");
+  function showIcon(name) {
+    iconLink().href = address(name, "#1f5fd1");
   }
   function followState() {
     const link = iconLink();
@@ -8874,6 +9640,40 @@
       const wanted = iconAddress(mark(state));
       if (link.href !== wanted) link.href = wanted;
     });
+  }
+
+  // src/tools/panels/preferences.tsx
+  function Preferences() {
+    A2(() => {
+      document.title = "FLM preferences";
+    }, []);
+    return /* @__PURE__ */ a4("div", { class: "flm-preferences", children: /* @__PURE__ */ a4(ViewerTab, { alone: true }) });
+  }
+
+  // src/shared/print.ts
+  function printKey(event) {
+    return (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === "p" || event.key === "P");
+  }
+
+  // src/tools/print.ts
+  function printShown() {
+    switch (view(preview2.peek()).kind) {
+      case "frame":
+        printPage();
+        break;
+      case "pdf":
+        window.open("/", "_blank", "noopener");
+        break;
+      default:
+        window.print();
+    }
+  }
+  function takePrintKey() {
+    window.addEventListener("keydown", (event) => {
+      if (!printKey(event)) return;
+      event.preventDefault();
+      printShown();
+    }, true);
   }
 
   // src/tools/stream.ts
@@ -8888,7 +9688,9 @@
       }
       dispatch({ type: "hello", hello });
       exporting.value = { ...exporting.value, last: resultAfterBuild(exporting.value.last) };
-      setViewer(readViewer(message.viewer) ?? DEFAULT_VIEWER, readEditors(message.editors));
+      const settings2 = readViewer(message.viewer) ?? DEFAULT_VIEWER;
+      setViewer(settings2, readEditors(message.editors));
+      followViewer(settings2);
       return true;
     });
     on(source, "building", () => {
@@ -8912,6 +9714,7 @@
       const settings2 = readViewer(message.viewer);
       if (settings2 === null) return false;
       setViewer(settings2, readEditors(message.editors));
+      followViewer(settings2);
       return true;
     });
     source.addEventListener("error", () => dispatch({ type: "disconnected" }));
@@ -8922,13 +9725,26 @@
   if (root !== null) {
     connect2();
     x2(() => {
-      document.documentElement.dataset.theme = viewer.value.settings.theme;
+      const { theme, controlsSize } = viewer.value.settings;
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.controlsSize = controlsSize;
     });
     if (window.location.pathname === HELP_BROWSER) {
-      showHelpIcon();
+      showIcon("circle-help");
+      takeHelpCommands();
       Q(/* @__PURE__ */ a4(HelpBrowser, {}), root);
+    } else if (window.location.pathname === PREFERENCES) {
+      showIcon("settings");
+      Q(/* @__PURE__ */ a4(Preferences, {}), root);
     } else {
       followState();
+      if (!IN_APP) {
+        takeZoomKeys();
+        takePrintKey();
+        takeHistoryKeys();
+      }
+      takeHistoryButtons();
+      takeCommands();
       Q(/* @__PURE__ */ a4(App, {}), root);
     }
   }

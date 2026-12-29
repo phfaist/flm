@@ -9,7 +9,9 @@
 //! *places* the tree. The nodes of a placed tree come right after the placing
 //! node. For instance, the `\input` command of a [heading
 //! input](crate::lang::input#content-inputs-and-heading-inputs) places the tree
-//! of the included file. See [the walk](crate::model::doc#the-walk).
+//! of the included file, and a placing command ([`crate::lang::placing`])
+//! places the tree that an assembly stage returned for it. See [the
+//! walk](crate::model::doc#the-walk).
 //!
 //! The rewrite stages of a run replace each tree of the document with a new
 //! tree, its *frozen tree* ([`Run::frozen_tree`]). The nodes of a frozen tree
@@ -20,25 +22,29 @@
 //!
 //! The document records each placement by the address of the placing node in
 //! the tree as parsed. In the frozen tree, the run finds the placing node by
-//! its source span. A placing node therefore places its tree only if the
+//! the mark of a placing node ([`is_placing`]) and by its source span. A
+//! placing node therefore places its tree only if it has the mark and the
 //! rewrite stages keep its span.
 //!
 //! The *trees of the run* are the trees that the walk over the frozen trees
-//! reaches. A tree that the walk does not reach is dropped: no later stage
-//! reads it, no output contains it, and no diagnostic reports it. This happens
-//! in two cases:
+//! reaches. A tree that this walk does not reach is dropped: no later stage
+//! reads it, and no output contains it. Its diagnostics are reported all the
+//! same: those of its parse, those of its rewrites, and [`PlacedTwice`] for
+//! each copy of a placing node in its frozen tree. This happens in two cases:
 //!
 //! - A rewrite stage removed the placing node. For instance, the template of a
 //!   [user definition](crate::guide::language_syntax#author-definitions) does
 //!   not use the argument that contains the `\input` command of a heading
-//!   input.
+//!   input, or a placing command.
 //! - The tree that contains the placing node failed its rewrite, and therefore
 //!   has no frozen tree.
 //!
 //! A rewrite stage can also copy a placing node, for instance when the template
-//! of a user definition uses the argument that contains the `\input` command
-//! twice. In this case, the first copy in document order places the tree, and
-//! the run reports [`PlacedTwice`] at each other copy.
+//! of a user definition uses twice the argument that contains the `\input`
+//! command or the placing command. In this case, the run reports
+//! [`PlacedTwice`] at each copy after the first, whether or not a tree is
+//! placed at the use; when a tree is placed there, the first copy in document
+//! order places it.
 //!
 //! A stage reads the document order through its context: [`StageCx::walk`]
 //! returns the nodes in document order, [`StageCx::trees`] returns the trees of
@@ -64,10 +70,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use techy::core::node::NodeTree;
+use techy::core::node::{NodeRef, NodeTree};
 use techy::error::{Diagnostic, DiagnosticInfo};
 
-use crate::lang::input::is_placing;
+use crate::lang::placing::is_placing;
 use crate::lang::{Flm, FlmDiagnostics};
 use crate::model::addr::{NodeAddr, TreeId};
 use crate::model::doc::{DocContent, Walk, WalkSource, WalkStep};
@@ -88,32 +94,30 @@ use crate::model::doc::{DocContent, Walk, WalkSource, WalkStep};
 pub struct DocPosition(usize);
 
 /// The error that is reported when the expansion of a command or environment
-/// repeats the `\input` command of a heading input (id
-/// `flm.run.placed-twice`).
+/// repeats a placing node (id `flm.run.placed-twice`).
 ///
-/// A [heading input](crate::lang::input#content-inputs-and-heading-inputs) can
-/// be included at one place of a document only. This error occurs, for
+/// A placing node places its tree at one place of the document only. Two
+/// kinds of node are placing nodes ([`is_placing`]): the `\input` command of
+/// a [heading input](crate::lang::input#content-inputs-and-heading-inputs),
+/// and a placing command ([`crate::lang::placing`]). This error occurs, for
 /// instance, when the template of a user definition writes the same
-/// placeholder twice, and the corresponding argument contains the `\input`
-/// command of a heading input.
+/// placeholder twice, and the corresponding argument contains such a node.
 ///
 /// Reported by the [run](crate::core::run::Run) after the rewrite stages, at
-/// the `\input` command, once for each copy of the command after the first.
-/// The first copy in document order includes the file. Each other copy
-/// includes nothing: with the standard [`input`
-/// feature](crate::stdlib::features::input), it expands to a dropped mark
-/// (`flm.pres.dropped`).
+/// the command, once for each copy of a placing node after the first, whether
+/// or not a tree is placed at the use. When a tree is placed there, the first
+/// copy in document order places it. Each other copy places nothing: with
+/// the standard [`input` feature](crate::stdlib::features::input), the
+/// `\input` command writes a dropped mark (`flm.pres.dropped`), and a
+/// placing command declared with [`crate::stdlib::placing`] writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, DiagnosticInfo)]
 #[diagnostic(
     id = "flm.run.placed-twice",
-    message = "Duplicate heading-mode inclusion of ‘{file}’: the expansion of a \
-               command or environment repeats this ‘\\input’"
+    message = "Duplicate ‘\\{command}’ in the expansion of a command or environment"
 )]
 pub struct PlacedTwice {
-    /// The canonical path of the included file. When the source of the file
-    /// has no canonical path, this field contains the identifier of the tree
-    /// of the file, for instance `tree#3`.
-    pub file: String,
+    /// The name of the command, as written, without the backslash.
+    pub command: String,
 }
 
 /// This struct stores the document order of a run, which [`RunOrder::new`]
@@ -166,7 +170,8 @@ impl RunOrder {
     ///
     /// `frozen` contains the frozen tree of each tree whose rewrite succeeded.
     /// Returns the order together with one [`PlacedTwice`] diagnostic for each
-    /// copy of a placing node after the first.
+    /// copy of a placing node of `frozen` after the first, whether or not a
+    /// tree is placed at the use.
     pub(crate) fn new(
         content: &DocContent,
         frozen: &BTreeMap<TreeId, Arc<NodeTree<Flm>>>,
@@ -228,61 +233,54 @@ impl RunOrder {
     }
 }
 
-/// Finds, for each placement of the document `content`, the placing node in
-/// the frozen trees `frozen`, and returns the placing nodes with the trees
-/// that they place.
+/// Finds the copies of the placing nodes of the frozen trees `frozen`, and,
+/// for each placement of the document `content`, the placing node in the
+/// frozen trees; returns the placing nodes with the trees that they place.
+///
+/// In each frozen tree, the nodes for which [`is_placing`] is true and that
+/// have the same span are one use of a command and its copies: the first of
+/// them in pre-order is the use, and each further one is a copy. A copy
+/// places nothing, and a [`PlacedTwice`] diagnostic is pushed to `diags` at
+/// its span, whether or not a tree is placed at the use. The diagnostics
+/// follow the trees in the order of their identifiers, and the nodes of each
+/// tree in pre-order.
 ///
 /// For a placement recorded at a node of the tree as parsed, the placing node
-/// in the frozen tree is the first node in pre-order for which [`is_placing`]
-/// is true and whose span is the span of the node as parsed. Each further node
-/// with this span is a copy: it places nothing, and a [`PlacedTwice`]
-/// diagnostic is pushed to `diags` at its span. A placement is left out if the
-/// tree that contains its node has no frozen tree, or if no node of the frozen
-/// tree has the span.
+/// in the frozen tree is the use whose span is the span of the node as parsed.
+/// A placement is left out if the tree that contains its node has no frozen
+/// tree, or if no node of the frozen tree has the span.
 fn placements(
     content: &DocContent,
     frozen: &BTreeMap<TreeId, Arc<NodeTree<Flm>>>,
     diags: &mut FlmDiagnostics,
 ) -> BTreeMap<NodeAddr, TreeId> {
-    // The placing nodes of each frozen tree that places anything, in the order
-    // they are written.
-    let mut placing: BTreeMap<TreeId, Vec<NodeAddr>> = BTreeMap::new();
-    for site in content.resolution().keys() {
-        let Some(tree) = frozen.get(&site.tree) else { continue };
-        placing.entry(site.tree).or_insert_with(|| {
-            let root = tree.root();
-            std::iter::once(root)
-                .chain(root.descendants())
-                .filter(is_placing)
-                .map(|node| NodeAddr::new(site.tree, node.id()))
-                .collect()
-        });
+    // The uses of each frozen tree, in the order they are written. A placing
+    // node is found by its span: every rewrite keeps a copied node's span, and
+    // two distinct commands never share one, so the node needs no identifier
+    // of its own. A template that writes the command twice makes several
+    // copies, the later ones reported here.
+    let mut uses: BTreeMap<TreeId, Vec<NodeRef<'_, Flm>>> = BTreeMap::new();
+    for (id, tree) in frozen {
+        let root = tree.root();
+        let mut tree_uses: Vec<NodeRef<'_, Flm>> = Vec::new();
+        for node in std::iter::once(root).chain(root.descendants()).filter(is_placing) {
+            if tree_uses.iter().any(|other| other.span() == node.span()) {
+                let command = node.name().unwrap_or_default().to_string();
+                diags.push(Diagnostic::error(PlacedTwice { command }, node.span().clone()));
+            } else {
+                tree_uses.push(node);
+            }
+        }
+        uses.insert(*id, tree_uses);
     }
     let mut found = BTreeMap::new();
     for (site, target) in content.resolution() {
         let Some(parsed) = content.tree(site.tree).and_then(|tree| tree.get(site.node)) else {
             continue;
         };
-        let (Some(tree), Some(candidates)) = (frozen.get(&site.tree), placing.get(&site.tree))
-        else {
-            continue;
-        };
-        // A placing node is found by its span: every rewrite keeps a copied
-        // node's span, and two distinct commands never share one, so the node
-        // needs no identifier of its own. A template that writes the command
-        // twice makes several copies, the later ones reported below.
-        let mut copies = candidates.iter().filter_map(|addr| {
-            let node = tree.get(addr.node)?;
-            (node.span() == parsed.span()).then_some((*addr, node))
-        });
-        let Some((first, _)) = copies.next() else { continue };
-        found.insert(first, *target);
-        for (_, node) in copies {
-            let file = content
-                .fragment(*target)
-                .and_then(|fragment| fragment.source().origin().canonical_path().map(String::from))
-                .unwrap_or_else(|| target.to_string());
-            diags.push(Diagnostic::error(PlacedTwice { file }, node.span().clone()));
+        let Some(tree_uses) = uses.get(&site.tree) else { continue };
+        if let Some(node) = tree_uses.iter().find(|node| node.span() == parsed.span()) {
+            found.insert(NodeAddr::new(site.tree, node.id()), *target);
         }
     }
     found
