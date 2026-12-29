@@ -1,0 +1,65 @@
+{
+  "name": "flm",
+  "displayName": "FLM",
+  "description": "FLM documents: highlighting, problems, completion, documentation and navigation, with the language server `flm lsp`.",
+  "version": "0.1.0",
+  "publisher": "phfaist",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/phfaist/flm", "directory": "tools/editors/vscode" },
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onLanguage:flm"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The language server starts only in a trusted workspace, because a document can load extensions from its folder.",
+      "restrictedConfigurations": ["flm.path", "flm.arguments"]
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [
+      { "id": "flm", "aliases": ["FLM"], "extensions": [".flm"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      {
+        "language": "flm",
+        "scopeName": "text.flm",
+        "path": "./syntaxes/flm.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.block.yaml.flm": "yaml" }
+      }
+    ],
+    "commands": [
+      { "command": "flm.restartServer", "title": "Restart Language Server", "category": "FLM" }
+    ],
+    "configurationDefaults": {
+      "[flm]": { "editor.wordBasedSuggestions": "off", "editor.wordWrap": "on" }
+    },
+    "configuration": {
+      "title": "FLM",
+      "properties": {
+        "flm.path": {
+          "type": "string",
+          "default": "flm",
+          "scope": "machine-overridable",
+          "markdownDescription": "The program `flm`: a name that is looked up on the `PATH`, or an absolute path."
+        },
+        "flm.arguments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["lsp"],
+          "scope": "machine-overridable",
+          "markdownDescription": "The arguments of the program, for example `[\"lsp\", \"--network\", \"never\"]`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "bundle": "esbuild extension.js --bundle --minify --platform=node --external:vscode --outfile=out/extension.js",
+    "package": "npm run bundle && vsce package --no-dependencies --skip-license -o flm.vsix"
+  },
+  "dependencies": { "vscode-languageclient": "^12.0.0" },
+  "devDependencies": { "@vscode/vsce": "^4.1.1", "esbuild": "^0.25.0" }
+}

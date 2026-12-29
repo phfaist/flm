@@ -4414,8 +4414,15 @@ The language server uses these records the next time you change or save the docu
 
 ### Setting up an editor
 
-You can use the server with any editor that supports the Language Server Protocol, by
-itself or through an extension. Specify the following in the settings of the editor:
+For Visual Studio Code, Zed, Neovim and Emacs, install the extension in the folder
+[`tools/editors`](https://github.com/phfaist/flm/tree/main-rs/tools/editors) of the
+repository of FLM. The extension starts the server, and it also highlights the syntax of
+FLM documents. The `README.md` of this folder describes how to install the extension for
+each editor. It links to a page for each extension, which also describes how to specify the
+path of `flm` and the options of the server.
+
+You can also use the server with any other editor that supports the Language Server
+Protocol. Specify the following in the settings of the editor:
 
 - The command is `flm` with the argument `lsp`. If the folder of `flm` is not in the
   `PATH` of the editor, specify the absolute path of the program. The server always uses
@@ -4425,7 +4432,8 @@ itself or through an extension. Specify the following in the settings of the edi
 - The language identifier of these files is `flm`. The server processes an open file as an
   FLM document only if the editor sends this identifier.
 
-For instance, for Neovim 0.11 or later, add these lines to the file `init.lua`:
+For instance, the following lines in the file `init.lua` specify these settings for Neovim
+0.11 or later, without the extension:
 
 ```lua
 vim.filetype.add({ extension = { flm = "flm" } })
@@ -4435,11 +4443,6 @@ vim.lsp.enable("flm")
 
 To pass an option, add it to the command, as in
 `cmd = { "flm", "lsp", "--network", "never" }`.
-
-In Visual Studio Code, a language server is started by an extension of the editor. If you
-write such an extension with the library `vscode-languageclient`, specify the command
-`flm` and the arguments `["lsp"]`, and leave out the field `transport`. The library then
-uses standard input and output without the argument `--stdio`.
 
 ### Setting up Claude Code
 

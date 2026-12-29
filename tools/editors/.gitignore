@@ -1,0 +1,6 @@
+# The build folders of the extensions. Their compiled files are committed.
+/vscode/node_modules/
+/vscode/out/
+/zed/target/
+# The checkout and the parser that Zed makes when it compiles the extension itself
+/zed/grammars/flm/

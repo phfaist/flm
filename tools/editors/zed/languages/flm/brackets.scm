@@ -1,0 +1,6 @@
+("{" @open "}" @close)
+("[" @open "]" @close)
+("\\(" @open "\\)" @close)
+("\\[" @open "\\]" @close)
+((environment (begin) @open (end) @close)
+  (#set! rainbow.exclude))

@@ -1,0 +1,21 @@
+id = "flm"
+name = "FLM"
+description = "FLM documents: highlighting, and the language server `flm lsp`."
+version = "0.1.0"
+schema_version = 1
+authors = ["Philippe Faist"]
+repository = "https://github.com/phfaist/flm"
+
+[language_servers.flm]
+name = "FLM"
+languages = ["FLM"]
+
+[language_servers.flm.language_ids]
+"FLM" = "flm"
+
+# The sources of the parser. Zed reads them only when it compiles the extension itself
+# (`zed: install dev extension`); an installed extension uses `grammars/flm.wasm`.
+[grammars.flm]
+repository = "https://github.com/phfaist/flm"
+rev = "main-rs"
+path = "tools/editors/zed/grammar"

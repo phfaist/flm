@@ -8072,7 +8072,10 @@ kernel's first aid for it (in TeX Live 2025) records the shared counter `flmtheo
 type of every theorem counting in it, and a reference to one prints `??` for its name; one
 line per theorem kind in your preamble,
 `\AddToHook{env/lemma/begin}{\crefalias{flmtheorem}{lemma}}` for the kind `lemma`, makes the
-type the kind. With the label hooks off, a proof's
+type the kind. In TeX Live 2026, `cleveref` records the kind, but has names only for common
+kinds such as `lemma`; a reference to any other kind, such as `exercise`, prints `??` unless
+your preamble gives its name, after `cleveref` is loaded, with
+`\crefname{exercise}{exercise}{exercises}`. With the label hooks off, a proof's
 resolved back-reference is written with the same command as a reference without options
 (`\flmProofTitle{\cref{ref2}}`). The default `\flmHeading` uses `zref-clever` whatever these
 options say, and its warning is described in [The LaTeX

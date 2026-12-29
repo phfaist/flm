@@ -1,0 +1,13 @@
+name = "FLM"
+grammar = "flm"
+path_suffixes = ["flm"]
+line_comments = ["%% "]
+autoclose_before = " \n\t}])\\,.;:"
+brackets = [
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = true },
+]
+tab_size = 2
+soft_wrap = "editor_width"
+# The characters, beside letters and digits, of what is completed: commands, labels, paths.
+completion_query_characters = ["\\", ":", "-", "_", "/", "."]

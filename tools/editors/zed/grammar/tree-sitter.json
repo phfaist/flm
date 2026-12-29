@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "flm",
+      "camelcase": "FLM",
+      "scope": "source.flm",
+      "path": ".",
+      "file-types": ["flm"],
+      "highlights": "../languages/flm/highlights.scm",
+      "injections": "../languages/flm/injections.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT OR Apache-2.0",
+    "description": "FLM documents",
+    "links": { "repository": "https://github.com/phfaist/flm" }
+  }
+}

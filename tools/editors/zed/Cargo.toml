@@ -1,0 +1,25 @@
+# The part of the Zed extension that tells Zed how to start `flm lsp`, compiled to
+# WebAssembly as `extension.wasm` (`tools/editors/build.sh zed`).
+[package]
+name = "flm-zed"
+description = "Starts the language server `flm lsp` in the Zed editor"
+version = "0.1.0"
+edition = "2024"
+authors = ["Philippe Faist"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/phfaist/flm"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# A crate of its own, outside the repository's workspace.
+[workspace]

@@ -1,0 +1,5 @@
+.gitignore
+extension.js
+node_modules/**
+package-lock.json
+*.vsix

@@ -1,0 +1,157 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "FLM",
+  "scopeName": "text.flm",
+  "patterns": [{ "include": "#front-matter" }, { "include": "#content" }],
+  "repository": {
+    "front-matter": {
+      "begin": "\\A---[ \\t]*$",
+      "end": "^---[ \\t]*$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.begin.yaml.flm" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.end.yaml.flm" } },
+      "contentName": "meta.embedded.block.yaml.flm",
+      "patterns": [{ "include": "source.yaml" }]
+    },
+    "content": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#verbatim" },
+        { "include": "#math" },
+        { "include": "#heading" },
+        { "include": "#environment-delimiter" },
+        { "include": "#command" },
+        { "include": "#group" }
+      ]
+    },
+    "comment": { "name": "comment.line.double-percent.flm", "match": "%%.*$" },
+    "verbatim": {
+      "patterns": [
+        {
+          "begin": "(\\\\begin)(\\{)(verbatimtext|verbatimcode)(\\})",
+          "end": "(\\\\end)(\\{)(\\3)(\\})",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.flm" },
+            "2": { "name": "punctuation.definition.arguments.begin.flm" },
+            "3": { "name": "entity.name.type.environment.flm" },
+            "4": { "name": "punctuation.definition.arguments.end.flm" }
+          },
+          "endCaptures": {
+            "1": { "name": "keyword.control.flm" },
+            "2": { "name": "punctuation.definition.arguments.begin.flm" },
+            "3": { "name": "entity.name.type.environment.flm" },
+            "4": { "name": "punctuation.definition.arguments.end.flm" }
+          },
+          "contentName": "string.unquoted.verbatim.flm"
+        },
+        {
+          "begin": "(\\\\(?:verbtext|(?:verbcode|verba)(?![A-Za-z])(?:\\[[^\\]]*\\])?+))(?![A-Za-z])\\s*(\\{)",
+          "end": "\\}",
+          "beginCaptures": { "1": { "name": "support.function.verbatim.flm" } },
+          "contentName": "string.other.verbatim.flm",
+          "patterns": [{ "include": "#verbatim-braces" }]
+        },
+        {
+          "begin": "(\\\\(?:verbtext|(?:verbcode|verba)(?![A-Za-z])(?:\\[[^\\]]*\\])?+))(?![A-Za-z])\\s*(\\[)",
+          "end": "\\]",
+          "beginCaptures": { "1": { "name": "support.function.verbatim.flm" } },
+          "contentName": "string.other.verbatim.flm",
+          "patterns": [{ "include": "#verbatim-brackets" }]
+        },
+        {
+          "begin": "(\\\\(?:verbtext|(?:verbcode|verba)(?![A-Za-z])(?:\\[[^\\]]*\\])?+))(?![A-Za-z])\\s*(<)",
+          "end": ">",
+          "beginCaptures": { "1": { "name": "support.function.verbatim.flm" } },
+          "contentName": "string.other.verbatim.flm",
+          "patterns": [{ "include": "#verbatim-angles" }]
+        },
+        {
+          "begin": "(\\\\(?:verbtext|(?:verbcode|verba)(?![A-Za-z])(?:\\[[^\\]]*\\])?+))(?![A-Za-z])\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": { "1": { "name": "support.function.verbatim.flm" } },
+          "contentName": "string.other.verbatim.flm",
+          "patterns": [{ "include": "#verbatim-parentheses" }]
+        },
+        {
+          "begin": "(\\\\(?:verbtext|(?:verbcode|verba)(?![A-Za-z])(?:\\[[^\\]]*\\])?+))(?![A-Za-z])\\s*([^\\s{\\[<(])",
+          "end": "\\2",
+          "beginCaptures": { "1": { "name": "support.function.verbatim.flm" } },
+          "contentName": "string.other.verbatim.flm"
+        }
+      ]
+    },
+    "verbatim-braces": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#verbatim-braces" }] },
+    "verbatim-brackets": { "begin": "\\[", "end": "\\]", "patterns": [{ "include": "#verbatim-brackets" }] },
+    "verbatim-angles": { "begin": "<", "end": ">", "patterns": [{ "include": "#verbatim-angles" }] },
+    "verbatim-parentheses": { "begin": "\\(", "end": "\\)", "patterns": [{ "include": "#verbatim-parentheses" }] },
+    "math": {
+      "patterns": [
+        {
+          "name": "support.class.math.inline.flm",
+          "begin": "\\\\\\(",
+          "end": "\\\\\\)",
+          "captures": { "0": { "name": "punctuation.definition.math.flm" } },
+          "patterns": [{ "include": "#content" }]
+        },
+        {
+          "name": "support.class.math.display.flm",
+          "begin": "\\\\\\[",
+          "end": "\\\\\\]",
+          "captures": { "0": { "name": "punctuation.definition.math.flm" } },
+          "patterns": [{ "include": "#content" }]
+        },
+        {
+          "begin": "(\\\\begin)(\\{)((?:equation|align|gather)\\*?)(\\})",
+          "end": "(\\\\end)(\\{)(\\3)(\\})",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.flm" },
+            "2": { "name": "punctuation.definition.arguments.begin.flm" },
+            "3": { "name": "entity.name.type.environment.flm" },
+            "4": { "name": "punctuation.definition.arguments.end.flm" }
+          },
+          "endCaptures": {
+            "1": { "name": "keyword.control.flm" },
+            "2": { "name": "punctuation.definition.arguments.begin.flm" },
+            "3": { "name": "entity.name.type.environment.flm" },
+            "4": { "name": "punctuation.definition.arguments.end.flm" }
+          },
+          "contentName": "support.class.math.display.flm",
+          "patterns": [{ "include": "#content" }]
+        }
+      ]
+    },
+    "heading": {
+      "begin": "(\\\\(?:(?:sub){0,2}section|(?:sub)?paragraph))(?![A-Za-z])\\s*(\\*)?",
+      "end": "(?<=\\})|(?=[^\\s\\[{])",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.heading.flm" },
+        "2": { "name": "keyword.control.heading.flm" }
+      },
+      "patterns": [
+        { "begin": "\\[", "end": "\\]", "patterns": [{ "include": "#content" }] },
+        {
+          "comment": "A title contains no blank line: one ends a title whose brace is missing.",
+          "begin": "\\{",
+          "end": "\\}|^(?=\\s*$)",
+          "contentName": "markup.heading.flm entity.name.section.flm",
+          "patterns": [{ "include": "#content" }]
+        }
+      ]
+    },
+    "environment-delimiter": {
+      "match": "(\\\\(?:begin|end))(\\{)([^\\\\{}%]*)(\\})",
+      "captures": {
+        "1": { "name": "keyword.control.flm" },
+        "2": { "name": "punctuation.definition.arguments.begin.flm" },
+        "3": { "name": "entity.name.type.environment.flm" },
+        "4": { "name": "punctuation.definition.arguments.end.flm" }
+      }
+    },
+    "command": {
+      "patterns": [
+        { "name": "support.function.flm", "match": "\\\\[A-Za-z]+" },
+        { "name": "constant.character.escape.flm", "match": "\\\\[^A-Za-z]|~" }
+      ]
+    },
+    "group": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#content" }] }
+  }
+}
